@@ -88,3 +88,8 @@
   - 思路：进入按序建构前，把 agent/readme/history/plan 四大件互相引用与进度标记对齐，避免计划与公约脱节。
   - 计划：agent.md 头部补 plan.md 链接、"拓扑分块"规则改为引用 plan.md 区块顺序；readme.md 顶部加文档导航、决策标注更新至建构 16；plan.md 已带四大件声明。
   - 结果：完成。四文件自洽，开始 B1。
+
+- **建构 18 · B1+B2 工程结构与两端骨架**（ca4faa0）
+  - 思路：按 plan.md 进入开发，B2 的 Worker 骨架与 B1 结构一体完成，一次验收。
+  - 计划：client/（Electron 主进程窗口 + preload contextBridge 占位 + renderer 占位页）与 server/（wrangler.toml 三 DO 绑定 + worker.js 路由 + dos.js 回声占位）；.gitignore 扩充 node_modules/dist/.wrangler。
+  - 结果：完成。依赖安装就绪（electron 33 / wrangler 3）；computer use 实操验收通过——Electron 窗口截图正常（标题/Logo/preload 桥版本 0.1.0-skeleton·win32），`wrangler dev` 三路由 /registry /signal /relay 回声正常、未知路由 404。下一步：B4 客户端身份模块。

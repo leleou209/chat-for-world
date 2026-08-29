@@ -25,9 +25,9 @@
 ## 2. 区块计划（一个区块 ≈ 一次建构提交，可拆可合）
 
 ### P0 基建骨架
-- [ ] **B1 工程结构**（client/ + server/ 目录、.gitignore 扩充、npm 初始化）
+- [x] **B1 工程结构**（client/ + server/ 目录、.gitignore 扩充、npm 初始化）（2026-08-30，ca4faa0）
   验收：目录清晰，`npm run dev` 能分别启动两端占位
-- [ ] **B2 Cloudflare Worker 骨架**（wrangler 配置、三个 DO 类骨架、路由占位、本地 miniflare 跑通）
+- [x] **B2 Cloudflare Worker 骨架**（wrangler 配置、三个 DO 类骨架、路由占位、本地 miniflare 跑通）（2026-08-30，ca4faa0，随 B1 一并完成）
   验收：`wrangler dev` 本地起服务，HTTP ping 通三个 DO
 - [ ] **B3 Electron 骨架 + demo 迁移**（主进程窗口/托盘；renderer 拆分 demo.html 为 index.html + css + js 模块；双主题与设置分栏可用）
   验收：computer use 打开应用，UI 与 demo 一致，主题可切换
@@ -76,6 +76,7 @@
 ## 3. 执行纪要（随进度追加）
 
 - 建构 16：技术选型定稿（中继=RelayDO 纯 Worker 中转；MVP 加密=静态 ECDH＋认证；部署=用户 CF 账号）。下一步：B1 工程结构。
+- 建构 18：B1+B2 完成——client（Electron 窗口+preload 桥+占位页）与 server（wrangler+三 DO 路由）本地跑通；computer use 实操验收通过（窗口截图 + 三路由 curl）。下一步：B4 客户端身份模块。
 
 ## 4. 技术决策定稿（2026-08-30 问询确认）
 
