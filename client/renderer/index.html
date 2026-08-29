@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- B1 骨架占位页：B3 将迁移 demo.html 的完整 UI（顶栏无头像/消息旁头像/身份栏/资料弹卡/双主题） -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>chat for world</title>
+<style>
+  body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+       font-family:system-ui,"Microsoft YaHei",sans-serif;background:#F7F8F5;color:#14212E}
+  .mark{width:72px;height:72px;border-radius:20px;background:#0E1E33;display:flex;align-items:center;justify-content:center}
+  .mark span{color:#0EA5E9;font-size:30px}
+  h1{font-size:22px;margin:6px 0 0}
+  h1 em{color:#0EA5E9;font-style:normal}
+  p{color:#5E6B78;font-size:13px;margin:0}
+  code{background:#E9EFEC;border-radius:6px;padding:2px 8px;font-size:12px}
+</style>
+</head>
+<body>
+  <div class="mark"><span>●</span></div>
+  <h1>chat <em>for</em> world</h1>
+  <p>B1 骨架就绪 —— 完整 UI 将在 B3 从 demo.html 迁移</p>
+  <p>Electron <code id="v">…</code> · <code id="p">…</code></p>
+  <script>document.getElementById('v').textContent = window.cfw ? window.cfw.version : 'preload 未加载';
+          document.getElementById('p').textContent = window.cfw ? window.cfw.platform : '-';</script>
+</body>
+</html>

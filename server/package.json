@@ -1,0 +1,13 @@
+{
+  "name": "chat-for-world-server",
+  "version": "0.1.0",
+  "description": "chat for world · Cloudflare Workers + Durable Objects（注册表/信令/中继）",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.99.0"
+  }
+}
