@@ -1,6 +1,7 @@
-// chat for world · Electron 主进程（B1 骨架：窗口 + 生命周期）
-const { app, BrowserWindow } = require('electron');
+// chat for world · Electron 主进程（B1 窗口骨架；B4 身份模块与 IPC）
+const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
+const identity = require('./identity');
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -21,6 +22,9 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  identity.init();
+  ipcMain.handle('identity:get', () => identity.publicInfo());
+  ipcMain.handle('identity:reset', () => identity.reset());
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

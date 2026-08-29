@@ -1,0 +1,86 @@
+// chat for world · 身份模块（B4）：本地密钥对 + 标记 key 指纹 + safeStorage 加密持久化
+// 身份码（code）在 B6 由 RegistryDO 发放后写入；验证码（vc）在自举时写入。
+const { app, safeStorage } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+let cache = null;
+
+function storePath() {
+  return path.join(app.getPath('userData'), 'store.json');
+}
+
+function storageOk() {
+  try { return safeStorage.isEncryptionAvailable(); } catch (e) { return false; }
+}
+
+// 从 JWK 提取原始密钥材料（base64url 字符串）
+function rawPair(kp) {
+  const pub = kp.publicKey.export({ format: 'jwk' });
+  const priv = kp.privateKey.export({ format: 'jwk' });
+  return { pub: pub.x, priv: priv.d };
+}
+
+function generate() {
+  const x = crypto.generateKeyPairSync('x25519');   // 会话密钥协商（B9）
+  const e = crypto.generateKeyPairSync('ed25519');  // 身份签名（B7 好友请求防伪）
+  const rawPub = Buffer.from(x.publicKey.export({ format: 'jwk' }).x, 'base64url');
+  const fp = crypto.createHash('sha256').update(rawPub).digest('hex')
+    .slice(0, 16).toUpperCase().match(/../g).join(':');
+  return {
+    v: 1,
+    createdAt: new Date().toISOString(),
+    fp,                                              // 标记 key = X25519 公钥指纹
+    x25519: rawPair(x),
+    ed25519: rawPair(e),
+    code: null,
+    nick: null,
+    vc: null
+  };
+}
+
+function encrypt(obj) {
+  const clear = JSON.stringify(obj);
+  if (storageOk()) return { enc: true, data: safeStorage.encryptString(clear).toString('base64') };
+  return { enc: false, data: Buffer.from(clear, 'utf8').toString('base64') }; // 无 DPAPI 时仅 base64 回退（开发环境）
+}
+
+function decrypt(raw) {
+  const buf = Buffer.from(raw.data, 'base64');
+  if (raw.enc && storageOk()) return safeStorage.decryptString(buf);
+  return buf.toString('utf8');
+}
+
+function persist() {
+  fs.mkdirSync(path.dirname(storePath()), { recursive: true });
+  fs.writeFileSync(storePath(), JSON.stringify(encrypt(cache), null, 2));
+}
+
+function init() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(storePath(), 'utf8'));
+    cache = JSON.parse(decrypt(raw));
+  } catch (e) {
+    cache = generate();
+    persist();
+  }
+  return cache;
+}
+
+function get() { return cache || init(); }
+function reset() { cache = generate(); persist(); return cache; }
+
+function publicInfo() {
+  const id = get();
+  return {
+    fp: id.fp,
+    code: id.code,
+    nick: id.nick,
+    createdAt: id.createdAt,
+    encrypted: storageOk(),
+    storePath: storePath()
+  };
+}
+
+module.exports = { init, get, reset, publicInfo, storePath };

@@ -596,3 +596,16 @@ function seed(){
   ]};
   renderSessions();
 }
+
+/* ===== B4：本机真实身份（主进程 safeStorage 加密存储，经 IPC 读取） ===== */
+(async () => {
+  if (!(window.cfw && window.cfw.identity)) return;
+  try {
+    const info = await window.cfw.identity.get();
+    const el = document.getElementById('devIdentity');
+    if (el) el.innerHTML =
+      '<div class="fn">本机身份 <span style="font-family:var(--mono);color:var(--accent-ink)">' + info.fp + '</span></div>' +
+      '<div class="fm">身份码：' + (info.code || '未领取（B6 对接服务器）') +
+      ' · 加密存储：' + (info.encrypted ? 'safeStorage ✓' : '明文回退（无 DPAPI）') + '</div>';
+  } catch (e) { /* 主进程不可用时静默 */ }
+})();
