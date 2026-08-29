@@ -24,7 +24,18 @@
   --serif:'Noto Serif SC',"Songti SC",serif;
   --sans:'Noto Sans SC',system-ui,-apple-system,"Microsoft YaHei",sans-serif;
   --mono:'JetBrains Mono',Consolas,monospace;
+  --brand-ink:#0E1E33;
 }
+body[data-theme="deep"]{
+  --bg:#0B1220; --card:#121B2C; --card2:#1A2438;
+  --ink:#E7EEF6; --muted:#8CA0B8;
+  --primary:#24466E; --primary2:#2C5580;
+  --accent-dim:rgba(14,165,233,.18);
+  --line:#1F2C42; --line2:#2A3B55;
+  --sh:0 8px 30px rgba(0,0,0,.35); --sh-f:0 18px 50px rgba(0,0,0,.5);
+  --brand-ink:#7DD3FC;
+}
+body[data-theme="deep"] ::-webkit-scrollbar-thumb{background:#2A3B55}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
 body{font-family:var(--sans);background:var(--bg);color:var(--ink);font-size:14px;overflow:hidden}
@@ -86,7 +97,7 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 .tut b{color:var(--ink)}
 .tut .no{color:var(--accent-ink);font-weight:700;margin-right:6px;font-family:var(--serif)}
 .seq{margin-top:14px;font-size:12.5px;font-family:var(--mono);color:var(--accent-ink);line-height:2}
-.code-big{margin:14px 0 6px;font-family:var(--mono);font-size:32px;letter-spacing:5px;color:var(--primary);text-align:center;font-weight:600}
+.code-big{margin:14px 0 6px;font-family:var(--mono);font-size:32px;letter-spacing:5px;color:var(--brand-ink);text-align:center;font-weight:600}
 .hint{font-size:11.5px;margin-top:6px;line-height:1.6}
 .hint.ok{color:var(--accent-ink)} .hint.err{color:#DC2626} .hint.mut{color:var(--muted)}
 
@@ -252,6 +263,23 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 .st{cursor:pointer;opacity:.3;transition:opacity var(--d1),color var(--d1)}
 .st:hover{opacity:.8}
 .st.on{opacity:1;color:#F5B301;fill:#F5B301}
+/* 设置分栏 / 主题 */
+.set-wrap{display:flex;gap:14px;min-height:270px}
+.set-tabs{width:96px;flex:none;display:flex;flex-direction:column;gap:4px}
+.set-tab{padding:9px 11px;border-radius:10px;font-size:12.5px;color:var(--muted);cursor:pointer;transition:all var(--d1)}
+.set-tab:hover{background:var(--card2);color:var(--ink)}
+.set-tab.sel{background:var(--accent-dim);color:var(--accent-ink);font-weight:600}
+.set-body{flex:1;min-width:0}
+.set-pane label{display:block;font-size:12px;color:var(--muted);margin:2px 0 8px}
+.theme-row{display:flex;gap:9px}
+.theme-card{flex:1;border:2px solid var(--line);border-radius:12px;padding:10px;cursor:pointer;display:flex;gap:9px;align-items:center;font-size:12.5px;transition:all var(--d2) var(--e-std)}
+.theme-card:hover{transform:translateY(-1px);box-shadow:var(--sh)}
+.theme-card.sel{border-color:var(--accent)}
+.sw{width:36px;height:26px;border-radius:7px;flex:none;position:relative;border:1px solid rgba(0,0,0,.1)}
+.zoom-row{display:flex;gap:7px}
+.zoom-btn{border:1px solid var(--line2);border-radius:9px;padding:6px 12px;font-size:12px;color:var(--muted);background:var(--card);transition:all var(--d1)}
+.zoom-btn.sel{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-dim)}
+.pc-sign{font-size:12px;color:var(--muted);margin:-4px 0 10px;line-height:1.6}
 
 /* ===== 开发标注 ===== */
 .dev-tag{display:none;position:absolute;top:-10px;right:10px;background:var(--warn);color:#fff;font-size:10px;font-weight:700;padding:2px 8px;border-radius:7px;z-index:60;pointer-events:none;box-shadow:var(--sh)}
@@ -439,8 +467,7 @@ body.dev .dev-tag{display:block}
     </div>
     <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
       <div class="chat-head anchor">
-        <span class="dev-tag">L2 · 传输状态 · 点头像弹资料卡</span>
-        <div class="avatar" id="peerAvatar" onclick="togglePeerCard()" style="cursor:pointer" title="查看资料卡"></div>
+        <span class="dev-tag">L2 · 传输状态 · 点名字弹资料卡</span>
         <div class="name" id="peerName" onclick="togglePeerCard()" style="cursor:pointer">—</div>
         <span class="badge" id="peerBadge">—</span>
         <span class="ch-sign" id="peerSign"></span>
@@ -520,34 +547,63 @@ body.dev .dev-tag{display:block}
   </div>
 </div>
 
-<!-- 设置弹窗 -->
+<!-- 设置弹窗（分栏：外观/服务器/身份/数据） -->
 <div class="modal hidden" id="m-settings">
-  <div class="dialog anchor">
-    <span class="dev-tag">L4 · 多服务器 · 身份码</span>
+  <div class="dialog anchor" style="width:540px">
+    <span class="dev-tag">L4 · 设置（分栏）</span>
     <button class="close" onclick="closeModal('m-settings')"><svg class="ic"><use href="#i-x"/></svg></button>
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg>设置</h3>
-    <div class="field anchor">
-      <span class="dev-tag">L4 · 服务器列表</span>
-      <label>服务器</label>
-      <div id="srvList"></div>
-      <div class="row" style="margin-top:6px">
-        <input id="newSrv" placeholder="添加自建服务器 wss://…" style="font-family:var(--mono);font-size:12px">
-        <button class="btn-mini acc" onclick="addServer()">添加</button>
+    <div class="set-wrap">
+      <div class="set-tabs">
+        <div class="set-tab sel" data-t="look" onclick="setTab('look')">外观</div>
+        <div class="set-tab" data-t="srv" onclick="setTab('srv')">服务器</div>
+        <div class="set-tab" data-t="id" onclick="setTab('id')">身份</div>
+        <div class="set-tab" data-t="data" onclick="setTab('data')">数据</div>
       </div>
-      <div class="hint err hidden" id="srvErr">地址需以 wss:// 或 ws:// 开头</div>
-    </div>
-    <div class="field">
-      <label>身份码</label>
-      <div class="row">
-        <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
-        <button class="btn-mini" onclick="copyText(me.code||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+      <div class="set-body">
+        <div class="set-pane" id="sp-look">
+          <label>主题色调</label>
+          <div class="theme-row">
+            <div class="theme-card" data-t="paper" onclick="setTheme('paper')">
+              <span class="sw" style="background:#F7F8F5"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#0E1E33"></span></span>
+              <span>纸白 · 日间</span>
+            </div>
+            <div class="theme-card" data-t="deep" onclick="setTheme('deep')">
+              <span class="sw" style="background:#0B1220"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#24466E"></span></span>
+              <span>深海 · 夜航</span>
+            </div>
+          </div>
+          <label style="margin-top:16px">界面缩放</label>
+          <div class="zoom-row">
+            <button class="zoom-btn" data-z="90" onclick="setZoom(90)">90%</button>
+            <button class="zoom-btn" data-z="100" onclick="setZoom(100)">100%</button>
+            <button class="zoom-btn" data-z="110" onclick="setZoom(110)">110%</button>
+            <button class="zoom-btn" data-z="125" onclick="setZoom(125)">125%</button>
+          </div>
+        </div>
+        <div class="set-pane hidden" id="sp-srv">
+          <label>已接入的服务器</label>
+          <div id="srvList"></div>
+          <div class="row" style="margin-top:6px">
+            <input id="newSrv" placeholder="添加自建服务器 wss://…" style="font-family:var(--mono);font-size:12px">
+            <button class="btn-mini acc" onclick="addServer()">添加</button>
+          </div>
+          <div class="hint err hidden" id="srvErr">地址需以 wss:// 或 ws:// 开头</div>
+        </div>
+        <div class="set-pane hidden" id="sp-id">
+          <label>身份码</label>
+          <div class="row">
+            <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
+            <button class="btn-mini" onclick="copyText(me.code||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+          </div>
+          <div class="hint mut">仅面向服务器，无需外发</div>
+        </div>
+        <div class="set-pane hidden" id="sp-data">
+          <label>本地数据</label>
+          <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案与个人空间加密存放于本机，不上传。</div>
+          <button class="btn-mini" id="clearBtn" style="margin-top:10px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg>清空演示数据并重启</button>
+        </div>
       </div>
-      <div class="hint mut">仅面向服务器，无需外发</div>
-    </div>
-    <div class="field">
-      <label>本地数据</label>
-      <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案与个人空间加密存放于本机，不上传。</div>
-      <button class="btn-mini" id="clearBtn" style="margin-top:9px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg>清空演示数据并重启</button>
     </div>
   </div>
 </div>
@@ -623,7 +679,7 @@ function setAvatar(el,sp){el.innerHTML=avatarHTML(sp)}
 function rcpt(m){return m.read?'<svg class="ic" title="已读"><use href="#i-checks"/></svg>':'<svg class="ic sent" title="已送达"><use href="#i-check"/></svg>'}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel').classList.remove('open')}});
 document.addEventListener('click',e=>{
-  if(!e.target.closest('.pcard,#peerAvatar,#peerName'))hidePeerCard();
+  if(!e.target.closest('.pcard,#peerName,.mav'))hidePeerCard();
   if(!e.target.closest('.me-pop,.me-id'))closeMePop();
 });
 
@@ -760,7 +816,6 @@ function openSession(n){
   current=n;sessions[n].unread=0;
   $('chatEmpty').classList.add('hidden');$('chatBox').classList.remove('hidden');
   const f=friend(n);
-  setAvatar($('peerAvatar'),{avatar:f.avatar});
   $('peerName').textContent=n;
   $('peerSign').textContent=(f.space&&f.space.sign)?'「'+f.space.sign+'」':'';
   hidePeerCard();
@@ -789,7 +844,8 @@ function renderMessages(){
     if(m.file)inner+='<span class="fchip"><svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+'</i></span>';
     if(m.text)inner+=esc(m.text);
     inner+='<span class="t">'+(m.t!=='—'?m.t:'')+(m.who==='me'?rcpt(m):'')+'<svg class="ic st '+(m.star?'on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><use href="#i-star"/></svg></span>';
-    d.innerHTML='<div class="mav">'+av+'</div><div class="mbub">'+inner+'</div>';
+    const avTap=m.who==='me'?"openSpace('me')":"openPersonCard('"+(m.from||current)+"')";
+    d.innerHTML='<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+avTap+'">'+av+'</div><div class="mbub">'+inner+'</div>';
     box.appendChild(d);
   });
   box.scrollTop=box.scrollHeight;
@@ -899,26 +955,39 @@ function badgeHTML(f){
   if(!f.online)return '<span class="badge off">离线 · 上次 '+f.lastSeen+'</span>';
   return f.mode==='relay'?'<span class="badge relay">在线 · 经服务器中转</span>':'<span class="badge direct">在线 · P2P 直连</span>';
 }
-function togglePeerCard(){
+let cardPerson=null;
+function personByName(n){
+  const f=friend(n);if(f)return f;
+  const r=REGISTRY.find(x=>x.name===n);
+  if(r)return {name:r.name,fp:r.fp,ip:r.ip,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space,vc:r.vc};
+  return null;
+}
+function cardF(){return personByName(cardPerson)}
+function openChatWith(n){hidePeerCard();openSession(n)}
+function togglePeerCard(){if(current)openPersonCard(current)}
+function openPersonCard(n){
+  const p=personByName(n);if(!p)return;
+  cardPerson=n;
   const pc=$('peerCard');
-  if(!pc.classList.contains('hidden')){pc.classList.add('hidden');return}
-  const f=curFriend();if(!f)return;
-  pc.innerHTML=f.group?groupCardHTML(f):friendCardHTML(f);
+  pc.innerHTML=p.group?groupCardHTML(p):friendCardHTML(p,n===current);
   pc.classList.remove('hidden');
 }
-function friendCardHTML(f){
+function friendCardHTML(f,isCur){
+  const canChat=!!friend(f.name);
   return `<button class="pc-x" onclick="hidePeerCard()"><svg class="ic"><use href="#i-x"/></svg></button>
   <div class="pc-head"><div class="avatar sp-avatar">${avatarHTML(f)}</div>
     <div style="min-width:0"><div class="pc-n">${esc(f.name)}</div>${badgeHTML(f)}</div></div>
-  <div class="pc-kv"><span>标记 key（公钥指纹）</span><span class="v" title="点击复制" onclick="copyText(curFriend().fp)">${f.fp}</span></div>
-  <div class="pc-kv"><span>最近 IP</span><span class="v" title="点击复制" onclick="copyText(curFriend().ip)">${f.ip}</span></div>
+  ${(f.space&&f.space.sign)?'<div class="pc-sign">「'+esc(f.space.sign)+'」</div>':''}
+  <div class="pc-kv"><span>标记 key（公钥指纹）</span><span class="v" title="点击复制" onclick="copyText(cardF().fp)">${f.fp}</span></div>
+  ${(f.ip&&f.ip!=='—')?'<div class="pc-kv"><span>最近 IP</span><span class="v" title="点击复制" onclick="copyText(cardF().ip)">'+f.ip+'</span></div>':''}
   <div class="pc-kv"><span>上次在线</span><span>${f.online?'现在在线':f.lastSeen}</span></div>
-  ${f.online?'':'<label class="pc-demo"><input type="checkbox" id="pfIpChanged" style="width:auto"> 模拟对方 IP 已变化（演示回退）</label>'}
+  ${(isCur&&canChat&&!f.online)?'<label class="pc-demo"><input type="checkbox" id="pfIpChanged" style="width:auto"> 模拟对方 IP 已变化（演示回退）</label>':''}
   <span class="pc-sec">TA 的晒晒</span>
   ${(f.space&&f.space.posts&&f.space.posts.length)?f.space.posts.slice(0,2).map(p=>'<div class="post"><div class="pt">'+esc(p.text)+(p.img?' 🖼':'')+'<div class="ptm">'+esc(p.t)+'</div></div></div>').join(''):'<div class="hint mut" style="margin:4px 0">还没有动态</div>'}
   <div class="pc-btns">
-    <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openSpace('peer')"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>
-    ${f.online?'':'<button class="btn-connect" onclick="directConnect()"><svg class="ic"><use href="#i-zap"/></svg>凭 IP+key 直连</button>'}
+    ${(canChat&&!isCur)?'<button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openChatWith(cardPerson)"><svg class="ic"><use href="#i-send"/></svg>发消息</button>':''}
+    <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openSpace(cardPerson)"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>
+    ${(isCur&&canChat&&!f.online)?'<button class="btn-connect" onclick="directConnect()"><svg class="ic"><use href="#i-zap"/></svg>直连</button>':''}
   </div>`;
 }
 function avatarOf(name){
@@ -931,15 +1000,17 @@ function groupCardHTML(f){
   return `<button class="pc-x" onclick="hidePeerCard()"><svg class="ic"><use href="#i-x"/></svg></button>
   <div class="pc-head"><div class="avatar sp-avatar">${avatarHTML(f)}</div>
     <div style="min-width:0"><div class="pc-n">${esc(f.name)}</div>${badgeHTML(f)}</div></div>
-  <span class="pc-sec">成员（${all.length}）</span>
-  <div class="pc-members">${all.map(m=>{const sp=avatarOf(m);const on=m==='我'?true:(REGISTRY.find(x=>x.name===m)||{}).online;
-    return '<div class="pc-m"><div class="avatar">'+avatarHTML({avatar:sp.avatar})+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span><span class="dot '+(on?'on':'')+'"></span></div>'}).join('')}</div>
-  <div class="pc-kv" style="margin-top:9px"><span>群验证码（拉人用）</span><span class="v" title="点击复制" onclick="copyText(curFriend().vc)">${f.vc}</span></div>
+  <span class="pc-sec">成员（${all.length}）· 点成员可看资料</span>
+  <div class="pc-members">${all.map(m=>{
+    const sp=avatarOf(m);const on=m==='我'?true:(REGISTRY.find(x=>x.name===m)||{}).online;
+    const tap=m==='我'?"openSpace('me')":"openPersonCard('"+m+"')";
+    return '<div class="pc-m" style="cursor:pointer" onclick="'+tap+'"><div class="avatar">'+avatarHTML({avatar:sp.avatar})+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span><span class="dot '+(on?'on':'')+'"></span></div>'}).join('')}</div>
+  <div class="pc-kv" style="margin-top:9px"><span>群验证码（拉人用）</span><span class="v" title="点击复制" onclick="copyText(cardF().vc)">${f.vc}</span></div>
   <div class="hint mut" style="margin-top:8px">邀请成员：把群验证码发给朋友，对方凭码入群（协议规划中）</div>`;
 }
 async function directConnect(){
   const f=curFriend();
-  if(f.group){toast('群聊成员间直连 mesh——协议规划中','err');return}
+  if(!f||f.group){toast('群聊成员间直连 mesh——协议规划中','err');return}
   hidePeerCard();
   const log=$('connLog');log.classList.remove('hidden');log.innerHTML='';
   const step=t=>{log.innerHTML+='<div>▸ '+t+'</div>';log.scrollTop=1e9};
@@ -1024,16 +1095,16 @@ function openSpace(who){
     renderAvGrid();
     renderPosts();
   }else{
-    const f=curFriend();if(!f)return;
-    const sp=f.space||{avatar:f.avatar,sign:'（对方未设置）',since:'—',posts:[]};
+    const p=personByName(who);if(!p)return;
+    const sp=p.space||{avatar:p.avatar,sign:'（对方未设置）',since:'—',posts:[]};
     body.innerHTML=`
-      <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-card"/></svg>${esc(f.name)} 的空间</h3>
+      <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-card"/></svg>${esc(p.name)} 的空间</h3>
       <div class="sub">经加密通道从对方本机读取（演示数据）。</div>
-      <div class="sp-head"><div class="avatar sp-avatar">${avatarHTML(sp)}</div>
-        <div><div style="font-weight:700;font-size:15px">${esc(f.name)}</div><div class="sp-sign">${esc(sp.sign)}</div></div></div>
-      <div class="sp-meta">加入于 ${esc(sp.since)} · 标记 key：${esc(f.fp)}</div>
+      <div class="sp-head"><div class="avatar sp-avatar">${avatarHTML(p)}</div>
+        <div><div style="font-weight:700;font-size:15px">${esc(p.name)}</div><div class="sp-sign">${esc(sp.sign)}</div></div></div>
+      <div class="sp-meta">加入于 ${esc(sp.since)} · 标记 key：${esc(p.fp)}</div>
       <label style="display:block;font-size:12px;color:var(--muted);margin:12px 0 2px">TA 的晒晒</label>
-      ${(sp.posts&&sp.posts.length)?sp.posts.map(p=>`<div class="post"><div class="pt">${esc(p.text)}<div class="ptm">${esc(p.t)}</div></div></div>`).join(''):'<div class="hint mut" style="margin-top:8px">还没有动态</div>'}`;
+      ${(sp.posts&&sp.posts.length)?sp.posts.map(p2=>'<div class="post"><div class="pt">'+esc(p2.text)+(p2.img?'<img class="msg-img" style="max-width:170px" src="'+p2.img+'">':'')+'<div class="ptm">'+esc(p2.t)+'</div></div></div>').join(''):'<div class="hint mut" style="margin-top:8px">还没有动态</div>'}`;
   }
   openModal('m-space');
 }
@@ -1081,7 +1152,19 @@ function saveSpace(){
 }
 
 /* ================= 设置（多服务器 / 验证码 / 身份码） ================= */
-function openSettings(){renderServers();openModal('m-settings')}
+function openSettings(){renderServers();renderLook();openModal('m-settings')}
+function setTab(t){
+  document.querySelectorAll('.set-tab').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
+  document.querySelectorAll('.set-pane').forEach(el=>el.classList.toggle('hidden',el.id!=='sp-'+t));
+}
+let zoom=100;
+function setTheme(t){document.body.dataset.theme=t;renderLook();toast(t==='deep'?'已切换：深海 · 夜航':'已切换：纸白 · 日间','ok')}
+function setZoom(z){zoom=z;document.body.style.zoom=z/100;renderLook()}
+function renderLook(){
+  const t=document.body.dataset.theme||'paper';
+  document.querySelectorAll('.theme-card').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
+  document.querySelectorAll('.zoom-btn').forEach(el=>el.classList.toggle('sel',+el.dataset.z===zoom));
+}
 function renderServers(){
   const box=$('srvList');box.innerHTML='';
   me.servers.forEach((s,i)=>{
