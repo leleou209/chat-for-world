@@ -195,6 +195,58 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 .post .del{color:var(--muted);padding:2px}
 .post .del:hover{color:#DC2626}
 
+/* ===== 身份栏（TG式）/ 资料弹卡（QQ式）/ 附件增强 ===== */
+.side-me{flex:none;display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line);background:var(--card)}
+.me-id{flex:1;display:flex;align-items:center;gap:10px;cursor:pointer;border-radius:12px;padding:5px 8px;transition:background var(--d1);min-width:0}
+.me-id:hover{background:var(--card2)}
+.me-id .avatar{width:34px;height:34px;font-size:15px;border-radius:11px}
+.me-name{font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me-sub{font-size:10.5px;color:var(--accent-ink);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me-sub.off{color:var(--muted)}
+.me-gear{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--muted);transition:all var(--d2) var(--e-std);flex:none}
+.me-gear:hover{background:var(--card2);color:var(--ink);transform:rotate(30deg)}
+.me-pop{position:absolute;left:10px;bottom:60px;width:264px;background:var(--card);border-radius:16px;box-shadow:var(--sh-f);border:1px solid var(--line);padding:8px;z-index:90;animation:rise var(--d2) var(--e-std) both}
+.mp-head{display:flex;gap:11px;align-items:center;padding:10px 10px 12px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.mp-head .avatar{width:44px;height:44px}
+.mp-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer;font-size:13px;transition:background var(--d1)}
+.mp-row:hover{background:var(--card2)}
+.mp-row .ic{color:var(--accent-ink)}
+.mp-row .cnt{margin-left:auto;font-size:10.5px;color:var(--muted)}
+.mp-kv{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;font-size:11.5px;color:var(--muted);gap:8px}
+.mp-kv .v{font-family:var(--mono);color:var(--ink);cursor:pointer;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-kv .v:hover{color:var(--accent-ink)}
+.mp-sep{height:1px;background:var(--line);margin:6px 4px}
+.pcard{position:absolute;top:76px;right:18px;width:302px;background:var(--card);border-radius:18px;box-shadow:var(--sh-f);border:1px solid var(--line);padding:18px;z-index:70;animation:rise var(--d2) var(--e-std) both}
+.pc-x{position:absolute;top:10px;right:12px;color:var(--muted);display:flex}
+.pc-x:hover{color:var(--ink)}
+.pc-head{display:flex;gap:13px;align-items:center;margin-bottom:12px}
+.pc-head .sp-avatar{width:54px;height:54px}
+.pc-n{font-weight:700;font-size:16px;font-family:var(--serif);margin-bottom:4px}
+.pc-kv{display:flex;justify-content:space-between;align-items:center;padding:7px 0;font-size:12px;color:var(--muted);border-bottom:1px dashed var(--line);gap:8px}
+.pc-kv .v{font-family:var(--mono);color:var(--ink);cursor:pointer;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-kv .v:hover{color:var(--accent-ink)}
+.pc-sec{display:block;font-size:11.5px;color:var(--muted);margin:11px 0 4px}
+.pc-demo{display:flex;gap:7px;align-items:center;font-size:11px;color:var(--muted);margin:9px 0 2px;cursor:pointer}
+.pc-btns{display:flex;gap:8px;margin-top:13px}
+.pc-btns .btn-connect{flex:1;justify-content:center;padding:9px;font-size:12.5px}
+.pc-members{display:flex;flex-direction:column;gap:6px}
+.pc-m{display:flex;align-items:center;gap:9px;font-size:12.5px;background:var(--card2);border-radius:10px;padding:6px 9px}
+.pc-m .avatar{width:26px;height:26px;font-size:12px;border-radius:8px}
+.pc-m .dot{margin-left:auto}
+.at-btn{display:flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:50%;color:var(--muted);cursor:pointer;transition:all var(--d2) var(--e-std);flex:none}
+.at-btn:hover{background:var(--accent-dim);color:var(--accent-ink)}
+.at-btn .ic{width:17px;height:17px}
+.msg .from{display:block;font-size:10.5px;color:var(--accent-ink);margin-bottom:3px;font-weight:600}
+.msg-img{max-width:210px;max-height:160px;border-radius:10px;display:block;cursor:pointer;margin:2px 0}
+.fchip{display:flex;align-items:center;gap:8px;background:rgba(14,165,233,.10);border-radius:10px;padding:8px 11px;font-size:12px;margin:2px 0}
+.msg.me .fchip{background:rgba(255,255,255,.12)}
+.fchip .ic{width:16px;height:16px;flex:none}
+.fchip i{font-style:normal;font-size:10px;color:var(--muted);margin-left:auto;white-space:nowrap}
+.msg.me .fchip i{color:#B9C9DA}
+.st{cursor:pointer;opacity:.3;transition:opacity var(--d1),color var(--d1)}
+.st:hover{opacity:.8}
+.st.on{opacity:1;color:#F5B301;fill:#F5B301}
+
 /* ===== 开发标注 ===== */
 .dev-tag{display:none;position:absolute;top:-10px;right:10px;background:var(--warn);color:#fff;font-size:10px;font-weight:700;padding:2px 8px;border-radius:7px;z-index:60;pointer-events:none;box-shadow:var(--sh)}
 body.dev .dev-tag{display:block}
@@ -237,6 +289,9 @@ body.dev .dev-tag{display:block}
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M9 7l1.4-2.4h3.2L15 7"/><rect x="3" y="7" width="18" height="13" rx="2.5"/><circle cx="12" cy="13.2" r="3.4"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4.5A1.5 1.5 0 019.5 3h5A1.5 1.5 0 0116 4.5V6M19 6l-1 13.5a2 2 0 01-2 1.5H8a2 2 0 01-2-1.5L5 6"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15.5l-4.5-4.5L6 21.5"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.5l3 6.1 6.7 1-4.85 4.73 1.15 6.67L12 17.8l-6 3.2 1.15-6.67L2.3 9.6l6.7-1z"/></symbol>
   <symbol id="i-logo" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#0E1E33" stroke="none"/><circle cx="32" cy="30" r="14" fill="none" stroke="#0EA5E9" stroke-width="2.6"/><path d="M18 30h28M32 16c-6 5-6 23 0 28M32 16c6 5 6 23 0 28" stroke="#0EA5E9" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M25 42l-7 10 13-5z" fill="#0EA5E9" stroke="none"/><circle cx="47" cy="14" r="2.6" fill="#7DD3FC" stroke="none"/></symbol>
   <symbol id="i-whale" viewBox="0 0 120 96">
     <circle cx="86" cy="16" r="9" fill="#0EA5E9"/><path d="M80 23l-7 9 12-3z" fill="#0EA5E9"/>
@@ -337,28 +392,38 @@ body.dev .dev-tag{display:block}
 <!-- 主界面 -->
 <div id="screen-app" class="screen hidden">
   <aside id="sidebar">
-    <div class="idcard anchor">
-      <span class="dev-tag">L3 · 身份（昵称/身份码/标记key）· 验证码不公示</span>
-      <div class="row1" onclick="openSpace('me')" title="点击打开我的空间">
-        <div class="avatar" id="myAvatar">🙂</div>
-        <div>
-          <div class="name" id="myName">—</div>
-          <div class="srv" id="mySrv">—</div>
-        </div>
-      </div>
-      <div class="kv"><span>身份码（仅面向服务器）</span><span class="v" id="myCode">—</span></div>
-      <div class="kv"><span>标记 key</span><span class="v" id="myFp">—</span></div>
-    </div>
     <div class="side-actions anchor">
-      <span class="dev-tag">可选动作 · 自举发布 / 搜索</span>
+      <span class="dev-tag">可选动作 · 自举发布/取消 · 搜索</span>
       <button class="btn-find" id="bootBtn" onclick="onBootClick()"><svg class="ic"><use href="#i-radio"/></svg>自举</button>
       <button class="btn-find" onclick="openFind()"><svg class="ic"><use href="#i-search"/></svg>搜索</button>
-      <button class="btn-ghost" onclick="openSettings()"><svg class="ic"><use href="#i-sliders"/></svg>设置</button>
     </div>
     <div id="sessionList" class="anchor">
       <span class="dev-tag">L4 · 会话列表</span>
     </div>
-    <div class="side-foot"><svg><use href="#i-logo"/></svg><span>聊天记录 · 空间 均本地存储</span><span>v0.0-demo</span></div>
+    <div class="side-me anchor">
+      <span class="dev-tag">L4 · 身份栏（TG式）· 弹出个人卡</span>
+      <div class="me-id" id="meId" onclick="toggleMePop()">
+        <div class="avatar" id="meAv2"></div>
+        <div style="min-width:0">
+          <div class="me-name" id="meName2">—</div>
+          <div class="me-sub" id="meSub2">—</div>
+        </div>
+      </div>
+      <button class="me-gear" onclick="openSettings()" title="设置"><svg class="ic"><use href="#i-sliders"/></svg></button>
+      <div class="me-pop hidden" id="mePop">
+        <div class="mp-head">
+          <div class="avatar" id="meAv3"></div>
+          <div style="min-width:0"><div class="me-name" id="meName3">—</div><div class="me-sub" id="meSub3">—</div></div>
+        </div>
+        <div class="mp-row" onclick="openSpace('me');closeMePop()"><svg class="ic"><use href="#i-card"/></svg>我的空间</div>
+        <div class="mp-row" onclick="openFav();closeMePop()"><svg class="ic"><use href="#i-star"/></svg>收藏<span class="cnt" id="favCount"></span></div>
+        <div class="mp-sep"></div>
+        <div class="mp-kv"><span>身份码（仅面向服务器）</span><span class="v" id="myCode" title="点击复制">—</span></div>
+        <div class="mp-kv"><span>标记 key</span><span class="v" id="myFp" title="点击复制">—</span></div>
+        <div class="mp-sep"></div>
+        <div class="mp-row" onclick="openSettings();closeMePop()"><svg class="ic"><use href="#i-sliders"/></svg>设置</div>
+      </div>
+    </div>
   </aside>
 
   <main id="chat" class="anchor">
@@ -369,22 +434,24 @@ body.dev .dev-tag{display:block}
       <div style="font-size:12px">选择一个会话，或「搜索」加好友</div>
     </div>
     <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
-      <div class="chat-head">
-        <div class="avatar" id="peerAvatar">?</div>
-        <div class="name" id="peerName">—</div>
+      <div class="chat-head anchor">
+        <span class="dev-tag">L2 · 传输状态 · 点头像弹资料卡</span>
+        <div class="avatar" id="peerAvatar" onclick="togglePeerCard()" style="cursor:pointer" title="查看资料卡"></div>
+        <div class="name" id="peerName" onclick="togglePeerCard()" style="cursor:pointer">—</div>
         <span class="badge" id="peerBadge">—</span>
         <span class="e2e"><svg class="ic"><use href="#i-lock"/></svg>端到端加密 · 服务器只见密文</span>
-        <button class="btn-mini" onclick="openSpace('peer')"><svg class="ic"><use href="#i-card"/></svg>空间</button>
-        <button class="btn-mini" onclick="openProfile()"><svg class="ic"><use href="#i-user"/></svg>档案 / 连接</button>
       </div>
       <div id="connLog" class="hidden"></div>
       <div id="messages"></div>
       <div class="composer anchor">
-        <span class="dev-tag">L3 · 发送（加密后入通道）· 回执 ✓/✓✓</span>
+        <span class="dev-tag">L3 · 发送（加密后入通道）· 附件 · 回执 ✓/✓✓</span>
+        <label class="at-btn" title="发送图片"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
+        <label class="at-btn" title="发送文件"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
         <input id="msgInput" placeholder="输入消息，回车发送…" onkeydown="if(event.key==='Enter')send()">
         <button class="btn-send" id="sendBtn" onclick="send()" title="发送"><svg class="ic"><use href="#i-send"/></svg></button>
       </div>
     </div>
+    <div class="pcard hidden" id="peerCard"></div>
   </main>
 </div>
 
@@ -428,25 +495,14 @@ body.dev .dev-tag{display:block}
   </div>
 </div>
 
-<!-- 好友档案弹窗 -->
-<div class="modal hidden" id="m-profile">
+<!-- 收藏弹窗（星标消息） -->
+<div class="modal hidden" id="m-fav">
   <div class="dialog anchor">
-    <span class="dev-tag">L3 · 好友档案（IP+标记key）· L2 重连</span>
-    <button class="close" onclick="closeModal('m-profile')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3 id="pfName">—</h3>
-    <div class="sub">聊天结束后双方保留对方的 IP 与标记 key，可凭此直接重连。</div>
-    <div class="field"><label>标记 key（公钥指纹）</label>
-      <div class="row"><input id="pfFp" readonly style="font-family:var(--mono);font-size:11px"><button class="btn-mini" onclick="copyText(curFriend().fp)"><svg class="ic"><use href="#i-copy"/></svg>复制</button></div>
-    </div>
-    <div class="field"><label>最近 IP</label><input id="pfIp" readonly style="font-family:var(--mono)"></div>
-    <div class="field"><label>状态</label><div id="pfState" style="font-size:13px">—</div></div>
-    <div class="field anchor">
-      <span class="dev-tag">演示开关</span>
-      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;color:var(--muted)">
-        <input type="checkbox" id="pfIpChanged" style="width:auto"> 模拟对方 IP 已变化（演示回退流程）
-      </label>
-    </div>
-    <button class="btn-connect" style="width:100%" id="pfConnect" onclick="directConnect()"><svg class="ic"><use href="#i-zap"/></svg>凭 IP + 标记 key 直接连接</button>
+    <span class="dev-tag">L4 · 收藏（星标消息 · 仅存本机）</span>
+    <button class="close" onclick="closeModal('m-fav')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:#F5B301;fill:#F5B301"><use href="#i-star"/></svg>收藏</h3>
+    <div class="sub">把鼠标移到消息上，点时间旁的 ☆ 即可星标收藏；点击条目跳回对应会话。</div>
+    <div id="favList"></div>
   </div>
 </div>
 
@@ -506,6 +562,10 @@ body.dev .dev-tag{display:block}
   <div class="feat"><div class="fn">✓ 搜索：完整昵称精确匹配，同名选中后靠验证码消歧</div><div class="fm">服务端 · 注册表 DO / L4</div></div>
   <div class="feat"><div class="fn">✓ 加好友：昵称 + 验证码校验，交换标记 key 指纹防冒名</div><div class="fm">L3 信任 · 信令 DO</div></div>
   <div class="feat"><div class="fn">✓ 端到端加密文字聊天 + 送达/已读回执（✓/✓✓）</div><div class="fm">L3 消息协议 / L2 通道</div></div>
+  <div class="feat"><div class="fn">✓ 附件：聊天与晒晒支持图片/文件（UI 预演；P2P 分块传输规划中）</div><div class="fm">L3 消息协议 / L2</div></div>
+  <div class="feat"><div class="fn">✓ 星标收藏：消息可打星，身份栏菜单统一查看（仅存本机）</div><div class="fm">L4 / L3</div></div>
+  <div class="feat"><div class="fn">✓ 群聊：演示版群会话（成员署名/群资料卡/群验证码）；协议规划中</div><div class="fm">L3 · 规划中</div></div>
+  <div class="feat"><div class="fn">✓ 身份栏（TG式，侧栏底部）与资料弹卡（QQ式，点头像弹出）</div><div class="fm">L4 布局范式</div></div>
   <div class="feat"><div class="fn">✓ 连接模式指示：P2P 直连 / 中转 / 离线</div><div class="fm">L2 传输层</div></div>
   <div class="feat"><div class="fn">✓ 凭 IP + 标记 key 直连重连，key 不符即拒绝</div><div class="fm">L2 / L3</div></div>
   <div class="feat"><div class="fn">✓ IP 失效回退服务器按昵称重定位</div><div class="fm">L2 / L3 · 注册表 DO</div></div>
@@ -514,7 +574,8 @@ body.dev .dev-tag{display:block}
   <div class="feat"><div class="fn">✓ 多服务器接入：添加 / 切换，身份与空间本地不变</div><div class="fm">L4 设置</div></div>
   <div class="feat"><div class="fn">✓ 聊天记录本地加密存储（不上传）</div><div class="fm">L3 存储</div></div>
   <div class="feat"><div class="fn">✓ 视觉资产：SVG 功能图标、chat-globe logo、吉祥物「泡泡鲸」</div><div class="fm">L4 · 初稿，正式版待定稿</div></div>
-  <div class="feat"><div class="fn">○ 文件传输 / 离线留言 / 群聊</div><div class="fm">MVP 后候选</div></div>
+  <div class="feat"><div class="fn">○ 体验优化规划：撤回 · 引用回复 · 表情回应 · 置顶/免打扰 · 本地全文搜索 · 双主题与缩放 · 托盘通知 · 定时销毁</div><div class="fm">L4 · 待排期</div></div>
+  <div class="feat"><div class="fn">○ 群聊协议完善 / 离线留言 / 文件 P2P 分块 / 语音视频</div><div class="fm">MVP 后候选</div></div>
 </div>
 
 <div id="toasts"></div>
@@ -559,6 +620,10 @@ function avatarHTML(sp){
 function setAvatar(el,sp){el.innerHTML=avatarHTML(sp)}
 function rcpt(m){return m.read?'<svg class="ic" title="已读"><use href="#i-checks"/></svg>':'<svg class="ic sent" title="已送达"><use href="#i-check"/></svg>'}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel').classList.remove('open')}});
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.pcard,#peerAvatar,#peerName'))hidePeerCard();
+  if(!e.target.closest('.me-pop,.me-id'))closeMePop();
+});
 
 /* ================= 首启向导 ================= */
 let wiz={step:1,server:'official'};
@@ -627,11 +692,12 @@ function enterApp(){
 /* ================= 侧栏渲染 ================= */
 function curSrv(){return me.cur>=0?me.servers[me.cur]:null}
 function renderIdentity(){
-  setAvatar($('myAvatar'),me.space);
-  $('myName').textContent=me.nick;
-  const s=curSrv(),srv=$('mySrv');
-  if(s){srv.textContent='● '+s.name+(s.bootstrapped?' · 已自举':' · 未自举');srv.className='srv'}
-  else{srv.textContent='○ 未连接服务器';srv.className='srv off'}
+  setAvatar($('meAv2'),me.space);setAvatar($('meAv3'),me.space);
+  $('meName2').textContent=me.nick;$('meName3').textContent=me.nick;
+  const s=curSrv();
+  const sub=s?(s.name+' · '+(s.bootstrapped?'已自举':'未自举')):'未连接服务器';
+  $('meSub2').textContent=sub;$('meSub3').textContent=sub;
+  $('meSub2').className='me-sub'+(s?'':' off');$('meSub3').className='me-sub'+(s?'':' off');
   $('myCode').textContent=me.code||'未获取';
   $('myCode').onclick=()=>copyText(me.code);
   $('myFp').textContent=me.fp.slice(0,11)+'…';
@@ -639,6 +705,7 @@ function renderIdentity(){
   $('setCode').value=me.code||'（未连接服务器）';
   $('bootBtn').innerHTML='<svg class="ic"><use href="#i-radio"/></svg>'+(s&&s.bootstrapped?'已自举':'自举');
   $('bootBtn').title=(s&&s.bootstrapped)?'点击取消自举':'把昵称+验证码发布到当前服务器';
+  renderFavCount();
 }
 function renderSessions(){
   const box=$('sessionList');
@@ -701,37 +768,62 @@ function openSession(n){
 }
 function renderBadge(){
   const f=friend(current),b=$('peerBadge');
+  if(f.group){b.textContent='群聊 · '+(f.members.length+1)+' 人';b.className='badge direct';return}
   if(!f.online){b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off'}
   else if(f.mode==='relay'){b.textContent='在线 · 经服务器中转（仍加密）';b.className='badge relay'}
   else{b.textContent='在线 · P2P 直连';b.className='badge direct'}
 }
 function renderMessages(){
   const box=$('messages');box.innerHTML='';
-  sessions[current].msgs.forEach(m=>{
+  sessions[current].msgs.forEach((m,i)=>{
     const d=document.createElement('div');d.className='msg '+m.who;
-    d.innerHTML=esc(m.text)+'<span class="t">'+(m.t!=='—'?m.t:'')+(m.who==='me'?rcpt(m):'')+'</span>';
+    let inner='';
+    if(m.from&&m.who==='them')inner+='<span class="from">'+esc(m.from)+'</span>';
+    if(m.img)inner+='<img class="msg-img" src="'+m.img+'" onclick="toast(\'演示：图片经 P2P 通道加密传输\')">';
+    if(m.file)inner+='<span class="fchip"><svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+'</i></span>';
+    if(m.text)inner+=esc(m.text);
+    inner+='<span class="t">'+(m.t!=='—'?m.t:'')+(m.who==='me'?rcpt(m):'')+'<svg class="ic st '+(m.star?'on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><use href="#i-star"/></svg></span>';
+    d.innerHTML=inner;
     box.appendChild(d);
   });
   box.scrollTop=box.scrollHeight;
 }
-function pushMsg(n,who,text){const m={who,text,t:nowT(),read:who!=='me'};sessions[n].msgs.push(m);sessions[n].lastT=Date.now();
+function pushMsg(n,who,text,from,extra){const m={who,text,t:nowT(),read:who!=='me'};if(from)m.from=from;if(extra)Object.assign(m,extra);sessions[n].msgs.push(m);sessions[n].lastT=Date.now();
   if(current===n)renderMessages();else sessions[n].unread++;
   renderSessions();return m}
 function markRead(n){sessions[n].msgs.forEach(m=>{if(m.who==='me')m.read=true})}
 function send(){
   const v=$('msgInput').value.trim();if(!v||!current)return;
   $('msgInput').value='';pushMsg(current,'me',v);
-  const n=current;
+  botReply(current);
+}
+function botReply(n,kind){ // 演示对方：已读 → 打字中 → 回复
   setTimeout(()=>{
     if(current===n){const d=document.createElement('div');d.className='msg them typing';d.id='typing';d.textContent='对方正在输入…';$('messages').appendChild(d);$('messages').scrollTop=1e9}
     setTimeout(()=>{
       markRead(n); // 对方看到消息 → 我的消息置为已读
-      const pool=REPLIES[n]||REPLIES._default;
+      const f=friend(n);
+      let pool=REPLIES[n]||REPLIES._default;
+      if(kind==='img')pool=['收到图片！','哈哈这张可以','截图挺清楚的'];
+      if(kind==='file')pool=['文件收到了 ✓','收到，我这边开始接收了'];
+      const from=(f&&f.group)?f.members[Math.floor(Math.random()*f.members.length)]:undefined;
       const wasCurrent=current===n;
-      pushMsg(n,'them',pool[Math.floor(Math.random()*pool.length)]);
+      pushMsg(n,'them',pool[Math.floor(Math.random()*pool.length)],from);
       if(wasCurrent){const tp=$('typing');if(tp)tp.remove();renderMessages()}
     },1100);
   },500);
+}
+function attachImg(inp){
+  const f=inp.files&&inp.files[0];if(!f||!current)return;
+  const rd=new FileReader();
+  rd.onload=e=>{pushMsg(current,'me','',null,{img:e.target.result});botReply(current,'img')};
+  rd.readAsDataURL(f);inp.value='';
+}
+function fmtSize(b){return b>1048576?(b/1048576).toFixed(1)+' MB':(b/1024).toFixed(0)+' KB'}
+function attachFile(inp){
+  const f=inp.files&&inp.files[0];if(!f||!current)return;
+  pushMsg(current,'me','',null,{file:{name:f.name,size:fmtSize(f.size)}});
+  botReply(current,'file');inp.value='';
 }
 
 /* ================= 搜索与加好友（凭验证码） ================= */
@@ -791,28 +883,68 @@ async function verifyPick(){
   if(r.online)setTimeout(()=>pushMsg(r.name,'them','加上了！我核对过你的验证码和标记 key，直连成功 🔒'),800);
 }
 
-/* ================= 档案与直连重连 ================= */
+/* ================= 资料弹卡（QQ式）/ 身份栏弹窗 / 收藏 / 直连 ================= */
 function curFriend(){return friend(current)}
-function openProfile(){
+function toggleMePop(){$('mePop').classList.toggle('hidden')}
+function closeMePop(){$('mePop').classList.add('hidden')}
+function hidePeerCard(){$('peerCard').classList.add('hidden')}
+function badgeHTML(f){
+  if(f.group)return '<span class="badge direct">群聊 · '+(f.members.length+1)+' 人</span>';
+  if(!f.online)return '<span class="badge off">离线 · 上次 '+f.lastSeen+'</span>';
+  return f.mode==='relay'?'<span class="badge relay">在线 · 经服务器中转</span>':'<span class="badge direct">在线 · P2P 直连</span>';
+}
+function togglePeerCard(){
+  const pc=$('peerCard');
+  if(!pc.classList.contains('hidden')){pc.classList.add('hidden');return}
   const f=curFriend();if(!f)return;
-  $('pfName').textContent=f.name;
-  $('pfFp').value=f.fp;$('pfIp').value=f.ip;
-  $('pfState').innerHTML=f.online?'<span style="color:var(--accent-ink)">● 在线 · '+(f.mode==='direct'?'P2P 直连':'中转')+'</span>':'<span style="color:#9AA6A2">● 离线 · 上次在线 '+f.lastSeen+'</span>';
-  $('pfConnect').style.display=f.online?'none':'block';
-  openModal('m-profile');
+  pc.innerHTML=f.group?groupCardHTML(f):friendCardHTML(f);
+  pc.classList.remove('hidden');
+}
+function friendCardHTML(f){
+  return `<button class="pc-x" onclick="hidePeerCard()"><svg class="ic"><use href="#i-x"/></svg></button>
+  <div class="pc-head"><div class="avatar sp-avatar">${avatarHTML(f)}</div>
+    <div style="min-width:0"><div class="pc-n">${esc(f.name)}</div>${badgeHTML(f)}</div></div>
+  <div class="pc-kv"><span>标记 key（公钥指纹）</span><span class="v" title="点击复制" onclick="copyText(curFriend().fp)">${f.fp}</span></div>
+  <div class="pc-kv"><span>最近 IP</span><span class="v" title="点击复制" onclick="copyText(curFriend().ip)">${f.ip}</span></div>
+  <div class="pc-kv"><span>上次在线</span><span>${f.online?'现在在线':f.lastSeen}</span></div>
+  ${f.online?'':'<label class="pc-demo"><input type="checkbox" id="pfIpChanged" style="width:auto"> 模拟对方 IP 已变化（演示回退）</label>'}
+  <span class="pc-sec">TA 的晒晒</span>
+  ${(f.space&&f.space.posts&&f.space.posts.length)?f.space.posts.slice(0,2).map(p=>'<div class="post"><div class="pt">'+esc(p.text)+(p.img?' 🖼':'')+'<div class="ptm">'+esc(p.t)+'</div></div></div>').join(''):'<div class="hint mut" style="margin:4px 0">还没有动态</div>'}
+  <div class="pc-btns">
+    <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openSpace('peer')"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>
+    ${f.online?'':'<button class="btn-connect" onclick="directConnect()"><svg class="ic"><use href="#i-zap"/></svg>凭 IP+key 直连</button>'}
+  </div>`;
+}
+function avatarOf(name){
+  if(name==='我'||name===me.nick)return me.space;
+  const r=REGISTRY.find(x=>x.name===name);
+  return r?r.space:{avatar:name[0]};
+}
+function groupCardHTML(f){
+  const all=['我'].concat(f.members);
+  return `<button class="pc-x" onclick="hidePeerCard()"><svg class="ic"><use href="#i-x"/></svg></button>
+  <div class="pc-head"><div class="avatar sp-avatar">${avatarHTML(f)}</div>
+    <div style="min-width:0"><div class="pc-n">${esc(f.name)}</div>${badgeHTML(f)}</div></div>
+  <span class="pc-sec">成员（${all.length}）</span>
+  <div class="pc-members">${all.map(m=>{const sp=avatarOf(m);const on=m==='我'?true:(REGISTRY.find(x=>x.name===m)||{}).online;
+    return '<div class="pc-m"><div class="avatar">'+avatarHTML({avatar:sp.avatar})+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span><span class="dot '+(on?'on':'')+'"></span></div>'}).join('')}</div>
+  <div class="pc-kv" style="margin-top:9px"><span>群验证码（拉人用）</span><span class="v" title="点击复制" onclick="copyText(curFriend().vc)">${f.vc}</span></div>
+  <div class="hint mut" style="margin-top:8px">邀请成员：把群验证码发给朋友，对方凭码入群（群协议规划中，演示仅展示 UI）</div>`;
 }
 async function directConnect(){
-  const f=curFriend();closeModal('m-profile');
+  const f=curFriend();
+  if(f.group){toast('群聊成员间直连 mesh——协议规划中','err');return}
+  hidePeerCard();
   const log=$('connLog');log.classList.remove('hidden');log.innerHTML='';
   const step=t=>{log.innerHTML+='<div>▸ '+t+'</div>';log.scrollTop=1e9};
   const b=$('peerBadge');b.textContent='连接中…';b.className='badge busy';
   await sleep(600);
-  if($('pfIpChanged').checked){
+  if($('pfIpChanged')&&$('pfIpChanged').checked){
     step('直连 '+f.ip+' … 超时（IP 已失效）');
     await sleep(800);
     step('回退：向服务器按昵称「'+f.name+'」+身份码查询…');
     await sleep(800);
-    f.ip='203.0.113.99';$('pfIp').value=f.ip;
+    f.ip='203.0.113.99';
     step('服务器返回新地址 '+f.ip+'，标记 key 校验一致 ✓');
     await sleep(600);
     step('建立直连 ✓');
@@ -829,6 +961,26 @@ async function directConnect(){
   setTimeout(()=>{markRead(f.name);pushMsg(f.name,'them','重连成功——凭 IP+key 直接拉起来的，没走服务器 🔒')},700);
 }
 function openSessionState(){$('msgInput').disabled=false;$('sendBtn').disabled=false;$('msgInput').placeholder='输入消息，回车发送…'}
+
+/* ================= 星标收藏 ================= */
+function toggleStar(i){
+  const m=sessions[current].msgs[i];if(!m)return;
+  m.star=!m.star;
+  toast(m.star?'已星标收藏':'已取消星标');
+  renderMessages();renderFavCount();
+}
+function renderFavCount(){
+  let c=0;Object.values(sessions).forEach(s=>s.msgs.forEach(m=>{if(m.star)c++}));
+  const el=$('favCount');if(el)el.textContent=c?('('+c+')'):'';
+}
+function openFav(){
+  const rows=[];
+  Object.keys(sessions).forEach(n=>sessions[n].msgs.forEach((m,i)=>{if(m.star)rows.push({n,m})}));
+  $('favList').innerHTML=rows.length
+    ?rows.map(r=>'<div class="post" style="cursor:pointer" onclick="closeModal(\'m-fav\');openSession(\''+esc(r.n)+'\')"><div class="pt"><b style="font-size:11px;color:var(--accent-ink)">'+esc(r.n)+'</b><div>'+esc(r.m.text||(r.m.img?'[图片]':'[文件] '+esc(r.m.file.name)))+'</div><div class="ptm">'+esc(r.m.t)+'</div></div></div>').join('')
+    :'<div class="hint mut" style="margin-top:6px">还没有星标消息——把鼠标移到消息上，点时间旁的 ☆ 试试</div>';
+  openModal('m-fav');
+}
 
 /* ================= 个人空间（头像/签名/晒晒动态） ================= */
 function openSpace(who){
@@ -855,6 +1007,10 @@ function openSpace(who){
           <input id="postText" maxlength="120" placeholder="晒晒今天的…" onkeydown="if(event.key==='Enter')doPost()">
           <button class="btn-mini acc" onclick="doPost()"><svg class="ic"><use href="#i-send"/></svg>发布</button>
         </div>
+        <div class="row" style="margin-top:8px">
+          <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-img"/></svg>配图<input type="file" accept="image/*" hidden onchange="postImgPick(this)"></label>
+          <span class="hint mut" id="postImgChip" style="margin:0">${postImg?'已选配图 ✓':'可选一张配图'}</span>
+        </div>
       </div>
       <div id="postList"></div>
       <button class="btn-primary" style="width:100%;margin-top:14px" onclick="saveSpace()">保存资料到本机</button>`;
@@ -878,13 +1034,23 @@ function openSpace(who){
 function renderPosts(){
   const box=$('postList');if(!box)return;
   box.innerHTML=(me.space.posts&&me.space.posts.length)
-    ?me.space.posts.map((p,i)=>`<div class="post"><div class="pt">${esc(p.text)}<div class="ptm">${esc(p.t)}</div></div><button class="del" title="删除" onclick="delPost(${i})"><svg class="ic"><use href="#i-trash"/></svg></button></div>`).join('')
+    ?me.space.posts.map((p,i)=>`<div class="post"><div class="pt">${esc(p.text)}${p.img?'<img class="msg-img" style="max-width:170px" src="'+p.img+'">':''}<div class="ptm">${esc(p.t)}</div></div><button class="del" title="删除" onclick="delPost(${i})"><svg class="ic"><use href="#i-trash"/></svg></button></div>`).join('')
     :'<div class="hint mut" style="margin-top:8px">还没有动态，晒一条试试</div>';
 }
+let postImg=null;
+function postImgPick(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=e=>{postImg=e.target.result;const c=$('postImgChip');if(c)c.textContent='已选配图 ✓'};
+  rd.readAsDataURL(f);
+}
 function doPost(){
-  const v=$('postText').value.trim();if(!v)return;
-  me.space.posts.unshift({text:v,t:'今天 '+nowT()});
+  const v=$('postText').value.trim();
+  if(!v&&!postImg)return;
+  me.space.posts.unshift({text:v||(postImg?'[图片]':''),img:postImg||null,t:'今天 '+nowT()});
+  postImg=null;
   $('postText').value='';renderPosts();
+  const c=$('postImgChip');if(c)c.textContent='可选一张配图';
   toast('已发布到我的空间（本机）','ok');
 }
 function delPost(i){me.space.posts.splice(i,1);renderPosts()}
@@ -972,6 +1138,13 @@ function seed(){
       {who:'them',text:'上次聊到一半掉线了。回头用档案里的 IP+key 直接拉我就行',t:'—',read:true},
     ]},
   };
+  // 群聊演示会话（协议规划中，UI 预演）
+  friends.push({name:'泡泡鲸测试群',group:true,fp:'—',ip:'—',lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',members:['青野','Kite','麦冬'],vc:'777 000'});
+  sessions['泡泡鲸测试群']={unread:0,lastT:Date.now()-3e5,msgs:[
+    {who:'them',from:'青野',text:'群里测试：大家能收到吗',t:t,read:true},
+    {who:'me',  text:'能，群消息也走端到端加密',t:t,read:true,star:true},
+    {who:'them',from:'麦冬',text:'+1，延迟不错',t:t,read:true},
+  ]};
   renderSessions();
 }
 </script>
