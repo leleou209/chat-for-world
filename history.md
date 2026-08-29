@@ -103,3 +103,8 @@
   - 思路：身份是安全体系地基——先于一切联网功能落地：双密钥对（X25519 会话协商 + Ed25519 身份签名）、标记 key = SHA256(X25519 公钥) 前 16 hex 冒号分组、整包身份经 safeStorage（Windows DPAPI）加密为 store.json。
   - 计划：client/identity.js（generate/encrypt/decrypt/persist/publicInfo）+ main.js IPC（identity:get/reset）+ preload 桥 + dev 面板顶部显示本机指纹与加密状态。
   - 结果：完成。实操验收：首次运行生成指纹 C7:45:2E:CE:0E:1D:4B:3E 并落盘（enc:true DPAPI 密文，grep 无明文字段）；重启后指纹不变。修复记录：safeStorage.encryptString 参数是字符串不是 Buffer。下一步：B5 RegistryDO。
+
+- **建构 21 · B5 RegistryDO 真实逻辑**（server/src/dos.js）
+  - 思路：注册表是发现体系的中枢——身份码凭 fp 幂等发放（同安装同码）、自举只存验证码哈希（服务器永远不见明文）、搜索只回指纹与在线态（身份码不出服务器）。
+  - 计划：五个端点 /identity /bootstrap /unbootstrap /heartbeat /search；KV 存储 user:<code> + fp:<fp> 双索引；在线=心跳 65s 窗口；同名消歧返回多条。
+  - 结果：完成。curl 验收 8 项全绿（发码 007 120、幂等重领、自举 hasVc、搜索、心跳、取消自举后搜索为空、换码重发+同名两人两条匹配、未知码 404）。运维坑：TaskStop 只杀 npm 包装层，workerd 子进程残留占端口导致请求挂起，需 taskkill 残留 PID——已记入 plan.md 纪要。下一步：B6 客户端对接 Registry。
