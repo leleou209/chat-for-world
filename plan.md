@@ -33,7 +33,7 @@
   验收：computer use 打开应用，UI 与 demo 一致，主题可切换
 
 ### P1 身份与发现（MVP 核心 Ⅰ）
-- [ ] **B4 客户端身份模块**（本地密钥对生成、标记 key 指纹、身份码领取与本地持久化、safeStorage 加密存储）
+- [x] **B4 客户端身份模块**（本地密钥对生成、标记 key 指纹、身份码领取与本地持久化、safeStorage 加密存储）（2026-08-30，建构 20，05133c6；身份码"领取"机制已备好接口，实际发放联调在 B5/B6）
   验收：重启应用身份不变；密钥文件落盘为密文
 - [ ] **B5 RegistryDO 实现**（自举/取消、查重提示数据、精确搜索、心跳与在线状态、身份码发放）
   验收：curl/脚本走通 注册→搜索→取消 全流程
@@ -78,6 +78,7 @@
 - 建构 16：技术选型定稿（中继=RelayDO 纯 Worker 中转；MVP 加密=静态 ECDH＋认证；部署=用户 CF 账号）。下一步：B1 工程结构。
 - 建构 18：B1+B2 完成——client（Electron 窗口+preload 桥+占位页）与 server（wrangler+三 DO 路由）本地跑通；computer use 实操验收通过（窗口截图 + 三路由 curl）。下一步：B4 客户端身份模块。
 - 建构 19：B3 完成——demo.html 拆分为 renderer/index.html + css/app.css + js/app.js；修复 data-URI favicon 正则截断导致的样式丢失；computer use 实操验收：向导四步全流程（nik→官方服务→教程→领身份码 344 671→进入主界面）+ 主界面/侧栏/群会话渲染正常 + 设置外观栏切换「深海·夜航」全深色生效。下一步：B4 客户端身份模块。
+- 建构 20：B4 完成——identity.js（X25519+Ed25519 双密钥对、指纹=SHA256(X25519公钥) 前 16 hex、safeStorage/DPAPI 加密 store.json、IPC identity:get/reset、dev 面板显示本机身份）。验收：重启指纹 C7:45:2E:CE:0E:1D:4B:3E 不变；store.json 为 enc:true DPAPI 密文无明文。修复记录：safeStorage.encryptString 收字符串而非 Buffer。下一步：B5 RegistryDO。
 
 ## 4. 技术决策定稿（2026-08-30 问询确认）
 

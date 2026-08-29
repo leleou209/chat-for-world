@@ -98,3 +98,8 @@
   - 思路：用脚本把 demo.html 机械拆分为 renderer/index.html + css/app.css + js/app.js，避免手工转录出错；UI 基准与产品代码从此同源。
   - 计划：正则抽取 style/script/body 与 head 内 link；favicon 重写为完全 URL 编码的 data URI（首次生成时 `<link[^>]+>` 正则在 favicon 内嵌 `<svg>` 的 `>` 处截断、引号未闭合吞掉了 CSS link，导致整页裸奔——已定位并修复）。
   - 结果：完成。computer use 实操验收：向导四步（昵称 nik→官方服务→教程→领身份码 344 671→进入聊天）、主界面（侧栏/会话/群聊/未读点/底部身份栏）、设置外观栏切换「深海·夜航」全深色生效，均与 demo 一致。修复记录：data URI 必须编码后内嵌，raw `<>` 会被 HTML 解析器吞标签。
+
+- **建构 20 · B4 客户端身份模块**（05133c6）
+  - 思路：身份是安全体系地基——先于一切联网功能落地：双密钥对（X25519 会话协商 + Ed25519 身份签名）、标记 key = SHA256(X25519 公钥) 前 16 hex 冒号分组、整包身份经 safeStorage（Windows DPAPI）加密为 store.json。
+  - 计划：client/identity.js（generate/encrypt/decrypt/persist/publicInfo）+ main.js IPC（identity:get/reset）+ preload 桥 + dev 面板顶部显示本机指纹与加密状态。
+  - 结果：完成。实操验收：首次运行生成指纹 C7:45:2E:CE:0E:1D:4B:3E 并落盘（enc:true DPAPI 密文，grep 无明文字段）；重启后指纹不变。修复记录：safeStorage.encryptString 参数是字符串不是 Buffer。下一步：B5 RegistryDO。
