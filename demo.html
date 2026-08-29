@@ -137,19 +137,25 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 .badge.relay{background:var(--warn-dim);color:var(--warn)}
 .badge.off{background:var(--card2);color:#9AA6A2}
 .badge.busy{background:var(--accent-dim);color:var(--accent-ink)}
-.e2e{margin-left:auto;font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px}
+.ch-sign{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
+.e2e{margin-left:auto;font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px;flex:none}
 #connLog{flex:none;max-height:132px;overflow-y:auto;background:#F0F7FB;border-bottom:1px solid var(--line);padding:7px 20px;font-size:11.5px;color:var(--accent-ink);font-family:var(--mono);line-height:1.9}
 #messages{flex:1;overflow-y:auto;padding:24px 28px;display:flex;flex-direction:column;gap:12px}
-.msg{max-width:62%;padding:10px 14px;border-radius:16px;font-size:13.5px;line-height:1.6;word-break:break-word}
-.msg .t{display:block;font-size:10px;margin-top:5px;text-align:right;opacity:.75;display:flex;justify-content:flex-end;align-items:center;gap:4px}
-.msg .t .ic{width:13px;height:13px}
-.msg.them{align-self:flex-start;background:var(--card2);border-bottom-left-radius:5px}
-.msg.me{align-self:flex-end;background:var(--primary);color:#EAF2FA;border-bottom-right-radius:5px}
-.msg.me .t{color:#B9C9DA}
-.msg.me .t .ic{color:#7DD3FC}
-.msg.me .t .ic.sent{color:#8DA3BC}
-.msg.typing{color:var(--muted);font-style:italic}
-.msg:last-child{animation:pop var(--d2) var(--e-spring) both}
+.msg{display:flex;gap:9px;align-items:flex-start;max-width:74%}
+.msg.them{align-self:flex-start}
+.msg.me{align-self:flex-end;flex-direction:row-reverse}
+.mav{width:30px;height:30px;border-radius:10px;flex:none;overflow:hidden;background:var(--accent-dim)}
+.mav img,.mav .wav{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
+.mbub{padding:10px 14px;border-radius:16px;font-size:13.5px;line-height:1.6;word-break:break-word;min-width:0}
+.mbub .t{display:flex;justify-content:flex-end;align-items:center;gap:4px;font-size:10px;margin-top:5px;opacity:.75}
+.mbub .t .ic{width:13px;height:13px}
+.msg.them .mbub{background:var(--card2);border-bottom-left-radius:5px}
+.msg.me .mbub{background:var(--primary);color:#EAF2FA;border-bottom-right-radius:5px}
+.msg.me .mbub .t{color:#B9C9DA}
+.msg.me .mbub .t .ic{color:#7DD3FC}
+.msg.me .mbub .t .ic.sent{color:#8DA3BC}
+.msg.typing .mbub{color:var(--muted);font-style:italic}
+.msg:last-child .mbub{animation:pop var(--d2) var(--e-spring) both}
 .empty-chat{flex:1;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;color:#9AA6A2}
 .empty-chat svg{width:150px;height:120px;animation:swim 5s var(--e-std) infinite}
 .empty-chat .ec-t{font-family:var(--serif);font-size:15px;color:var(--muted)}
@@ -216,7 +222,7 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 .mp-kv .v{font-family:var(--mono);color:var(--ink);cursor:pointer;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mp-kv .v:hover{color:var(--accent-ink)}
 .mp-sep{height:1px;background:var(--line);margin:6px 4px}
-.pcard{position:absolute;top:76px;right:18px;width:302px;background:var(--card);border-radius:18px;box-shadow:var(--sh-f);border:1px solid var(--line);padding:18px;z-index:70;animation:rise var(--d2) var(--e-std) both}
+.pcard{position:absolute;top:76px;left:18px;width:302px;background:var(--card);border-radius:18px;box-shadow:var(--sh-f);border:1px solid var(--line);padding:18px;z-index:70;animation:rise var(--d2) var(--e-std) both}
 .pc-x{position:absolute;top:10px;right:12px;color:var(--muted);display:flex}
 .pc-x:hover{color:var(--ink)}
 .pc-head{display:flex;gap:13px;align-items:center;margin-bottom:12px}
@@ -420,8 +426,6 @@ body.dev .dev-tag{display:block}
         <div class="mp-sep"></div>
         <div class="mp-kv"><span>身份码（仅面向服务器）</span><span class="v" id="myCode" title="点击复制">—</span></div>
         <div class="mp-kv"><span>标记 key</span><span class="v" id="myFp" title="点击复制">—</span></div>
-        <div class="mp-sep"></div>
-        <div class="mp-row" onclick="openSettings();closeMePop()"><svg class="ic"><use href="#i-sliders"/></svg>设置</div>
       </div>
     </div>
   </aside>
@@ -439,6 +443,7 @@ body.dev .dev-tag{display:block}
         <div class="avatar" id="peerAvatar" onclick="togglePeerCard()" style="cursor:pointer" title="查看资料卡"></div>
         <div class="name" id="peerName" onclick="togglePeerCard()" style="cursor:pointer">—</div>
         <span class="badge" id="peerBadge">—</span>
+        <span class="ch-sign" id="peerSign"></span>
         <span class="e2e"><svg class="ic"><use href="#i-lock"/></svg>端到端加密 · 服务器只见密文</span>
       </div>
       <div id="connLog" class="hidden"></div>
@@ -518,35 +523,32 @@ body.dev .dev-tag{display:block}
 <!-- 设置弹窗 -->
 <div class="modal hidden" id="m-settings">
   <div class="dialog anchor">
-    <span class="dev-tag">L4 · 多服务器接入 · 验证码/身份码管理</span>
+    <span class="dev-tag">L4 · 多服务器 · 身份码</span>
     <button class="close" onclick="closeModal('m-settings')"><svg class="ic"><use href="#i-x"/></svg></button>
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg>设置</h3>
-    <div class="sub">身份（昵称 / 验证码 / 身份码 / 标记 key）与个人空间都在本地；接入多个服务器时保持不变。</div>
     <div class="field anchor">
       <span class="dev-tag">L4 · 服务器列表</span>
-      <label>已接入的服务器（点「连接」切换当前服务器）</label>
+      <label>服务器</label>
       <div id="srvList"></div>
       <div class="row" style="margin-top:6px">
-        <input id="newSrv" placeholder="自建服务器地址 wss://…" style="font-family:var(--mono);font-size:12px">
+        <input id="newSrv" placeholder="添加自建服务器 wss://…" style="font-family:var(--mono);font-size:12px">
         <button class="btn-mini acc" onclick="addServer()">添加</button>
       </div>
       <div class="hint err hidden" id="srvErr">地址需以 wss:// 或 ws:// 开头</div>
     </div>
     <div class="field">
-      <label>我的身份码（服务器发放 · 仅面向服务器）</label>
+      <label>身份码</label>
       <div class="row">
         <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
         <button class="btn-mini" onclick="copyText(me.code||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
       </div>
-      <div class="hint mut">用于服务器识别与寻址，无需发给任何人</div>
+      <div class="hint mut">仅面向服务器，无需外发</div>
     </div>
     <div class="field">
       <label>本地数据</label>
-      <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案、个人空间与晒晒动态加密存放于本机，不上传。</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案与个人空间加密存放于本机，不上传。</div>
       <button class="btn-mini" id="clearBtn" style="margin-top:9px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg>清空演示数据并重启</button>
-      <div class="hint mut">行内二次确认，不用弹窗（风格包表单禁制）</div>
     </div>
-    <div class="hint mut">chat for world · 建构 9 演示 · 拓扑见 readme.md</div>
   </div>
 </div>
 
@@ -760,6 +762,8 @@ function openSession(n){
   const f=friend(n);
   setAvatar($('peerAvatar'),{avatar:f.avatar});
   $('peerName').textContent=n;
+  $('peerSign').textContent=(f.space&&f.space.sign)?'「'+f.space.sign+'」':'';
+  hidePeerCard();
   renderBadge();renderMessages();renderSessions();
   $('msgInput').disabled=!f.online;
   $('msgInput').placeholder=f.online?'输入消息，回车发送…':'对方离线——去「档案 / 连接」发起直连';
@@ -775,7 +779,9 @@ function renderBadge(){
 }
 function renderMessages(){
   const box=$('messages');box.innerHTML='';
+  const f=friend(current);
   sessions[current].msgs.forEach((m,i)=>{
+    const av=m.who==='me'?avatarHTML(me.space):(m.from?avatarHTML(avatarOf(m.from)):avatarHTML(f));
     const d=document.createElement('div');d.className='msg '+m.who;
     let inner='';
     if(m.from&&m.who==='them')inner+='<span class="from">'+esc(m.from)+'</span>';
@@ -783,7 +789,7 @@ function renderMessages(){
     if(m.file)inner+='<span class="fchip"><svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+'</i></span>';
     if(m.text)inner+=esc(m.text);
     inner+='<span class="t">'+(m.t!=='—'?m.t:'')+(m.who==='me'?rcpt(m):'')+'<svg class="ic st '+(m.star?'on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><use href="#i-star"/></svg></span>';
-    d.innerHTML=inner;
+    d.innerHTML='<div class="mav">'+av+'</div><div class="mbub">'+inner+'</div>';
     box.appendChild(d);
   });
   box.scrollTop=box.scrollHeight;
@@ -799,7 +805,7 @@ function send(){
 }
 function botReply(n,kind){ // 演示对方：已读 → 打字中 → 回复
   setTimeout(()=>{
-    if(current===n){const d=document.createElement('div');d.className='msg them typing';d.id='typing';d.textContent='对方正在输入…';$('messages').appendChild(d);$('messages').scrollTop=1e9}
+    if(current===n){const f2=friend(n);const d=document.createElement('div');d.className='msg them typing';d.id='typing';d.innerHTML='<div class="mav">'+avatarHTML(f2)+'</div><div class="mbub">对方正在输入…</div>';$('messages').appendChild(d);$('messages').scrollTop=1e9}
     setTimeout(()=>{
       markRead(n); // 对方看到消息 → 我的消息置为已读
       const f=friend(n);
@@ -929,7 +935,7 @@ function groupCardHTML(f){
   <div class="pc-members">${all.map(m=>{const sp=avatarOf(m);const on=m==='我'?true:(REGISTRY.find(x=>x.name===m)||{}).online;
     return '<div class="pc-m"><div class="avatar">'+avatarHTML({avatar:sp.avatar})+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span><span class="dot '+(on?'on':'')+'"></span></div>'}).join('')}</div>
   <div class="pc-kv" style="margin-top:9px"><span>群验证码（拉人用）</span><span class="v" title="点击复制" onclick="copyText(curFriend().vc)">${f.vc}</span></div>
-  <div class="hint mut" style="margin-top:8px">邀请成员：把群验证码发给朋友，对方凭码入群（群协议规划中，演示仅展示 UI）</div>`;
+  <div class="hint mut" style="margin-top:8px">邀请成员：把群验证码发给朋友，对方凭码入群（协议规划中）</div>`;
 }
 async function directConnect(){
   const f=curFriend();
