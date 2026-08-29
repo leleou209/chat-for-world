@@ -1,166 +1,212 @@
 <!doctype html>
-<!-- chat for world · 纯前端功能演示（建构7）——所有数据为本地预填，无真实网络 -->
+<!-- chat for world · 纯前端功能演示（建构8 · 灵动幻影风格重绘）——所有数据为本地预填，无真实网络 -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>chat for world · 功能演示</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
+/* ===== 灵动幻影 · 深海 Token（P2/P5：palette.深海 + typography.B + radius_shadow.soft）===== */
 :root{
-  --bg:#0e1319; --panel:#151c26; --panel2:#1b2432; --line:#24303f;
-  --text:#e8edf4; --muted:#8b98a9; --acc:#37d4a0; --acc-dim:rgba(55,212,160,.14);
-  --acc2:#4f8cff; --warn:#e8b34b; --bad:#e86a6a; --tag:#20242b;
+  --bg:#F7F8F5; --card:#FFFFFF; --card2:#F2F5F3;
+  --ink:#14212E; --muted:#5E6B78;
+  --primary:#0E1E33; --primary2:#16304F;
+  --accent:#0EA5E9; --accent-ink:#0284C7; --accent-dim:rgba(14,165,233,.12);
+  --ok:#0EA5E9; --warn:#B45309; --warn-dim:rgba(245,158,11,.14);
+  --line:#E4E9E7; --line2:#D3DBD7;
+  --d1:150ms; --d2:280ms; --d3:520ms;
+  --e-std:cubic-bezier(.25,.46,.45,.94); --e-spring:cubic-bezier(.34,1.56,.64,1);
+  --sh:0 8px 30px rgba(15,31,36,.08); --sh-f:0 18px 50px rgba(14,30,51,.16);
+  --r-l:24px; --r-m:18px; --r-s:14px;
+  --serif:'Noto Serif SC',"Songti SC",serif;
+  --sans:'Noto Sans SC',system-ui,-apple-system,"Microsoft YaHei",sans-serif;
+  --mono:'JetBrains Mono',Consolas,monospace;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
-body{font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:14px;overflow:hidden}
+body{font-family:var(--sans);background:var(--bg);color:var(--ink);font-size:14px;overflow:hidden}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
-input{font-family:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-size:14px;outline:none;width:100%}
-input:focus{border-color:var(--acc)}
-input:disabled{opacity:.5}
+input{font-family:inherit;color:var(--ink);background:#fff;border:1px solid var(--line2);border-radius:var(--r-s);padding:10px 13px;font-size:14px;outline:none;width:100%;transition:border-color var(--d1) var(--e-std)}
+input:focus{border-color:var(--accent)}
+input:disabled{opacity:.5;background:var(--card2)}
 .hidden{display:none!important}
 .anchor{position:relative}
+h1,h2,h3,.serif{font-family:var(--serif)}
 
-/* ---------- 首启向导 ---------- */
-#wizard{position:fixed;inset:0;background:var(--bg);z-index:150;display:flex;align-items:center;justify-content:center}
-.wiz-card{width:560px;max-width:94vw;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:38px 42px}
-.logo{font-size:24px;font-weight:700;letter-spacing:.5px;text-align:center}
-.logo em{color:var(--acc);font-style:normal}
-.steps-dots{display:flex;gap:6px;justify-content:center;margin:18px 0 22px}
-.sd{width:26px;height:4px;border-radius:2px;background:var(--line)}
-.sd.on{background:var(--acc)}
-.wz-title{font-size:17px;font-weight:700;margin-bottom:6px}
-.wz-sub{font-size:12.5px;color:var(--muted);margin-bottom:16px;line-height:1.7}
-.wz-btns{display:flex;gap:10px;margin-top:20px;align-items:center}
-.btn-primary{background:var(--acc);color:#08221a;font-weight:700;border-radius:11px;padding:11px 26px;font-size:14px;transition:filter .15s}
-.btn-primary:hover{filter:brightness(1.1)}
-.btn-primary:disabled{filter:grayscale(.7) brightness(.8);cursor:not-allowed}
-.btn-ghost{border:1px solid var(--line);border-radius:10px;padding:8px 16px;color:var(--muted);font-size:13px}
-.btn-ghost:hover{color:var(--text);border-color:var(--muted)}
-.linkish{color:var(--muted);font-size:12.5px;text-decoration:underline;cursor:pointer;margin-left:auto}
-.linkish:hover{color:var(--text)}
-.radio-opt{display:flex;gap:10px;align-items:flex-start;background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:11px 13px;cursor:pointer;margin-bottom:8px}
-.radio-opt.sel{border-color:var(--acc)}
+/* ===== 动效（P3：3 时长 + 2 缓动，全部功能性）===== */
+@keyframes rise{from{opacity:0;transform:translateY(16px)}}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}}
+@keyframes drift{0%,100%{transform:translateY(0) rotate(var(--tilt,0deg))}50%{transform:translateY(-12px) rotate(var(--tilt,0deg))}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(14,165,233,.35)}70%{box-shadow:0 0 0 7px rgba(14,165,233,0)}100%{box-shadow:0 0 0 0 rgba(14,165,233,0)}}
+@keyframes blink{0%,80%{opacity:.25}40%{opacity:1}}
+.rise{animation:rise var(--d3) var(--e-std) both}
+.lift{transition:transform var(--d2) var(--e-std),box-shadow var(--d2) var(--e-std)}
+.lift:hover{transform:translateY(-2px);box-shadow:var(--sh-f)}
+.uline{position:relative;text-decoration:none}
+.uline::after{content:'';position:absolute;left:0;bottom:-2px;width:100%;height:1.5px;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform var(--d2) var(--e-spring)}
+.uline:hover::after{transform:scaleX(1)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ===== 首启向导（T1：hero.centered + T4：Float Card）===== */
+#wizard{position:fixed;inset:0;background:var(--bg);z-index:150;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#wizard::before{content:'';position:absolute;inset:0;background:radial-gradient(900px 500px at 20% -10%,rgba(14,165,233,.10),transparent 60%),radial-gradient(800px 520px at 90% 110%,rgba(14,30,51,.08),transparent 60%)}
+.float-card{position:absolute;background:var(--card);border:1px solid var(--line);border-radius:var(--r-m);box-shadow:var(--sh-f);padding:14px 18px;font-size:12px;color:var(--muted);width:210px;animation:drift 7s var(--e-std) infinite}
+.float-card b{display:block;color:var(--ink);font-size:13px;margin-top:2px;font-family:var(--mono)}
+.float-card .fc-t{display:flex;align-items:center;gap:7px;color:var(--accent-ink);font-weight:600}
+.fc1{left:calc(50% - 560px);top:22%;--tilt:-3deg}
+.fc2{right:calc(50% - 560px);bottom:20%;--tilt:2.5deg;animation-delay:1.8s}
+@media (max-width:1180px){.float-card{display:none}}
+.wiz-card{position:relative;width:620px;max-width:94vw;background:var(--card);border:1px solid var(--line);border-radius:28px;box-shadow:var(--sh-f);padding:44px 52px}
+.logo{font-size:30px;font-weight:700;letter-spacing:.5px;text-align:center}
+.logo em{color:var(--accent);font-style:normal}
+.logo-sub{text-align:center;color:var(--muted);font-size:12.5px;margin-top:6px;letter-spacing:2px}
+.steps-dots{display:flex;gap:7px;justify-content:center;margin:24px 0 26px}
+.sd{width:30px;height:4px;border-radius:2px;background:var(--line);transition:background var(--d2) var(--e-std)}
+.sd.on{background:var(--accent)}
+.wz-title{font-size:22px;font-weight:700;margin-bottom:8px}
+.wz-sub{font-size:13px;color:var(--muted);margin-bottom:20px;line-height:1.8}
+.wz-btns{display:flex;gap:10px;margin-top:26px;align-items:center}
+.btn-primary{background:var(--primary);color:#fff;font-weight:600;border-radius:var(--r-s);padding:12px 30px;font-size:14px;transition:transform var(--d2) var(--e-std),box-shadow var(--d2) var(--e-std),filter var(--d1)}
+.btn-primary:hover{transform:translateY(-2px);box-shadow:var(--sh-f)}
+.btn-primary:disabled{filter:grayscale(.6) brightness(1.08);cursor:not-allowed;transform:none;box-shadow:none}
+.btn-ghost{border:1px solid var(--line2);border-radius:var(--r-s);padding:9px 18px;color:var(--muted);font-size:13px;transition:all var(--d2) var(--e-std)}
+.btn-ghost:hover{color:var(--ink);border-color:var(--muted);transform:translateY(-1px)}
+.linkish{color:var(--muted);font-size:12.5px;cursor:pointer;margin-left:auto}
+.radio-opt{display:flex;gap:11px;align-items:flex-start;background:var(--card2);border:1.5px solid transparent;border-radius:var(--r-m);padding:13px 15px;cursor:pointer;margin-bottom:9px;transition:all var(--d2) var(--e-std)}
+.radio-opt:hover{transform:translateY(-1px);box-shadow:var(--sh)}
+.radio-opt.sel{border-color:var(--accent);background:#fff}
 .radio-opt .rt{font-weight:600;font-size:13.5px}
 .radio-opt .rd{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.6}
-.tut{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:12.5px;line-height:2;color:var(--muted)}
-.tut b{color:var(--text)}
-.tut .no{color:var(--acc);font-weight:700;margin-right:6px}
-.seq{margin-top:14px;font-size:12.5px;font-family:Consolas,monospace;color:var(--acc2);line-height:2}
-.code-big{margin:10px 0 4px;font-family:Consolas,monospace;font-size:26px;letter-spacing:4px;color:var(--acc);text-align:center;font-weight:700}
+.tut{background:var(--card2);border-radius:var(--r-m);padding:16px 18px;font-size:12.5px;line-height:2.1;color:var(--muted)}
+.tut b{color:var(--ink)}
+.tut .no{color:var(--accent-ink);font-weight:700;margin-right:6px;font-family:var(--serif)}
+.seq{margin-top:14px;font-size:12.5px;font-family:var(--mono);color:var(--accent-ink);line-height:2}
+.code-big{margin:14px 0 6px;font-family:var(--mono);font-size:32px;letter-spacing:5px;color:var(--primary);text-align:center;font-weight:600}
+.hint{font-size:11.5px;margin-top:6px;line-height:1.6}
+.hint.ok{color:var(--accent-ink)} .hint.err{color:#DC2626} .hint.mut{color:var(--muted)}
 
-/* ---------- 主界面 ---------- */
+/* ===== 主界面（T1：detail 两栏 悬浮双卡）===== */
 .screen{height:100%}
-#screen-app{display:flex}
-#sidebar{width:300px;min-width:300px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
-.idcard{padding:16px 16px 14px;border-bottom:1px solid var(--line)}
-.idcard .row1{display:flex;align-items:center;gap:11px;cursor:pointer}
-.avatar{width:40px;height:40px;border-radius:12px;background:var(--acc-dim);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px;flex:none;color:var(--acc)}
+#screen-app{display:flex;gap:16px;padding:16px}
+#sidebar{width:305px;min-width:305px;background:var(--card);border-radius:var(--r-l);box-shadow:var(--sh);display:flex;flex-direction:column;overflow:hidden}
+.idcard{padding:18px 18px 15px;border-bottom:1px solid var(--line)}
+.idcard .row1{display:flex;align-items:center;gap:12px;cursor:pointer;border-radius:var(--r-s);transition:transform var(--d2) var(--e-std)}
+.idcard .row1:hover{transform:translateY(-1px)}
+.avatar{width:42px;height:42px;border-radius:14px;background:var(--accent-dim);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px;flex:none;color:var(--accent-ink);overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .idcard .name{font-weight:700;font-size:15px}
-.idcard .srv{font-size:11px;color:var(--acc);margin-top:2px}
+.idcard .srv{font-size:11px;color:var(--accent-ink);margin-top:2px}
 .idcard .srv.off{color:var(--muted)}
-.kv{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:12px;color:var(--muted)}
-.kv .v{color:var(--text);font-family:Consolas,monospace;cursor:pointer}
-.kv .v:hover{color:var(--acc)}
-.side-actions{display:flex;gap:7px;padding:12px 16px}
-.btn-find{flex:1;background:var(--acc-dim);color:var(--acc);border-radius:10px;padding:9px 4px;font-weight:600;font-size:12.5px}
-.btn-find:hover{filter:brightness(1.25)}
-#sessionList{flex:1;overflow-y:auto;padding:4px 8px 10px}
-.sess{display:flex;gap:10px;align-items:center;padding:10px;border-radius:11px;cursor:pointer;position:relative}
-.sess:hover{background:var(--panel2)}
-.sess.active{background:var(--panel2);outline:1px solid var(--line)}
+.kv{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px;color:var(--muted)}
+.kv .v{color:var(--ink);font-family:var(--mono);cursor:pointer;transition:color var(--d1)}
+.kv .v:hover{color:var(--accent-ink)}
+.side-actions{display:flex;gap:7px;padding:14px 16px 10px}
+.btn-find{flex:1;background:var(--accent-dim);color:var(--accent-ink);border-radius:12px;padding:9px 4px;font-weight:600;font-size:12.5px;transition:all var(--d2) var(--e-std)}
+.btn-find:hover{transform:translateY(-2px);box-shadow:var(--sh)}
+#sessionList{flex:1;overflow-y:auto;padding:4px 10px 12px}
+.sess{display:flex;gap:11px;align-items:center;padding:10px 11px;border-radius:var(--r-m);cursor:pointer;position:relative;transition:background var(--d1),transform var(--d2) var(--e-std)}
+.sess:hover{background:var(--card2);transform:translateY(-1px)}
+.sess.active{background:var(--accent-dim)}
 .sess .meta{flex:1;min-width:0}
 .sess .n{display:flex;justify-content:space-between;align-items:baseline}
 .sess .n b{font-size:13.5px;font-weight:600}
 .sess .n span{font-size:10.5px;color:var(--muted)}
 .sess .prev{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
-.dot{width:8px;height:8px;border-radius:50%;background:#56617a;flex:none}
-.dot.on{background:var(--acc)}
-.unread{position:absolute;right:10px;bottom:10px;background:var(--bad);color:#fff;font-size:10px;min-width:16px;height:16px;border-radius:9px;display:flex;align-items:center;justify-content:center;padding:0 4px}
-.side-foot{padding:10px 16px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:#C4CCC9;flex:none}
+.dot.on{background:var(--accent);animation:pulse 2.4s var(--e-std) infinite}
+.unread{position:absolute;right:11px;bottom:11px;background:#DC2626;color:#fff;font-size:10px;min-width:16px;height:16px;border-radius:9px;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.side-foot{padding:12px 18px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)}
 
-#chat{flex:1;display:flex;flex-direction:column;min-width:0}
-.chat-head{height:62px;flex:none;display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+#chat{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--card);border-radius:var(--r-l);box-shadow:var(--sh);overflow:hidden}
+.chat-head{height:64px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--line)}
 .chat-head .name{font-weight:700;font-size:15px}
-.badge{font-size:11px;padding:3px 9px;border-radius:20px;background:var(--panel2);color:var(--muted)}
-.badge.direct{background:var(--acc-dim);color:var(--acc)}
-.badge.relay{background:rgba(232,179,75,.14);color:var(--warn)}
-.badge.off{background:var(--panel2);color:#56617a}
-.badge.busy{background:rgba(79,140,255,.14);color:var(--acc2)}
+.badge{font-size:11px;padding:3.5px 10px;border-radius:20px;background:var(--card2);color:var(--muted)}
+.badge.direct{background:var(--accent-dim);color:var(--accent-ink)}
+.badge.relay{background:var(--warn-dim);color:var(--warn)}
+.badge.off{background:var(--card2);color:#9AA6A2}
+.badge.busy{background:var(--accent-dim);color:var(--accent-ink)}
 .e2e{margin-left:auto;font-size:11.5px;color:var(--muted)}
-#connLog{flex:none;max-height:132px;overflow-y:auto;background:rgba(79,140,255,.06);border-bottom:1px solid var(--line);padding:6px 18px;font-size:11.5px;color:var(--acc2);font-family:Consolas,monospace;line-height:1.8}
-#messages{flex:1;overflow-y:auto;padding:22px 26px;display:flex;flex-direction:column;gap:12px}
-.msg{max-width:62%;padding:9px 13px;border-radius:14px;font-size:13.5px;line-height:1.55;word-break:break-word}
-.msg .t{display:block;font-size:10px;color:var(--muted);margin-top:4px;text-align:right}
-.msg.them{align-self:flex-start;background:var(--panel2);border-bottom-left-radius:4px}
-.msg.me{align-self:flex-end;background:var(--acc-dim);border:1px solid rgba(55,212,160,.25);border-bottom-right-radius:4px}
+#connLog{flex:none;max-height:132px;overflow-y:auto;background:#F0F7FB;border-bottom:1px solid var(--line);padding:7px 20px;font-size:11.5px;color:var(--accent-ink);font-family:var(--mono);line-height:1.9}
+#messages{flex:1;overflow-y:auto;padding:24px 28px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:62%;padding:10px 14px;border-radius:16px;font-size:13.5px;line-height:1.6;word-break:break-word}
+.msg .t{display:block;font-size:10px;margin-top:5px;text-align:right;opacity:.55}
+.msg.them{align-self:flex-start;background:var(--card2);border-bottom-left-radius:5px}
+.msg.me{align-self:flex-end;background:var(--primary);color:#EAF2FA;border-bottom-right-radius:5px}
+.msg.me .t{color:#B9C9DA}
 .msg.typing{color:var(--muted);font-style:italic}
-.empty-chat{flex:1;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;color:#56617a}
-.composer{flex:none;display:flex;gap:10px;padding:14px 18px;border-top:1px solid var(--line);background:var(--panel);align-items:center}
-.composer input{flex:1}
-.btn-send{background:var(--acc);color:#08221a;font-weight:700;border-radius:9px;padding:9px 20px}
-.btn-send:disabled{filter:grayscale(.8) brightness(.75)}
-.btn-mini{border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:12px;color:var(--muted)}
-.btn-mini:hover{color:var(--text)}
-.btn-mini.acc{color:var(--acc);border-color:rgba(55,212,160,.4)}
-.btn-connect{background:var(--acc-dim);color:var(--acc);border-radius:9px;padding:9px 18px;font-weight:600}
-.btn-connect:hover{filter:brightness(1.25)}
+.msg:last-child{animation:pop var(--d2) var(--e-spring) both}
+.empty-chat{flex:1;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;color:#9AA6A2}
+.composer{flex:none;display:flex;gap:10px;padding:15px 20px;border-top:1px solid var(--line);align-items:center}
+.composer input{flex:1;border-radius:999px;padding:11px 18px}
+.btn-send{background:var(--primary);color:#fff;font-weight:600;border-radius:999px;padding:10px 22px;transition:transform var(--d2) var(--e-std),box-shadow var(--d2) var(--e-std)}
+.btn-send:hover{transform:translateY(-2px);box-shadow:var(--sh-f)}
+.btn-send:disabled{filter:grayscale(.7) brightness(1.06);transform:none;box-shadow:none}
+.btn-mini{border:1px solid var(--line2);border-radius:10px;padding:7px 13px;font-size:12px;color:var(--muted);background:#fff;transition:all var(--d2) var(--e-std)}
+.btn-mini:hover{color:var(--ink);transform:translateY(-1px);box-shadow:var(--sh)}
+.btn-mini.acc{color:var(--accent-ink);border-color:rgba(14,165,233,.4)}
+.btn-mini.danger{color:#DC2626;border-color:#F3C1C1}
+.btn-connect{background:var(--accent-dim);color:var(--accent-ink);border-radius:12px;padding:10px 18px;font-weight:600;transition:all var(--d2) var(--e-std)}
+.btn-connect:hover{transform:translateY(-2px);box-shadow:var(--sh)}
 
-/* ---------- 弹窗 ---------- */
-.modal{position:fixed;inset:0;background:rgba(4,8,12,.6);display:flex;align-items:center;justify-content:center;z-index:100}
-.dialog{width:460px;max-width:92vw;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px;position:relative;max-height:88vh;overflow-y:auto}
-.dialog h3{font-size:16px;margin-bottom:4px}
-.dialog .sub{font-size:12px;color:var(--muted);margin-bottom:16px;line-height:1.7}
-.dialog .close{position:absolute;top:14px;right:16px;color:var(--muted);font-size:18px}
-.dialog .close:hover{color:var(--text)}
-.field{margin-bottom:14px}
+/* ===== 弹窗（幻影：backdrop 模糊 + 白卡浮起）===== */
+.modal{position:fixed;inset:0;background:rgba(20,33,46,.35);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;z-index:100}
+.dialog{width:470px;max-width:92vw;background:var(--card);border-radius:var(--r-l);box-shadow:var(--sh-f);padding:26px 28px;position:relative;max-height:88vh;overflow-y:auto;animation:rise var(--d2) var(--e-std) both}
+.dialog h3{font-size:18px;margin-bottom:4px}
+.dialog .sub{font-size:12px;color:var(--muted);margin-bottom:18px;line-height:1.8}
+.dialog .close{position:absolute;top:16px;right:18px;color:var(--muted);font-size:18px;transition:transform var(--d2) var(--e-spring)}
+.dialog .close:hover{color:var(--ink);transform:rotate(90deg)}
+.field{margin-bottom:15px}
 .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
-.hint{font-size:11.5px;margin-top:5px;line-height:1.5}
-.hint.ok{color:var(--acc)} .hint.err{color:var(--bad)} .hint.mut{color:var(--muted)}
 .row{display:flex;gap:8px;align-items:center}
-.result-card{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:13px;margin:10px 0}
+.result-card{background:var(--card2);border-radius:var(--r-m);padding:14px;margin:10px 0;transition:transform var(--d2) var(--e-std)}
+.result-card:hover{transform:translateY(-2px);box-shadow:var(--sh)}
 .result-card .rn{font-weight:700;display:flex;align-items:center;gap:8px}
-.result-card .rf{font-family:Consolas,monospace;font-size:11px;color:var(--muted);margin-top:6px;word-break:break-all}
-.steps{margin-top:12px;font-size:12.5px;color:var(--acc2);font-family:Consolas,monospace;line-height:1.9}
-.demo-hint{font-size:11px;color:var(--muted);opacity:.75;margin-top:10px;line-height:1.7}
-.srvrow{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:8px;font-size:12.5px}
-.srvrow .su{font-family:Consolas,monospace;font-size:10.5px;color:var(--muted);margin-top:2px;word-break:break-all}
-.srvrow .cur{color:var(--acc);font-size:11px}
-.sp-head{display:flex;gap:14px;align-items:center;margin-bottom:14px}
-.sp-avatar{width:56px;height:56px;font-size:26px}
-.sp-sign{font-size:13px;color:var(--text);margin-top:6px;line-height:1.6}
-.sp-meta{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.8}
+.result-card .rf{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px;word-break:break-all}
+.steps{margin-top:12px;font-size:12.5px;color:var(--accent-ink);font-family:var(--mono);line-height:2}
+.demo-hint{font-size:11px;color:var(--muted);opacity:.8;margin-top:12px;line-height:1.8}
+.srvrow{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--card2);border-radius:12px;padding:10px 13px;margin-bottom:8px;font-size:12.5px}
+.srvrow .su{font-family:var(--mono);font-size:10.5px;color:var(--muted);margin-top:2px;word-break:break-all}
+.srvrow .cur{color:var(--accent-ink);font-size:11px}
+.sp-head{display:flex;gap:15px;align-items:center;margin-bottom:15px}
+.sp-avatar{width:58px;height:58px;font-size:26px}
+.sp-sign{font-size:13px;color:var(--ink);margin-top:6px;line-height:1.7}
+.sp-meta{font-size:11px;color:var(--muted);margin-top:10px;line-height:1.9}
 
-/* ---------- 开发标注 ---------- */
-.dev-tag{display:none;position:absolute;top:-9px;right:8px;background:var(--warn);color:var(--tag);font-size:10px;font-weight:700;padding:1px 7px;border-radius:6px;z-index:60;pointer-events:none}
+/* ===== 开发标注 ===== */
+.dev-tag{display:none;position:absolute;top:-10px;right:10px;background:var(--warn);color:#fff;font-size:10px;font-weight:700;padding:2px 8px;border-radius:7px;z-index:60;pointer-events:none;box-shadow:var(--sh)}
 body.dev .dev-tag{display:block}
-#devToggle{position:fixed;right:18px;bottom:18px;z-index:160;background:var(--panel2);border:1px solid var(--line);border-radius:20px;padding:8px 16px;font-size:12px;color:var(--muted)}
-#devToggle:hover{color:var(--text)}
-#devToggle.on{color:var(--warn);border-color:var(--warn)}
-#devPanel{position:fixed;top:0;right:0;height:100%;width:340px;background:var(--panel);border-left:1px solid var(--line);z-index:155;transform:translateX(100%);transition:transform .2s;overflow-y:auto;padding:20px}
+#devToggle{position:fixed;right:20px;bottom:20px;z-index:160;background:var(--primary);color:#fff;border-radius:999px;padding:9px 18px;font-size:12px;box-shadow:var(--sh-f);transition:transform var(--d2) var(--e-std)}
+#devToggle:hover{transform:translateY(-2px)}
+#devToggle.on{background:var(--warn)}
+#devPanel{position:fixed;top:0;right:0;height:100%;width:345px;background:var(--card);box-shadow:var(--sh-f);z-index:155;transform:translateX(102%);transition:transform var(--d2) var(--e-std);overflow-y:auto;padding:22px}
 #devPanel.open{transform:translateX(0)}
-#devPanel h4{font-size:14px;margin-bottom:4px}
-#devPanel .ps{font-size:11.5px;color:var(--muted);margin-bottom:14px;line-height:1.6}
+#devPanel h4{font-size:15px;margin-bottom:4px}
+#devPanel .ps{font-size:11.5px;color:var(--muted);margin-bottom:14px;line-height:1.7}
 .feat{border-bottom:1px solid var(--line);padding:9px 2px}
 .feat .fn{font-size:12.5px;font-weight:600;display:flex;gap:7px;align-items:baseline}
-.feat .fn i{color:var(--acc);font-style:normal}
-.feat .fm{font-size:10.5px;color:var(--muted);margin-top:3px;font-family:Consolas,monospace}
+.feat .fn i{color:var(--accent-ink);font-style:normal}
+.feat .fm{font-size:10.5px;color:var(--muted);margin-top:3px;font-family:var(--mono)}
 
-#toasts{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:300;display:flex;flex-direction:column;gap:8px;align-items:center}
-.toast{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 18px;font-size:13px;animation:tin .18s;box-shadow:0 6px 24px rgba(0,0,0,.4)}
-.toast.ok{border-color:rgba(55,212,160,.5)} .toast.err{border-color:var(--bad)}
-@keyframes tin{from{opacity:0;transform:translateY(8px)}}
+#toasts{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);z-index:300;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:var(--primary);color:#fff;border-radius:12px;padding:10px 20px;font-size:13px;box-shadow:var(--sh-f);animation:rise var(--d2) var(--e-std) both}
+.toast.ok{background:var(--accent-ink)} .toast.err{background:#DC2626}
 ::-webkit-scrollbar{width:9px}
-::-webkit-scrollbar-thumb{background:#26313f;border-radius:6px}
+::-webkit-scrollbar-thumb{background:#D3DBD7;border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
 </style>
 </head>
 <body>
 
 <!-- 首启向导（三步 + 完成） -->
 <div id="wizard" class="anchor">
-  <span class="dev-tag" style="top:14px;right:20px">首启向导 · 无注册无登录</span>
-  <div class="wiz-card">
-    <div class="logo">chat <em>for</em> world</div>
+  <span class="dev-tag" style="top:16px;right:22px">首启向导 · 无注册无登录</span>
+  <div class="float-card fc1"><span class="fc-t">🔒 身份码</span>服务器发放 · 本地持久化<b>204 815</b></div>
+  <div class="float-card fc2"><span class="fc-t">● P2P 直连</span>端到端加密 · 服务器只见密文<b>AES-256 · DTLS</b></div>
+  <div class="wiz-card rise">
+    <div class="logo serif">chat <em>for</em> world</div>
+    <div class="logo-sub">隐 私 · 无 需 注 册 · 开 箱 即 用</div>
     <div class="steps-dots"><span class="sd on" id="sd1"></span><span class="sd" id="sd2"></span><span class="sd" id="sd3"></span></div>
 
     <div id="wz1">
@@ -175,32 +221,33 @@ body.dev .dev-tag{display:block}
 
     <div id="wz2" class="hidden">
       <div class="wz-title">选择目标服务器</div>
-      <div class="wz-sub">服务器负责名字公布与查找（注册表 / 信令 / 中继）。默认使用我们提供的官方 Cloudflare 服务，也可以填入自建服务器地址，或先跳过。</div>
+      <div class="wz-sub">服务器负责名字公布与查找（注册表 / 信令 / 中继）。默认使用官方 Cloudflare 服务，也可填入自建服务器地址，或先跳过。</div>
       <div class="radio-opt sel" data-v="official" onclick="wzPick(this)">
-        <span class="dot on" style="margin-top:5px"></span>
+        <span class="dot on" style="margin-top:6px"></span>
         <div><div class="rt">官方服务（推荐）</div><div class="rd">wss://cfw-registry.example.workers.dev — Cloudflare Workers + Durable Objects</div></div>
       </div>
       <div class="radio-opt" data-v="custom" onclick="wzPick(this)">
-        <span class="dot" style="margin-top:5px"></span>
-        <div><div class="rt">自建 / 其他服务器</div>
-          <div class="rd">填入服务器地址（支持任何部署了本项目的 Worker 实例）</div>
-          <input id="wzUrl" class="hidden" placeholder="wss://…" style="margin-top:8px;font-family:Consolas,monospace;font-size:12px" onclick="event.stopPropagation()">
+        <span class="dot" style="margin-top:6px"></span>
+        <div style="flex:1"><div class="rt">自建 / 其他服务器</div>
+          <div class="rd">填入服务器地址（任何部署了本项目的 Worker 实例）</div>
+          <input id="wzUrl" class="hidden" placeholder="wss://…" style="margin-top:9px;font-family:var(--mono);font-size:12px" onclick="event.stopPropagation()">
+          <div class="hint err hidden" id="wzUrlErr">地址需以 wss:// 或 ws:// 开头</div>
         </div>
       </div>
       <div class="wz-btns">
         <button class="btn-ghost" onclick="wzGo(1)">上一步</button>
         <button class="btn-primary" onclick="wzGo(3)">下一步</button>
-        <span class="linkish" onclick="wzFinish(true)">跳过，稍后再连接 →</span>
+        <span class="linkish uline" onclick="wzFinish(true)">跳过，稍后再连接服务器 →</span>
       </div>
     </div>
 
     <div id="wz3" class="hidden">
       <div class="wz-title">怎么加好友？</div>
-      <div class="wz-sub">进入主界面后有两个动作：<b style="color:var(--text)">自举</b>＝把昵称公布到服务器让别人搜到你；<b style="color:var(--text)">搜索</b>＝找到别的自举用户。</div>
+      <div class="wz-sub">进入主界面后有两个动作：<b style="color:var(--ink)">自举</b>＝把昵称公布到服务器让别人搜到你；<b style="color:var(--ink)">搜索</b>＝找到别的自举用户。</div>
       <div class="tut">
-        <div><span class="no">①</span><b>让别人加你</b>：把你的<b>身份码</b>（连接服务器后发放）通过 Telegram 发给朋友</div>
-        <div><span class="no">②</span><b>加别人</b>：搜索对方的完整昵称 → 从结果中选中 → 填入对方告诉你的身份码</div>
-        <div><span class="no">③</span>校验通过后交换公钥、建立加密通道，即可聊天；之后凭 IP+标记 key 直连</div>
+        <div><span class="no">壹</span><b>让别人加你</b>：把你的<b>身份码</b>（连接服务器后发放）通过 Telegram 发给朋友</div>
+        <div><span class="no">贰</span><b>加别人</b>：搜索对方的完整昵称 → 从结果中选中 → 填入对方告诉你的身份码</div>
+        <div><span class="no">叁</span>校验通过后交换公钥、建立加密通道，即可聊天；之后凭 IP+标记 key 直连</div>
       </div>
       <div class="wz-btns">
         <button class="btn-ghost" onclick="wzGo(2)">上一步</button>
@@ -213,7 +260,7 @@ body.dev .dev-tag{display:block}
       <div class="seq" id="wzSeq"></div>
       <div id="wzCodeBox" class="hidden">
         <div class="code-big" id="wzCode"></div>
-        <div class="wz-sub" style="text-align:center">这是服务器交付给你的<b style="color:var(--text)">身份码</b>，已与聊天记录一起持久化在本地。<br>把它发给朋友，对方就能凭它加你。</div>
+        <div class="wz-sub" style="text-align:center">这是服务器交付给你的<b style="color:var(--ink)">身份码</b>，已与聊天记录一起持久化在本地。<br>把它发给朋友，对方就能凭它加你。</div>
       </div>
       <div class="wz-btns"><button class="btn-primary hidden" id="wzEnter" onclick="enterApp()">进入聊天</button></div>
     </div>
@@ -250,7 +297,7 @@ body.dev .dev-tag{display:block}
   <main id="chat" class="anchor">
     <span class="dev-tag">L2 · 传输状态 · L3 · 消息协议</span>
     <div id="chatEmpty" class="empty-chat">
-      <div style="font-size:38px">💬</div>
+      <div style="font-size:40px;opacity:.7">💬</div>
       <div>选择一个会话，或「搜索」加好友开始</div>
     </div>
     <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
@@ -297,9 +344,9 @@ body.dev .dev-tag{display:block}
     <h3 id="pfName">—</h3>
     <div class="sub">聊天结束后双方保留对方的 IP 与标记 key，可凭此直接重连。</div>
     <div class="field"><label>标记 key（公钥指纹）</label>
-      <div class="row"><input id="pfFp" readonly style="font-family:Consolas,monospace;font-size:11px"><button class="btn-mini" onclick="copyText(curFriend().fp)">复制</button></div>
+      <div class="row"><input id="pfFp" readonly style="font-family:var(--mono);font-size:11px"><button class="btn-mini" onclick="copyText(curFriend().fp)">复制</button></div>
     </div>
-    <div class="field"><label>最近 IP</label><input id="pfIp" readonly style="font-family:Consolas,monospace"></div>
+    <div class="field"><label>最近 IP</label><input id="pfIp" readonly style="font-family:var(--mono)"></div>
     <div class="field"><label>状态</label><div id="pfState" style="font-size:13px">—</div></div>
     <div class="field anchor">
       <span class="dev-tag">演示开关</span>
@@ -329,17 +376,18 @@ body.dev .dev-tag{display:block}
     <div class="sub">身份（昵称 / 身份码 / 标记 key）与个人空间都在本地；接入多个服务器时保持不变。</div>
     <div class="field anchor">
       <span class="dev-tag">L4 · 服务器列表</span>
-      <label>已接入的服务器（点击「连接」切换当前服务器）</label>
+      <label>已接入的服务器（点「连接」切换当前服务器）</label>
       <div id="srvList"></div>
       <div class="row" style="margin-top:6px">
-        <input id="newSrv" placeholder="自建服务器地址 wss://…" style="font-family:Consolas,monospace;font-size:12px">
+        <input id="newSrv" placeholder="自建服务器地址 wss://…" style="font-family:var(--mono);font-size:12px">
         <button class="btn-mini acc" onclick="addServer()">添加</button>
       </div>
+      <div class="hint err hidden" id="srvErr">地址需以 wss:// 或 ws:// 开头</div>
     </div>
     <div class="field">
       <label>我的身份码（服务器发放 · 本地持久化）</label>
       <div class="row">
-        <input id="setCode" readonly style="font-family:Consolas,monospace;letter-spacing:2px">
+        <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
         <button class="btn-mini" onclick="copyText(me.code||'')">复制</button>
       </div>
       <div class="hint mut">朋友加你时需要填入此码；未连接服务器时暂无身份码</div>
@@ -347,9 +395,10 @@ body.dev .dev-tag{display:block}
     <div class="field">
       <label>本地数据</label>
       <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案（昵称 / 标记 key / IP）与个人空间加密存放于本机，不上传。</div>
-      <button class="btn-mini" style="margin-top:8px" onclick="clearDemo()">清空演示数据并重启</button>
+      <button class="btn-mini" id="clearBtn" style="margin-top:9px" onclick="clearDemo(this)">清空演示数据并重启</button>
+      <div class="hint mut">行内二次确认，不用弹窗（风格包表单禁制）</div>
     </div>
-    <div class="hint mut">chat for world · 建构 7 演示 · 拓扑见 readme.md</div>
+    <div class="hint mut">chat for world · 建构 8 演示 · 拓扑见 readme.md</div>
   </div>
 </div>
 
@@ -368,7 +417,7 @@ body.dev .dev-tag{display:block}
   <div class="feat"><div class="fn">✓ 凭 IP + 标记 key 直连重连，key 不符即拒绝</div><div class="fm">L2 / L3</div></div>
   <div class="feat"><div class="fn">✓ IP 失效回退服务器按昵称重定位</div><div class="fm">L2 / L3 · 注册表 DO</div></div>
   <div class="feat"><div class="fn">✓ 好友档案：昵称 / 标记 key / 最近 IP / 上次在线</div><div class="fm">L3 好友档案</div></div>
-  <div class="feat"><div class="fn">✓ 个人空间：本地存储、可编辑，朋友连接后可查看</div><div class="fm">L3 空间 · P2P 同步</div></div>
+  <div class="feat"><div class="fn">✓ 个人空间：本地存储、头像支持图片上传，朋友连接后可查看</div><div class="fm">L3 空间 · P2P 同步</div></div>
   <div class="feat"><div class="fn">✓ 多服务器接入：添加 / 切换，身份与空间本地不变</div><div class="fm">L4 设置</div></div>
   <div class="feat"><div class="fn">✓ 聊天记录本地加密存储（不上传）</div><div class="fm">L3 存储</div></div>
   <div class="feat"><div class="fn">○ 文件传输 / 离线留言 / 群聊</div><div class="fm">MVP 后候选</div></div>
@@ -405,11 +454,17 @@ function copyText(t){if(!t){toast('暂无可复制的内容','err');return}
 function openModal(id){$(id).classList.remove('hidden')}
 function closeModal(id){$(id).classList.add('hidden')}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function setAvatar(el,sp){if(sp.avatarImg){el.innerHTML='<img src="'+sp.avatarImg+'" alt="">'}else{el.textContent=sp.avatar||'🙂'}}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel').classList.remove('open')}});
 
 /* ================= 首启向导 ================= */
 let wiz={step:1,server:'official'};
 function wzGo(n){
+  if(n===3&&wiz.server==='custom'){
+    const u=$('wzUrl').value.trim();
+    if(!u.startsWith('ws')){$('wzUrlErr').classList.remove('hidden');return}
+    $('wzUrlErr').classList.add('hidden');
+  }
   wiz.step=n;
   [1,2,3].forEach(i=>{$('wz'+i).classList.toggle('hidden',i!==n);$('sd'+i).classList.toggle('on',i<=n)});
   $('wz4').classList.add('hidden');
@@ -427,15 +482,15 @@ function wzPick(el){
 }
 async function wzFinish(skipped){
   const nick=$('wzNick').value.trim();
-  me={nick,fp:genFp(),code:null,cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'🙂',sign:''}};
+  me={nick,fp:genFp(),code:null,cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'🙂',sign:'',avatarImg:null}};
   let target=null;
   if(!skipped){
     if(wiz.server==='custom'){
       const u=$('wzUrl').value.trim();
-      if(!u){toast('请填写自定义服务器地址','err');return}
+      if(!u.startsWith('ws')){toast('自定义服务器地址无效','err');return}
       me.servers.unshift({name:'自建服务器',url:u,bootstrapped:false});
     }
-    target=wiz.server==='custom'?me.servers[0]:me.servers[0];
+    target=me.servers[0];
   }
   [1,2,3].forEach(i=>{$('wz'+i).classList.add('hidden');$('sd'+i).classList.add('on')});
   $('wz4').classList.remove('hidden');
@@ -469,7 +524,7 @@ function enterApp(){
 /* ================= 侧栏渲染 ================= */
 function curSrv(){return me.cur>=0?me.servers[me.cur]:null}
 function renderIdentity(){
-  $('myAvatar').textContent=me.space.avatar;
+  setAvatar($('myAvatar'),me.space);
   $('myName').textContent=me.nick;
   const s=curSrv(),srv=$('mySrv');
   if(s){srv.textContent='● '+s.name+(s.bootstrapped?' · 已自举':' · 未自举');srv.className='srv'}
@@ -488,7 +543,7 @@ function renderSessions(){
     const s=sessions[n],f=friend(n);
     const d=document.createElement('div');
     d.className='sess'+(current===n?' active':'');
-    d.innerHTML=`<div class="avatar">${f?f.avatar:n[0]}</div>
+    d.innerHTML=`<div class="avatar">${f?f.avatar:esc(n[0])}</div>
       <div class="meta"><div class="n"><b>${esc(n)}</b><span>${s.msgs.length?s.msgs[s.msgs.length-1].t:''}</span></div>
       <div class="prev">${s.msgs.length?(s.msgs[s.msgs.length-1].who==='me'?'我：':'')+esc(s.msgs[s.msgs.length-1].text):'（无消息）'}</div></div>
       <span class="dot ${f&&f.online?'on':''}"></span>
@@ -519,7 +574,8 @@ function openSession(n){
   current=n;sessions[n].unread=0;
   $('chatEmpty').classList.add('hidden');$('chatBox').classList.remove('hidden');
   const f=friend(n);
-  $('peerAvatar').textContent=f.avatar;$('peerName').textContent=n;
+  setAvatar($('peerAvatar'),{avatar:f.avatar});
+  $('peerName').textContent=n;
   renderBadge();renderMessages();renderSessions();
   $('msgInput').disabled=!f.online;
   $('msgInput').placeholder=f.online?'输入消息，回车发送…':'对方离线——去「档案 / 连接」发起直连';
@@ -577,7 +633,7 @@ function doSearch(){
     box.innerHTML='<div class="hint mut" style="margin-top:10px">找到 '+matches.length+' 位同名用户，请选中后填入其身份码：</div>'+
       matches.map((r,i)=>`<div class="result-card"><div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted)">${r.space.avatar} ${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
       <div class="rf">标记 key：${r.fp}</div>
-      <button class="btn-mini acc" style="margin-top:8px" onclick="renderPick(_matches[${i}])">选这位</button></div>`).join('');
+      <button class="btn-mini acc" style="margin-top:9px" onclick="renderPick(_matches[${i}])">选这位</button></div>`).join('');
   },450);
 }
 let pick=null;
@@ -589,7 +645,7 @@ function renderPick(r){
       <div class="rf">标记 key：${r.fp}</div>
     </div>
     <div class="field"><label>填入 ${esc(r.name)} 的身份码（对方通过 Telegram 告诉你）</label>
-      <div class="row"><input id="findCode" placeholder="如 ${r.code}" style="font-family:Consolas,monospace" onkeydown="if(event.key==='Enter')verifyPick()">
+      <div class="row"><input id="findCode" placeholder="如 ${r.code}" style="font-family:var(--mono)" onkeydown="if(event.key==='Enter')verifyPick()">
       <button class="btn-mini acc" onclick="verifyPick()">验证并添加</button></div>
       <div class="hint err hidden" id="codeErr">身份码不正确——请核对对方发给你的码</div>
     </div>
@@ -622,7 +678,7 @@ function openProfile(){
   const f=curFriend();if(!f)return;
   $('pfName').textContent=f.name;
   $('pfFp').value=f.fp;$('pfIp').value=f.ip;
-  $('pfState').innerHTML=f.online?'<span style="color:var(--acc)">● 在线 · '+(f.mode==='direct'?'P2P 直连':'中转')+'</span>':'<span style="color:#56617a">● 离线 · 上次在线 '+f.lastSeen+'</span>';
+  $('pfState').innerHTML=f.online?'<span style="color:var(--accent-ink)">● 在线 · '+(f.mode==='direct'?'P2P 直连':'中转')+'</span>':'<span style="color:#9AA6A2">● 离线 · 上次在线 '+f.lastSeen+'</span>';
   $('pfConnect').style.display=f.online?'none':'block';
   openModal('m-profile');
 }
@@ -662,11 +718,20 @@ function openSpace(who){
     body.innerHTML=`
       <h3>我的空间</h3>
       <div class="sub">本地存储，接入多个服务器也保持不变；朋友与你连接后可查看。</div>
-      <div class="field"><label>头像（emoji 或文字）</label><input id="spAv" value="${esc(me.space.avatar)}" maxlength="2" style="text-align:center;font-size:20px"></div>
+      <div class="sp-head">
+        <div class="avatar sp-avatar" id="spAvPrev">🙂</div>
+        <div style="flex:1">
+          <label class="btn-mini" style="display:inline-block;cursor:pointer">上传图片头像<input type="file" accept="image/*" hidden onchange="loadAvatar(this)"></label>
+          <button class="btn-mini" style="margin-left:6px" onclick="clearAvatarImg()">改回 emoji</button>
+          <div class="hint mut">图片仅存本机（正式版随空间加密存储并经 P2P 同步给朋友）</div>
+        </div>
+      </div>
+      <div class="field"><label>emoji 头像（未上传图片时使用）</label><input id="spAv" value="${esc(me.space.avatar)}" maxlength="2" style="text-align:center;font-size:20px"></div>
       <div class="field"><label>昵称</label><input id="spNick" value="${esc(me.nick)}" maxlength="16">
         <div class="hint mut">修改后，下次自举将使用新昵称</div></div>
       <div class="field"><label>签名</label><input id="spSign" value="${esc(me.space.sign)}" maxlength="40" placeholder="写一句放在空间里的话"></div>
       <button class="btn-primary" style="width:100%" onclick="saveSpace()">保存到本机</button>`;
+    setAvatar($('spAvPrev'),me.space);
   }else{
     const f=curFriend();if(!f)return;
     const sp=f.space||{avatar:f.avatar,sign:'（对方未设置）',since:'—'};
@@ -679,6 +744,13 @@ function openSpace(who){
   }
   openModal('m-space');
 }
+function loadAvatar(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=e=>{me.space.avatarImg=e.target.result;setAvatar($('spAvPrev'),me.space)};
+  rd.readAsDataURL(f);
+}
+function clearAvatarImg(){me.space.avatarImg=null;if($('spAvPrev'))setAvatar($('spAvPrev'),me.space)}
 function saveSpace(){
   me.space.avatar=$('spAv').value.trim()||'🙂';
   const nick=$('spNick').value.trim();
@@ -710,13 +782,22 @@ async function connectServer(i){
   toast(msg,'ok');
 }
 function addServer(){
-  const u=$('newSrv').value.trim();
-  if(!u.startsWith('ws')){toast('地址需以 wss:// 或 ws:// 开头','err');return}
+  const u=$('newSrv').value.trim(),err=$('srvErr');
+  if(!u.startsWith('ws')){err.classList.remove('hidden');return}
+  err.classList.add('hidden');
   me.servers.push({name:'自建服务器 #'+me.servers.length,url:u,bootstrapped:false});
   $('newSrv').value='';renderServers();
   toast('已添加，点「连接」切换过去');
 }
-function clearDemo(){if(confirm('清空演示数据并回到首启向导？'))location.reload()}
+let clearArm=false,clearTimer=null;
+function clearDemo(btn){
+  if(!clearArm){
+    clearArm=true;btn.textContent='再点一次确认清空';btn.classList.add('danger');
+    clearTimer=setTimeout(()=>{clearArm=false;btn.textContent='清空演示数据并重启';btn.classList.remove('danger')},2600);
+    return;
+  }
+  clearTimeout(clearTimer);location.reload();
+}
 
 /* ================= 开发标注 ================= */
 function toggleDev(){
@@ -745,7 +826,6 @@ function seed(){
   };
   renderSessions();
 }
-
 </script>
 </body>
 </html>
