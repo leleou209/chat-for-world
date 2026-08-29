@@ -99,6 +99,12 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 .idcard .row1:hover{transform:translateY(-1px)}
 .avatar{width:42px;height:42px;border-radius:14px;background:var(--accent-dim);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px;flex:none;color:var(--accent-ink);overflow:hidden}
 .avatar img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.avatar .wav{width:100%;height:100%;border-radius:inherit;display:block}
+.av-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.av-sw{aspect-ratio:1;border-radius:14px;background:var(--accent-dim);display:flex;align-items:center;justify-content:center;cursor:pointer;border:2px solid transparent;padding:3px;transition:all var(--d2) var(--e-std)}
+.av-sw:hover{transform:translateY(-2px);box-shadow:var(--sh)}
+.av-sw.sel{border-color:var(--accent)}
+.av-sw svg{width:100%;height:100%;border-radius:10px}
 .idcard .name{font-weight:700;font-size:15px}
 .idcard .srv{font-size:11px;color:var(--accent-ink);margin-top:2px}
 .idcard .srv.off{color:var(--muted)}
@@ -242,6 +248,22 @@ body.dev .dev-tag{display:block}
     <path d="M33 56c4 4 9 5 13 3" stroke="#7DD3FC" stroke-width="2.2" fill="none" stroke-linecap="round"/>
     <path d="M58 63c6 3 11 3 15 0-2 6-9 8-15 4z" fill="#0E1E33"/>
   </symbol>
+  <!-- 泡泡鲸头像变体（共享基座 av-base） -->
+  <g id="av-base">
+    <path d="M74 52c8-2 12-8 12-15-5 2-8 2-11 1 4 5 2 10-1 14z" fill="#16304F"/>
+    <path d="M20 56c0-13 12-22 28-22s28 9 28 21c0 11-12 18-28 18S20 67 20 56z" fill="#16304F"/>
+    <path d="M30 64c7 4 26 4 36 0-3 6-10 9-18 9s-15-3-18-9z" fill="#E8F1F8"/>
+    <circle cx="70" cy="18" r="5" fill="#0EA5E9"/><circle cx="78" cy="12" r="2.5" fill="#7DD3FC"/><circle cx="64" cy="9" r="2" fill="#7DD3FC"/>
+    <circle cx="34" cy="50" r="3.4" fill="#fff"/><circle cx="35.2" cy="50.4" r="1.6" fill="#0E1E33"/>
+    <path d="M26 57c3 3 7 3.6 10 2" stroke="#7DD3FC" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+    <path d="M48 60c4 2 8 2 10 0-1.5 4-6.5 5.5-10 2.5z" fill="#0E1E33"/>
+  </g>
+  <symbol id="av-whale" viewBox="0 0 96 96"><use href="#av-base"/></symbol>
+  <symbol id="av-hat" viewBox="0 0 96 96"><use href="#av-base"/><path d="M28 41c1-13 10-19 21-19s20 6 21 19z" fill="#FF8A3D"/><rect x="26" y="39" width="45" height="7" rx="3.5" fill="#D95A0B"/><circle cx="49" cy="19" r="4.5" fill="#FFE3C9"/></symbol>
+  <symbol id="av-kite" viewBox="0 0 96 96"><use href="#av-base"/><path d="M34 54C50 50 62 42 74 32" stroke="#94A3B8" stroke-width="1.6" fill="none"/><path d="M75 16l9 11-9 11-9-11z" fill="#0EA5E9"/><path d="M75 16v22M66 27h18" stroke="#0284C7" stroke-width="1.4"/><path d="M72 38l-2 5 5 0zM79 39l4 3 2-5z" fill="#0284C7"/></symbol>
+  <symbol id="av-scarf" viewBox="0 0 96 96"><use href="#av-base"/><path d="M26 64c14 7 34 7 48-1l3 6c-16 9-38 9-54 1z" fill="#DC2626"/><path d="M68 66l9 15 7-4-7-14z" fill="#B91C1C"/><path d="M74 83l1 4M78 81l2 4M83 78l2 4" stroke="#B91C1C" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="av-hp" viewBox="0 0 96 96"><use href="#av-base"/><path d="M27 42c2-12 11-18 22-18s20 6 22 18" stroke="#0E1E33" stroke-width="4.5" fill="none" stroke-linecap="round"/><rect x="21" y="40" width="10" height="14" rx="4.5" fill="#0EA5E9"/><rect x="66" y="40" width="10" height="14" rx="4.5" fill="#0EA5E9"/></symbol>
+  <symbol id="av-sprout" viewBox="0 0 96 96"><use href="#av-base"/><path d="M49 32c0-5 2-8 5-10" stroke="#16A34A" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M54 21c5-3 10-2 12 2-4 3-9 3-12-2z" fill="#22C55E"/><path d="M49 30c-4-4-9-4-12 0 3 4 8 4 12 0z" fill="#4ADE80"/></symbol>
 </svg>
 
 <!-- 首启向导（三步 + 完成） -->
@@ -498,7 +520,7 @@ body.dev .dev-tag{display:block}
   <div class="feat"><div class="fn">✓ 凭 IP + 标记 key 直连重连，key 不符即拒绝</div><div class="fm">L2 / L3</div></div>
   <div class="feat"><div class="fn">✓ IP 失效回退服务器按昵称重定位</div><div class="fm">L2 / L3 · 注册表 DO</div></div>
   <div class="feat"><div class="fn">✓ 好友档案：昵称 / 标记 key / 最近 IP / 上次在线</div><div class="fm">L3 好友档案</div></div>
-  <div class="feat"><div class="fn">✓ 个人空间：图片头像 + 签名 + 晒晒动态，本地存储、朋友可看</div><div class="fm">L3 空间 · P2P 同步</div></div>
+  <div class="feat"><div class="fn">✓ 个人空间：默认头像=泡泡鲸变体×6 / 图片上传 + 签名 + 晒晒动态，朋友可看</div><div class="fm">L3 空间 · P2P 同步</div></div>
   <div class="feat"><div class="fn">✓ 多服务器接入：添加 / 切换，身份与空间本地不变</div><div class="fm">L4 设置</div></div>
   <div class="feat"><div class="fn">✓ 聊天记录本地加密存储（不上传）</div><div class="fm">L3 存储</div></div>
   <div class="feat"><div class="fn">✓ 视觉资产：SVG 功能图标、chat-globe logo、吉祥物「泡泡鲸」</div><div class="fm">L4 · 初稿，正式版待定稿</div></div>
@@ -511,11 +533,11 @@ body.dev .dev-tag{display:block}
 /* ================= 预填数据（vc=加好友验证码；id 仅服务器内部使用，不出现在 UI） ================= */
 const OFFICIAL={name:'官方服务',url:'wss://cfw-registry.example.workers.dev'};
 const REGISTRY=[
-  {name:'青野', fp:'3F:9A:C4:7E:11:0B:58:D2', vc:'204 815', online:true,  ip:'203.0.113.7',  lastSeen:'现在在线', space:{avatar:'🌲',sign:'山中何事？松花酿酒。',since:'2026-06-12',posts:['进山第三天，松花酒开坛 🍶','今天雾很大，像住在云里']}},
-  {name:'麦冬', fp:'7C:2E:91:04:AA:63:F0:3B', vc:'110 236', online:true,  ip:'198.51.100.17',lastSeen:'现在在线', space:{avatar:'🌾',sign:'慢慢来，比较快。',since:'2026-07-01',posts:['晒晒今天的麦子，金灿灿的']}},
-  {name:'Kite', fp:'B1:2C:58:D9:70:4E:22:9F', vc:'773 502', online:false, ip:'198.51.100.42',lastSeen:'2 小时前', space:{avatar:'🪁',sign:'风大，正好起飞。',since:'2026-05-20',posts:['风向评：今日西北风五级，适合起飞 ✓']}},
-  {name:'小舟', fp:'41:08:D3:6A:9C:15:F7:20', vc:'331 029', online:false, ip:'192.0.2.51',   lastSeen:'3 天前',   space:{avatar:'🛶',sign:'一号小舟。',since:'2026-04-02',posts:['船底补好了，明天出海']}},
-  {name:'小舟', fp:'96:2B:70:1E:44:C8:0A:53', vc:'664 872', online:true,  ip:'203.0.113.58', lastSeen:'现在在线', space:{avatar:'⛵',sign:'二号小舟（同名测试用）。',since:'2026-08-01',posts:['同名测试员的日常，请多关照']}},
+  {name:'青野', fp:'3F:9A:C4:7E:11:0B:58:D2', vc:'204 815', online:true,  ip:'203.0.113.7',  lastSeen:'现在在线', space:{avatar:'hat',   sign:'山中何事？松花酿酒。',since:'2026-06-12',posts:['进山第三天，松花酒开坛 🍶','今天雾很大，像住在云里']}},
+  {name:'麦冬', fp:'7C:2E:91:04:AA:63:F0:3B', vc:'110 236', online:true,  ip:'198.51.100.17',lastSeen:'现在在线', space:{avatar:'sprout',sign:'慢慢来，比较快。',since:'2026-07-01',posts:['晒晒今天的麦子，金灿灿的']}},
+  {name:'Kite', fp:'B1:2C:58:D9:70:4E:22:9F', vc:'773 502', online:false, ip:'198.51.100.42',lastSeen:'2 小时前', space:{avatar:'kite',  sign:'风大，正好起飞。',since:'2026-05-20',posts:['风向评：今日西北风五级，适合起飞 ✓']}},
+  {name:'小舟', fp:'41:08:D3:6A:9C:15:F7:20', vc:'331 029', online:false, ip:'192.0.2.51',   lastSeen:'3 天前',   space:{avatar:'scarf', sign:'一号小舟。',since:'2026-04-02',posts:['船底补好了，明天出海']}},
+  {name:'小舟', fp:'96:2B:70:1E:44:C8:0A:53', vc:'664 872', online:true,  ip:'203.0.113.58', lastSeen:'现在在线', space:{avatar:'hp',    sign:'二号小舟（同名测试用）。',since:'2026-08-01',posts:['同名测试员的日常，请多关照']}},
 ];
 const REPLIES={
   '青野':['收到收到','哈哈这个通道挺稳的','我看了下连接信息，走的是 P2P 直连，延迟很低','🔒 这条也是端到端加密的','你那边要是显示"中转"就是打洞没成功，会自动降级'],
@@ -537,7 +559,14 @@ function copyText(t){if(!t){toast('暂无可复制的内容','err');return}
 function openModal(id){$(id).classList.remove('hidden')}
 function closeModal(id){$(id).classList.add('hidden')}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
-function setAvatar(el,sp){if(sp.avatarImg){el.innerHTML='<img src="'+sp.avatarImg+'" alt="">'}else{el.textContent=sp.avatar||'🙂'}}
+const AV_IDS=['whale','hat','kite','scarf','hp','sprout'];
+const AV_NAMES={whale:'原版',hat:'帽帽',kite:'风筝',scarf:'围巾',hp:'乐手',sprout:'小芽'};
+function avatarHTML(sp){
+  if(sp.avatarImg)return '<img src="'+sp.avatarImg+'" alt="">';
+  if(AV_IDS.includes(sp.avatar))return '<svg class="wav" viewBox="0 0 96 96"><use href="#av-'+sp.avatar+'"/></svg>';
+  return esc(sp.avatar||'🙂');
+}
+function setAvatar(el,sp){el.innerHTML=avatarHTML(sp)}
 function rcpt(m){return m.read?'<svg class="ic" title="已读"><use href="#i-checks"/></svg>':'<svg class="ic sent" title="已送达"><use href="#i-check"/></svg>'}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel').classList.remove('open')}});
 
@@ -566,7 +595,7 @@ function wzPick(el){
 }
 async function wzFinish(skipped){
   const nick=$('wzNick').value.trim();
-  me={nick,fp:genFp(),code:null,vc:'',cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'🙂',sign:'',avatarImg:null,posts:[]}};
+  me={nick,fp:genFp(),code:null,vc:'',cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
   let target=null;
   if(!skipped){
     if(wiz.server==='custom'){
@@ -630,7 +659,7 @@ function renderSessions(){
     const s=sessions[n],f=friend(n);
     const d=document.createElement('div');
     d.className='sess'+(current===n?' active':'');
-    d.innerHTML=`<div class="avatar">${f?f.avatar:esc(n[0])}</div>
+    d.innerHTML=`<div class="avatar">${f?avatarHTML(f):esc(n[0])}</div>
       <div class="meta"><div class="n"><b>${esc(n)}</b><span>${s.msgs.length?s.msgs[s.msgs.length-1].t:''}</span></div>
       <div class="prev">${s.msgs.length?(s.msgs[s.msgs.length-1].who==='me'?'我：':'')+esc(s.msgs[s.msgs.length-1].text):'（无消息）'}</div></div>
       <span class="dot ${f&&f.online?'on':''}"></span>
@@ -730,7 +759,7 @@ function doSearch(){
     if(matches.length===1){renderPick(matches[0]);return}
     window._matches=matches;
     box.innerHTML='<div class="hint mut" style="margin-top:10px">找到 '+matches.length+' 位同名用户，请选中后填入其验证码：</div>'+
-      matches.map((r,i)=>`<div class="result-card"><div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted)">${r.space.avatar} ${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
+      matches.map((r,i)=>`<div class="result-card"><div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><svg class="wav" style="width:17px;height:17px;border-radius:5px" viewBox="0 0 96 96"><use href="#av-${r.space.avatar}"/></svg>${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
       <div class="rf">标记 key：${r.fp}</div>
       <button class="btn-mini acc" style="margin-top:9px" onclick="renderPick(_matches[${i}])">选这位</button></div>`).join('');
   },450);
@@ -740,7 +769,7 @@ function renderPick(r){
   pick=r;
   $('findResult').innerHTML=`
     <div class="result-card">
-      <div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted)">${r.space.avatar} ${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
+      <div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><svg class="wav" style="width:17px;height:17px;border-radius:5px" viewBox="0 0 96 96"><use href="#av-${r.space.avatar}"/></svg>${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
       <div class="rf">标记 key：${r.fp}</div>
     </div>
     <div class="field"><label>填入 ${esc(r.name)} 的<b>加好友验证码</b>（对方通过 Telegram 告诉你）</label>
@@ -818,14 +847,14 @@ function openSpace(who){
       <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-card"/></svg>我的空间</h3>
       <div class="sub">本地存储，接入多个服务器也保持不变；朋友与你连接后可查看。</div>
       <div class="sp-head">
-        <div class="avatar sp-avatar" id="spAvPrev">🙂</div>
+        <div class="avatar sp-avatar" id="spAvPrev"></div>
         <div style="flex:1">
           <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-cam"/></svg>上传图片头像<input type="file" accept="image/*" hidden onchange="loadAvatar(this)"></label>
-          <button class="btn-mini" style="margin-left:6px" onclick="clearAvatarImg()">改回 emoji</button>
-          <div class="hint mut">图片仅存本机（正式版随空间加密存储并经 P2P 同步给朋友）</div>
+          <button class="btn-mini" style="margin-left:6px" onclick="clearAvatarImg()">清除上传图片</button>
+          <div class="hint mut">图片仅存本机，优先于默认头像显示（正式版随空间加密存储并经 P2P 同步给朋友）</div>
         </div>
       </div>
-      <div class="field"><label>emoji 头像（未上传图片时使用）</label><input id="spAv" value="${esc(me.space.avatar)}" maxlength="2" style="text-align:center;font-size:20px"></div>
+      <div class="field"><label>默认头像 · 泡泡鲸变体（点击选用）</label><div class="av-grid" id="avGrid"></div></div>
       <div class="field"><label>昵称</label><input id="spNick" value="${esc(me.nick)}" maxlength="16">
         <div class="hint mut">修改后，下次自举将使用新昵称</div></div>
       <div class="field"><label>签名</label><input id="spSign" value="${esc(me.space.sign)}" maxlength="40" placeholder="写一句放在空间里的话"></div>
@@ -839,6 +868,7 @@ function openSpace(who){
       <div id="postList"></div>
       <button class="btn-primary" style="width:100%;margin-top:14px" onclick="saveSpace()">保存资料到本机</button>`;
     setAvatar($('spAvPrev'),me.space);
+    renderAvGrid();
     renderPosts();
   }else{
     const f=curFriend();if(!f)return;
@@ -846,7 +876,7 @@ function openSpace(who){
     body.innerHTML=`
       <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-card"/></svg>${esc(f.name)} 的空间</h3>
       <div class="sub">经加密通道从对方本机读取（演示数据）。</div>
-      <div class="sp-head"><div class="avatar sp-avatar">${sp.avatar}</div>
+      <div class="sp-head"><div class="avatar sp-avatar">${avatarHTML(sp)}</div>
         <div><div style="font-weight:700;font-size:15px">${esc(f.name)}</div><div class="sp-sign">${esc(sp.sign)}</div></div></div>
       <div class="sp-meta">加入于 ${esc(sp.since)} · 标记 key：${esc(f.fp)}</div>
       <label style="display:block;font-size:12px;color:var(--muted);margin:12px 0 2px">TA 的晒晒</label>
@@ -870,12 +900,16 @@ function delPost(i){me.space.posts.splice(i,1);renderPosts()}
 function loadAvatar(inp){
   const f=inp.files&&inp.files[0];if(!f)return;
   const rd=new FileReader();
-  rd.onload=e=>{me.space.avatarImg=e.target.result;setAvatar($('spAvPrev'),me.space)};
+  rd.onload=e=>{me.space.avatarImg=e.target.result;setAvatar($('spAvPrev'),me.space);renderAvGrid()};
   rd.readAsDataURL(f);
 }
-function clearAvatarImg(){me.space.avatarImg=null;if($('spAvPrev'))setAvatar($('spAvPrev'),me.space)}
+function clearAvatarImg(){me.space.avatarImg=null;if($('spAvPrev'))setAvatar($('spAvPrev'),me.space);if($('avGrid'))renderAvGrid()}
+function renderAvGrid(){
+  const g=$('avGrid');
+  g.innerHTML=AV_IDS.map(id=>`<div class="av-sw ${(!me.space.avatarImg&&me.space.avatar===id)?'sel':''}" title="${AV_NAMES[id]}" onclick="pickAv('${id}')"><svg viewBox="0 0 96 96"><use href="#av-${id}"/></svg></div>`).join('');
+}
+function pickAv(id){me.space.avatar=id;me.space.avatarImg=null;setAvatar($('spAvPrev'),me.space);renderAvGrid();toast('已选用默认头像：'+AV_NAMES[id])}
 function saveSpace(){
-  me.space.avatar=$('spAv').value.trim()||'🙂';
   const nick=$('spNick').value.trim();
   if(nick.length>=2&&nick.length<=16)me.nick=nick;
   me.space.sign=$('spSign').value.trim();
