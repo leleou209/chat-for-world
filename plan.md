@@ -13,8 +13,8 @@
   - `RegistryDO` 名字注册表：自举发布/取消（昵称+验证码哈希）、精确搜索、在线心跳、身份码发放
   - `SignalDO` 信令：好友请求路由（验证码校验）、WebRTC 握手中转（offer/answer/候选）
   - `RelayDO` 加密中继：打洞失败兜底，WebSocket 只转发密文
-- **安全**：端到端加密——X25519 ECDH 派生会话密钥 + AEAD（如 XChaCha20-Poly1305）；标记 key = 公钥指纹，重连时校验；验证码服务器只存加盐哈希；好友建立时以验证码/指纹核对防中间人
-- **传输**：WebRTC DataChannel 直连优先（Cloudflare/Google 公共 STUN）→ 打洞失败降级中继（形态待确认，见 §4）
+- **安全**：端到端加密——X25519 ECDH 派生会话密钥 + AEAD（如 XChaCha20-Poly1305）；标记 key = 公钥指纹，重连时校验；验证码服务器只存加盐哈希；好友建立时以验证码/指纹核对防中间人。**MVP 采用静态 ECDH＋认证（无前向保密），双棘轮列 P4 候选**（已定稿）
+- **传输**：WebRTC DataChannel 直连优先（Cloudflare/Google 公共 STUN）→ 打洞失败降级 **RelayDO 纯 Worker 密文中转**（已定稿，不引入 TURN）
 - **本地存储**：Electron safeStorage（DPAPI）保护的数据文件；聊天记录/好友档案/空间/收藏
 - **UI 基准**：demo.html（建构 14 版）——顶栏无头像、消息旁头像、身份栏底部、资料弹卡、四分栏设置、双主题
 
@@ -75,10 +75,10 @@
 
 ## 3. 执行纪要（随进度追加）
 
-- （待 B1 开始）
+- 建构 16：技术选型定稿（中继=RelayDO 纯 Worker 中转；MVP 加密=静态 ECDH＋认证；部署=用户 CF 账号）。下一步：B1 工程结构。
 
-## 4. 待确认技术问题（问询中，定稿后回填 §0/§2）
+## 4. 技术决策定稿（2026-08-30 问询确认）
 
-1. 中继兜底形态：RelayDO 纯 Worker 中转（零新增服务）还是 Cloudflare TURN 或两者结合？
-2. MVP 加密是否需要前向保密（双棘轮），还是静态 ECDH 派生密钥即可？
-3. 部署账号：是否用用户自己的 Cloudflare 账号做 wrangler 授权登录？
+1. **中继兜底**：RelayDO 纯 Worker 中转（不引入 TURN；后续流量大了再评估）
+2. **MVP 加密**：静态 ECDH＋认证（X25519 派生 + AEAD；前向保密双棘轮列 P4 候选）
+3. **部署账号**：用户自己的 Cloudflare 账号（B19 时 wrangler login 浏览器授权部署官方实例）
