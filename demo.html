@@ -1,0 +1,562 @@
+<!doctype html>
+<!-- chat for world · 纯前端功能演示（建构6）——所有数据为本地预填，无真实网络 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chat for world · 功能演示</title>
+<style>
+:root{
+  --bg:#0e1319; --panel:#151c26; --panel2:#1b2432; --line:#24303f;
+  --text:#e8edf4; --muted:#8b98a9; --acc:#37d4a0; --acc-dim:rgba(55,212,160,.14);
+  --acc2:#4f8cff; --warn:#e8b34b; --bad:#e86a6a; --tag:#20242b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:14px;overflow:hidden}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+input{font-family:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-size:14px;outline:none;width:100%}
+input:focus{border-color:var(--acc)}
+input:disabled{opacity:.5}
+.hidden{display:none!important}
+.anchor{position:relative}
+
+/* ---------- 启动页 ---------- */
+.screen{height:100%}
+#screen-launch{display:flex;align-items:center;justify-content:center}
+.launch-card{width:520px;max-width:92vw;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:44px 42px;text-align:center}
+.logo{font-size:26px;font-weight:700;letter-spacing:.5px}
+.logo em{color:var(--acc);font-style:normal}
+.tagline{color:var(--muted);margin-top:8px;font-size:13px}
+.launch-points{margin:26px 0;text-align:left;font-size:13px;color:var(--muted);line-height:2}
+.launch-points b{color:var(--text);font-weight:600}
+.btn-primary{display:inline-block;background:var(--acc);color:#08221a;font-weight:700;border-radius:11px;padding:12px 34px;font-size:15px;transition:filter .15s}
+.btn-primary:hover{filter:brightness(1.1)}
+.btn-primary:disabled{filter:grayscale(.7) brightness(.8);cursor:not-allowed}
+.btn-ghost{border:1px solid var(--line);border-radius:10px;padding:8px 16px;color:var(--muted);font-size:13px}
+.btn-ghost:hover{color:var(--text);border-color:var(--muted)}
+.demo-note{margin-top:22px;font-size:11.5px;color:var(--muted);opacity:.8;line-height:1.8}
+
+/* ---------- 主界面 ---------- */
+#screen-app{display:flex}
+#sidebar{width:300px;min-width:300px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.idcard{padding:16px 16px 14px;border-bottom:1px solid var(--line)}
+.idcard .row1{display:flex;align-items:center;gap:11px}
+.avatar{width:40px;height:40px;border-radius:12px;background:var(--acc-dim);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px;flex:none}
+.idcard .name{font-weight:700;font-size:15px}
+.idcard .srv{font-size:11px;color:var(--acc);margin-top:2px}
+.kv{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:12px;color:var(--muted)}
+.kv .v{color:var(--text);font-family:Consolas,monospace;cursor:pointer}
+.kv .v:hover{color:var(--acc)}
+.side-actions{display:flex;gap:8px;padding:12px 16px}
+.btn-find{flex:1;background:var(--acc-dim);color:var(--acc);border-radius:10px;padding:9px;font-weight:600;font-size:13px}
+.btn-find:hover{filter:brightness(1.25)}
+#sessionList{flex:1;overflow-y:auto;padding:4px 8px 10px}
+.sess{display:flex;gap:10px;align-items:center;padding:10px;border-radius:11px;cursor:pointer;position:relative}
+.sess:hover{background:var(--panel2)}
+.sess.active{background:var(--panel2);outline:1px solid var(--line)}
+.sess .meta{flex:1;min-width:0}
+.sess .n{display:flex;justify-content:space-between;align-items:baseline}
+.sess .n b{font-size:13.5px;font-weight:600}
+.sess .n span{font-size:10.5px;color:var(--muted)}
+.sess .prev{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.dot{width:8px;height:8px;border-radius:50%;background:#56617a;flex:none}
+.dot.on{background:var(--acc)}
+.unread{position:absolute;right:10px;bottom:10px;background:var(--bad);color:#fff;font-size:10px;min-width:16px;height:16px;border-radius:9px;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.side-foot{padding:10px 16px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)}
+
+#chat{flex:1;display:flex;flex-direction:column;min-width:0}
+.chat-head{height:62px;flex:none;display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+.chat-head .name{font-weight:700;font-size:15px}
+.badge{font-size:11px;padding:3px 9px;border-radius:20px;background:var(--panel2);color:var(--muted)}
+.badge.direct{background:var(--acc-dim);color:var(--acc)}
+.badge.relay{background:rgba(232,179,75,.14);color:var(--warn)}
+.badge.off{background:var(--panel2);color:#56617a}
+.badge.busy{background:rgba(79,140,255,.14);color:var(--acc2)}
+.e2e{margin-left:auto;font-size:11.5px;color:var(--muted)}
+#connLog{flex:none;max-height:132px;overflow-y:auto;background:rgba(79,140,255,.06);border-bottom:1px solid var(--line);padding:6px 18px;font-size:11.5px;color:var(--acc2);font-family:Consolas,monospace;line-height:1.8}
+#messages{flex:1;overflow-y:auto;padding:22px 26px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:62%;padding:9px 13px;border-radius:14px;font-size:13.5px;line-height:1.55;word-break:break-word}
+.msg .t{display:block;font-size:10px;color:var(--muted);margin-top:4px;text-align:right}
+.msg.them{align-self:flex-start;background:var(--panel2);border-bottom-left-radius:4px}
+.msg.me{align-self:flex-end;background:var(--acc-dim);border:1px solid rgba(55,212,160,.25);border-bottom-right-radius:4px}
+.msg.typing{color:var(--muted);font-style:italic}
+.empty-chat{flex:1;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;color:#56617a}
+.composer{flex:none;display:flex;gap:10px;padding:14px 18px;border-top:1px solid var(--line);background:var(--panel);align-items:center}
+.composer input{flex:1}
+.btn-send{background:var(--acc);color:#08221a;font-weight:700;border-radius:9px;padding:9px 20px}
+.btn-send:disabled{filter:grayscale(.8) brightness(.75)}
+.btn-connect{background:var(--acc-dim);color:var(--acc);border-radius:9px;padding:9px 18px;font-weight:600}
+.btn-connect:hover{filter:brightness(1.25)}
+
+/* ---------- 弹窗 ---------- */
+.modal{position:fixed;inset:0;background:rgba(4,8,12,.6);display:flex;align-items:center;justify-content:center;z-index:100}
+.dialog{width:440px;max-width:92vw;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px;position:relative;max-height:86vh;overflow-y:auto}
+.dialog h3{font-size:16px;margin-bottom:4px}
+.dialog .sub{font-size:12px;color:var(--muted);margin-bottom:16px;line-height:1.6}
+.dialog .close{position:absolute;top:14px;right:16px;color:var(--muted);font-size:18px}
+.dialog .close:hover{color:var(--text)}
+.field{margin-bottom:14px}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.hint{font-size:11.5px;margin-top:5px;line-height:1.5}
+.hint.ok{color:var(--acc)} .hint.err{color:var(--bad)} .hint.mut{color:var(--muted)}
+.row{display:flex;gap:8px}
+.row .btn-ghost,.row .btn-mini{flex:none}
+.btn-mini{border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:12px;color:var(--muted)}
+.btn-mini:hover{color:var(--text)}
+.btn-mini.acc{color:var(--acc);border-color:rgba(55,212,160,.4)}
+.result-card{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:13px;margin:10px 0}
+.result-card .rn{font-weight:700;display:flex;align-items:center;gap:8px}
+.result-card .rf{font-family:Consolas,monospace;font-size:11px;color:var(--muted);margin-top:6px;word-break:break-all}
+.steps{margin-top:12px;font-size:12.5px;color:var(--acc2);font-family:Consolas,monospace;line-height:1.9}
+.demo-hint{font-size:11px;color:var(--muted);opacity:.75;margin-top:10px;line-height:1.6}
+
+/* ---------- 开发标注 ---------- */
+.dev-tag{display:none;position:absolute;top:-9px;right:8px;background:var(--warn);color:var(--tag);font-size:10px;font-weight:700;padding:1px 7px;border-radius:6px;z-index:60;pointer-events:none}
+body.dev .dev-tag{display:block}
+#devToggle{position:fixed;right:18px;bottom:18px;z-index:120;background:var(--panel2);border:1px solid var(--line);border-radius:20px;padding:8px 16px;font-size:12px;color:var(--muted)}
+#devToggle:hover{color:var(--text)}
+#devToggle.on{color:var(--warn);border-color:var(--warn)}
+#devPanel{position:fixed;top:0;right:0;height:100%;width:340px;background:var(--panel);border-left:1px solid var(--line);z-index:110;transform:translateX(100%);transition:transform .2s;overflow-y:auto;padding:20px}
+#devPanel.open{transform:translateX(0)}
+#devPanel h4{font-size:14px;margin-bottom:4px}
+#devPanel .ps{font-size:11.5px;color:var(--muted);margin-bottom:14px;line-height:1.6}
+.feat{border-bottom:1px solid var(--line);padding:9px 2px}
+.feat .fn{font-size:12.5px;font-weight:600;display:flex;gap:7px;align-items:baseline}
+.feat .fn i{color:var(--acc);font-style:normal}
+.feat .fm{font-size:10.5px;color:var(--muted);margin-top:3px;font-family:Consolas,monospace}
+.feat .fs{color:var(--acc)}
+
+/* ---------- Toast ---------- */
+#toasts{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:200;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 18px;font-size:13px;animation:tin .18s;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.toast.ok{border-color:rgba(55,212,160,.5)} .toast.err{border-color:var(--bad)}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}}
+::-webkit-scrollbar{width:9px}
+::-webkit-scrollbar-thumb{background:#26313f;border-radius:6px}
+</style>
+</head>
+<body>
+
+<!-- 启动页 -->
+<div id="screen-launch" class="screen">
+  <div class="launch-card anchor">
+    <span class="dev-tag">入口 · 自举流程</span>
+    <div class="logo">chat <em>for</em> world</div>
+    <div class="tagline">隐私 P2P 聊天 · 无注册 · 开箱即用</div>
+    <div class="launch-points">
+      <b>① 自举</b>——起一个名字，生成你的验证码，向服务器公开名字<br>
+      <b>② 相认</b>——朋友凭你的验证码按名字找到你，建立加密通道<br>
+      <b>③ 直连</b>——之后凭 IP + 标记 key 直接拉起通信，不再依赖服务器
+    </div>
+    <button class="btn-primary" onclick="openModal('m-bootstrap')">开始自举</button>
+    <div class="demo-note">本页为纯前端功能演示（建构 6），数据全部本地预填，无真实网络。<br>右下角「🛠 开发标注」可查看功能与拓扑层的对应关系。</div>
+  </div>
+</div>
+
+<!-- 主界面 -->
+<div id="screen-app" class="screen hidden">
+  <aside id="sidebar">
+    <div class="idcard anchor">
+      <span class="dev-tag">L3 · 身份（名字/验证码/标记key）</span>
+      <div class="row1">
+        <div class="avatar" id="myAvatar">?</div>
+        <div>
+          <div class="name" id="myName">—</div>
+          <div class="srv">● 已连接服务器（演示）</div>
+        </div>
+      </div>
+      <div class="kv"><span>我的验证码</span><span class="v" id="myCode" title="点击复制" onclick="copyText(me.code)">—</span></div>
+      <div class="kv"><span>标记 key</span><span class="v" id="myFp" title="点击复制" onclick="copyText(me.fp)">—</span></div>
+    </div>
+    <div class="side-actions anchor">
+      <span class="dev-tag">L4 · 寻找好友（精确搜索）</span>
+      <button class="btn-find" onclick="openFind()">🔍 寻找好友</button>
+      <button class="btn-ghost" onclick="openSettings()">设置</button>
+    </div>
+    <div id="sessionList" class="anchor">
+      <span class="dev-tag">L4 · 会话列表</span>
+    </div>
+    <div class="side-foot"><span>聊天记录本地加密存放</span><span>v0.0-demo</span></div>
+  </aside>
+
+  <main id="chat" class="anchor">
+    <span class="dev-tag">L2 · 传输状态 · L3 · 消息协议</span>
+    <div id="chatEmpty" class="empty-chat">
+      <div style="font-size:38px">💬</div>
+      <div>选择一个会话，或「寻找好友」开始</div>
+    </div>
+    <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <div class="chat-head">
+        <div class="avatar" id="peerAvatar">?</div>
+        <div>
+          <div class="name" id="peerName">—</div>
+        </div>
+        <span class="badge" id="peerBadge">—</span>
+        <span class="e2e">🔒 端到端加密 · 服务器只见密文</span>
+        <button class="btn-mini" onclick="openProfile()">档案 / 连接</button>
+      </div>
+      <div id="connLog" class="hidden"></div>
+      <div id="messages"></div>
+      <div class="composer anchor">
+        <span class="dev-tag">L3 · 发送（加密后入通道）</span>
+        <input id="msgInput" placeholder="输入消息，回车发送…" onkeydown="if(event.key==='Enter')send()">
+        <button class="btn-send" id="sendBtn" onclick="send()">发送</button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- 自举弹窗 -->
+<div class="modal hidden" id="m-bootstrap">
+  <div class="dialog anchor">
+    <span class="dev-tag">服务端 · 注册表 DO：全局查重</span>
+    <button class="close" onclick="closeModal('m-bootstrap')">✕</button>
+    <h3>自举</h3>
+    <div class="sub">无需注册。起一个名字向服务器公开自己；验证码自动生成并保存在本机，好友加你时需要填入它。</div>
+    <div class="field">
+      <label>你的名字（全服务器唯一）</label>
+      <input id="bootName" placeholder="2–16 个字符" oninput="checkName()">
+      <div class="hint mut" id="bootNameHint">将做全服查重，重名需更换</div>
+    </div>
+    <div class="field">
+      <label>你的验证码（自动生成 · 本地保存 · 可更换）</label>
+      <div class="row">
+        <input id="bootCode" readonly style="font-family:Consolas,monospace;letter-spacing:2px">
+        <button class="btn-mini" onclick="regenBootCode()">换一个</button>
+      </div>
+      <div class="hint mut">把它和安装包一起发给朋友，对方凭它加你</div>
+    </div>
+    <button class="btn-primary" id="bootBtn" style="width:100%" disabled onclick="doBootstrap()">注册到服务器</button>
+  </div>
+</div>
+
+<!-- 寻找好友弹窗 -->
+<div class="modal hidden" id="m-find">
+  <div class="dialog anchor">
+    <span class="dev-tag">服务端 · 精确搜索（无列表浏览）</span>
+    <button class="close" onclick="closeModal('m-find')">✕</button>
+    <h3>寻找好友</h3>
+    <div class="sub">名单不公开浏览，请输入对方的完整名字精确搜索。</div>
+    <div class="row">
+      <input id="findName" placeholder="对方的完整名字" onkeydown="if(event.key==='Enter')doSearch()">
+      <button class="btn-mini acc" onclick="doSearch()">搜索</button>
+    </div>
+    <div id="findResult"></div>
+    <div class="demo-hint">演示数据 → 青野 204 815 · 麦冬 110 236 · Kite 773 502 · Aki 909 417 · 夜航星 556 013</div>
+  </div>
+</div>
+
+<!-- 好友档案弹窗 -->
+<div class="modal hidden" id="m-profile">
+  <div class="dialog anchor">
+    <span class="dev-tag">L3 · 好友档案（IP+标记key）· L2 重连</span>
+    <button class="close" onclick="closeModal('m-profile')">✕</button>
+    <h3 id="pfName">—</h3>
+    <div class="sub">聊天结束后双方保留对方的 IP 与标记 key，可凭此直接重连。</div>
+    <div class="field"><label>标记 key（公钥指纹）</label>
+      <div class="row"><input id="pfFp" readonly style="font-family:Consolas,monospace;font-size:11px"><button class="btn-mini" onclick="copyText(curFriend().fp)">复制</button></div>
+    </div>
+    <div class="field"><label>最近 IP</label><input id="pfIp" readonly style="font-family:Consolas,monospace"></div>
+    <div class="field"><label>状态</label><div id="pfState" style="font-size:13px">—</div></div>
+    <div class="field anchor">
+      <span class="dev-tag">演示开关</span>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;color:var(--muted)">
+        <input type="checkbox" id="pfIpChanged" style="width:auto"> 模拟对方 IP 已变化（演示回退流程）
+      </label>
+    </div>
+    <button class="btn-connect" style="width:100%" id="pfConnect" onclick="directConnect()">⚡ 凭 IP + 标记 key 直接连接</button>
+  </div>
+</div>
+
+<!-- 设置弹窗 -->
+<div class="modal hidden" id="m-settings">
+  <div class="dialog anchor">
+    <span class="dev-tag">L4 · 设置 · 服务端可自建</span>
+    <button class="close" onclick="closeModal('m-settings')">✕</button>
+    <h3>设置</h3>
+    <div class="field">
+      <label>服务器地址（内置默认，可替换为自建实例）</label>
+      <input id="setServer" style="font-family:Consolas,monospace;font-size:12px">
+      <div class="hint mut">Cloudflare Workers + Durable Objects 部署；更换后需重新自举</div>
+    </div>
+    <div class="field">
+      <label>我的验证码（好友加你时填入）</label>
+      <div class="row">
+        <input id="setCode" readonly style="font-family:Consolas,monospace;letter-spacing:2px">
+        <button class="btn-mini" onclick="copyText(me.code)">复制</button>
+        <button class="btn-mini acc" onclick="changeCode()">更换</button>
+      </div>
+      <div class="hint mut">更换后旧验证码立即作废，需把新码发给未来的好友</div>
+    </div>
+    <div class="field">
+      <label>本地数据</label>
+      <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录与好友档案（名字 / 标记 key / IP）加密存放于本机，不上传。</div>
+      <button class="btn-mini" style="margin-top:8px" onclick="clearDemo()">清空演示数据并重启</button>
+    </div>
+    <div class="hint mut">chat for world · 建构 6 演示 · 拓扑见 readme.md</div>
+  </div>
+</div>
+
+<button id="devToggle" onclick="toggleDev()">🛠 开发标注</button>
+
+<div id="devPanel">
+  <h4>MVP 功能清单（引导开发）</h4>
+  <div class="ps">每项均已在演示中可点击验证 ✓；后缀为对应的拓扑层（见 readme.md）。</div>
+  <div class="feat"><div class="fn"><i>✓</i>自举注册，名字全服查重、重名提示更改</div><div class="fm">服务端 · 名字注册表 DO</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>验证码：自举生成、本地保存、查看复制、更换作废</div><div class="fm">L3 身份与信任</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>标记 key（公钥指纹）生成与展示</div><div class="fm">L3 身份与信任</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>精确名字搜索（无公开名单浏览）</div><div class="fm">服务端 · 注册表 DO / L4</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>凭验证码加好友，校验对方公钥指纹防冒名</div><div class="fm">L3 信任 · 服务端信令</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>端到端加密文字聊天</div><div class="fm">L3 消息协议 / L2 通道</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>连接模式指示：P2P 直连 / 中转 / 离线</div><div class="fm">L2 传输层</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>凭 IP + 标记 key 直连重连，key 不符即拒绝</div><div class="fm">L2 / L3</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>IP 失效回退服务器按名字重定位</div><div class="fm">L2 / L3 · 注册表 DO</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>好友档案：名字 / 标记 key / 最近 IP / 上次在线</div><div class="fm">L3 好友档案</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>聊天记录本地加密存储（不上传）</div><div class="fm">L3 存储</div></div>
+  <div class="feat"><div class="fn"><i>✓</i>服务器地址可更换（支持自建实例）</div><div class="fm">L4 设置</div></div>
+  <div class="feat"><div class="fn"><i>○</i>文件传输 / 离线留言 / 群聊</div><div class="fm">MVP 后候选，拓扑预留</div></div>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+/* ================= 预填数据 ================= */
+const REGISTRY=[
+  {name:'青野',  fp:'3F:9A:C4:7E:11:0B:58:D2', code:'204 815', online:true,  ip:'203.0.113.7',  lastSeen:'现在在线'},
+  {name:'麦冬',  fp:'7C:2E:91:04:AA:63:F0:3B', code:'110 236', online:true,  ip:'198.51.100.17',lastSeen:'现在在线'},
+  {name:'Kite',  fp:'B1:2C:58:D9:70:4E:22:9F', code:'773 502', online:false, ip:'198.51.100.42',lastSeen:'2 小时前'},
+  {name:'Aki',   fp:'15:70:3B:EE:92:1C:07:64', code:'909 417', online:false, ip:'192.0.2.88',   lastSeen:'昨天'},
+  {name:'夜航星',fp:'60:1F:BB:38:C9:55:2A:71', code:'556 013', online:false, ip:'192.0.2.31',   lastSeen:'3 天前'},
+];
+const REPLIES={
+  '青野':['收到收到','哈哈这个通道挺稳的','我看了下连接信息，走的是 P2P 直连，延迟很低','🔒 这条也是端到端加密的','你那边要是显示"中转"就是打洞没成功，会自动降级'],
+  '_default':['收到','嗯嗯','好的 👍','再说详细点？']
+};
+let me=null, friends=[], sessions={}, current=null;
+
+/* ================= 工具 ================= */
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const nowT=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+function genCode(){const s=String(Math.floor(100000+Math.random()*900000));return s.slice(0,3)+' '+s.slice(3)}
+function genFp(){return Array.from({length:8},()=>Math.floor(Math.random()*256).toString(16).padStart(2,'0')).join(':').toUpperCase()}
+function toast(msg,type){const t=document.createElement('div');t.className='toast'+(type?' '+type:'');t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),2600)}
+function copyText(t){const fb=()=>{const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('已复制')}catch(e){toast('复制失败，请手动复制','err')}ta.remove()};
+  if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(()=>toast('已复制'),fb)}else fb()}
+function openModal(id){$(id).classList.remove('hidden')}
+function closeModal(id){$(id).classList.add('hidden')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel').classList.remove('open')}});
+
+/* ================= 自举 ================= */
+let bootCodeVal=genCode();
+$('bootCode').value=bootCodeVal;
+function regenBootCode(){bootCodeVal=genCode();$('bootCode').value=bootCodeVal}
+function checkName(){
+  const v=$('bootName').value.trim(),h=$('bootNameHint'),b=$('bootBtn');
+  if(v.length<2||v.length>16){h.textContent='名字需要 2–16 个字符';h.className='hint mut';b.disabled=true;return}
+  if(me&&v===me.name||REGISTRY.some(r=>r.name===v)){h.textContent='该名字已被使用，请更换';h.className='hint err';b.disabled=true;return}
+  h.textContent='名字可用 ✓';h.className='hint ok';b.disabled=false;
+}
+function doBootstrap(){
+  const name=$('bootName').value.trim();
+  me={name,code:bootCodeVal,fp:genFp()};
+  friends=[
+    {name:'青野',fp:REGISTRY[0].fp,ip:REGISTRY[0].ip,lastSeen:'现在在线',online:true, mode:'direct'},
+    {name:'Kite',fp:REGISTRY[2].fp,ip:REGISTRY[2].ip,lastSeen:'2 小时前',online:false,mode:'direct'},
+  ];
+  const t=nowT();
+  sessions={
+    '青野':{unread:0,lastT:Date.now()-6e5,msgs:[
+      {who:'them',text:'喂？能看见我发的吗',t:t},
+      {who:'me',  text:'能，收到了。你现在走的是直连吗',t:t},
+      {who:'them',text:'对，连接信息里是绿色「P2P 直连」，没经过中转',t:t},
+      {who:'me',  text:'稳。以后就靠这个聊了 🔒',t:t},
+      {who:'them',text:'记录都在你本地加密存着，服务器只过手密文',t:t},
+    ]},
+    'Kite':{unread:1,lastT:Date.now()-72e5,msgs:[
+      {who:'them',text:'上次聊到一半掉线了。回头用档案里的 IP+key 直接拉我就行',t:'—'},
+    ]},
+  };
+  closeModal('m-bootstrap');
+  $('screen-launch').classList.add('hidden');
+  $('screen-app').classList.remove('hidden');
+  renderIdentity();renderSessions();
+  toast('自举完成：名字「'+name+'」已向服务器公开（演示）','ok');
+}
+
+/* ================= 侧栏渲染 ================= */
+function renderIdentity(){
+  $('myAvatar').textContent=me.name[0];
+  $('myName').textContent=me.name;
+  $('myCode').textContent=me.code;
+  $('myFp').textContent=me.fp.slice(0,11)+'…';
+  $('setServer').value='wss://cfw-registry.example.workers.dev';
+  $('setCode').value=me.code;
+}
+function renderSessions(){
+  const box=$('sessionList');
+  box.querySelectorAll('.sess').forEach(e=>e.remove());
+  Object.keys(sessions).sort((a,b)=>sessions[b].lastT-sessions[a].lastT).forEach(n=>{
+    const s=sessions[n],f=friend(n);
+    const d=document.createElement('div');
+    d.className='sess'+(current===n?' active':'');
+    d.innerHTML=`<div class="avatar">${n[0]}</div>
+      <div class="meta"><div class="n"><b>${n}</b><span>${s.msgs.length?s.msgs[s.msgs.length-1].t:''}</span></div>
+      <div class="prev">${s.msgs.length?(s.msgs[s.msgs.length-1].who==='me'?'我：':'')+esc(s.msgs[s.msgs.length-1].text):'（无消息）'}</div></div>
+      <span class="dot ${f&&f.online?'on':''}"></span>
+      ${s.unread?'<span class="unread">'+s.unread+'</span>':''}`;
+    d.onclick=()=>openSession(n);
+    box.appendChild(d);
+  });
+}
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function friend(n){return friends.find(f=>f.name===n)}
+
+/* ================= 会话与聊天 ================= */
+function openSession(n){
+  current=n;sessions[n].unread=0;
+  $('chatEmpty').classList.add('hidden');$('chatBox').classList.remove('hidden');
+  $('peerAvatar').textContent=n[0];$('peerName').textContent=n;
+  renderBadge();renderMessages();renderSessions();
+  $('msgInput').disabled=!friend(n).online;
+  $('msgInput').placeholder=friend(n).online?'输入消息，回车发送…':'对方离线——去「档案 / 连接」发起直连';
+  $('sendBtn').disabled=!friend(n).online;
+  $('connLog').classList.add('hidden');
+}
+function renderBadge(){
+  const f=friend(current),b=$('peerBadge');
+  if(!f.online){b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off'}
+  else if(f.mode==='relay'){b.textContent='在线 · 经服务器中转（仍加密）';b.className='badge relay'}
+  else{b.textContent='在线 · P2P 直连';b.className='badge direct'}
+}
+function renderMessages(){
+  const box=$('messages');box.innerHTML='';
+  sessions[current].msgs.forEach(m=>{
+    const d=document.createElement('div');d.className='msg '+m.who;
+    d.innerHTML=esc(m.text)+(m.t!=='—'?'<span class="t">'+m.t+'</span>':'');
+    box.appendChild(d);
+  });
+  box.scrollTop=box.scrollHeight;
+}
+function pushMsg(n,who,text){const m={who,text,t:nowT()};sessions[n].msgs.push(m);sessions[n].lastT=Date.now();
+  if(current===n)renderMessages();else sessions[n].unread++;
+  renderSessions();return m}
+function send(){
+  const v=$('msgInput').value.trim();if(!v||!current)return;
+  $('msgInput').value='';pushMsg(current,'me',v);
+  const n=current;
+  setTimeout(()=>{ // 打字中 → 回复
+    if(current===n){const d=document.createElement('div');d.className='msg them typing';d.id='typing';d.textContent='对方正在输入…';$('messages').appendChild(d);$('messages').scrollTop=1e9}
+    setTimeout(()=>{
+      const pool=REPLIES[n]||REPLIES._default;
+      const wasCurrent=current===n;
+      pushMsg(n,'them',pool[Math.floor(Math.random()*pool.length)]);
+      if(wasCurrent){const tp=$('typing');if(tp)tp.remove()}
+    },1100);
+  },500);
+}
+
+/* ================= 寻找好友 ================= */
+function openFind(){$('findResult').innerHTML='';$('findName').value='';openModal('m-find');$('findName').focus()}
+function doSearch(){
+  const q=$('findName').value.trim(),box=$('findResult');
+  if(!q)return;
+  box.innerHTML='<div class="steps">向服务器查询「'+esc(q)+'」…</div>';
+  setTimeout(()=>{
+    if(me&&q===me.name){box.innerHTML='<div class="hint err" style="margin-top:10px">这是你自己的名字</div>';return}
+    if(friend(q)){box.innerHTML='<div class="hint ok" style="margin-top:10px">'+esc(q)+' 已在你的好友列表中</div>';return}
+    const r=REGISTRY.find(x=>x.name===q); // 精确匹配，无模糊
+    if(!r){box.innerHTML='<div class="hint err" style="margin-top:10px">未找到「'+esc(q)+'」——注意仅支持完整名字精确搜索</div>';return}
+    box.innerHTML=`
+      <div class="result-card">
+        <div class="rn"><span class="dot ${r.online?'on':''}"></span>${r.name}<span style="font-size:11px;color:var(--muted)">${r.online?'在线':'离线 · 上次 '+r.lastSeen}</span></div>
+        <div class="rf">标记 key：${r.fp}</div>
+      </div>
+      <div class="field"><label>填入 ${r.name} 的验证码（对方通过 Telegram 发给你）</label>
+        <div class="row"><input id="findCode" placeholder="如 204 815" style="font-family:Consolas,monospace" onkeydown="if(event.key==='Enter')verifyCode('${r.name}')">
+        <button class="btn-mini acc" onclick="verifyCode('${r.name}')">验证并添加</button></div>
+        <div class="hint err hidden" id="codeErr">验证码不正确</div>
+      </div>
+      <div class="steps hidden" id="addSteps"></div>`;
+    $('findCode').focus();
+  },450);
+}
+async function verifyCode(name){
+  const r=REGISTRY.find(x=>x.name===name);
+  if($('findCode').value.trim().replace(/\s/g,'')!==r.code.replace(/\s/g,'')){
+    $('codeErr').classList.remove('hidden');return;
+  }
+  $('codeErr').classList.add('hidden');
+  const st=$('addSteps');st.classList.remove('hidden');st.innerHTML='';
+  const step=async t=>{st.innerHTML+='<div>▸ '+t+'</div>';await sleep(700)};
+  await step('验证码正确 ✓');
+  await step('交换公钥，校验标记 key '+r.fp.slice(0,11)+'… ✓');
+  await step('WebRTC 握手中…（信令经服务器）');
+  await step(r.online?'直连已建立 ✓':'对方当前离线，档案已保存，待其上线');
+  friends.push({name:r.name,fp:r.fp,ip:r.ip,lastSeen:r.lastSeen,online:r.online,mode:r.online?'direct':'direct'});
+  sessions[r.name]={unread:0,lastT:Date.now(),msgs:[]};
+  closeModal('m-find');
+  openSession(r.name);
+  toast('「'+r.name+'」已添加为好友','ok');
+  if(r.online)setTimeout(()=>pushMsg(r.name,'them','加上了！我这边显示直连成功，走的是 P2P 通道 🔒'),800);
+}
+
+/* ================= 档案与直连重连 ================= */
+function curFriend(){return friend(current)}
+function openProfile(){
+  const f=curFriend();if(!f)return;
+  $('pfName').textContent=f.name;
+  $('pfFp').value=f.fp;$('pfIp').value=f.ip;
+  $('pfState').innerHTML=f.online?'<span style="color:var(--acc)">● 在线 · '+(f.mode==='direct'?'P2P 直连':'中转')+'</span>':'<span style="color:#56617a">● 离线 · 上次在线 '+f.lastSeen+'</span>';
+  $('pfConnect').style.display=f.online?'none':'block';
+  openModal('m-profile');
+}
+async function directConnect(){
+  const f=curFriend();closeModal('m-profile');
+  const log=$('connLog');log.classList.remove('hidden');log.innerHTML='';
+  const step=t=>{log.innerHTML+='<div>▸ '+t+'</div>';log.scrollTop=1e9};
+  renderBadge();
+  const b=$('peerBadge');b.textContent='连接中…';b.className='badge busy';
+  await sleep(600);
+  if($('pfIpChanged').checked){
+    step('直连 '+f.ip+' … 超时（IP 已失效）');
+    await sleep(800);
+    step('回退：向服务器按名字「'+f.name+'」查询…');
+    await sleep(800);
+    f.ip='203.0.113.99';$('pfIp').value=f.ip;
+    step('服务器返回新地址 '+f.ip+'，标记 key 校验一致 ✓');
+    await sleep(600);
+    step('建立直连 ✓');
+  }else{
+    step('直连 '+f.ip+' :4 dia…');
+    await sleep(800);
+    step('标记 key 校验一致 ✓ 建立直连');
+  }
+  f.online=true;f.mode='direct';f.lastSeen='现在在线';
+  await sleep(500);
+  log.classList.add('hidden');
+  renderBadge();openSessionState();
+  toast('与「'+f.name+'」重新建立直连','ok');
+  setTimeout(()=>pushMsg(f.name,'them','重连成功——凭 IP+key 直接拉起来的，没走注册表 🔒'),700);
+}
+function openSessionState(){$('msgInput').disabled=false;$('sendBtn').disabled=false;$('msgInput').placeholder='输入消息，回车发送…'}
+
+/* ================= 设置 ================= */
+function openSettings(){openModal('m-settings')}
+function changeCode(){
+  me.code=genCode();$('setCode').value=me.code;$('myCode').textContent=me.code;
+  toast('验证码已更换，旧码作废','ok');
+}
+function clearDemo(){if(confirm('清空演示数据并回到启动页？'))location.reload()}
+
+/* ================= 开发标注 ================= */
+function toggleDev(){
+  document.body.classList.toggle('dev');
+  const on=document.body.classList.contains('dev');
+  $('devToggle').classList.toggle('on',on);
+  $('devPanel').classList.toggle('open',on);
+}
+</script>
+</body>
+</html>
