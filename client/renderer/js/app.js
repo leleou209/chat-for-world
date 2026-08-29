@@ -1,0 +1,598 @@
+/* chat for world · 渲染层逻辑 —— 自 demo.html（建构14 版）迁移；B6 起逐步接入真实数据 */
+/* ================= 预填数据（vc=加好友验证码；id 仅服务器内部使用，不出现在 UI） ================= */
+const OFFICIAL={name:'官方服务',url:'wss://cfw-registry.example.workers.dev'};
+const REGISTRY=[
+  {name:'青野', fp:'3F:9A:C4:7E:11:0B:58:D2', vc:'204 815', online:true,  ip:'203.0.113.7',  lastSeen:'现在在线', space:{avatar:'hat',   sign:'山中何事？松花酿酒。',since:'2026-06-12',posts:['进山第三天，松花酒开坛 🍶','今天雾很大，像住在云里']}},
+  {name:'麦冬', fp:'7C:2E:91:04:AA:63:F0:3B', vc:'110 236', online:true,  ip:'198.51.100.17',lastSeen:'现在在线', space:{avatar:'sprout',sign:'慢慢来，比较快。',since:'2026-07-01',posts:['晒晒今天的麦子，金灿灿的']}},
+  {name:'Kite', fp:'B1:2C:58:D9:70:4E:22:9F', vc:'773 502', online:false, ip:'198.51.100.42',lastSeen:'2 小时前', space:{avatar:'kite',  sign:'风大，正好起飞。',since:'2026-05-20',posts:['风向评：今日西北风五级，适合起飞 ✓']}},
+  {name:'小舟', fp:'41:08:D3:6A:9C:15:F7:20', vc:'331 029', online:false, ip:'192.0.2.51',   lastSeen:'3 天前',   space:{avatar:'scarf', sign:'一号小舟。',since:'2026-04-02',posts:['船底补好了，明天出海']}},
+  {name:'小舟', fp:'96:2B:70:1E:44:C8:0A:53', vc:'664 872', online:true,  ip:'203.0.113.58', lastSeen:'现在在线', space:{avatar:'hp',    sign:'二号小舟（同名测试用）。',since:'2026-08-01',posts:['同名测试员的日常，请多关照']}},
+];
+const REPLIES={
+  '青野':['收到收到','哈哈这个通道挺稳的','我看了下连接信息，走的是 P2P 直连，延迟很低','🔒 这条也是端到端加密的','你那边要是显示"中转"就是打洞没成功，会自动降级'],
+  '_default':['收到','嗯嗯','好的 👍','再说详细点？']
+};
+let me=null, friends=[], sessions={}, current=null;
+
+/* ================= 工具 ================= */
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const nowT=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const today=()=>{const d=new Date();return (d.getMonth()+1)+'月'+d.getDate()+'日'};
+function genCode(){const s=String(Math.floor(100000+Math.random()*900000));return s.slice(0,3)+' '+s.slice(3)}
+function genFp(){return Array.from({length:8},()=>Math.floor(Math.random()*256).toString(16).padStart(2,'0')).join(':').toUpperCase()}
+function toast(msg,type){const t=document.createElement('div');t.className='toast'+(type?' '+type:'');t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),2800)}
+function copyText(t){if(!t){toast('暂无可复制的内容','err');return}
+  const fb=()=>{const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('已复制')}catch(e){toast('复制失败，请手动复制','err')}ta.remove()};
+  if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(()=>toast('已复制'),fb)}else fb()}
+function openModal(id){$(id).classList.remove('hidden')}
+function closeModal(id){$(id).classList.add('hidden')}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+const AV_IDS=['whale','hat','kite','scarf','hp','sprout'];
+const AV_NAMES={whale:'原版',hat:'帽帽',kite:'风筝',scarf:'围巾',hp:'乐手',sprout:'小芽'};
+function avatarHTML(sp){
+  if(sp.avatarImg)return '<img src="'+sp.avatarImg+'" alt="">';
+  if(AV_IDS.includes(sp.avatar))return '<svg class="wav" viewBox="0 0 96 96"><use href="#av-'+sp.avatar+'"/></svg>';
+  return esc(sp.avatar||'🙂');
+}
+function setAvatar(el,sp){el.innerHTML=avatarHTML(sp)}
+function rcpt(m){return m.read?'<svg class="ic" title="已读"><use href="#i-checks"/></svg>':'<svg class="ic sent" title="已送达"><use href="#i-check"/></svg>'}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel').classList.remove('open')}});
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.pcard,#peerName,.mav'))hidePeerCard();
+  if(!e.target.closest('.me-pop,.me-id'))closeMePop();
+});
+
+/* ================= 首启向导 ================= */
+let wiz={step:1,server:'official'};
+function wzGo(n){
+  if(n===3&&wiz.server==='custom'){
+    const u=$('wzUrl').value.trim();
+    if(!u.startsWith('ws')){$('wzUrlErr').classList.remove('hidden');return}
+    $('wzUrlErr').classList.add('hidden');
+  }
+  wiz.step=n;
+  [1,2,3].forEach(i=>{$('wz'+i).classList.toggle('hidden',i!==n);$('sd'+i).classList.toggle('on',i<=n)});
+  $('wz4').classList.add('hidden');
+}
+function wzNickCheck(){
+  const v=$('wzNick').value.trim(),h=$('wzNickHint');
+  if(v.length<2||v.length>16){h.textContent='昵称需要 2–16 个字符';h.className='hint mut';$('wz1Next').disabled=true;return}
+  h.textContent='昵称可用 ✓（允许重名，靠验证码与标记 key 区分）';h.className='hint ok';$('wz1Next').disabled=false;
+}
+function wzPick(el){
+  document.querySelectorAll('#wz2 .radio-opt').forEach(o=>o.classList.toggle('sel',o===el));
+  wiz.server=el.dataset.v;
+  $('wzUrl').classList.toggle('hidden',wiz.server!=='custom');
+  if(wiz.server==='custom')$('wzUrl').focus();
+}
+async function wzFinish(skipped){
+  const nick=$('wzNick').value.trim();
+  me={nick,fp:genFp(),code:null,vc:'',cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
+  let target=null;
+  if(!skipped){
+    if(wiz.server==='custom'){
+      const u=$('wzUrl').value.trim();
+      if(!u.startsWith('ws')){toast('自定义服务器地址无效','err');return}
+      me.servers.unshift({name:'自建服务器',url:u,bootstrapped:false});
+    }
+    target=me.servers[0];
+  }
+  [1,2,3].forEach(i=>{$('wz'+i).classList.add('hidden');$('sd'+i).classList.add('on')});
+  $('wz4').classList.remove('hidden');
+  $('wzEnter').classList.add('hidden');$('wzCodeBox').classList.add('hidden');
+  const seq=$('wzSeq');seq.innerHTML='';
+  const step=t=>{seq.innerHTML+='<div>▸ '+t+'</div>'};
+  if(skipped){
+    $('wz4Title').textContent='已跳过服务器连接';
+    step('未连接任何服务器——身份码将在首次连接时发放');
+    step('进入后可在「设置」中随时添加并连接服务器');
+  }else{
+    $('wz4Title').textContent='连接 '+target.name+'…';
+    me.cur=0;
+    await sleep(600);step('已连接 '+target.url);
+    await sleep(600);step('服务器握手完成，领取身份码…');
+    await sleep(500);
+    me.code=genCode();
+    step('完成 ✓');
+    $('wzCode').textContent=me.code;
+    $('wzCodeBox').classList.remove('hidden');
+  }
+  $('wzEnter').classList.remove('hidden');
+}
+function enterApp(){
+  $('wizard').classList.add('hidden');
+  $('screen-app').classList.remove('hidden');
+  renderIdentity();renderServers();seed();
+  toast(me.code?'身份码已领取并本地持久化（仅面向服务器）':'未连接服务器，可稍后在设置中连接', me.code?'ok':'');
+}
+
+/* ================= 侧栏渲染 ================= */
+function curSrv(){return me.cur>=0?me.servers[me.cur]:null}
+function renderIdentity(){
+  setAvatar($('meAv2'),me.space);setAvatar($('meAv3'),me.space);
+  $('meName2').textContent=me.nick;$('meName3').textContent=me.nick;
+  const s=curSrv();
+  const sub=s?(s.name+' · '+(s.bootstrapped?'已自举':'未自举')):'未连接服务器';
+  $('meSub2').textContent=sub;$('meSub3').textContent=sub;
+  $('meSub2').className='me-sub'+(s?'':' off');$('meSub3').className='me-sub'+(s?'':' off');
+  $('myCode').textContent=me.code||'未获取';
+  $('myCode').onclick=()=>copyText(me.code);
+  $('myFp').textContent=me.fp.slice(0,11)+'…';
+  $('myFp').onclick=()=>copyText(me.fp);
+  $('setCode').value=me.code||'（未连接服务器）';
+  $('bootBtn').innerHTML='<svg class="ic"><use href="#i-radio"/></svg>'+(s&&s.bootstrapped?'已自举':'自举');
+  $('bootBtn').title=(s&&s.bootstrapped)?'点击取消自举':'把昵称+验证码发布到当前服务器';
+  renderFavCount();
+}
+function renderSessions(){
+  const box=$('sessionList');
+  box.querySelectorAll('.sess').forEach(e=>e.remove());
+  Object.keys(sessions).sort((a,b)=>sessions[b].lastT-sessions[a].lastT).forEach(n=>{
+    const s=sessions[n],f=friend(n);
+    const d=document.createElement('div');
+    d.className='sess'+(current===n?' active':'');
+    d.innerHTML=`<div class="avatar">${f?avatarHTML(f):esc(n[0])}</div>
+      <div class="meta"><div class="n"><b>${esc(n)}</b><span>${s.msgs.length?s.msgs[s.msgs.length-1].t:''}</span></div>
+      <div class="prev">${s.msgs.length?(s.msgs[s.msgs.length-1].who==='me'?'我：':'')+esc(s.msgs[s.msgs.length-1].text):'（无消息）'}</div></div>
+      <span class="dot ${f&&f.online?'on':''}"></span>
+      ${s.unread?'<span class="unread">'+s.unread+'</span>':''}`;
+    d.onclick=()=>openSession(n);
+    box.appendChild(d);
+  });
+}
+function friend(n){return friends.find(f=>f.name===n)}
+
+/* ================= 自举（发布 / 取消） ================= */
+function onBootClick(){
+  const s=curSrv();
+  if(!s){toast('未连接服务器——请先在「设置」中连接','err');return}
+  if(s.bootstrapped){
+    s.bootstrapped=false;
+    renderIdentity();
+    toast('已取消自举：你在 '+s.name+' 上不再可被搜到','ok');
+    return;
+  }
+  $('bootNick').value=me.nick;
+  $('bootVc').value=me.vc||'';
+  openModal('m-boot');
+}
+async function doBootstrap(){
+  const s=curSrv();if(!s)return;
+  const nick=$('bootNick').value.trim(),vc=$('bootVc').value.trim();
+  if(nick.length<2||nick.length>16){toast('昵称需要 2–16 个字符','err');return}
+  closeModal('m-boot');
+  toast('正在向 '+s.name+' 发布「'+nick+'」…');
+  await sleep(900);
+  me.nick=nick;me.vc=vc;s.bootstrapped=true;
+  renderIdentity();
+  const clash=REGISTRY.some(r=>r.name===nick);
+  toast('自举完成：别人可以搜到你了'+(vc?'（需凭验证码加你）':'（未设验证码，任何人可加）'),'ok');
+  if(clash)setTimeout(()=>toast('服务器上存在同名用户——加好友时请认准验证码与标记 key'),900);
+}
+
+/* ================= 会话与聊天 ================= */
+function openSession(n){
+  current=n;sessions[n].unread=0;
+  $('chatEmpty').classList.add('hidden');$('chatBox').classList.remove('hidden');
+  const f=friend(n);
+  $('peerName').textContent=n;
+  $('peerSign').textContent=(f.space&&f.space.sign)?'「'+f.space.sign+'」':'';
+  hidePeerCard();
+  renderBadge();renderMessages();renderSessions();
+  $('msgInput').disabled=!f.online;
+  $('msgInput').placeholder=f.online?'输入消息，回车发送…':'对方离线——去「档案 / 连接」发起直连';
+  $('sendBtn').disabled=!f.online;
+  $('connLog').classList.add('hidden');
+}
+function renderBadge(){
+  const f=friend(current),b=$('peerBadge');
+  if(f.group){b.textContent='群聊 · '+(f.members.length+1)+' 人';b.className='badge direct';return}
+  if(!f.online){b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off'}
+  else if(f.mode==='relay'){b.textContent='在线 · 经服务器中转（仍加密）';b.className='badge relay'}
+  else{b.textContent='在线 · P2P 直连';b.className='badge direct'}
+}
+function renderMessages(){
+  const box=$('messages');box.innerHTML='';
+  const f=friend(current);
+  sessions[current].msgs.forEach((m,i)=>{
+    const av=m.who==='me'?avatarHTML(me.space):(m.from?avatarHTML(avatarOf(m.from)):avatarHTML(f));
+    const d=document.createElement('div');d.className='msg '+m.who;
+    let inner='';
+    if(m.from&&m.who==='them')inner+='<span class="from">'+esc(m.from)+'</span>';
+    if(m.img)inner+='<img class="msg-img" src="'+m.img+'" onclick="toast(\'演示：图片经 P2P 通道加密传输\')">';
+    if(m.file)inner+='<span class="fchip"><svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+'</i></span>';
+    if(m.text)inner+=esc(m.text);
+    inner+='<span class="t">'+(m.t!=='—'?m.t:'')+(m.who==='me'?rcpt(m):'')+'<svg class="ic st '+(m.star?'on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><use href="#i-star"/></svg></span>';
+    const avTap=m.who==='me'?"openSpace('me')":"openPersonCard('"+(m.from||current)+"')";
+    d.innerHTML='<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+avTap+'">'+av+'</div><div class="mbub">'+inner+'</div>';
+    box.appendChild(d);
+  });
+  box.scrollTop=box.scrollHeight;
+}
+function pushMsg(n,who,text,from,extra){const m={who,text,t:nowT(),read:who!=='me'};if(from)m.from=from;if(extra)Object.assign(m,extra);sessions[n].msgs.push(m);sessions[n].lastT=Date.now();
+  if(current===n)renderMessages();else sessions[n].unread++;
+  renderSessions();return m}
+function markRead(n){sessions[n].msgs.forEach(m=>{if(m.who==='me')m.read=true})}
+function send(){
+  const v=$('msgInput').value.trim();if(!v||!current)return;
+  $('msgInput').value='';pushMsg(current,'me',v);
+  botReply(current);
+}
+function botReply(n,kind){ // 演示对方：已读 → 打字中 → 回复
+  setTimeout(()=>{
+    if(current===n){const f2=friend(n);const d=document.createElement('div');d.className='msg them typing';d.id='typing';d.innerHTML='<div class="mav">'+avatarHTML(f2)+'</div><div class="mbub">对方正在输入…</div>';$('messages').appendChild(d);$('messages').scrollTop=1e9}
+    setTimeout(()=>{
+      markRead(n); // 对方看到消息 → 我的消息置为已读
+      const f=friend(n);
+      let pool=REPLIES[n]||REPLIES._default;
+      if(kind==='img')pool=['收到图片！','哈哈这张可以','截图挺清楚的'];
+      if(kind==='file')pool=['文件收到了 ✓','收到，我这边开始接收了'];
+      const from=(f&&f.group)?f.members[Math.floor(Math.random()*f.members.length)]:undefined;
+      const wasCurrent=current===n;
+      pushMsg(n,'them',pool[Math.floor(Math.random()*pool.length)],from);
+      if(wasCurrent){const tp=$('typing');if(tp)tp.remove();renderMessages()}
+    },1100);
+  },500);
+}
+function attachImg(inp){
+  const f=inp.files&&inp.files[0];if(!f||!current)return;
+  const rd=new FileReader();
+  rd.onload=e=>{pushMsg(current,'me','',null,{img:e.target.result});botReply(current,'img')};
+  rd.readAsDataURL(f);inp.value='';
+}
+function fmtSize(b){return b>1048576?(b/1048576).toFixed(1)+' MB':(b/1024).toFixed(0)+' KB'}
+function attachFile(inp){
+  const f=inp.files&&inp.files[0];if(!f||!current)return;
+  pushMsg(current,'me','',null,{file:{name:f.name,size:fmtSize(f.size)}});
+  botReply(current,'file');inp.value='';
+}
+
+/* ================= 搜索与加好友（凭验证码） ================= */
+function openFind(){
+  if(!curSrv()){toast('未连接服务器——请先在「设置」中连接','err');return}
+  $('findResult').innerHTML='';$('findName').value='';openModal('m-find');$('findName').focus();
+}
+function doSearch(){
+  const q=$('findName').value.trim(),box=$('findResult');
+  if(!q)return;
+  box.innerHTML='<div class="steps">向 '+esc(curSrv().name)+' 查询「'+esc(q)+'」…</div>';
+  setTimeout(()=>{
+    if(q===me.nick&&curSrv().bootstrapped){box.innerHTML='<div class="hint ok" style="margin-top:10px">这是你自己（已自举）</div>';return}
+    const matches=REGISTRY.filter(r=>r.name===q); // 完整昵称精确匹配
+    if(!matches.length){box.innerHTML='<div class="hint err" style="margin-top:10px">未找到「'+esc(q)+'」——注意仅支持完整昵称精确搜索</div>';return}
+    if(matches.length===1){renderPick(matches[0]);return}
+    window._matches=matches;
+    box.innerHTML='<div class="hint mut" style="margin-top:10px">找到 '+matches.length+' 位同名用户，请选中后填入其验证码：</div>'+
+      matches.map((r,i)=>`<div class="result-card"><div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><svg class="wav" style="width:17px;height:17px;border-radius:5px" viewBox="0 0 96 96"><use href="#av-${r.space.avatar}"/></svg>${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
+      <div class="rf">标记 key：${r.fp}</div>
+      <button class="btn-mini acc" style="margin-top:9px" onclick="renderPick(_matches[${i}])">选这位</button></div>`).join('');
+  },450);
+}
+let pick=null;
+function renderPick(r){
+  pick=r;
+  $('findResult').innerHTML=`
+    <div class="result-card">
+      <div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><svg class="wav" style="width:17px;height:17px;border-radius:5px" viewBox="0 0 96 96"><use href="#av-${r.space.avatar}"/></svg>${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
+      <div class="rf">标记 key：${r.fp}</div>
+    </div>
+    <div class="field"><label>填入 ${esc(r.name)} 的<b>加好友验证码</b>（对方通过 Telegram 告诉你）</label>
+      <div class="row"><input id="findCode" placeholder="如 ${r.vc}" style="font-family:var(--mono)" onkeydown="if(event.key==='Enter')verifyPick()">
+      <button class="btn-mini acc" onclick="verifyPick()">验证并添加</button></div>
+      <div class="hint err hidden" id="codeErr">验证码不正确——请核对对方发给你的码</div>
+    </div>
+    <div class="steps hidden" id="addSteps"></div>`;
+  $('findCode').focus();
+}
+async function verifyPick(){
+  const r=pick;
+  if($('findCode').value.trim().replace(/\s/g,'')!==r.vc.replace(/\s/g,'')){
+    $('codeErr').classList.remove('hidden');return;
+  }
+  $('codeErr').classList.add('hidden');
+  const st=$('addSteps');st.classList.remove('hidden');st.innerHTML='';
+  const step=async t=>{st.innerHTML+='<div>▸ '+t+'</div>';await sleep(700)};
+  await step('验证码正确 ✓');
+  await step('交换公钥，校验标记 key '+r.fp.slice(0,11)+'… ✓');
+  await step('WebRTC 握手中…（信令经服务器）');
+  await step(r.online?'直连已建立 ✓':'对方当前离线，档案已保存，待其上线');
+  friends.push({name:r.name,fp:r.fp,ip:r.ip,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space});
+  sessions[r.name]={unread:0,lastT:Date.now(),msgs:[]};
+  closeModal('m-find');
+  openSession(r.name);
+  toast('「'+r.name+'」已添加为好友','ok');
+  if(r.online)setTimeout(()=>pushMsg(r.name,'them','加上了！我核对过你的验证码和标记 key，直连成功 🔒'),800);
+}
+
+/* ================= 资料弹卡（QQ式）/ 身份栏弹窗 / 收藏 / 直连 ================= */
+function curFriend(){return friend(current)}
+function toggleMePop(){$('mePop').classList.toggle('hidden')}
+function closeMePop(){$('mePop').classList.add('hidden')}
+function hidePeerCard(){$('peerCard').classList.add('hidden')}
+function badgeHTML(f){
+  if(f.group)return '<span class="badge direct">群聊 · '+(f.members.length+1)+' 人</span>';
+  if(!f.online)return '<span class="badge off">离线 · 上次 '+f.lastSeen+'</span>';
+  return f.mode==='relay'?'<span class="badge relay">在线 · 经服务器中转</span>':'<span class="badge direct">在线 · P2P 直连</span>';
+}
+let cardPerson=null;
+function personByName(n){
+  const f=friend(n);if(f)return f;
+  const r=REGISTRY.find(x=>x.name===n);
+  if(r)return {name:r.name,fp:r.fp,ip:r.ip,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space,vc:r.vc};
+  return null;
+}
+function cardF(){return personByName(cardPerson)}
+function openChatWith(n){hidePeerCard();openSession(n)}
+function togglePeerCard(){if(current)openPersonCard(current)}
+function openPersonCard(n){
+  const p=personByName(n);if(!p)return;
+  cardPerson=n;
+  const pc=$('peerCard');
+  pc.innerHTML=p.group?groupCardHTML(p):friendCardHTML(p,n===current);
+  pc.classList.remove('hidden');
+}
+function friendCardHTML(f,isCur){
+  const canChat=!!friend(f.name);
+  return `<button class="pc-x" onclick="hidePeerCard()"><svg class="ic"><use href="#i-x"/></svg></button>
+  <div class="pc-head"><div class="avatar sp-avatar">${avatarHTML(f)}</div>
+    <div style="min-width:0"><div class="pc-n">${esc(f.name)}</div>${badgeHTML(f)}</div></div>
+  ${(f.space&&f.space.sign)?'<div class="pc-sign">「'+esc(f.space.sign)+'」</div>':''}
+  <div class="pc-kv"><span>标记 key（公钥指纹）</span><span class="v" title="点击复制" onclick="copyText(cardF().fp)">${f.fp}</span></div>
+  ${(f.ip&&f.ip!=='—')?'<div class="pc-kv"><span>最近 IP</span><span class="v" title="点击复制" onclick="copyText(cardF().ip)">'+f.ip+'</span></div>':''}
+  <div class="pc-kv"><span>上次在线</span><span>${f.online?'现在在线':f.lastSeen}</span></div>
+  ${(isCur&&canChat&&!f.online)?'<label class="pc-demo"><input type="checkbox" id="pfIpChanged" style="width:auto"> 模拟对方 IP 已变化（演示回退）</label>':''}
+  <span class="pc-sec">TA 的晒晒</span>
+  ${(f.space&&f.space.posts&&f.space.posts.length)?f.space.posts.slice(0,2).map(p=>'<div class="post"><div class="pt">'+esc(p.text)+(p.img?' 🖼':'')+'<div class="ptm">'+esc(p.t)+'</div></div></div>').join(''):'<div class="hint mut" style="margin:4px 0">还没有动态</div>'}
+  <div class="pc-btns">
+    ${(canChat&&!isCur)?'<button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openChatWith(cardPerson)"><svg class="ic"><use href="#i-send"/></svg>发消息</button>':''}
+    <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openSpace(cardPerson)"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>
+    ${(isCur&&canChat&&!f.online)?'<button class="btn-connect" onclick="directConnect()"><svg class="ic"><use href="#i-zap"/></svg>直连</button>':''}
+  </div>`;
+}
+function avatarOf(name){
+  if(name==='我'||name===me.nick)return me.space;
+  const r=REGISTRY.find(x=>x.name===name);
+  return r?r.space:{avatar:name[0]};
+}
+function groupCardHTML(f){
+  const all=['我'].concat(f.members);
+  return `<button class="pc-x" onclick="hidePeerCard()"><svg class="ic"><use href="#i-x"/></svg></button>
+  <div class="pc-head"><div class="avatar sp-avatar">${avatarHTML(f)}</div>
+    <div style="min-width:0"><div class="pc-n">${esc(f.name)}</div>${badgeHTML(f)}</div></div>
+  <span class="pc-sec">成员（${all.length}）· 点成员可看资料</span>
+  <div class="pc-members">${all.map(m=>{
+    const sp=avatarOf(m);const on=m==='我'?true:(REGISTRY.find(x=>x.name===m)||{}).online;
+    const tap=m==='我'?"openSpace('me')":"openPersonCard('"+m+"')";
+    return '<div class="pc-m" style="cursor:pointer" onclick="'+tap+'"><div class="avatar">'+avatarHTML({avatar:sp.avatar})+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span><span class="dot '+(on?'on':'')+'"></span></div>'}).join('')}</div>
+  <div class="pc-kv" style="margin-top:9px"><span>群验证码（拉人用）</span><span class="v" title="点击复制" onclick="copyText(cardF().vc)">${f.vc}</span></div>
+  <div class="hint mut" style="margin-top:8px">邀请成员：把群验证码发给朋友，对方凭码入群（协议规划中）</div>`;
+}
+async function directConnect(){
+  const f=curFriend();
+  if(!f||f.group){toast('群聊成员间直连 mesh——协议规划中','err');return}
+  hidePeerCard();
+  const log=$('connLog');log.classList.remove('hidden');log.innerHTML='';
+  const step=t=>{log.innerHTML+='<div>▸ '+t+'</div>';log.scrollTop=1e9};
+  const b=$('peerBadge');b.textContent='连接中…';b.className='badge busy';
+  await sleep(600);
+  if($('pfIpChanged')&&$('pfIpChanged').checked){
+    step('直连 '+f.ip+' … 超时（IP 已失效）');
+    await sleep(800);
+    step('回退：向服务器按昵称「'+f.name+'」+身份码查询…');
+    await sleep(800);
+    f.ip='203.0.113.99';
+    step('服务器返回新地址 '+f.ip+'，标记 key 校验一致 ✓');
+    await sleep(600);
+    step('建立直连 ✓');
+  }else{
+    step('直连 '+f.ip+' …');
+    await sleep(800);
+    step('标记 key 校验一致 ✓ 建立直连');
+  }
+  f.online=true;f.mode='direct';f.lastSeen='现在在线';
+  await sleep(500);
+  log.classList.add('hidden');
+  renderBadge();openSessionState();
+  toast('与「'+f.name+'」重新建立直连','ok');
+  setTimeout(()=>{markRead(f.name);pushMsg(f.name,'them','重连成功——凭 IP+key 直接拉起来的，没走服务器 🔒')},700);
+}
+function openSessionState(){$('msgInput').disabled=false;$('sendBtn').disabled=false;$('msgInput').placeholder='输入消息，回车发送…'}
+
+/* ================= 星标收藏 ================= */
+function toggleStar(i){
+  const m=sessions[current].msgs[i];if(!m)return;
+  m.star=!m.star;
+  toast(m.star?'已星标收藏':'已取消星标');
+  renderMessages();renderFavCount();
+}
+function renderFavCount(){
+  let c=0;Object.values(sessions).forEach(s=>s.msgs.forEach(m=>{if(m.star)c++}));
+  const el=$('favCount');if(el)el.textContent=c?('('+c+')'):'';
+}
+function openFav(){
+  const rows=[];
+  Object.keys(sessions).forEach(n=>sessions[n].msgs.forEach((m,i)=>{if(m.star)rows.push({n,m})}));
+  $('favList').innerHTML=rows.length
+    ?rows.map(r=>'<div class="post" style="cursor:pointer" onclick="closeModal(\'m-fav\');openSession(\''+esc(r.n)+'\')"><div class="pt"><b style="font-size:11px;color:var(--accent-ink)">'+esc(r.n)+'</b><div>'+esc(r.m.text||(r.m.img?'[图片]':'[文件] '+esc(r.m.file.name)))+'</div><div class="ptm">'+esc(r.m.t)+'</div></div></div>').join('')
+    :'<div class="hint mut" style="margin-top:6px">还没有星标消息——把鼠标移到消息上，点时间旁的 ☆ 试试</div>';
+  openModal('m-fav');
+}
+
+/* ================= 个人空间（头像/签名/晒晒动态） ================= */
+function openSpace(who){
+  const body=$('spaceBody');
+  if(who==='me'){
+    body.innerHTML=`
+      <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-card"/></svg>我的空间</h3>
+      <div class="sub">本地存储，接入多个服务器也保持不变；朋友与你连接后可查看。</div>
+      <div class="sp-head">
+        <div class="avatar sp-avatar" id="spAvPrev"></div>
+        <div style="flex:1">
+          <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-cam"/></svg>上传图片头像<input type="file" accept="image/*" hidden onchange="loadAvatar(this)"></label>
+          <button class="btn-mini" style="margin-left:6px" onclick="clearAvatarImg()">清除上传图片</button>
+          <div class="hint mut">图片仅存本机，优先于默认头像显示（正式版随空间加密存储并经 P2P 同步给朋友）</div>
+        </div>
+      </div>
+      <div class="field"><label>默认头像 · 泡泡鲸变体（点击选用）</label><div class="av-grid" id="avGrid"></div></div>
+      <div class="field"><label>昵称</label><input id="spNick" value="${esc(me.nick)}" maxlength="16">
+        <div class="hint mut">修改后，下次自举将使用新昵称</div></div>
+      <div class="field"><label>签名</label><input id="spSign" value="${esc(me.space.sign)}" maxlength="40" placeholder="写一句放在空间里的话"></div>
+      <div class="field">
+        <label>晒晒动态（本地保存 · 朋友连接后可看）</label>
+        <div class="row">
+          <input id="postText" maxlength="120" placeholder="晒晒今天的…" onkeydown="if(event.key==='Enter')doPost()">
+          <button class="btn-mini acc" onclick="doPost()"><svg class="ic"><use href="#i-send"/></svg>发布</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-img"/></svg>配图<input type="file" accept="image/*" hidden onchange="postImgPick(this)"></label>
+          <span class="hint mut" id="postImgChip" style="margin:0">${postImg?'已选配图 ✓':'可选一张配图'}</span>
+        </div>
+      </div>
+      <div id="postList"></div>
+      <button class="btn-primary" style="width:100%;margin-top:14px" onclick="saveSpace()">保存资料到本机</button>`;
+    setAvatar($('spAvPrev'),me.space);
+    renderAvGrid();
+    renderPosts();
+  }else{
+    const p=personByName(who);if(!p)return;
+    const sp=p.space||{avatar:p.avatar,sign:'（对方未设置）',since:'—',posts:[]};
+    body.innerHTML=`
+      <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-card"/></svg>${esc(p.name)} 的空间</h3>
+      <div class="sub">经加密通道从对方本机读取（演示数据）。</div>
+      <div class="sp-head"><div class="avatar sp-avatar">${avatarHTML(p)}</div>
+        <div><div style="font-weight:700;font-size:15px">${esc(p.name)}</div><div class="sp-sign">${esc(sp.sign)}</div></div></div>
+      <div class="sp-meta">加入于 ${esc(sp.since)} · 标记 key：${esc(p.fp)}</div>
+      <label style="display:block;font-size:12px;color:var(--muted);margin:12px 0 2px">TA 的晒晒</label>
+      ${(sp.posts&&sp.posts.length)?sp.posts.map(p2=>'<div class="post"><div class="pt">'+esc(p2.text)+(p2.img?'<img class="msg-img" style="max-width:170px" src="'+p2.img+'">':'')+'<div class="ptm">'+esc(p2.t)+'</div></div></div>').join(''):'<div class="hint mut" style="margin-top:8px">还没有动态</div>'}`;
+  }
+  openModal('m-space');
+}
+function renderPosts(){
+  const box=$('postList');if(!box)return;
+  box.innerHTML=(me.space.posts&&me.space.posts.length)
+    ?me.space.posts.map((p,i)=>`<div class="post"><div class="pt">${esc(p.text)}${p.img?'<img class="msg-img" style="max-width:170px" src="'+p.img+'">':''}<div class="ptm">${esc(p.t)}</div></div><button class="del" title="删除" onclick="delPost(${i})"><svg class="ic"><use href="#i-trash"/></svg></button></div>`).join('')
+    :'<div class="hint mut" style="margin-top:8px">还没有动态，晒一条试试</div>';
+}
+let postImg=null;
+function postImgPick(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=e=>{postImg=e.target.result;const c=$('postImgChip');if(c)c.textContent='已选配图 ✓'};
+  rd.readAsDataURL(f);
+}
+function doPost(){
+  const v=$('postText').value.trim();
+  if(!v&&!postImg)return;
+  me.space.posts.unshift({text:v||(postImg?'[图片]':''),img:postImg||null,t:'今天 '+nowT()});
+  postImg=null;
+  $('postText').value='';renderPosts();
+  const c=$('postImgChip');if(c)c.textContent='可选一张配图';
+  toast('已发布到我的空间（本机）','ok');
+}
+function delPost(i){me.space.posts.splice(i,1);renderPosts()}
+function loadAvatar(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=e=>{me.space.avatarImg=e.target.result;setAvatar($('spAvPrev'),me.space);renderAvGrid()};
+  rd.readAsDataURL(f);
+}
+function clearAvatarImg(){me.space.avatarImg=null;if($('spAvPrev'))setAvatar($('spAvPrev'),me.space);if($('avGrid'))renderAvGrid()}
+function renderAvGrid(){
+  const g=$('avGrid');
+  g.innerHTML=AV_IDS.map(id=>`<div class="av-sw ${(!me.space.avatarImg&&me.space.avatar===id)?'sel':''}" title="${AV_NAMES[id]}" onclick="pickAv('${id}')"><svg viewBox="0 0 96 96"><use href="#av-${id}"/></svg></div>`).join('');
+}
+function pickAv(id){me.space.avatar=id;me.space.avatarImg=null;setAvatar($('spAvPrev'),me.space);renderAvGrid();toast('已选用默认头像：'+AV_NAMES[id])}
+function saveSpace(){
+  const nick=$('spNick').value.trim();
+  if(nick.length>=2&&nick.length<=16)me.nick=nick;
+  me.space.sign=$('spSign').value.trim();
+  closeModal('m-space');renderIdentity();
+  toast('空间已保存到本机','ok');
+}
+
+/* ================= 设置（多服务器 / 验证码 / 身份码） ================= */
+function openSettings(){renderServers();renderLook();openModal('m-settings')}
+function setTab(t){
+  document.querySelectorAll('.set-tab').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
+  document.querySelectorAll('.set-pane').forEach(el=>el.classList.toggle('hidden',el.id!=='sp-'+t));
+}
+let zoom=100;
+function setTheme(t){document.body.dataset.theme=t;renderLook();toast(t==='deep'?'已切换：深海 · 夜航':'已切换：纸白 · 日间','ok')}
+function setZoom(z){zoom=z;document.body.style.zoom=z/100;renderLook()}
+function renderLook(){
+  const t=document.body.dataset.theme||'paper';
+  document.querySelectorAll('.theme-card').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
+  document.querySelectorAll('.zoom-btn').forEach(el=>el.classList.toggle('sel',+el.dataset.z===zoom));
+}
+function renderServers(){
+  const box=$('srvList');box.innerHTML='';
+  me.servers.forEach((s,i)=>{
+    const d=document.createElement('div');d.className='srvrow';
+    d.innerHTML=`<div><div>${esc(s.name)} ${i===me.cur?'<span class="cur">· 当前</span>':''}</div><div class="su">${esc(s.url)}${s.bootstrapped?' · 已自举':''}</div></div>
+      <div>${i===me.cur?'<button class="btn-mini" disabled>当前</button>':'<button class="btn-mini acc" onclick="connectServer('+i+')">连接</button>'}</div>`;
+    box.appendChild(d);
+  });
+}
+async function connectServer(i){
+  const s=me.servers[i];
+  toast('正在连接 '+s.name+'…');
+  await sleep(700);
+  me.cur=i;s.bootstrapped=false;
+  let msg='已连接 '+s.name;
+  if(!me.code){me.code=genCode();msg+='，身份码已发放'}
+  closeModal('m-settings');renderIdentity();renderServers();
+  toast(msg+'（在该服务器需重新自举）','ok');
+}
+function addServer(){
+  const u=$('newSrv').value.trim(),err=$('srvErr');
+  if(!u.startsWith('ws')){err.classList.remove('hidden');return}
+  err.classList.add('hidden');
+  me.servers.push({name:'自建服务器 #'+me.servers.length,url:u,bootstrapped:false});
+  $('newSrv').value='';renderServers();
+  toast('已添加，点「连接」切换过去');
+}
+let clearArm=false,clearTimer=null;
+function clearDemo(btn){
+  if(!clearArm){
+    clearArm=true;btn.innerHTML='<svg class="ic"><use href="#i-trash"/></svg>再点一次确认清空';btn.classList.add('danger');
+    clearTimer=setTimeout(()=>{clearArm=false;btn.innerHTML='<svg class="ic"><use href="#i-trash"/></svg>清空演示数据并重启';btn.classList.remove('danger')},2600);
+    return;
+  }
+  clearTimeout(clearTimer);location.reload();
+}
+
+/* ================= 开发标注 ================= */
+function toggleDev(){
+  document.body.classList.toggle('dev');
+  const on=document.body.classList.contains('dev');
+  $('devToggle').classList.toggle('on',on);
+  $('devPanel').classList.toggle('open',on);
+}
+
+/* ================= 启动种子（演示便捷：预置两位好友） ================= */
+function seed(){
+  const mk=r=>({name:r.name,fp:r.fp,ip:r.ip,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space});
+  friends=[mk(REGISTRY[0]),mk(REGISTRY[2])];
+  const t=nowT();
+  sessions={
+    '青野':{unread:0,lastT:Date.now()-6e5,msgs:[
+      {who:'them',text:'喂？能看见我发的吗',t:t,read:true},
+      {who:'me',  text:'能，收到了。你现在走的是直连吗',t:t,read:true},
+      {who:'them',text:'对，连接信息里是绿色「P2P 直连」，没经过中转',t:t,read:true},
+      {who:'me',  text:'稳。以后就靠这个聊了 🔒',t:t,read:true},
+      {who:'them',text:'记录都在你本地加密存着，服务器只过手密文',t:t,read:true},
+    ]},
+    'Kite':{unread:1,lastT:Date.now()-72e5,msgs:[
+      {who:'them',text:'上次聊到一半掉线了。回头用档案里的 IP+key 直接拉我就行',t:'—',read:true},
+    ]},
+  };
+  // 群聊演示会话（协议规划中，UI 预演）
+  friends.push({name:'泡泡鲸测试群',group:true,fp:'—',ip:'—',lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',members:['青野','Kite','麦冬'],vc:'777 000'});
+  sessions['泡泡鲸测试群']={unread:0,lastT:Date.now()-3e5,msgs:[
+    {who:'them',from:'青野',text:'群里测试：大家能收到吗',t:t,read:true},
+    {who:'me',  text:'能，群消息也走端到端加密',t:t,read:true,star:true},
+    {who:'them',from:'麦冬',text:'+1，延迟不错',t:t,read:true},
+  ]};
+  renderSessions();
+}

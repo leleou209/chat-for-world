@@ -93,3 +93,8 @@
   - 思路：按 plan.md 进入开发，B2 的 Worker 骨架与 B1 结构一体完成，一次验收。
   - 计划：client/（Electron 主进程窗口 + preload contextBridge 占位 + renderer 占位页）与 server/（wrangler.toml 三 DO 绑定 + worker.js 路由 + dos.js 回声占位）；.gitignore 扩充 node_modules/dist/.wrangler。
   - 结果：完成。依赖安装就绪（electron 33 / wrangler 3）；computer use 实操验收通过——Electron 窗口截图正常（标题/Logo/preload 桥版本 0.1.0-skeleton·win32），`wrangler dev` 三路由 /registry /signal /relay 回声正常、未知路由 404。下一步：B4 客户端身份模块。
+
+- **建构 19 · B3 demo UI 迁移进 Electron**（renderer 三文件 + 双主题验收）
+  - 思路：用脚本把 demo.html 机械拆分为 renderer/index.html + css/app.css + js/app.js，避免手工转录出错；UI 基准与产品代码从此同源。
+  - 计划：正则抽取 style/script/body 与 head 内 link；favicon 重写为完全 URL 编码的 data URI（首次生成时 `<link[^>]+>` 正则在 favicon 内嵌 `<svg>` 的 `>` 处截断、引号未闭合吞掉了 CSS link，导致整页裸奔——已定位并修复）。
+  - 结果：完成。computer use 实操验收：向导四步（昵称 nik→官方服务→教程→领身份码 344 671→进入聊天）、主界面（侧栏/会话/群聊/未读点/底部身份栏）、设置外观栏切换「深海·夜航」全深色生效，均与 demo 一致。修复记录：data URI 必须编码后内嵌，raw `<>` 会被 HTML 解析器吞标签。
