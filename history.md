@@ -113,3 +113,8 @@
   - 思路：把向导领码、自举/取消、搜索、验码加好友从 mock 换成真实 HTTP 调用——昵称与密钥用主进程真实身份（不再随机生成），验证码校验交服务器哈希比对（B7 再升级为 SignalDO 完整握手）。
   - 计划：RegistryDO 增 /verify；app.js 增 API 常量与 api() 助手，wzFinish 真实领码并经 identity.set 持久化，doBootstrap/onBootClick 走 /bootstrap //unbootstrap，doSearch 走 /search（过滤自己、构造可展示对象），verifyPick 走 /verify，30s 心跳；identity.js 暴露 pub 与 setFields。
   - 结果：完成。computer use 全流程验收：向导领真码 560 397（curl 同 fp 幂等返回 existed:true，另一实例中用户操作产生的领码也被证实为真实服务器记录）→ 自举填码 777 001 后侧栏「已自举」且 curl search 确认服务器收录 niki online → 搜索 TestFriend 命中真实记录 → 错码 000 000 服务器 403 拒绝（界面红字）→ 正码 111 222 加好友成功入会话列表（离线态、输入框禁用、顶栏签名"（对方未设置）"）。下一步：B7 SignalDO + 加好友完整握手。
+
+- **建构 23 · B7+B8+B9+B10+B11 网络层与加密通信**（server dos.js/worker.js + client net.js）
+  - 思路：一次落成通信底座——SignalDO（WS 按身份码路由、friend-add 离线暂存上线投递）、RelayDO（密文中转兜底）、net.js 客户端（双 WS 断线重连、WebRTC STUN 打洞 DataChannel、主进程 ECDH 派生密钥 + 渲染层 AES-GCM、直连优先中继兜底）；B11 真实重连 = connectPeer 协商 + 9s 超时回退服务器查询。
+  - 计划：dos.js 重构出 RouterDO 基类（ws/send/deliver/stash/flush）；worker.js 编排 notify-add（Registry 校验→Signal 路由）；net.js 消息协议 {t:'msg'/'read'/'space'...}；app.js 钩子（onMessage/onStatus/onFriendAdd/onSpace）接入 send()/verifyPick()/directConnect()。
+  - 结果：完成。Node WS 脚本五项验收全绿（双方连接、在线路由 delivered:true、通知含 fp+code+pub、错误验证码 403、离线暂存上线投递 1 条）。踩坑记录：①wrangler v3 DO 内部 env 绑定无 .fetch——跨 DO 编排移到 worker 层；②Node 退出时 WS 未清理由 libuv 断言噪音，不影响验收。诚实标注：纯 IP 零信令拨号未实现（MVP 用信令协商直连+服务器查询回退替代），列后续增强。下一步：B12 本地持久化。

@@ -13,6 +13,28 @@ function json(obj, status = 200) {
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+
+    // B7：加好友通知——worker 层编排：先经 RegistryDO 校验验证码，再转发 SignalDO 路由
+    if (path === '/signal/notify-add' && request.method === 'POST') {
+      const body = await request.json();
+      if (!body.fromFp || !body.toFp || !body.vc) return json({ ok: false, error: 'fromFp/toFp/vc required' }, 400);
+      if (body.fromFp === body.toFp) return json({ ok: false, error: 'cannot add self' }, 400);
+      const reg = env.REGISTRY.get(env.REGISTRY.idFromName('global'));
+      const v = await reg.fetch(new Request('https://internal/registry/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ fp: body.toFp, vc: body.vc })
+      }));
+      const vj = await v.json();
+      if (!vj.ok) return json({ ok: false, error: vj.error || 'verify failed' }, 403);
+      const sig = env.SIGNAL.get(env.SIGNAL.idFromName('global'));
+      return sig.fetch(new Request('https://internal/signal/notify-add', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ fromFp: body.fromFp, fromCode: body.fromCode, fromNick: body.fromNick, fromPub: body.fromPub, toCode: vj.code })
+      }));
+    }
+
     const ns = {
       registry: env.REGISTRY,
       signal: env.SIGNAL,

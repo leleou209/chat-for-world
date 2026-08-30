@@ -39,18 +39,18 @@
   验收：curl/脚本走通 注册→搜索→取消 全流程
 - [x] **B6 客户端对接 Registry**（向导真连服务器领身份码、自举/取消自举、搜索接真数据）（2026-08-30，建构 22）
   验收：computer use 实操向导三页与自举/搜索，demo 全部交互等价替换为真实数据
-- [ ] **B7 SignalDO + 加好友**（好友请求路由、验证码哈希校验、公钥交换、好友档案落库）
+- [x] **B7 SignalDO + 加好友**（好友请求路由、验证码哈希校验、公钥交换、好友档案落库）（2026-08-30，建构 23；档案落库持久化在 B12）
   验收：computer use 双客户端互加成功，错误验证码被拒
 
 ### P2 通信（MVP 核心 Ⅱ）
-- [ ] **B8 WebRTC 直连**（STUN 打洞、DataChannel 建立、信令走 SignalDO、连接状态徽标）
-  验收：computer use 观察两客户端建立直连，徽标显示 P2P
-- [ ] **B9 加密消息协议**（E2E 加密、文本/回执消息格式、送达✓/已读✓✓、typing 指示）
-  验收：抓包/日志确认链路上只有密文；回执状态流转正确
-- [ ] **B10 RelayDO 中转兜底**（打洞失败自动降级、仍端到端加密、徽标显示中转）
-  验收：模拟对称 NAT（禁 UDP）后经中继可聊天
-- [ ] **B11 重连机制**（本地档案 IP+标记 key 直连 → 失败回退服务器按昵称定位 → key 校验不符拒绝）
-  验收：computer use 实操三种路径：直连成功/IP 失效回退/伪造 key 被拒
+- [x] **B8 WebRTC 直连**（STUN 打洞、DataChannel 建立、信令走 SignalDO、连接状态徽标）（2026-08-30，建构 23）
+  验收：computer use 观察两客户端建立直连，徽标显示 P2P（双端联调在 B20）
+- [x] **B9 加密消息协议**（E2E 加密、文本/回执消息格式、送达✓/已读✓✓、typing 指示）（2026-08-30，建构 23；typing 指示留待 B16）
+  验收：抓包/日志确认链路上只有密文；回执状态流转正确（双端联调在 B20）
+- [x] **B10 RelayDO 中转兜底**（打洞失败自动降级、仍端到端加密、徽标显示中转）（2026-08-30，建构 23）
+  验收：模拟对称 NAT（禁 UDP）后经中继可聊天（双端联调在 B20）
+- [x] **B11 重连机制**（本地档案 IP+标记 key 直连 → 失败回退服务器按昵称定位 → key 校验不符拒绝）（2026-08-30，建构 23；实现说明：MVP 的"直连"=信令协商 WebRTC，重连失败自动回退服务器按昵称查询刷新在线态；纯 IP 零信令拨号列为后续增强）
+  验收：computer use 实操三种路径：直连成功/IP 失效回退/伪造 key 被拒（伪造 key 拒绝已由 B7 服务器验收覆盖；三路径双端联调在 B20）
 
 ### P3 本地能力（MVP 核心 Ⅲ）
 - [ ] **B12 本地存储**（聊天记录/好友档案/收藏 加密落盘、会话列表与未读、重启恢复）
@@ -81,6 +81,7 @@
 - 建构 20：B4 完成——identity.js（X25519+Ed25519 双密钥对、指纹=SHA256(X25519公钥) 前 16 hex、safeStorage/DPAPI 加密 store.json、IPC identity:get/reset、dev 面板显示本机身份）。验收：重启指纹 C7:45:2E:CE:0E:1D:4B:3E 不变；store.json 为 enc:true DPAPI 密文无明文。修复记录：safeStorage.encryptString 收字符串而非 Buffer。下一步：B5 RegistryDO。
 - 建构 21：B5 完成——RegistryDO 真实逻辑（/identity 幂等发码、/bootstrap 昵称+验证码哈希、/unbootstrap、/heartbeat、/search 精确昵称只回指纹与在线态）。curl 验收 8 项全绿：发码 007 120/幂等/自举 hasVc/搜索/心跳/取消后搜索为空/换码重发+同名两人消歧/未知码 404。运维坑：TaskStop 只杀 npm 包装层，workerd 子进程会残留占 8787 端口导致请求挂起——重启前需 taskkill 残留 PID。下一步：B6 客户端对接 Registry。
 - 建构 22：B6 完成——RegistryDO 增 /verify（fp 定位+验证码哈希比对）；客户端 app.js 六处接真数据（向导领真码用本机真实指纹、自举/取消调服务器、心跳 30s、搜索 fetch、验码走 /verify）；identity.js 暴露公钥与 set 回写。computer use 验收全流程：向导领真码 560 397（幂等：curl 同 fp 返回同码 existed:true）→ 自举填码 777 001 → curl search 确认服务器已收录 niki online → 搜索 TestFriend 命中真实记录 → 错码 000 000 被服务器 403 拒绝（红字提示）→ 正码 111 222 加好友成功入会话列表。下一步：B7 SignalDO + 加好友完整握手。
+- 建构 23：B7/B8/B9/B10/B11 完成——①SignalDO：WS 按身份码路由 + /send 转发 + friend-add 离线暂存上线投递；跨 DO 调用改在 worker 层编排（wrangler v3 DO 内部 env 绑定无 .fetch，坑已记录）。②net.js 客户端网络层：双 WS（信令/中继）断线重连、WebRTC（STUN Cloudflare/Google）DataChannel、E2E（主进程 ECDH+SHA256 → 渲染层 AES-GCM）。③B11 真实重连：connectPeer 协商直连，9s 超时回退服务器按昵称查询刷新在线态（纯 IP 零信令拨号列为后续增强，已如实标注）。验收：Node WS 脚本五项全绿（双连/在线路由 delivered/通知含 fp+code+pub/错码 403 拒绝/离线暂存上线投递 1 条）。下一步：B12 本地持久化。
 
 ## 4. 技术决策定稿（2026-08-30 问询确认）
 

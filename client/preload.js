@@ -8,5 +8,8 @@ contextBridge.exposeInMainWorld('cfw', {
     get: () => ipcRenderer.invoke('identity:get'),
     reset: () => ipcRenderer.invoke('identity:reset'),
     set: (patch) => ipcRenderer.invoke('identity:set', patch)
+  },
+  crypto: {
+    shared: (peerPubB64url) => ipcRenderer.invoke('crypto:shared', peerPubB64url)
   }
 });

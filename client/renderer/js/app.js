@@ -78,7 +78,8 @@ async function wzFinish(skipped){
   // B6：昵称与密钥用本机真实身份（指纹来自主进程密钥对）
   let realFp=null,realPub=null;
   try{ const info=await window.cfw.identity.get(); realFp=info.fp; realPub=info.pub; }catch(e){}
-  me={nick,fp:realFp||genFp(),code:null,vc:'',cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
+  window.__myPub=realPub;
+  me={nick,fp:realFp||genFp(),pub:realPub,code:null,vc:'',cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
   let target=null;
   if(!skipped){
     if(wiz.server==='custom'){
@@ -120,6 +121,17 @@ function enterApp(){
   $('wizard').classList.add('hidden');
   $('screen-app').classList.remove('hidden');
   renderIdentity();renderServers();seed();
+  // B7/B8/B9/B10：初始化网络层（WS 信令 + 中继 + WebRTC + E2E）
+  if(window.NET&&me.code){
+    NET.setMe({code:me.code,fp:me.fp,nick:me.nick,pub:me.pub});
+    friends.forEach(f=>{ if(f.real&&f.fp&&f.code)NET.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.name}); });
+    NET.hooks.onMessage=netOnMessage;
+    NET.hooks.onStatus=netOnStatus;
+    NET.hooks.onFriendAdd=netOnFriendAdd;
+    NET.hooks.onSpace=netOnSpace;
+    NET.hooks.onSpaceReq=netOnSpaceReq;
+    NET.init({code:me.code,fp:me.fp});
+  }
   toast(me.code?'身份码已领取并本地持久化（仅面向服务器）':'未连接服务器，可稍后在设置中连接', me.code?'ok':'');
 }
 
@@ -234,14 +246,24 @@ function renderMessages(){
   });
   box.scrollTop=box.scrollHeight;
 }
-function pushMsg(n,who,text,from,extra){const m={who,text,t:nowT(),read:who!=='me'};if(from)m.from=from;if(extra)Object.assign(m,extra);sessions[n].msgs.push(m);sessions[n].lastT=Date.now();
+let MIDSEQ=0;
+function pushMsg(n,who,text,from,extra){const m={who,text,t:nowT(),read:who!=='me'};if(who==='me')m.mid=++MIDSEQ;if(from)m.from=from;if(extra)Object.assign(m,extra);sessions[n].msgs.push(m);sessions[n].lastT=Date.now();
   if(current===n)renderMessages();else sessions[n].unread++;
   renderSessions();return m}
 function markRead(n){sessions[n].msgs.forEach(m=>{if(m.who==='me')m.read=true})}
 function send(){
   const v=$('msgInput').value.trim();if(!v||!current)return;
-  $('msgInput').value='';pushMsg(current,'me',v);
-  botReply(current);
+  const f=friend(current);
+  $('msgInput').value='';
+  const m=pushMsg(current,'me',v);
+  // B7/B8/B9/B10：真实好友走加密通道（直连优先、中继兜底）；演示种子好友仍走本地模拟
+  if(f&&f.real&&window.NET){
+    NET.sendTo(f.fp,{t:'msg',kind:'text',id:m.mid,text:v,ts:Date.now()})
+      .then(via=>{f.online=true;f.mode=via==='relay'?'relay':'direct';if(current===f.name)renderBadge();})
+      .catch(err=>{toast('发送失败：'+err.message,'err')});
+  }else{
+    botReply(current);
+  }
 }
 function botReply(n,kind){ // 演示对方：已读 → 打字中 → 回复
   setTimeout(()=>{
@@ -319,22 +341,32 @@ function renderPick(r){
 }
 async function verifyPick(){
   const r=pick;
-  // B6：验证码交服务器比对哈希（B7 起好友建立走 SignalDO 完整握手）
+  // B6/B7：验证码交服务器比对哈希；B7 起通过 SignalDO 通知对方并交换公钥
+  let d;
   try{
-    await api('/verify',{method:'POST',body:JSON.stringify({fp:r.fp,vc:$('findCode').value.trim()})});
+    d=await api('/verify',{method:'POST',body:JSON.stringify({fp:r.fp,vc:$('findCode').value.trim()})});
   }catch(err){
     $('codeErr').textContent=err.message==='wrong vc'?'验证码不正确——请核对对方发给你的码':('校验失败：'+err.message);
     $('codeErr').classList.remove('hidden');return;
   }
   $('codeErr').classList.add('hidden');
   const st=$('addSteps');st.classList.remove('hidden');st.innerHTML='';
-  const step=async t=>{st.innerHTML+='<div>▸ '+t+'</div>';await sleep(700)};
+  const step=async t=>{st.innerHTML+='<div>▸ '+t+'</div>';await sleep(500)};
   await step('验证码正确 ✓');
   await step('交换公钥，校验标记 key '+r.fp.slice(0,11)+'… ✓');
-  await step('WebRTC 握手中…（B8 接入；当前先建立会话档案）');
-  await step(r.online?'档案已建立，B8 后可直连聊天':'对方当前离线，档案已保存，待其上线');
-  friends.push({name:r.name,fp:r.fp,ip:null,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space});
+  friends.push({name:r.name,fp:r.fp,ip:null,code:d.code,pub:d.pub,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space,real:true});
   sessions[r.name]={unread:0,lastT:Date.now(),msgs:[]};
+  if(window.NET){
+    NET.registerPeer(r.fp,{code:d.code,pub:d.pub,name:r.name});
+    try{
+      const n=await NET.notifyAdd(r.fp,$('findCode').value.trim());
+      await step(n.delivered?'已通知对方（在线）':'对方离线：通知已暂存，上线送达');
+    }catch(err){ await step('通知对方失败：'+err.message); }
+    await step('尝试建立直连…（失败自动走加密中继）');
+    NET.connectPeer(r.fp);
+  }else{
+    await step('档案已建立（网络层未加载）');
+  }
   closeModal('m-find');
   openSession(r.name);
   toast('「'+r.name+'」已添加为好友','ok');
@@ -407,6 +439,27 @@ async function directConnect(){
   const f=curFriend();
   if(!f||f.group){toast('群聊成员间直连 mesh——协议规划中','err');return}
   hidePeerCard();
+  // B8/B11：真实好友尝试 WebRTC 直连（信令协商）；超时回退服务器查询并提示走中继
+  if(f.real&&window.NET){
+    NET.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.name});
+    NET.connectPeer(f.fp);
+    toast('正在与「'+f.name+'」协商直连…');
+    const b=$('peerBadge');b.textContent='连接中…';b.className='badge busy';
+    setTimeout(()=>{
+      const f2=friend(f.name);
+      const st=NET.peers[f2.fp]&&NET.peers[f2.fp].status;
+      if(st!=='direct'&&st!=='relay'){
+        fetch(API+'/registry/search?nick='+encodeURIComponent(f2.name))
+          .then(r=>r.json()).then(d=>{
+            const m=(d.matches||[]).find(x=>x.fp===f2.fp);
+            if(m){f2.online=m.online;renderBadge();}
+            toast(m&&m.online?'直连超时：对方在线，建议等待其发起或走中继':'直连超时：服务器显示对方不在线','err');
+            renderBadge();
+          }).catch(()=>{});
+      }
+    },9000);
+    return;
+  }
   const log=$('connLog');log.classList.remove('hidden');log.innerHTML='';
   const step=t=>{log.innerHTML+='<div>▸ '+t+'</div>';log.scrollTop=1e9};
   const b=$('peerBadge');b.textContent='连接中…';b.className='badge busy';
@@ -651,3 +704,47 @@ setInterval(() => {
     api('/heartbeat', { method: 'POST', body: JSON.stringify({ code: me.code }) }).catch(() => {});
   }
 }, 30000);
+
+/* ===== B7/B8/B9/B10：网络事件处理（由 net.js 回调） ===== */
+function fpToName(fp){ const f=friends.find(x=>x.fp===fp); return f?f.name:null; }
+function netOnMessage(fp,obj){
+  const name=fpToName(fp);if(!name)return;
+  if(obj.t==='msg'){
+    pushMsg(name,'them',obj.text||'',null,{mid:obj.id,img:obj.img||null,file:obj.file||null,_via:obj._via});
+    NET.sendTo(fp,{t:'read',mids:[obj.id]}).catch(()=>{});
+  }else if(obj.t==='read'){
+    const s=sessions[name];if(!s)return;
+    let hit=false;
+    s.msgs.forEach(m=>{ if(m.who==='me'&&obj.mids&&obj.mids.includes(m.mid)){m.read=true;hit=true;} });
+    if(hit&&current===name)renderMessages();
+  }else if(obj.t==='typing'){ /* 可扩展：输入中指示 */ }
+}
+function netOnStatus(fp,st){
+  const f=friends.find(x=>x.fp===fp);if(!f)return;
+  if(st==='direct'){f.online=true;f.mode='direct';f.lastSeen='现在在线';toast('与「'+f.name+'」已建立 P2P 直连','ok');}
+  else if(st==='relay'){f.online=true;f.mode='relay';f.lastSeen='现在在线';}
+  else if(st==='offline'){f.online=false;f.lastSeen='刚才';}
+  else if(st==='connecting'){f.lastSeen='连接中…';}
+  if(current===f.name){renderBadge();if(f.online)openSessionState();}
+  renderSessions();
+}
+function netOnFriendAdd(fp,from){
+  if(!from||friends.find(x=>x.fp===fp))return;
+  const name=from.nick||('好友-'+fp.slice(0,5));
+  friends.push({name:name,fp:fp,code:from.code,pub:from.pub,ip:null,lastSeen:'现在在线',online:true,mode:'direct',avatar:'whale',space:{avatar:'whale',sign:'（对方未设置）',since:'—',posts:[]},real:true});
+  sessions[name]={unread:0,lastT:Date.now(),msgs:[]};
+  NET.registerPeer(fp,{code:from.code,pub:from.pub,name:name});
+  renderSessions();
+  toast('「'+name+'」通过验证码添加了你','ok');
+}
+function netOnSpace(fp,space){ // B13：好友空间同步
+  const f=friends.find(x=>x.fp===fp);if(!f||!space)return;
+  f.space=Object.assign({},f.space,space,{avatar:f.space&&f.space.avatar?space.avatar||f.space.avatar:'whale'});
+  toast('「'+f.name+'」的空间已更新');
+}
+function netOnSpaceReq(fp){
+  NET.sendTo(fp,{t:'space',space:publicSpace()}).catch(()=>{});
+}
+function publicSpace(){ // 对外空间快照（不含图片本体，B14 起改分块传输）
+  return {avatar:me.space.avatar,sign:me.space.sign,since:'—',posts:(me.space.posts||[]).map(p=>({text:p.text,t:p.t}))};
+}
