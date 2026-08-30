@@ -82,8 +82,9 @@
 
   async function keyFor(fp) {
     if (NET.keys[fp]) return NET.keys[fp];
-    const pub = NET.peerPubs[fp];
-    if (!pub) throw new Error('缺少对方公钥');
+    const registered = NET.peerPubs[fp];
+    const pub = typeof registered === 'string' ? registered : registered && registered.x25519;
+    if (!pub) throw new Error('缺少对方 X25519 公钥');
     const raw = await window.cfw.crypto.shared(pub); // 主进程 ECDH+SHA256 → 32B
     const k = await crypto.subtle.importKey('raw', b64ToBuf(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
     NET.keys[fp] = k;

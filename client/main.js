@@ -27,14 +27,17 @@ function createWindow() {
   win.webContents.on('console-message', (e, level, message, line, sourceId) => {
     console.log('[renderer]', message, '(', (sourceId || '').split(/[\\/]/).pop() + ':' + line, ')');
   });
-  win.webContents.on('did-finish-load', () => {
-    win.webContents.executeJavaScript('(function(){if(window.__restored)return "restored";const n=document.getElementById("wzNick");if(!n)return "no-wizard";n.value="niki";wzNickCheck();wzFinish(false);return "wizard-auto";})()')
-      .then(r => console.log('[wizard]', r)).catch(err => console.log('[wizard-err]', String(err)));
-    setTimeout(() => {
-      win.webContents.executeJavaScript('JSON.stringify({wizardCls:document.getElementById("wizard").className, screenAppHidden:document.getElementById("screen-app").classList.contains("hidden"), sessKeys:Object.keys(sessions).length, friendsN:friends.length})')
-        .then(r => console.log('[diag]', r)).catch(err => console.log('[diag-err]', String(err)));
-    }, 3500);
-  });
+  // 开发验收可显式设置 CFW_DEV_AUTOFILL=1；正式包默认不替用户填写首启向导。
+  if (process.env.CFW_DEV_AUTOFILL === '1') {
+    win.webContents.on('did-finish-load', () => {
+      win.webContents.executeJavaScript('(function(){if(window.__restored)return "restored";const n=document.getElementById("wzNick");if(!n)return "no-wizard";n.value="niki";wzNickCheck();wzFinish(false);return "wizard-auto";})()')
+        .then(r => console.log('[wizard-dev]', r)).catch(err => console.log('[wizard-dev-err]', String(err)));
+      setTimeout(() => {
+        win.webContents.executeJavaScript('JSON.stringify({wizardCls:document.getElementById("wizard").className, screenAppHidden:document.getElementById("screen-app").classList.contains("hidden"), sessKeys:Object.keys(sessions).length, friendsN:friends.length})')
+          .then(r => console.log('[diag-dev]', r)).catch(err => console.log('[diag-dev-err]', String(err)));
+      }, 3500);
+    });
+  }
 }
 
 app.whenReady().then(() => {

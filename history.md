@@ -129,4 +129,5 @@
   - 修补：修复 app-state 双重 JSON 与旧存档迁移；恢复服务器/当前实例字段；为好友/群会话引入稳定 sid 以支持同名；服务器地址动态贯穿 Registry/Signal/Relay；加密空间消息正确分发；附件分块保存 total；群邀请加入前校验群验证码。
   - B16 选定本阶段体验项：星标、撤回、置顶、双主题/缩放；其余体验池仍未实现。
   - 验收：`node --check` 全部通过；本地 Worker 身份/自举/搜索/验证码流程通过；Signal 在线/离线暂存与 Relay 转发通过；Electron 实例实际验证旧存档迁移、服务器切换、同名会话隔离；electron-builder NSIS 与 portable 构建成功。
+  - 终检追加：修正完整 `pub` 对象与 X25519 字符串的边界，双端 ECDH/AES-GCM 首条消息、100KB 分块、空间同步、Relay 回退、群验证码邀请与真实搜索加好友均通过；首启自动填充改为仅 `CFW_DEV_AUTOFILL=1` 开发开关，正式包不再自动代填。
   - 遗留：B19 实际 Cloudflare 部署需要用户 `wrangler login` 授权；B20 双机真联调尚未完成。
