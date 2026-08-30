@@ -36,7 +36,8 @@
   }
 
   NET.init = function ({ code, fp }) {
-    NET.me = { code, fp };
+    // 保留 setMe 已登记的昵称与公钥；初始化网络连接不能抹掉本机身份。
+    NET.me = Object.assign({}, NET.me, { code, fp });
     NET.started = true;
     NET.signalWs = wsConnect('signal', route);
     NET.relayWs = wsConnect('relay', route);

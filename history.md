@@ -135,3 +135,7 @@
 
 - **建构 25 续 · B19 部署可用性收口**（2026-08-31）
   - 结果：Worker/DO 响应补齐 CORS 与 OPTIONS；Windows 部署脚本改为固定使用 `server/node_modules/.bin/wrangler.cmd`，部署成功后自动解析 workers.dev 地址并回填客户端默认 API。未执行线上部署（当前环境未登录 Cloudflare）。
+
+- **建构 25 续 · 双实例回归与身份状态修补**（2026-08-31）
+  - 修补：`NET.init` 保留 `setMe` 登记的本机昵称/公钥，避免好友通知缺失公钥导致 ECDH 失败。
+  - 验收：最新代码双实例完成首启领码、自举、搜索、错误/正确验证码加好友、公钥指纹核对、WebRTC 直连、AES-GCM 消息/回执、100KB 分块、空间同步与 Relay 回退。
