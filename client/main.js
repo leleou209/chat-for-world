@@ -25,6 +25,7 @@ app.whenReady().then(() => {
   identity.init();
   ipcMain.handle('identity:get', () => identity.publicInfo());
   ipcMain.handle('identity:reset', () => identity.reset());
+  ipcMain.handle('identity:set', (e, patch) => identity.setFields(patch || {}));
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

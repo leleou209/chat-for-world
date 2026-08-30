@@ -1,6 +1,13 @@
 /* chat for world · 渲染层逻辑 —— 自 demo.html（建构14 版）迁移；B6 起逐步接入真实数据 */
 /* ================= 预填数据（vc=加好友验证码；id 仅服务器内部使用，不出现在 UI） ================= */
 const OFFICIAL={name:'官方服务',url:'wss://cfw-registry.example.workers.dev'};
+const API='http://127.0.0.1:8787'; // B6：本地 RegistryDO（wrangler dev）；B19 换官方部署地址
+async function api(path,opts={}){
+  const r=await fetch(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});
+  const d=await r.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
+  if(!d.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
 const REGISTRY=[
   {name:'青野', fp:'3F:9A:C4:7E:11:0B:58:D2', vc:'204 815', online:true,  ip:'203.0.113.7',  lastSeen:'现在在线', space:{avatar:'hat',   sign:'山中何事？松花酿酒。',since:'2026-06-12',posts:['进山第三天，松花酒开坛 🍶','今天雾很大，像住在云里']}},
   {name:'麦冬', fp:'7C:2E:91:04:AA:63:F0:3B', vc:'110 236', online:true,  ip:'198.51.100.17',lastSeen:'现在在线', space:{avatar:'sprout',sign:'慢慢来，比较快。',since:'2026-07-01',posts:['晒晒今天的麦子，金灿灿的']}},
@@ -68,7 +75,10 @@ function wzPick(el){
 }
 async function wzFinish(skipped){
   const nick=$('wzNick').value.trim();
-  me={nick,fp:genFp(),code:null,vc:'',cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
+  // B6：昵称与密钥用本机真实身份（指纹来自主进程密钥对）
+  let realFp=null,realPub=null;
+  try{ const info=await window.cfw.identity.get(); realFp=info.fp; realPub=info.pub; }catch(e){}
+  me={nick,fp:realFp||genFp(),code:null,vc:'',cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
   let target=null;
   if(!skipped){
     if(wiz.server==='custom'){
@@ -90,12 +100,18 @@ async function wzFinish(skipped){
   }else{
     $('wz4Title').textContent='连接 '+target.name+'…';
     me.cur=0;
-    await sleep(600);step('已连接 '+target.url);
-    await sleep(600);step('服务器握手完成，领取身份码…');
-    await sleep(500);
-    me.code=genCode();
-    step('完成 ✓');
-    $('wzCode').textContent=me.code;
+    try{
+      const d=await api('/identity',{method:'POST',body:JSON.stringify({fp:me.fp,pub:realPub})});
+      me.code=d.code;
+      if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick});
+      step('已连接 '+target.url+'（本机指纹 '+me.fp+'）');
+      step('服务器发放身份码 ✓');
+    }catch(err){
+      step('✕ 连接失败：'+err.message);
+      step('未领取到身份码——重启应用可重试');
+      toast('领取身份码失败：'+err.message,'err');
+    }
+    $('wzCode').textContent=me.code||'——';
     $('wzCodeBox').classList.remove('hidden');
   }
   $('wzEnter').classList.remove('hidden');
@@ -143,16 +159,21 @@ function renderSessions(){
 }
 function friend(n){return friends.find(f=>f.name===n)}
 
-/* ================= 自举（发布 / 取消） ================= */
-function onBootClick(){
+/* ================= 自举（发布 / 取消，B6 接真服务器） ================= */
+async function onBootClick(){
   const s=curSrv();
   if(!s){toast('未连接服务器——请先在「设置」中连接','err');return}
   if(s.bootstrapped){
-    s.bootstrapped=false;
-    renderIdentity();
-    toast('已取消自举：你在 '+s.name+' 上不再可被搜到','ok');
+    if(!me.code){toast('本机没有身份码，无需取消','err');return}
+    try{
+      await api('/unbootstrap',{method:'POST',body:JSON.stringify({code:me.code})});
+      s.bootstrapped=false;
+      renderIdentity();
+      toast('已取消自举：你在 '+s.name+' 上不再可被搜到','ok');
+    }catch(err){toast('取消自举失败：'+err.message,'err')}
     return;
   }
+  if(!me.code){toast('尚未领取身份码——请重启应用完成向导','err');return}
   $('bootNick').value=me.nick;
   $('bootVc').value=me.vc||'';
   openModal('m-boot');
@@ -163,12 +184,15 @@ async function doBootstrap(){
   if(nick.length<2||nick.length>16){toast('昵称需要 2–16 个字符','err');return}
   closeModal('m-boot');
   toast('正在向 '+s.name+' 发布「'+nick+'」…');
-  await sleep(900);
-  me.nick=nick;me.vc=vc;s.bootstrapped=true;
-  renderIdentity();
-  const clash=REGISTRY.some(r=>r.name===nick);
-  toast('自举完成：别人可以搜到你了'+(vc?'（需凭验证码加你）':'（未设验证码，任何人可加）'),'ok');
-  if(clash)setTimeout(()=>toast('服务器上存在同名用户——加好友时请认准验证码与标记 key'),900);
+  try{
+    const d=await api('/bootstrap',{method:'POST',body:JSON.stringify({code:me.code,nick,vc})});
+    me.nick=nick;me.vc=vc;s.bootstrapped=true;
+    if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({nick,vc});
+    renderIdentity();
+    toast('自举完成：别人可以搜到你了'+(d.hasVc?'（需凭验证码加你）':'（未设验证码，任何人可加）'),'ok');
+  }catch(err){
+    toast('自举失败：'+err.message,'err');
+  }
 }
 
 /* ================= 会话与聊天 ================= */
@@ -253,21 +277,29 @@ function openFind(){
   if(!curSrv()){toast('未连接服务器——请先在「设置」中连接','err');return}
   $('findResult').innerHTML='';$('findName').value='';openModal('m-find');$('findName').focus();
 }
-function doSearch(){
+async function doSearch(){
   const q=$('findName').value.trim(),box=$('findResult');
   if(!q)return;
   box.innerHTML='<div class="steps">向 '+esc(curSrv().name)+' 查询「'+esc(q)+'」…</div>';
-  setTimeout(()=>{
-    if(q===me.nick&&curSrv().bootstrapped){box.innerHTML='<div class="hint ok" style="margin-top:10px">这是你自己（已自举）</div>';return}
-    const matches=REGISTRY.filter(r=>r.name===q); // 完整昵称精确匹配
+  try{
+    const d=await api('/search?nick='+encodeURIComponent(q));
+    // 过滤掉自己；同名的真实用户构造为可展示对象（真实记录暂无空间数据，用默认泡泡鲸）
+    const matches=d.matches.filter(m=>m.fp!==me.fp).map(m=>({
+      name:q,fp:m.fp,ip:null,online:m.online,
+      lastSeen:m.online?'现在在线':('最近在线 '+new Date(m.lastSeen).toLocaleString()),
+      mode:'direct',avatar:'whale',
+      space:{avatar:'whale',sign:'（对方未设置）',since:'—',posts:[]},vc:null
+    }));
     if(!matches.length){box.innerHTML='<div class="hint err" style="margin-top:10px">未找到「'+esc(q)+'」——注意仅支持完整昵称精确搜索</div>';return}
     if(matches.length===1){renderPick(matches[0]);return}
     window._matches=matches;
     box.innerHTML='<div class="hint mut" style="margin-top:10px">找到 '+matches.length+' 位同名用户，请选中后填入其验证码：</div>'+
-      matches.map((r,i)=>`<div class="result-card"><div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><svg class="wav" style="width:17px;height:17px;border-radius:5px" viewBox="0 0 96 96"><use href="#av-${r.space.avatar}"/></svg>${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
+      matches.map((r,i)=>`<div class="result-card"><div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><svg class="wav" style="width:17px;height:17px;border-radius:5px" viewBox="0 0 96 96"><use href="#av-${r.space.avatar}"/></svg>${r.online?'在线':'离线'}</span></div>
       <div class="rf">标记 key：${r.fp}</div>
       <button class="btn-mini acc" style="margin-top:9px" onclick="renderPick(_matches[${i}])">选这位</button></div>`).join('');
-  },450);
+  }catch(err){
+    box.innerHTML='<div class="hint err" style="margin-top:10px">查询失败：'+esc(err.message)+'（确认本地 wrangler dev 已启动）</div>';
+  }
 }
 let pick=null;
 function renderPick(r){
@@ -278,7 +310,7 @@ function renderPick(r){
       <div class="rf">标记 key：${r.fp}</div>
     </div>
     <div class="field"><label>填入 ${esc(r.name)} 的<b>加好友验证码</b>（对方通过 Telegram 告诉你）</label>
-      <div class="row"><input id="findCode" placeholder="如 ${r.vc}" style="font-family:var(--mono)" onkeydown="if(event.key==='Enter')verifyPick()">
+      <div class="row"><input id="findCode" placeholder="对方的加好友验证码" style="font-family:var(--mono)" onkeydown="if(event.key==='Enter')verifyPick()">
       <button class="btn-mini acc" onclick="verifyPick()">验证并添加</button></div>
       <div class="hint err hidden" id="codeErr">验证码不正确——请核对对方发给你的码</div>
     </div>
@@ -287,7 +319,11 @@ function renderPick(r){
 }
 async function verifyPick(){
   const r=pick;
-  if($('findCode').value.trim().replace(/\s/g,'')!==r.vc.replace(/\s/g,'')){
+  // B6：验证码交服务器比对哈希（B7 起好友建立走 SignalDO 完整握手）
+  try{
+    await api('/verify',{method:'POST',body:JSON.stringify({fp:r.fp,vc:$('findCode').value.trim()})});
+  }catch(err){
+    $('codeErr').textContent=err.message==='wrong vc'?'验证码不正确——请核对对方发给你的码':('校验失败：'+err.message);
     $('codeErr').classList.remove('hidden');return;
   }
   $('codeErr').classList.add('hidden');
@@ -295,14 +331,13 @@ async function verifyPick(){
   const step=async t=>{st.innerHTML+='<div>▸ '+t+'</div>';await sleep(700)};
   await step('验证码正确 ✓');
   await step('交换公钥，校验标记 key '+r.fp.slice(0,11)+'… ✓');
-  await step('WebRTC 握手中…（信令经服务器）');
-  await step(r.online?'直连已建立 ✓':'对方当前离线，档案已保存，待其上线');
-  friends.push({name:r.name,fp:r.fp,ip:r.ip,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space});
+  await step('WebRTC 握手中…（B8 接入；当前先建立会话档案）');
+  await step(r.online?'档案已建立，B8 后可直连聊天':'对方当前离线，档案已保存，待其上线');
+  friends.push({name:r.name,fp:r.fp,ip:null,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space});
   sessions[r.name]={unread:0,lastT:Date.now(),msgs:[]};
   closeModal('m-find');
   openSession(r.name);
   toast('「'+r.name+'」已添加为好友','ok');
-  if(r.online)setTimeout(()=>pushMsg(r.name,'them','加上了！我核对过你的验证码和标记 key，直连成功 🔒'),800);
 }
 
 /* ================= 资料弹卡（QQ式）/ 身份栏弹窗 / 收藏 / 直连 ================= */
@@ -609,3 +644,10 @@ function seed(){
       ' · 加密存储：' + (info.encrypted ? 'safeStorage ✓' : '明文回退（无 DPAPI）') + '</div>';
   } catch (e) { /* 主进程不可用时静默 */ }
 })();
+
+/* ===== B6：在线心跳（已自举时每 30s 续期） ===== */
+setInterval(() => {
+  if (me && me.code && curSrv() && curSrv().bootstrapped) {
+    api('/heartbeat', { method: 'POST', body: JSON.stringify({ code: me.code }) }).catch(() => {});
+  }
+}, 30000);

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('cfw', {
   platform: process.platform,
   identity: {
     get: () => ipcRenderer.invoke('identity:get'),
-    reset: () => ipcRenderer.invoke('identity:reset')
+    reset: () => ipcRenderer.invoke('identity:reset'),
+    set: (patch) => ipcRenderer.invoke('identity:set', patch)
   }
 });

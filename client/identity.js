@@ -78,9 +78,18 @@ function publicInfo() {
     code: id.code,
     nick: id.nick,
     createdAt: id.createdAt,
+    pub: { x25519: id.x25519.pub, ed25519: id.ed25519.pub }, // 供服务器登记（B6）
     encrypted: storageOk(),
     storePath: storePath()
   };
 }
 
-module.exports = { init, get, reset, publicInfo, storePath };
+// 渲染层回写字段（B6：身份码/昵称/验证码 由向导与自举流程写入）
+function setFields(patch) {
+  const id = get();
+  ['code', 'nick', 'vc'].forEach(k => { if (patch && k in patch) id[k] = patch[k]; });
+  persist();
+  return publicInfo();
+}
+
+module.exports = { init, get, reset, publicInfo, setFields, storePath };

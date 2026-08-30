@@ -28,6 +28,7 @@ export class RegistryDO {
       if (sub === '/unbootstrap' && request.method === 'POST') return await this.unbootstrap(await request.json());
       if (sub === '/heartbeat' && request.method === 'POST') return await this.heartbeat(await request.json());
       if (sub === '/search' && request.method === 'GET') return await this.search(url);
+      if (sub === '/verify' && request.method === 'POST') return await this.verify(await request.json());
       return j({ ok: false, error: 'unknown registry endpoint', sub }, 404);
     } catch (e) {
       return j({ ok: false, error: String(e && e.message || e) }, 400);
@@ -100,6 +101,15 @@ export class RegistryDO {
   }
 
   // ---- 精确昵称搜索：只返回 指纹/在线态，不暴露身份码 ----
+  // ---- 验证码校验（加好友门槛）：fp 定位记录，比对哈希，不暴露任何其他信息 ----
+  async verify({ fp, vc }) {
+    const u = await this.userByFp(fp);
+    if (!u || !u.listed) return j({ ok: false, error: 'not found' }, 404);
+    const ok = !!u.vcHash && (await sha256Hex((vc || '').replace(/\s/g, ''))) === u.vcHash;
+    if (!ok) return j({ ok: false, error: 'wrong vc' }, 403);
+    return j({ ok: true, nick: u.nick });
+  }
+
   async search(url) {
     const nick = (url.searchParams.get('nick') || '').trim();
     if (!nick) return j({ ok: false, error: 'nick required' }, 400);

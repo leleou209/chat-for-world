@@ -108,3 +108,8 @@
   - 思路：注册表是发现体系的中枢——身份码凭 fp 幂等发放（同安装同码）、自举只存验证码哈希（服务器永远不见明文）、搜索只回指纹与在线态（身份码不出服务器）。
   - 计划：五个端点 /identity /bootstrap /unbootstrap /heartbeat /search；KV 存储 user:<code> + fp:<fp> 双索引；在线=心跳 65s 窗口；同名消歧返回多条。
   - 结果：完成。curl 验收 8 项全绿（发码 007 120、幂等重领、自举 hasVc、搜索、心跳、取消自举后搜索为空、换码重发+同名两人两条匹配、未知码 404）。运维坑：TaskStop 只杀 npm 包装层，workerd 子进程残留占端口导致请求挂起，需 taskkill 残留 PID——已记入 plan.md 纪要。下一步：B6 客户端对接 Registry。
+
+- **建构 22 · B6 客户端对接 Registry（第一块真实联网功能）**（server /verify + client 六处改造）
+  - 思路：把向导领码、自举/取消、搜索、验码加好友从 mock 换成真实 HTTP 调用——昵称与密钥用主进程真实身份（不再随机生成），验证码校验交服务器哈希比对（B7 再升级为 SignalDO 完整握手）。
+  - 计划：RegistryDO 增 /verify；app.js 增 API 常量与 api() 助手，wzFinish 真实领码并经 identity.set 持久化，doBootstrap/onBootClick 走 /bootstrap //unbootstrap，doSearch 走 /search（过滤自己、构造可展示对象），verifyPick 走 /verify，30s 心跳；identity.js 暴露 pub 与 setFields。
+  - 结果：完成。computer use 全流程验收：向导领真码 560 397（curl 同 fp 幂等返回 existed:true，另一实例中用户操作产生的领码也被证实为真实服务器记录）→ 自举填码 777 001 后侧栏「已自举」且 curl search 确认服务器收录 niki online → 搜索 TestFriend 命中真实记录 → 错码 000 000 服务器 403 拒绝（界面红字）→ 正码 111 222 加好友成功入会话列表（离线态、输入框禁用、顶栏签名"（对方未设置）"）。下一步：B7 SignalDO + 加好友完整握手。
