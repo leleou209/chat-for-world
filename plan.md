@@ -68,7 +68,7 @@
 ### P5 发布
 - [x] **B18 打包分发**（electron-builder：NSIS 安装包 + 便携 exe、应用图标/版本信息）（2026-08-31，建构 25；生成 `client/build/icon.ico`，NSIS/portable 构建成功）
   验收：干净机器安装→完整 MVP 流程
-- [ ] **B19 官方服务部署**（部署 Worker/DO 到 Cloudflare、客户端内置地址写死、自建部署文档）
+- [ ] **B19 官方服务部署**（部署 Worker/DO 到 Cloudflare、客户端内置地址写死、自建部署文档）（2026-08-31，部署脚本/CORS/地址回填/临时令牌入口已完成；实际线上部署待有效 Cloudflare 授权）
   验收：线上实例跑通 MVP
 - [ ] **B20 端到端真机联调**（A→B 全场景回归 + computer use 全流程验收）
   当前证据：双本地 Electron 实例核心链路已通过；仍需线上实例与两台真实机器完成最终验收。
