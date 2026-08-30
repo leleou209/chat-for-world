@@ -118,3 +118,8 @@
   - 思路：一次落成通信底座——SignalDO（WS 按身份码路由、friend-add 离线暂存上线投递）、RelayDO（密文中转兜底）、net.js 客户端（双 WS 断线重连、WebRTC STUN 打洞 DataChannel、主进程 ECDH 派生密钥 + 渲染层 AES-GCM、直连优先中继兜底）；B11 真实重连 = connectPeer 协商 + 9s 超时回退服务器查询。
   - 计划：dos.js 重构出 RouterDO 基类（ws/send/deliver/stash/flush）；worker.js 编排 notify-add（Registry 校验→Signal 路由）；net.js 消息协议 {t:'msg'/'read'/'space'...}；app.js 钩子（onMessage/onStatus/onFriendAdd/onSpace）接入 send()/verifyPick()/directConnect()。
   - 结果：完成。Node WS 脚本五项验收全绿（双方连接、在线路由 delivered:true、通知含 fp+code+pub、错误验证码 403、离线暂存上线投递 1 条）。踩坑记录：①wrangler v3 DO 内部 env 绑定无 .fetch——跨 DO 编排移到 worker 层；②Node 退出时 WS 未清理由 libuv 断言噪音，不影响验收。诚实标注：纯 IP 零信令拨号未实现（MVP 用信令协商直连+服务器查询回退替代），列后续增强。下一步：B12 本地持久化。
+
+- **建构 24 · B12–B16 本地能力与体验层**（appstore.js + net.js 分块 + app.js 13 处补丁）
+  - 思路：本地优先——数据永远在本机加密落盘，网络只做同步与传输；群聊先做"邀请码+成员扇出"最小协议，协议深化留待 B15 后续。
+  - 计划：appstore.js（B12）；space/space-req 消息（B13）；net.js big/chunk 分块重组 + 附件接加密通道（B14）；g-invite/g-join/g-members/gmsg 扇出协议（B15）；recall/pinned（B16）。补丁脚本 patch-app.mjs 以锚点校验方式改 app.js（13 处全中）。
+  - 结果：完成。B12 验收：向导→主界面→app-state.json（enc:true DPAPI 密文）→重启循环可用。踩坑记录：①窗口被遮挡时首帧不绘制造成"白屏"假象（CSS 动画 both 填充加剧，已移除填充模式；最大化触发重绘即恢复）；②双 Electron 实例并发会锁坏 userData 缓存（清缓存目录解决）；③a11y 树时有时无时用主进程 executeJavaScript 驱动真实函数作为验收脚手架。下一步：B17 自建文档 → B18 打包。

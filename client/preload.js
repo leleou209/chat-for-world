@@ -11,5 +11,9 @@ contextBridge.exposeInMainWorld('cfw', {
   },
   crypto: {
     shared: (peerPubB64url) => ipcRenderer.invoke('crypto:shared', peerPubB64url)
+  },
+  appstore: {
+    save: (json) => ipcRenderer.invoke('appstore:save', json),
+    load: () => ipcRenderer.invoke('appstore:load')
   }
 });

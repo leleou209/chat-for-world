@@ -131,25 +131,65 @@
     }
   }
 
-  /* ---------- 消息收发（直连优先，中继兜底 B10） ---------- */
+  /* ---------- 消息收发（直连优先，中继兜底 B10；超 48KB 自动分块 B14） ---------- */
+  NET.chunks = {}; // bigId -> {obj, parts, total}
   function handleEnvelope(fp, env, via) {
     decryptFrom(fp, env).then(obj => {
       obj._via = via;
+      if (obj.big) { // 大字段首包：登记分块收集器
+        NET.chunks[obj.big.id] = { obj, parts: new Array(obj.big.total), got: 0 };
+        obj[obj.big.field] = null;
+        if (!NET.chunks[obj.big.id].pending) { /* 等分块 */ }
+        return;
+      }
+      if (obj.t === 'chunk') {
+        const c = NET.chunks[obj.bigId];
+        if (!c) return;
+        if (c.parts[obj.seq] === undefined) c.got++;
+        c.parts[obj.seq] = obj.part;
+        if (c.got >= c.total) {
+          const done = c.obj; delete NET.chunks[obj.bigId];
+          done[c.obj.big.field] = c.parts.join('');
+          delete done.big;
+          NET.hooks.onMessage && NET.hooks.onMessage(fp, done);
+        }
+        return;
+      }
       NET.hooks.onMessage && NET.hooks.onMessage(fp, obj);
     }).catch(() => { /* 解密失败：key 不符或损坏，丢弃 */ });
   }
   NET.sendTo = async function (fp, obj) {
-    const env = await encryptFor(fp, obj);
+    let env = await encryptFor(fp, obj);
+    if (env.ct.length > 64000) { // 超限：挑最大的字符串字段分块（B14）
+      let field = null, len = 0;
+      for (const k in obj) if (typeof obj[k] === 'string' && obj[k].length > len) { len = obj[k].length; field = k; }
+      if (field) {
+        const id = 'b' + Date.now() + Math.floor(Math.random() * 1e4);
+        const data = obj[field];
+        const big = { field, id, total: Math.ceil(data.length / 48000) };
+        obj = Object.assign({}, obj); obj[field] = null; obj.big = big; obj.id = obj.id || id;
+        await sendRaw(fp, await encryptFor(fp, obj));
+        for (let i = 0; i < big.total; i++) {
+          await sendRaw(fp, await encryptFor(fp, { t: 'chunk', bigId: id, seq: i, part: data.slice(i * 48000, (i + 1) * 48000) }));
+        }
+        return viaOf(fp);
+      }
+    }
+    await sendRaw(fp, env);
+    return viaOf(fp);
+  };
+  async function sendRaw(fp, env) {
     const p = NET.peers[fp];
-    if (p && p.dc && p.dc.readyState === 'open') { p.dc.send(JSON.stringify(env)); return 'direct'; }
+    if (p && p.dc && p.dc.readyState === 'open') { p.dc.send(JSON.stringify(env)); return; }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
     await fetch(API + '/relay/send', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ to, from: NET.me.fp, data: { t: 'relay', env } })
     });
-    return 'relay';
-  };
+    NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+  }
+  function viaOf(fp) { const p = NET.peers[fp]; return (p && p.dc && p.dc.readyState === 'open') ? 'direct' : 'relay'; }
   NET.notifyAdd = async function (toFp, vc) {
     const r = await fetch(API + '/signal/notify-add', {
       method: 'POST', headers: { 'content-type': 'application/json' },

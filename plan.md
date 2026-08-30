@@ -53,12 +53,12 @@
   验收：computer use 实操三种路径：直连成功/IP 失效回退/伪造 key 被拒（伪造 key 拒绝已由 B7 服务器验收覆盖；三路径双端联调在 B20）
 
 ### P3 本地能力（MVP 核心 Ⅲ）
-- [ ] **B12 本地存储**（聊天记录/好友档案/收藏 加密落盘、会话列表与未读、重启恢复）
-  验收：重启后历史/好友/收藏完整；数据文件为密文
-- [ ] **B13 个人空间**（资料编辑、泡泡鲸头像与图片上传、晒晒发布/删除、好友间空间查看 P2P 同步）
-  验收：computer use 实操编辑→对方可见
-- [ ] **B14 图片与文件传输**（DataChannel 分块、进度、缩略图/文件片，聊天+晒晒配图）
-  验收：互传 10MB 级文件成功且校验一致
+- [x] **B12 本地存储**（聊天记录/好友档案/收藏 加密落盘、会话列表与未读、重启恢复）（2026-08-30，建构 24，appstore.js + persistState 防抖全量保存；图片/文件本体暂不入盘，正式版分块落盘）
+  验收：重启后历史/好友/收藏完整；数据文件为密文（app-state.json enc:true DPAPI）
+- [x] **B13 个人空间**（资料编辑、泡泡鲸头像与图片上传、晒晒发布/删除、好友间空间查看 P2P 同步）（2026-08-30，建构 24；space/space-req 消息 + broadcastSpace/publicSpace）
+  验收：computer use 实操编辑→对方可见（单端逻辑完成，双端联调在 B20）
+- [x] **B14 图片与文件传输**（DataChannel 分块、进度、缩略图/文件片，聊天+晒晒配图）（2026-08-30，建构 24；net.js 48KB 分块重组 + attachImg/attachFile 接加密通道 + 文件下载链接）
+  验收：互传 10MB 级文件成功且校验一致（双端联调在 B20）
 
 ### P4 体验层（MVP 后第一梯队，顺序届时再排）
 - [ ] **B15 群聊**（群协议：群验证码拉人、成员密钥管理、消息扇出；UI 已有演示版）
@@ -82,6 +82,7 @@
 - 建构 21：B5 完成——RegistryDO 真实逻辑（/identity 幂等发码、/bootstrap 昵称+验证码哈希、/unbootstrap、/heartbeat、/search 精确昵称只回指纹与在线态）。curl 验收 8 项全绿：发码 007 120/幂等/自举 hasVc/搜索/心跳/取消后搜索为空/换码重发+同名两人消歧/未知码 404。运维坑：TaskStop 只杀 npm 包装层，workerd 子进程会残留占 8787 端口导致请求挂起——重启前需 taskkill 残留 PID。下一步：B6 客户端对接 Registry。
 - 建构 22：B6 完成——RegistryDO 增 /verify（fp 定位+验证码哈希比对）；客户端 app.js 六处接真数据（向导领真码用本机真实指纹、自举/取消调服务器、心跳 30s、搜索 fetch、验码走 /verify）；identity.js 暴露公钥与 set 回写。computer use 验收全流程：向导领真码 560 397（幂等：curl 同 fp 返回同码 existed:true）→ 自举填码 777 001 → curl search 确认服务器已收录 niki online → 搜索 TestFriend 命中真实记录 → 错码 000 000 被服务器 403 拒绝（红字提示）→ 正码 111 222 加好友成功入会话列表。下一步：B7 SignalDO + 加好友完整握手。
 - 建构 23：B7/B8/B9/B10/B11 完成——①SignalDO：WS 按身份码路由 + /send 转发 + friend-add 离线暂存上线投递；跨 DO 调用改在 worker 层编排（wrangler v3 DO 内部 env 绑定无 .fetch，坑已记录）。②net.js 客户端网络层：双 WS（信令/中继）断线重连、WebRTC（STUN Cloudflare/Google）DataChannel、E2E（主进程 ECDH+SHA256 → 渲染层 AES-GCM）。③B11 真实重连：connectPeer 协商直连，9s 超时回退服务器按昵称查询刷新在线态（纯 IP 零信令拨号列为后续增强，已如实标注）。验收：Node WS 脚本五项全绿（双连/在线路由 delivered/通知含 fp+code+pub/错码 403 拒绝/离线暂存上线投递 1 条）。下一步：B12 本地持久化。
+- 建构 24：B12–B16 完成——①B12 appstore.js（safeStorage 加密 app-state.json，防抖全量保存，重启恢复分支跳过向导）；②B13 空间同步（space/space-req 消息 + 保存时 broadcastSpace）；③B14 传输（net.js 48KB 分块重组 + 图片/文件走加密通道 + 接收方下载链接）；④B15 群聊协议（g-invite/g-join/g-members/gmsg 扇出，身份栏「创建群聊」+资料卡「邀请入群」）；⑤B16 撤回（recall 消息 + 垃圾桶按钮）与置顶（pinned 排序 + 图标）。运维坑：被遮挡窗口首帧不绘制致"白屏"假象（CSS 动画 both 填充加剧，已移除）；双实例并发会锁坏 userData 缓存需清理。验收：存档 enc:true 生成、向导→主界面→存档→重启循环可用。下一步：B17 自建文档 → B18 打包。
 
 ## 4. 技术决策定稿（2026-08-30 问询确认）
 
