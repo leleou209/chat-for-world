@@ -49,6 +49,17 @@ function copyText(t){if(!t){toast('暂无可复制的内容','err');return}
 function openModal(id){$(id).classList.remove('hidden')}
 function closeModal(id){$(id).classList.add('hidden')}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function base64urlBytes(s){
+  const normalized=String(s||'').replace(/-/g,'+').replace(/_/g,'/');
+  const padded=normalized+'='.repeat((4-normalized.length%4)%4);
+  const bin=atob(padded),out=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+  return out;
+}
+async function fingerprintFromPub(pub){
+  const digest=await crypto.subtle.digest('SHA-256',base64urlBytes(pub));
+  return [...new Uint8Array(digest)].slice(0,8).map(b=>b.toString(16).padStart(2,'0').toUpperCase()).join(':');
+}
 const AV_IDS=['whale','hat','kite','scarf','hp','sprout'];
 const AV_NAMES={whale:'原版',hat:'帽帽',kite:'风筝',scarf:'围巾',hp:'乐手',sprout:'小芽'};
 function avatarHTML(sp){
@@ -416,6 +427,10 @@ async function verifyPick(){
     $('codeErr').classList.remove('hidden');return;
   }
   $('codeErr').classList.add('hidden');
+  if(!d.pub||!d.pub.x25519||await fingerprintFromPub(d.pub.x25519)!==r.fp){
+    $('codeErr').textContent='公钥指纹不一致——已拒绝可能的冒名记录';
+    $('codeErr').classList.remove('hidden');return;
+  }
   const st=$('addSteps');st.classList.remove('hidden');st.innerHTML='';
   const step=async t=>{st.innerHTML+='<div>▸ '+t+'</div>';await sleep(500)};
   await step('验证码正确 ✓');

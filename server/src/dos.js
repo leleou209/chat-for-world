@@ -14,6 +14,11 @@ async function sha256Hex(s) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
+function randomHex(bytes = 16) {
+  const data = new Uint8Array(bytes);
+  crypto.getRandomValues(data);
+  return [...data].map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 const ONLINE_MS = 65000; // 心跳窗口
 
@@ -60,7 +65,7 @@ export class RegistryDO {
     const existed = await this.userByFp(fp);
     if (existed) return j({ ok: true, code: existed.code, existed: true });
     const code = await this.genCode();
-    const u = { code, fp, pub: pub || null, nick: null, vcHash: null, listed: false, lastSeen: Date.now(), created: Date.now() };
+    const u = { code, fp, pub: pub || null, nick: null, vcHash: null, vcSalt: null, listed: false, lastSeen: Date.now(), created: Date.now() };
     await this.saveUser(u);
     return j({ ok: true, code, existed: false });
   }
@@ -71,7 +76,13 @@ export class RegistryDO {
     const n = (nick || '').trim();
     if (n.length < 2 || n.length > 16) return j({ ok: false, error: 'nick length 2-16' }, 400);
     u.nick = n;
-    if (vc) u.vcHash = await sha256Hex(vc.replace(/\s/g, ''));
+    // 每次自举都重置验证码；新码使用随机盐，留空即明确取消旧验证码。
+    u.vcHash = null;
+    u.vcSalt = null;
+    if (vc) {
+      u.vcSalt = randomHex(16);
+      u.vcHash = await sha256Hex(u.vcSalt + ':' + vc.replace(/\s/g, ''));
+    }
     u.listed = true;
     u.lastSeen = Date.now();
     await this.saveUser(u);
@@ -98,7 +109,8 @@ export class RegistryDO {
   async verify({ fp, vc }) {
     const u = await this.userByFp(fp);
     if (!u || !u.listed) return j({ ok: false, error: 'not found' }, 404);
-    const ok = !!u.vcHash && (await sha256Hex((vc || '').replace(/\s/g, ''))) === u.vcHash;
+    const candidate = (vc || '').replace(/\s/g, '');
+    const ok = !!u.vcHash && (await sha256Hex(u.vcSalt ? u.vcSalt + ':' + candidate : candidate)) === u.vcHash;
     if (!ok) return j({ ok: false, error: 'wrong vc' }, 403);
     return j({ ok: true, nick: u.nick, code: u.code, pub: u.pub });
   }
