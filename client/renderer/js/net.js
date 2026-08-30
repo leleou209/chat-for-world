@@ -60,10 +60,11 @@
   async function signalSend(toFp, data) {
     const to = NET.peerCodes[toFp];
     if (!to) throw new Error('缺少对方身份码（路由不可达）');
-    await fetch(API + '/signal/send', {
+    const r = await fetch(API + '/signal/send', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ to, from: NET.me.fp, data })
     });
+    if (!r.ok) throw new Error('信令发送失败（HTTP ' + r.status + '）');
   }
 
   /* ---------- 分发 ---------- */
@@ -110,7 +111,7 @@
     const p = (NET.peers[fp] = NET.peers[fp] || {});
     p.dc = dc;
     dc.onopen = () => { p.status = 'direct'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'direct'); };
-    dc.onmessage = e => handleEnvelope(fp, JSON.parse(e.data), 'direct');
+    dc.onmessage = e => { try { handleEnvelope(fp, JSON.parse(e.data), 'direct'); } catch (err) { } };
     dc.onclose = () => { if (NET.peers[fp]) { NET.peers[fp].status = 'offline'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline'); } };
   }
   function ensurePC(fp) {
@@ -120,13 +121,13 @@
     pc.onicecandidate = e => { if (e.candidate) signalSend(fp, { t: 'ice', c: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }).catch(() => { }); };
     pc.ondatachannel = e => wireDC(fp, e.channel);
     p = NET.peers[fp] = NET.peers[fp] || {};
-    p.pc = pc; p.status = 'connecting';
+    p.pc = pc; p.pendingIce = []; p.status = 'connecting';
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'connecting');
     return p;
   }
   NET.connectPeer = function (fp) {
     const p = ensurePC(fp);
-    if (p.dc) return;
+    if (p.dc && (p.dc.readyState === 'open' || p.dc.readyState === 'connecting')) return;
     const dc = p.pc.createDataChannel('cfw', { ordered: true });
     wireDC(fp, dc);
     p.pc.createOffer().then(o => p.pc.setLocalDescription(o))
@@ -137,15 +138,21 @@
     const p = ensurePC(fp);
     if (d.t === 'sdp') {
       p.pc.setRemoteDescription(new RTCSessionDescription(d.s))
+        .then(() => flushIce(p))
         .then(() => p.pc.createAnswer())
         .then(a => p.pc.setLocalDescription(a))
         .then(() => signalSend(fp, { t: 'sdp-a', s: p.pc.localDescription }))
         .catch(() => { });
     } else if (d.t === 'sdp-a') {
-      p.pc.setRemoteDescription(new RTCSessionDescription(d.s)).catch(() => { });
+      p.pc.setRemoteDescription(new RTCSessionDescription(d.s)).then(() => flushIce(p)).catch(() => { });
     } else if (d.t === 'ice') {
-      p.pc.addIceCandidate(d.c).catch(() => { });
+      if (p.pc.remoteDescription) p.pc.addIceCandidate(d.c).catch(() => { });
+      else (p.pendingIce || (p.pendingIce = [])).push(d.c);
     }
+  }
+  function flushIce(p) {
+    const queued = (p.pendingIce || (p.pendingIce = [])).splice(0);
+    return Promise.all(queued.map(c => p.pc.addIceCandidate(c).catch(() => { })));
   }
 
   /* ---------- 消息收发（直连优先，中继兜底 B10；超 48KB 自动分块 B14） ---------- */
@@ -205,10 +212,11 @@
     if (p && p.dc && p.dc.readyState === 'open') { p.dc.send(JSON.stringify(env)); return; }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
-    await fetch(API + '/relay/send', {
+    const r = await fetch(API + '/relay/send', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ to, from: NET.me.fp, data: { t: 'relay', env } })
     });
+    if (!r.ok) throw new Error('中继发送失败（HTTP ' + r.status + '）');
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
   }
   function viaOf(fp) { const p = NET.peers[fp]; return (p && p.dc && p.dc.readyState === 'open') ? 'direct' : 'relay'; }
