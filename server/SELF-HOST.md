@@ -21,6 +21,14 @@ npx wrangler login
 npx wrangler deploy
 ```
 
+如果 CLI 无法打开 OAuth 页面，也可以在本机 PowerShell 会话中临时设置 Cloudflare API Token（不要写入脚本、仓库或聊天记录），再执行 `./deploy.ps1`：
+
+```powershell
+$env:CLOUDFLARE_API_TOKEN = '<在本机粘贴令牌>'
+./deploy.ps1
+Remove-Item Env:CLOUDFLARE_API_TOKEN
+```
+
 部署完成后 wrangler 会输出实例地址，形如：
 
 ```

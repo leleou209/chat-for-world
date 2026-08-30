@@ -10,11 +10,13 @@ if (-not (Test-Path -LiteralPath $wrangler)) {
   Pop-Location; exit 1
 }
 
-Write-Host "[1/3] 检查 wrangler 登录态..." -ForegroundColor Yellow
-& $wrangler whoami
-if ($LASTEXITCODE -ne 0) {
-  Write-Host "未登录，开始浏览器授权..." -ForegroundColor Yellow
+Write-Host "[1/3] 准备 Wrangler 授权..." -ForegroundColor Yellow
+if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
+  Write-Host "未检测到 CLOUDFLARE_API_TOKEN，开始浏览器授权..." -ForegroundColor Yellow
   & $wrangler login
+  if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
+} else {
+  Write-Host "使用当前 PowerShell 会话中的 CLOUDFLARE_API_TOKEN（不会写入仓库）。" -ForegroundColor Green
 }
 
 Write-Host "[2/3] 部署 Worker + Durable Objects..." -ForegroundColor Yellow
