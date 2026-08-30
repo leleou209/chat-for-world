@@ -1,5 +1,5 @@
-# B19 部署脚本：一键部署官方实例并回填客户端默认地址
-# 用法：在 server/ 下执行 npx wrangler deploy 后，把输出的 workers.dev 地址填入下方或客户端设置。
+# B19 部署脚本：部署 Worker，并可将实际 workers.dev 地址回填客户端默认配置。
+# 用法：在 server/ 下执行 .\deploy.ps1；首次部署需要 npx wrangler login。
 # 注意：首次部署需要 npx wrangler login（浏览器授权用户自己的 Cloudflare 账号）。
 
 Write-Host "== chat for world · 服务端部署 ==" -ForegroundColor Cyan
@@ -13,8 +13,26 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "[2/3] 部署 Worker + Durable Objects..." -ForegroundColor Yellow
-npx wrangler deploy
+$deployOutput = npx wrangler deploy 2>&1 | Out-String
+Write-Host $deployOutput
 if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
+
+$workerUrl = [regex]::Match($deployOutput, 'https://[^\s\r\n]+\.workers\.dev').Value.TrimEnd('.', ',', ')')
+if ($workerUrl) {
+  Write-Host "检测到 Worker 地址：$workerUrl" -ForegroundColor Green
+  $appPath = Join-Path $PSScriptRoot '..\client\renderer\js\app.js'
+  $netPath = Join-Path $PSScriptRoot '..\client\renderer\js\net.js'
+  $app = Get-Content -Raw -LiteralPath $appPath
+  $app = [regex]::Replace($app, "const DEFAULT_API='[^']+'", "const DEFAULT_API='$workerUrl'")
+  Set-Content -LiteralPath $appPath -Value $app -Encoding utf8
+  $net = Get-Content -Raw -LiteralPath $netPath
+  $net = [regex]::Replace($net, "let API = '[^']+'", "let API = '$workerUrl'")
+  $net = [regex]::Replace($net, "return u \|\| '[^']+'", "return u || '$workerUrl'")
+  Set-Content -LiteralPath $netPath -Value $net -Encoding utf8
+  Write-Host "已回填客户端默认地址；请回到 client/ 重新执行 npm run dist。" -ForegroundColor Green
+} else {
+  Write-Host "未从 wrangler 输出解析到 workers.dev 地址，请手工回填。" -ForegroundColor Yellow
+}
 
 Write-Host "[3/3] 完成。" -ForegroundColor Green
 Write-Host @"
