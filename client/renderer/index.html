@@ -245,6 +245,21 @@
   </div>
 </div>
 
+<!-- 群邀请弹窗 -->
+<div class="modal hidden" id="m-group-invite">
+  <div class="dialog anchor">
+    <span class="dev-tag">L4 · 群聊邀请（群验证码校验）</span>
+    <button class="close" onclick="dismissGroupInvite()"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>加入群聊</h3>
+    <div class="sub" id="groupInviteText">收到一个群聊邀请。请输入群主通过安全渠道告知你的群验证码。</div>
+    <div class="field">
+      <label>群验证码</label>
+      <div class="row"><input id="groupInviteCode" placeholder="群主提供的验证码" style="font-family:var(--mono);letter-spacing:1px" onkeydown="if(event.key==='Enter')acceptGroupInvite()"><button class="btn-mini acc" onclick="acceptGroupInvite()">验证并加入</button></div>
+      <div class="hint err hidden" id="groupInviteErr">验证码不正确，请核对后再试</div>
+    </div>
+  </div>
+</div>
+
 <!-- 个人空间弹窗 -->
 <div class="modal hidden" id="m-space">
   <div class="dialog anchor">

@@ -123,3 +123,10 @@
   - 思路：本地优先——数据永远在本机加密落盘，网络只做同步与传输；群聊先做"邀请码+成员扇出"最小协议，协议深化留待 B15 后续。
   - 计划：appstore.js（B12）；space/space-req 消息（B13）；net.js big/chunk 分块重组 + 附件接加密通道（B14）；g-invite/g-join/g-members/gmsg 扇出协议（B15）；recall/pinned（B16）。补丁脚本 patch-app.mjs 以锚点校验方式改 app.js（13 处全中）。
   - 结果：完成。B12 验收：向导→主界面→app-state.json（enc:true DPAPI 密文）→重启循环可用。踩坑记录：①窗口被遮挡时首帧不绘制造成"白屏"假象（CSS 动画 both 填充加剧，已移除填充模式；最大化触发重绘即恢复）；②双 Electron 实例并发会锁坏 userData 缓存（清缓存目录解决）；③a11y 树时有时无时用主进程 executeJavaScript 驱动真实函数作为验收脚手架。下一步：B17 自建文档 → B18 打包。
+
+- **建构 25 · B12–B18 终检修补与打包**（2026-08-31）
+  - 思路：承接既有实现，先修复会导致 MVP 失效的边界断点，再收口多服务器、自建文档和 Windows 分发。
+  - 修补：修复 app-state 双重 JSON 与旧存档迁移；恢复服务器/当前实例字段；为好友/群会话引入稳定 sid 以支持同名；服务器地址动态贯穿 Registry/Signal/Relay；加密空间消息正确分发；附件分块保存 total；群邀请加入前校验群验证码。
+  - B16 选定本阶段体验项：星标、撤回、置顶、双主题/缩放；其余体验池仍未实现。
+  - 验收：`node --check` 全部通过；本地 Worker 身份/自举/搜索/验证码流程通过；Signal 在线/离线暂存与 Relay 转发通过；Electron 实例实际验证旧存档迁移、服务器切换、同名会话隔离；electron-builder NSIS 与 portable 构建成功。
+  - 遗留：B19 实际 Cloudflare 部署需要用户 `wrangler login` 授权；B20 双机真联调尚未完成。

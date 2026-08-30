@@ -188,7 +188,7 @@ function persistState(){
         friends:friends.filter(f=>f.real||f.group),
         sessions:strip(sessions), midSeq:MIDSEQ
       };
-      window.cfw.appstore.save(JSON.stringify(slim)).catch(()=>{});
+      window.cfw.appstore.save(slim).catch(()=>{});
     }catch(e){}
   },600);
 }

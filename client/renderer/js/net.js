@@ -2,7 +2,7 @@
    依赖：window.cfw.crypto.shared(peerPub) 由主进程 ECDH 派生对称密钥；
    app.js 通过 NET.hooks 注入回调，NET.registerPeer 登记好友的 code/pub。 */
 (function () {
-  const API = 'http://127.0.0.1:8787'; // 与 app.js 保持一致；B19 换官方部署
+  let API = 'http://127.0.0.1:8787'; // B17：由当前服务器动态切换
 
   const NET = {
     me: { code: null, fp: null },
@@ -16,6 +16,14 @@
     started: false
   };
   window.NET = NET;
+
+  function normalizeApi(base) {
+    let u = String(base || '').trim().replace(/\/+$/, '');
+    if (u.startsWith('wss://')) u = 'https://' + u.slice(6);
+    if (u.startsWith('ws://')) u = 'http://' + u.slice(5);
+    return u || 'http://127.0.0.1:8787';
+  }
+  NET.setApi = function (base) { API = normalizeApi(base); };
 
   /* ---------- WS（B7 信令 + B10 中继共用连接管理） ---------- */
   function wsConnect(kind, ondata) {
@@ -32,6 +40,13 @@
     NET.started = true;
     NET.signalWs = wsConnect('signal', route);
     NET.relayWs = wsConnect('relay', route);
+  };
+  NET.stop = function () {
+    NET.started = false;
+    [NET.signalWs, NET.relayWs].forEach(ws => { try { if (ws) ws.close(); } catch (e) { } });
+    NET.signalWs = NET.relayWs = null;
+    Object.keys(NET.peers).forEach(fp => { try { NET.peers[fp].pc && NET.peers[fp].pc.close(); } catch (e) { } });
+    NET.peers = {};
   };
 
   NET.registerPeer = function (fp, { code, pub, name }) {
@@ -137,7 +152,7 @@
     decryptFrom(fp, env).then(obj => {
       obj._via = via;
       if (obj.big) { // 大字段首包：登记分块收集器
-        NET.chunks[obj.big.id] = { obj, parts: new Array(obj.big.total), got: 0 };
+        NET.chunks[obj.big.id] = { obj, total: obj.big.total, parts: new Array(obj.big.total), got: 0 };
         obj[obj.big.field] = null;
         if (!NET.chunks[obj.big.id].pending) { /* 等分块 */ }
         return;
@@ -151,12 +166,17 @@
           const done = c.obj; delete NET.chunks[obj.bigId];
           done[c.obj.big.field] = c.parts.join('');
           delete done.big;
-          NET.hooks.onMessage && NET.hooks.onMessage(fp, done);
+          dispatchObject(fp, done);
         }
         return;
       }
-      NET.hooks.onMessage && NET.hooks.onMessage(fp, obj);
+      dispatchObject(fp, obj);
     }).catch(() => { /* 解密失败：key 不符或损坏，丢弃 */ });
+  }
+  function dispatchObject(fp, obj) {
+    if (obj.t === 'space') { NET.hooks.onSpace && NET.hooks.onSpace(fp, obj.space); return; }
+    if (obj.t === 'space-req') { NET.hooks.onSpaceReq && NET.hooks.onSpaceReq(fp); return; }
+    NET.hooks.onMessage && NET.hooks.onMessage(fp, obj);
   }
   NET.sendTo = async function (fp, obj) {
     let env = await encryptFor(fp, obj);

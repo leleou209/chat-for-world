@@ -29,12 +29,17 @@ function persist() {
 function load() {
   try {
     const raw = JSON.parse(fs.readFileSync(storePath(), 'utf8'));
-    cache = JSON.parse(decrypt(raw));
+    const parsed = JSON.parse(decrypt(raw));
+    // 兼容 B12 初版把 JSON 字符串再次序列化的存档格式。
+    cache = typeof parsed === 'string' ? JSON.parse(parsed) : parsed;
   } catch (e) { cache = null; }
   return cache;
 }
 function save(patch) {
-  cache = patch; // 渲染层每次传全量（数据量小：文本记录）
+  // IPC 允许旧客户端传 JSON 字符串，新客户端直接传对象。
+  try { cache = typeof patch === 'string' ? JSON.parse(patch) : patch; }
+  catch (e) { return { ok: false, error: 'invalid app state' }; }
+  if (!cache || typeof cache !== 'object') return { ok: false, error: 'invalid app state' };
   persist();
   return { ok: true, path: storePath(), encrypted: storageOk() };
 }

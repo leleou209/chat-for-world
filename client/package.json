@@ -2,12 +2,34 @@
   "name": "chat-for-world-client",
   "version": "0.1.0",
   "description": "chat for world · 隐私 P2P 聊天（Electron 客户端）",
+  "author": "chat for world",
   "private": true,
   "main": "main.js",
   "scripts": {
-    "dev": "electron ."
+    "dev": "electron .",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "build": {
+    "appId": "world.chatfor.app",
+    "productName": "chat for world",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "identity.js", "appstore.js", "renderer/**/*"],
+    "win": {
+      "target": [{ "target": "zip", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "chat-for-world-setup-${version}.${ext}"
+    },
+    "portable": { "artifactName": "chat-for-world-portable-${version}.${ext}" },
+    "compression": "normal",
+    "forceCodeSigning": false
   },
   "devDependencies": {
-    "electron": "^33.2.0"
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
   }
 }
