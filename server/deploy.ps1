@@ -4,16 +4,21 @@
 
 Write-Host "== chat for world · 服务端部署 ==" -ForegroundColor Cyan
 Push-Location "$PSScriptRoot"
+$wrangler = Join-Path $PSScriptRoot 'node_modules\.bin\wrangler.cmd'
+if (-not (Test-Path -LiteralPath $wrangler)) {
+  Write-Host "未找到本地 Wrangler，请先执行 npm install。" -ForegroundColor Red
+  Pop-Location; exit 1
+}
 
 Write-Host "[1/3] 检查 wrangler 登录态..." -ForegroundColor Yellow
-npx wrangler whoami
+& $wrangler whoami
 if ($LASTEXITCODE -ne 0) {
   Write-Host "未登录，开始浏览器授权..." -ForegroundColor Yellow
-  npx wrangler login
+  & $wrangler login
 }
 
 Write-Host "[2/3] 部署 Worker + Durable Objects..." -ForegroundColor Yellow
-$deployOutput = npx wrangler deploy 2>&1 | Out-String
+$deployOutput = & $wrangler deploy 2>&1 | Out-String
 Write-Host $deployOutput
 if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
 

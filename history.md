@@ -132,3 +132,6 @@
   - 终检追加：修正完整 `pub` 对象与 X25519 字符串的边界，双端 ECDH/AES-GCM 首条消息、100KB 分块、空间同步、Relay 回退、群验证码邀请与真实搜索加好友均通过；首启自动填充改为仅 `CFW_DEV_AUTOFILL=1` 开发开关，正式包不再自动代填。
   - 安全追加：验证码哈希改为随机盐格式并在重新自举时清除旧码；客户端加好友流程按 X25519 公钥重算并核对标记 key。
   - 遗留：B19 实际 Cloudflare 部署需要用户 `wrangler login` 授权；B20 双机真联调尚未完成。
+
+- **建构 25 续 · B19 部署可用性收口**（2026-08-31）
+  - 结果：Worker/DO 响应补齐 CORS 与 OPTIONS；Windows 部署脚本改为固定使用 `server/node_modules/.bin/wrangler.cmd`，部署成功后自动解析 workers.dev 地址并回填客户端默认 API。未执行线上部署（当前环境未登录 Cloudflare）。
