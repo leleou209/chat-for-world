@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
+    "login": "node --dns-result-order=ipv4first ./login.mjs login",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {

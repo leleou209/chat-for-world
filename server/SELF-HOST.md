@@ -14,14 +14,14 @@ chat for world 的服务端是 Cloudflare Workers + 三个 Durable Objects（名
 cd server
 npm install
 
-# 2. 登录 Cloudflare（会弹浏览器授权）
-npx wrangler login
+# 2. 登录 Cloudflare（IPv4 回调，避免 Windows localhost IPv6 问题）
+npm run login
 
 # 3. 部署（首次会自动创建 Durable Objects）
 npx wrangler deploy
 ```
 
-如果 CLI 无法打开 OAuth 页面，也可以在本机 PowerShell 会话中临时设置 Cloudflare API Token（不要写入脚本、仓库或聊天记录），再执行 `./deploy.ps1`：
+项目脚本会把 Wrangler 授权缓存放在 `server/.wrangler-auth/`，不会读取旧的全局 OAuth 缓存。若 CLI 仍无法打开 OAuth 页面，也可以在本机 PowerShell 会话中临时设置 Cloudflare API Token（不要写入脚本、仓库或聊天记录），再执行 `./deploy.ps1`：
 
 ```powershell
 $env:CLOUDFLARE_API_TOKEN = '<在本机粘贴令牌>'

@@ -5,15 +5,24 @@
 Write-Host "== chat for world · 服务端部署 ==" -ForegroundColor Cyan
 Push-Location "$PSScriptRoot"
 $wrangler = Join-Path $PSScriptRoot 'node_modules\.bin\wrangler.cmd'
+$wranglerJs = Join-Path $PSScriptRoot 'node_modules\wrangler\bin\wrangler.js'
 if (-not (Test-Path -LiteralPath $wrangler)) {
   Write-Host "未找到本地 Wrangler，请先执行 npm install。" -ForegroundColor Red
   Pop-Location; exit 1
 }
 
+# Windows 部分环境会把 localhost 解析为 IPv6 ::1，而浏览器回调走 IPv4。
+# 同时隔离项目授权目录，避免旧的全局 OAuth 刷新令牌卡住登录流程。
+$authRoot = Join-Path $PSScriptRoot '.wrangler-auth'
+New-Item -ItemType Directory -Force -Path $authRoot | Out-Null
+$env:XDG_CONFIG_HOME = $authRoot
+$env:WRANGLER_SEND_METRICS = 'false'
+$env:WRANGLER_SEND_ERROR_REPORTS = 'false'
+
 Write-Host "[1/3] 准备 Wrangler 授权..." -ForegroundColor Yellow
 if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
   Write-Host "未检测到 CLOUDFLARE_API_TOKEN，开始浏览器授权..." -ForegroundColor Yellow
-  & $wrangler login
+  & node --dns-result-order=ipv4first $wranglerJs login
   if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
 } else {
   Write-Host "使用当前 PowerShell 会话中的 CLOUDFLARE_API_TOKEN（不会写入仓库）。" -ForegroundColor Green
