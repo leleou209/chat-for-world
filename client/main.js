@@ -7,6 +7,13 @@ const appstore = require('./appstore');
 // 多实例开发时 GPU 合成偶发白屏（Gpu Cache Creation failed）；软件渲染稳定优先
 app.disableHardwareAcceleration();
 
+// B20 联测：--cfw-profile=<name> 使用独立 userData（同机双实例互不串身份）
+const profileArg = process.argv.find(a => a.startsWith('--cfw-profile='));
+if (profileArg) {
+  const name = profileArg.split('=')[1].replace(/[^a-zA-Z0-9_-]/g, '');
+  if (name) app.setPath('userData', path.join(app.getPath('appData'), 'chat-for-world-client-' + name));
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -29,8 +36,9 @@ function createWindow() {
   });
   // 开发验收可显式设置 CFW_DEV_AUTOFILL=1；正式包默认不替用户填写首启向导。
   if (process.env.CFW_DEV_AUTOFILL === '1') {
+    const nick = process.env.CFW_DEV_NICK || 'niki';
     win.webContents.on('did-finish-load', () => {
-      win.webContents.executeJavaScript('(function(){if(window.__restored)return "restored";const n=document.getElementById("wzNick");if(!n)return "no-wizard";n.value="niki";wzNickCheck();wzFinish(false);return "wizard-auto";})()')
+      win.webContents.executeJavaScript('(function(){if(window.__restored)return "restored";const n=document.getElementById("wzNick");if(!n)return "no-wizard";n.value=' + JSON.stringify(nick) + ';wzNickCheck();wzFinish(false).then(function(){enterApp();return "wizard-auto";});return "wizard-auto-started";})()')
         .then(r => console.log('[wizard-dev]', r)).catch(err => console.log('[wizard-dev-err]', String(err)));
       setTimeout(() => {
         win.webContents.executeJavaScript('JSON.stringify({wizardCls:document.getElementById("wizard").className, screenAppHidden:document.getElementById("screen-app").classList.contains("hidden"), sessKeys:Object.keys(sessions).length, friendsN:friends.length})')

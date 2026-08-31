@@ -12,18 +12,29 @@ if (-not (Test-Path -LiteralPath $wrangler)) {
 }
 
 # Windows 部分环境会把 localhost 解析为 IPv6 ::1，而浏览器回调走 IPv4。
-# 同时隔离项目授权目录，避免旧的全局 OAuth 刷新令牌卡住登录流程。
+# 没有项目授权缓存时保留现有全局授权，避免用户刚完成登录却被脚本再次要求登录。
 $authRoot = Join-Path $PSScriptRoot '.wrangler-auth'
 New-Item -ItemType Directory -Force -Path $authRoot | Out-Null
-$env:XDG_CONFIG_HOME = $authRoot
+$projectAuth = Join-Path $authRoot '.wrangler\config\default.toml'
+if (Test-Path -LiteralPath $projectAuth) {
+  $env:XDG_CONFIG_HOME = $authRoot
+} else {
+  Remove-Item Env:XDG_CONFIG_HOME -ErrorAction SilentlyContinue
+}
 $env:WRANGLER_SEND_METRICS = 'false'
 $env:WRANGLER_SEND_ERROR_REPORTS = 'false'
 
 Write-Host "[1/3] 准备 Wrangler 授权..." -ForegroundColor Yellow
 if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-  Write-Host "未检测到 CLOUDFLARE_API_TOKEN，开始浏览器授权..." -ForegroundColor Yellow
-  & node --dns-result-order=ipv4first $wranglerJs login
-  if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
+  $whoamiOutput = & $wrangler whoami 2>&1 | Out-String
+  if ($LASTEXITCODE -eq 0 -and $whoamiOutput -match 'logged in') {
+    Write-Host "检测到现有 Wrangler 授权，继续部署。" -ForegroundColor Green
+  } else {
+    Write-Host "未检测到有效 Wrangler 授权，开始浏览器授权..." -ForegroundColor Yellow
+    $env:XDG_CONFIG_HOME = $authRoot
+    & node --dns-result-order=ipv4first $wranglerJs login
+    if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
+  }
 } else {
   Write-Host "使用当前 PowerShell 会话中的 CLOUDFLARE_API_TOKEN（不会写入仓库）。" -ForegroundColor Green
 }

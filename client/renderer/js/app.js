@@ -1,6 +1,6 @@
 /* chat for world · 渲染层逻辑 —— 自 demo.html（建构14 版）迁移；B6 起逐步接入真实数据 */
 /* ================= 预填数据（vc=加好友验证码；id 仅服务器内部使用，不出现在 UI） ================= */
-const DEFAULT_API='http://127.0.0.1:8787'; // B19 部署后替换为官方 Worker 地址
+const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev'; // B19 部署后替换为官方 Worker 地址
 const OFFICIAL={name:'官方服务',url:DEFAULT_API};
 let API=DEFAULT_API;
 function normalizeApi(base){
@@ -994,3 +994,4 @@ function netOnSpaceReq(fp){
 function publicSpace(){ // 对外空间快照（不含图片本体，B14 起改分块传输）
   return {avatar:me.space.avatar,sign:me.space.sign,since:'—',posts:(me.space.posts||[]).map(p=>({text:p.text,t:p.t}))};
 }
+

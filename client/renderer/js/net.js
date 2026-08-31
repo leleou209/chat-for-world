@@ -2,7 +2,7 @@
    依赖：window.cfw.crypto.shared(peerPub) 由主进程 ECDH 派生对称密钥；
    app.js 通过 NET.hooks 注入回调，NET.registerPeer 登记好友的 code/pub。 */
 (function () {
-  let API = 'http://127.0.0.1:8787'; // B17：由当前服务器动态切换
+  let API = 'https://chat-for-world-server.leleou209.workers.dev'; // B17：由当前服务器动态切换
 
   const NET = {
     me: { code: null, fp: null },
@@ -21,7 +21,7 @@
     let u = String(base || '').trim().replace(/\/+$/, '');
     if (u.startsWith('wss://')) u = 'https://' + u.slice(6);
     if (u.startsWith('ws://')) u = 'http://' + u.slice(5);
-    return u || 'http://127.0.0.1:8787';
+    return u || 'https://chat-for-world-server.leleou209.workers.dev';
   }
   NET.setApi = function (base) { API = normalizeApi(base); };
 
@@ -236,3 +236,4 @@
     if (pub) NET.me.pub = pub;
   };
 })();
+
