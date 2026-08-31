@@ -816,6 +816,14 @@ function seed(){
           space: { avatar: 'whale', sign: '', posts: [] }
         }, st.data.me);
         me.servers = Array.isArray(me.servers) && me.servers.length ? me.servers : [{ name: OFFICIAL.name, url: OFFICIAL.url, bootstrapped: false }];
+        // B19：旧版本把官方服务写成 localhost；升级后迁移到已部署的官方 Worker，避免继续打到开发端口。
+        me.servers.forEach(s => {
+          if (s.name === OFFICIAL.name && /^(https?:\/\/)?(localhost|127\.0\.0\.1):8787\/?$/i.test(String(s.url || ''))) {
+            s.url = OFFICIAL.url;
+            s.code = null;
+            s.bootstrapped = false;
+          }
+        });
         me.cur = Number.isInteger(me.cur) && me.cur >= 0 && me.cur < me.servers.length ? me.cur : 0;
         me.space = Object.assign({ avatar: 'whale', sign: '', posts: [] }, me.space || {});
         me.space.avatarImg = null;
