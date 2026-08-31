@@ -68,10 +68,10 @@
 ### P5 发布
 - [x] **B18 打包分发**（electron-builder：NSIS 安装包 + 便携 exe、应用图标/版本信息）（2026-08-31，建构 25；生成 `client/build/icon.ico`，NSIS/portable 构建成功）
   验收：干净机器安装→完整 MVP 流程
-- [ ] **B19 官方服务部署**（部署 Worker/DO 到 Cloudflare、客户端内置地址写死、自建部署文档）（2026-08-31，部署脚本/CORS/地址回填/临时令牌入口/Windows IPv4 OAuth 回调已完成；实际线上部署待有效 Cloudflare 授权）
-  验收：线上实例跑通 MVP
+- [x] **B19 官方服务部署**（部署 Worker/DO 到 Cloudflare、客户端内置地址写死、自建部署文档）（2026-09-01，Worker/DO 已发布；客户端默认地址回填；部署脚本可复用有效授权并修复 Windows IPv4 OAuth 回调）
+  验收：线上实例冒烟通过（CORS、身份领取、自举、精确搜索、验证码拒绝/通过、取消自举）；地址 `https://chat-for-world-server.leleou209.workers.dev`
 - [ ] **B20 端到端真机联调**（A→B 全场景回归 + computer use 全流程验收）
-  当前证据：双本地 Electron 实例核心链路已通过；仍需线上实例与两台真实机器完成最终验收。
+  当前证据：线上 Worker + 两个发布包 portable 实例核心链路 15/15 通过（身份、验证码拒绝/通过、好友通知、E2E 消息、中转、已读、回复、空间同步、撤回、加密存档）；仍需两台真实机器与 computer use 窗口确认。
   验收：MVP 定义逐条打勾
 
 ## 3. 执行纪要（随进度追加）

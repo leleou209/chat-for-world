@@ -154,3 +154,8 @@
 - 定位 Windows 全局 Wrangler 将 OAuth 回调绑定到 `::1:8976`、浏览器访问 `localhost` 失败，以及旧全局刷新令牌导致登录卡住的问题。
 - 增加项目内 `npm run login`：使用 IPv4 优先、项目独立授权缓存和关闭非必要 metrics；部署脚本复用同一入口。
 - 已验证 `127.0.0.1:8976` 可建立回调连接；线上部署仍需用户完成 Cloudflare 授权。
+## 2026-09-01 · B19/B20 线上发布验收
+
+- 使用有效 Cloudflare OAuth 授权部署 `chat-for-world-server`，线上地址为 `https://chat-for-world-server.leleou209.workers.dev`；Worker/Registry/Signal/Relay 与 CORS 均已验证。
+- 重新打包 NSIS 与 portable 客户端；两份 portable 实例连接线上服务完成 B20 联测，15/15 通过，覆盖好友、E2E 消息/回执、中继、空间同步、撤回与 `enc:true` 本地存档。
+- B20 仍保留未勾选：当前双实例运行在同一台主机，待两台真实机器及 Windows computer-use 防火墙确认完成最终验收。
