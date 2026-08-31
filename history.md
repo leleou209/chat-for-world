@@ -159,3 +159,4 @@
 - 使用有效 Cloudflare OAuth 授权部署 `chat-for-world-server`，线上地址为 `https://chat-for-world-server.leleou209.workers.dev`；Worker/Registry/Signal/Relay 与 CORS 均已验证。
 - 重新打包 NSIS 与 portable 客户端；两份 portable 实例连接线上服务完成 B20 联测，15/15 通过，覆盖好友、E2E 消息/回执、中继、空间同步、撤回与 `enc:true` 本地存档。
 - B20 仍保留未勾选：当前双实例运行在同一台主机，待两台真实机器及 Windows computer-use 防火墙确认完成最终验收。
+- 追加修复：发布包启动旧存档时自动把 localhost 官方服务迁移到线上 Worker，并在设置→服务器→官方服务连接窗口验证迁移结果。
