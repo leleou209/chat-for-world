@@ -964,7 +964,12 @@ setInterval(() => {
   const s=curSrv();
   const code=s&&s.code||me&&me.code;
   if (s && code && s.bootstrapped) {
-    api('/heartbeat', { method: 'POST', body: JSON.stringify({ code }) }).catch(() => {});
+    api('/heartbeat', { method: 'POST', body: JSON.stringify({ code }) }).then(d=>{
+      if(!d.listed&&s.bootstrapped){
+        s.bootstrapped=false;
+        renderIdentity();renderServers();persistState();
+      }
+    }).catch(() => {});
   }
 }, 30000);
 
