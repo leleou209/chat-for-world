@@ -34,6 +34,29 @@ const REPLIES={
   '_default':['收到','嗯嗯','好的 👍','再说详细点？']
 };
 let me=null, friends=[], sessions={}, current=null;
+let presenceClosed=false;
+
+// Presence 采用“显式下线 + TTL 兜底”：正常关闭窗口立即取消自举，
+// 崩溃、断电或网络中断时由服务端心跳窗口自动判定离线。
+function notifyOffline(){
+  if(presenceClosed)return;
+  const s=curSrv();
+  const code=s&&s.code||me&&me.code;
+  if(!s||!s.bootstrapped||!code)return;
+  presenceClosed=true;
+  const endpoint=normalizeApi(s.url)+'/registry/unbootstrap';
+  const body=JSON.stringify({code});
+  try{
+    if(navigator.sendBeacon){
+      // text/plain 避免 sendBeacon 为 application/json 触发跨域预检；Worker 仍按 JSON 解析正文。
+      const queued=navigator.sendBeacon(endpoint,new Blob([body],{type:'text/plain;charset=UTF-8'}));
+      if(queued)return;
+    }
+    fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body,keepalive:true}).catch(()=>{});
+  }catch(e){ /* 关闭阶段网络请求失败时由 TTL 兜底 */ }
+}
+window.addEventListener('pagehide',notifyOffline);
+window.addEventListener('beforeunload',notifyOffline);
 
 /* ================= 工具 ================= */
 const $=id=>document.getElementById(id);
@@ -149,6 +172,7 @@ function enterApp(){
   $('screen-app').classList.remove('hidden');
   setActiveServer(curSrv());
   renderIdentity();renderServers();
+  refreshPresence(); // 恢复存档后立即确认当前服务器的在线租约
   if(!window.__restored)seed(); // B12：有存档则不注入演示种子
   // B7/B8/B9/B10：初始化网络层（WS 信令 + 中继 + WebRTC + E2E）
   if(window.NET&&me.code){
@@ -245,7 +269,7 @@ async function doBootstrap(){
   toast('正在向 '+s.name+' 发布「'+nick+'」…');
   try{
     const d=await api('/bootstrap',{method:'POST',body:JSON.stringify({code:me.code,nick,vc})});
-    me.nick=nick;me.vc=vc;s.bootstrapped=true;
+    me.nick=nick;me.vc=vc;s.code=me.code;s.bootstrapped=true;
     if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({nick,vc});
     renderIdentity();
     toast('自举完成：别人可以搜到你了'+(d.hasVc?'（需凭验证码加你）':'（未设验证码，任何人可加）'),'ok');
@@ -690,6 +714,17 @@ function saveSpace(){
 }
 
 /* ================= 设置（多服务器 / 验证码 / 身份码） ================= */
+async function refreshPresence(){
+  const s=curSrv();
+  const code=s&&s.code||me&&me.code;
+  if(!s||!s.bootstrapped||!code)return;
+  try{
+    const d=await api('/heartbeat',{method:'POST',body:JSON.stringify({code})});
+    s.bootstrapped=!!d.listed;
+    if(d.nick)me.nick=d.nick;
+    renderIdentity();renderServers();persistState();
+  }catch(e){ /* 网络暂不可用时保留本地状态，后续心跳继续重试 */ }
+}
 function openSettings(){renderServers();renderLook();openModal('m-settings')}
 function setTab(t){
   document.querySelectorAll('.set-tab').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
@@ -926,8 +961,10 @@ function togglePin(name){
 
 /* ===== B6：在线心跳（已自举时每 30s 续期） ===== */
 setInterval(() => {
-  if (me && me.code && curSrv() && curSrv().bootstrapped) {
-    api('/heartbeat', { method: 'POST', body: JSON.stringify({ code: me.code }) }).catch(() => {});
+  const s=curSrv();
+  const code=s&&s.code||me&&me.code;
+  if (s && code && s.bootstrapped) {
+    api('/heartbeat', { method: 'POST', body: JSON.stringify({ code }) }).catch(() => {});
   }
 }, 30000);
 
