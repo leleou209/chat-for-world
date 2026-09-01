@@ -11,6 +11,23 @@
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+<!-- 自定义窗口标题栏：替代 Electron 原生标题栏，保留拖拽区与窗口控制 -->
+<header id="window-chrome" class="window-chrome">
+  <div class="chrome-brand">
+    <span class="chrome-logo"><svg class="ic"><use href="#i-logo"/></svg></span>
+    <span class="chrome-title">chat <em>for</em> world</span>
+  </div>
+  <nav class="chrome-tabs" aria-label="主导航">
+    <span class="chrome-tab active"><span class="chrome-tab-dot"></span>聊天</span>
+    <button class="chrome-tab" type="button" onclick="if(me)openSpace('me')">我的空间</button>
+  </nav>
+  <div class="chrome-status"><span class="chrome-status-dot"></span><span id="chromeMeta">本地加密 · P2P 优先</span></div>
+  <div class="chrome-actions">
+    <button type="button" class="chrome-control" data-window-action="minimize" aria-label="最小化"><svg class="ic"><use href="#i-minimize"/></svg></button>
+    <button type="button" class="chrome-control" data-window-action="maximize" aria-label="最大化"><svg class="ic"><use href="#i-maximize"/></svg></button>
+    <button type="button" class="chrome-control close" data-window-action="close" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+</header>
 <!-- ===== SVG 资产：图标 / Logo / 吉祥物「泡泡鲸」 ===== -->
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></symbol>
@@ -24,6 +41,8 @@
   <symbol id="i-checks" viewBox="0 0 24 24"><path d="M18 6L7 17l-5-5"/><path d="M22 10l-7.5 7.5L13 16"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+  <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-maximize" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></symbol>
   <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M9 7l1.4-2.4h3.2L15 7"/><rect x="3" y="7" width="18" height="13" rx="2.5"/><circle cx="12" cy="13.2" r="3.4"/></symbol>

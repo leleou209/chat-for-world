@@ -15,5 +15,10 @@ contextBridge.exposeInMainWorld('cfw', {
   appstore: {
     save: (json) => ipcRenderer.invoke('appstore:save', json),
     load: () => ipcRenderer.invoke('appstore:load')
+  },
+  window: {
+    minimize: () => ipcRenderer.send('window:minimize'),
+    maximize: () => ipcRenderer.send('window:toggle-maximize'),
+    close: () => ipcRenderer.send('window:close')
   }
 });

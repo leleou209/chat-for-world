@@ -60,6 +60,18 @@ window.addEventListener('beforeunload',notifyOffline);
 
 /* ================= 工具 ================= */
 const $=id=>document.getElementById(id);
+function bindWindowChrome(){
+  if(!(window.cfw&&window.cfw.window))return;
+  document.querySelectorAll('[data-window-action]').forEach(btn=>{
+    btn.addEventListener('click',()=>{
+      const action=btn.dataset.windowAction;
+      if(action==='minimize')window.cfw.window.minimize();
+      else if(action==='maximize')window.cfw.window.maximize();
+      else if(action==='close')window.cfw.window.close();
+    });
+  });
+}
+bindWindowChrome();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const nowT=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const today=()=>{const d=new Date();return (d.getMonth()+1)+'月'+d.getDate()+'日'};
@@ -217,6 +229,8 @@ function renderIdentity(){
   $('setCode').value=me.code||'（未连接服务器）';
   $('bootBtn').innerHTML='<svg class="ic"><use href="#i-radio"/></svg>'+(s&&s.bootstrapped?'已自举':'自举');
   $('bootBtn').title=(s&&s.bootstrapped)?'点击取消自举':'把昵称+验证码发布到当前服务器';
+  const chromeMeta=$('chromeMeta');
+  if(chromeMeta)chromeMeta.textContent=s?(s.bootstrapped?'在线 · '+s.name:'未自举 · '+s.name):'未连接服务器';
   renderFavCount();
 }
 function renderSessions(){

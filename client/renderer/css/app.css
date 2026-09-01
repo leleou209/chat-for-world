@@ -28,7 +28,7 @@ body[data-theme="deep"]{
 body[data-theme="deep"] ::-webkit-scrollbar-thumb{background:#2A3B55}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
-body{font-family:var(--sans);background:var(--bg);color:var(--ink);font-size:14px;overflow:hidden}
+body{font-family:var(--sans);background:var(--bg);color:var(--ink);font-size:14px;overflow:hidden;padding-top:44px}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
 input,textarea{font-family:inherit;color:var(--ink);background:#fff;border:1px solid var(--line2);border-radius:var(--r-s);padding:10px 13px;font-size:14px;outline:none;width:100%;transition:border-color var(--d1) var(--e-std)}
 input:focus,textarea:focus{border-color:var(--accent)}
@@ -37,6 +37,26 @@ input:disabled{opacity:.5;background:var(--card2)}
 .anchor{position:relative}
 h1,h2,h3,.serif{font-family:var(--serif)}
 .ic{width:1em;height:1em;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px;flex:none}
+
+/* ===== 自定义窗口标题栏（Electron frame:false） ===== */
+.window-chrome{position:fixed;top:0;left:0;right:0;height:44px;display:flex;align-items:center;gap:16px;padding:0 8px 0 14px;background:var(--card);border-bottom:1px solid var(--line);z-index:300;user-select:none;-webkit-app-region:drag}
+.chrome-brand{display:flex;align-items:center;gap:8px;min-width:178px;color:var(--primary);font-size:13px;font-weight:700;letter-spacing:.2px}
+.chrome-logo{width:25px;height:25px;border-radius:8px;background:var(--primary);color:var(--accent);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(14,30,51,.14)}
+.chrome-logo .ic{width:17px;height:17px;stroke-width:1.7}
+.chrome-title em{font-style:normal;color:var(--accent-ink)}
+.chrome-tabs{height:100%;display:flex;align-items:flex-end;gap:3px;-webkit-app-region:no-drag}
+.chrome-tab{position:relative;height:34px;display:inline-flex;align-items:center;gap:7px;padding:0 15px;border-radius:11px 11px 0 0;color:var(--muted);font-size:12px;white-space:nowrap}
+.chrome-tab:hover{background:var(--card2);color:var(--ink)}
+.chrome-tab.active{background:var(--accent-dim);color:var(--accent-ink);font-weight:700}
+.chrome-tab.active::after{content:'';position:absolute;left:15px;right:15px;bottom:0;height:2px;border-radius:2px 2px 0 0;background:var(--accent)}
+.chrome-tab-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(14,165,233,.12)}
+.chrome-status{display:flex;align-items:center;gap:7px;margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap;-webkit-app-region:no-drag}
+.chrome-status-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(14,165,233,.12)}
+.chrome-actions{height:100%;display:flex;align-items:center;margin-left:2px;-webkit-app-region:no-drag}
+.chrome-control{width:42px;height:32px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:8px;transition:background var(--d1),color var(--d1)}
+.chrome-control .ic{width:15px;height:15px;stroke-width:1.8}
+.chrome-control:hover{background:var(--card2);color:var(--ink)}
+.chrome-control.close:hover{background:#FEE2E2;color:#B91C1C}
 
 /* ===== 动效（3 时长 + 2 缓动）===== */
 @keyframes rise{from{opacity:0;transform:translateY(16px)}}
@@ -48,7 +68,7 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* ===== 首启向导 ===== */
-#wizard{position:fixed;inset:0;background:var(--bg);z-index:150;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#wizard{position:fixed;inset:44px 0 0;background:var(--bg);z-index:150;display:flex;align-items:center;justify-content:center;overflow:hidden}
 #wizard::before{content:'';position:absolute;inset:0;background:radial-gradient(900px 500px at 20% -10%,rgba(14,165,233,.10),transparent 60%),radial-gradient(800px 520px at 90% 110%,rgba(14,30,51,.08),transparent 60%)}
 .float-card{position:absolute;background:var(--card);border:1px solid var(--line);border-radius:var(--r-m);box-shadow:var(--sh-f);padding:14px 18px;font-size:12px;color:var(--muted);width:212px;animation:drift 7s var(--e-std) infinite}
 .float-card b{display:block;color:var(--ink);font-size:13px;margin-top:2px;font-family:var(--mono)}

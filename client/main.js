@@ -35,6 +35,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: '#F7F8F5',
     show: !(backgroundMode && hasProfile),
+    frame: false,
     autoHideMenuBar: true,
     title: 'chat for world',
     webPreferences: {
@@ -111,6 +112,18 @@ app.whenReady().then(() => {
   // B12：应用数据（好友/会话/收藏/空间）加密持久化
   ipcMain.handle('appstore:save', (e, json) => appstore.save(json));
   ipcMain.handle('appstore:load', () => appstore.loadPublic());
+  ipcMain.on('window:minimize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.minimize();
+  });
+  ipcMain.on('window:toggle-maximize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.isMaximized() ? win.unmaximize() : win.maximize();
+  });
+  ipcMain.on('window:close', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.close();
+  });
   // B9：ECDH 派生与好友的对称密钥（X25519 + SHA256），交给渲染层做 AES-GCM
   ipcMain.handle('crypto:shared', (e, peerPubB64url) => {
     const id = identity.get();
