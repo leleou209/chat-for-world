@@ -1,5 +1,5 @@
 // chat for world · Electron 主进程（B1 窗口骨架；B4 身份模块与 IPC）
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const crypto = require('crypto');
 const identity = require('./identity');
@@ -14,13 +14,27 @@ if (profileArg) {
   if (name) app.setPath('userData', path.join(app.getPath('appData'), 'chat-for-world-client-' + name));
 }
 
+const backgroundMode = process.argv.includes('--background');
+// 锁在设置 userData 后申请：生产环境单实例，B20 的独立 profile 仍可并行联测。
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+
+if (!hasSingleInstanceLock) {
+  app.quit();
+}
+
 function createWindow() {
+  const saved = appstore.loadPublic();
+  const hasProfile = !!(saved && saved.data && saved.data.me && saved.data.me.code);
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#F7F8F5',
+    show: !(backgroundMode && hasProfile),
     autoHideMenuBar: true,
     title: 'chat for world',
     webPreferences: {
@@ -29,7 +43,19 @@ function createWindow() {
       nodeIntegration: false
     }
   });
+  mainWindow = win;
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.on('close', (event) => {
+    // QQ/Codex 风格：关闭窗口只隐藏，托盘菜单中的“退出并下线”才真正退出进程。
+    if (!isQuitting) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+  createTray();
   // 开发诊断：渲染层 console 转发到主进程 stdout
   win.webContents.on('console-message', (e, level, message, line, sourceId) => {
     console.log('[renderer]', message, '(', (sourceId || '').split(/[\\/]/).pop() + ':' + line, ')');
@@ -48,7 +74,36 @@ function createWindow() {
   }
 }
 
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function createTray() {
+  if (tray) return;
+  const iconPath = path.join(__dirname, 'build', 'icon.ico');
+  const icon = nativeImage.createFromPath(iconPath);
+  tray = new Tray(icon);
+  tray.setToolTip('chat for world · 后台保活中');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开 chat for world', click: showMainWindow },
+    { type: 'separator' },
+    { label: '退出并下线', click: () => { isQuitting = true; app.quit(); } }
+  ]));
+  tray.on('click', showMainWindow);
+}
+
+if (hasSingleInstanceLock) {
+  app.on('second-instance', () => showMainWindow());
+}
+
 app.whenReady().then(() => {
+  if (!hasSingleInstanceLock) return;
   identity.init();
   ipcMain.handle('identity:get', () => identity.publicInfo());
   ipcMain.handle('identity:reset', () => identity.reset());
@@ -66,10 +121,19 @@ app.whenReady().then(() => {
   });
   createWindow();
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    showMainWindow();
   });
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+});
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  // 主窗口关闭时由 close 处理器隐藏；只有托盘菜单“退出并下线”才结束进程。
+  if (isQuitting && process.platform !== 'darwin') app.quit();
 });

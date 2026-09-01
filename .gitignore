@@ -6,6 +6,7 @@ desktop.ini
 node_modules/
 dist/
 out/
+release/
 .wrangler/
 .wrangler-auth/
 .wrangler-auth*/
