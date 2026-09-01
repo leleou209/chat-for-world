@@ -75,6 +75,8 @@
   验收：MVP 定义逐条打勾
 - [x] **B21 桌面常驻与交付包**（主程序托盘后台保活/单实例/异常重启、Windows 启动器 EXE、Cloudflare 后台源码 ZIP）（2026-09-01）
   验收：关闭主窗口后进程继续保活；托盘“退出并下线”结束进程；启动器可拉起便携版并等待异常退出；后台包不含依赖与授权缓存。
+- [x] **B22 自定义窗口标题栏**（无边框 Electron 窗口、应用内标签栏、拖拽区与最小化/最大化/关闭控制）（2026-09-01）
+  验收：原生深色标题栏与 Electron 图标隐藏；自定义品牌/标签/连接状态与页面 Token 一致；按钮 IPC 可用，关闭按钮遵循托盘保活语义。
 
 ## 3. 执行纪要（随进度追加）
 
@@ -87,6 +89,7 @@
 - 建构 23：B7/B8/B9/B10/B11 完成——①SignalDO：WS 按身份码路由 + /send 转发 + friend-add 离线暂存上线投递；跨 DO 调用改在 worker 层编排（wrangler v3 DO 内部 env 绑定无 .fetch，坑已记录）。②net.js 客户端网络层：双 WS（信令/中继）断线重连、WebRTC（STUN Cloudflare/Google）DataChannel、E2E（主进程 ECDH+SHA256 → 渲染层 AES-GCM）。③B11 真实重连：connectPeer 协商直连，9s 超时回退服务器按昵称查询刷新在线态（纯 IP 零信令拨号列为后续增强，已如实标注）。验收：Node WS 脚本五项全绿（双连/在线路由 delivered/通知含 fp+code+pub/错码 403 拒绝/离线暂存上线投递 1 条）。下一步：B12 本地持久化。
 - 建构 24：B12–B16 完成——①B12 appstore.js（safeStorage 加密 app-state.json，防抖全量保存，重启恢复分支跳过向导）；②B13 空间同步（space/space-req 消息 + 保存时 broadcastSpace）；③B14 传输（net.js 48KB 分块重组 + 图片/文件走加密通道 + 接收方下载链接）；④B15 群聊协议（g-invite/g-join/g-members/gmsg 扇出，身份栏「创建群聊」+资料卡「邀请入群」）；⑤B16 撤回（recall 消息 + 垃圾桶按钮）与置顶（pinned 排序 + 图标）。运维坑：被遮挡窗口首帧不绘制致"白屏"假象（CSS 动画 both 填充加剧，已移除）；双实例并发会锁坏 userData 缓存需清理。验收：存档 enc:true 生成、向导→主界面→存档→重启循环可用。下一步：B17 自建文档 → B18 打包。
 - 建构 26：B21 完成——主进程改为托盘常驻（关闭窗口隐藏、单实例锁、`--background` 启动、异常退出重启入口），补 Windows 启动器源码与 EXE，整理 Cloudflare Worker/DO 独立部署 ZIP。双包构建与启动器拉起验证通过；托盘退出路径保留在线态即时下线 Beacon。
+- 建构 27：B22 完成——BrowserWindow 改为 `frame:false`，渲染层新增品牌/标签/连接状态/窗口控制栏，preload 暴露窗口 IPC；截图与按钮级验收通过，NSIS/portable 重新打包。
 
 ## 4. 技术决策定稿（2026-08-30 问询确认）
 
