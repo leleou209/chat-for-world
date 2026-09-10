@@ -4,15 +4,14 @@ const path = require('path');
 const crypto = require('crypto');
 const identity = require('./identity');
 const appstore = require('./appstore');
+const attachments = require('./attachments');
+const profiles = require('./profiles');
 // 多实例开发时 GPU 合成偶发白屏（Gpu Cache Creation failed）；软件渲染稳定优先
 app.disableHardwareAcceleration();
 
 // B20 联测：--cfw-profile=<name> 使用独立 userData（同机双实例互不串身份）
-const profileArg = process.argv.find(a => a.startsWith('--cfw-profile='));
-if (profileArg) {
-  const name = profileArg.split('=')[1].replace(/[^a-zA-Z0-9_-]/g, '');
-  if (name) app.setPath('userData', path.join(app.getPath('appData'), 'chat-for-world-client-' + name));
-}
+const activeProfileId = profiles.idFromArg(process.argv);
+if (activeProfileId !== profiles.DEFAULT_ID) app.setPath('userData', profiles.dirFor(activeProfileId));
 
 const backgroundMode = process.argv.includes('--background');
 // 锁在设置 userData 后申请：生产环境单实例，B20 的独立 profile 仍可并行联测。
@@ -38,6 +37,7 @@ function createWindow() {
     frame: false,
     autoHideMenuBar: true,
     title: 'chat for world',
+    icon: path.join(__dirname, 'build', 'icon-v2.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -65,7 +65,7 @@ function createWindow() {
   if (process.env.CFW_DEV_AUTOFILL === '1') {
     const nick = process.env.CFW_DEV_NICK || 'niki';
     win.webContents.on('did-finish-load', () => {
-      win.webContents.executeJavaScript('(function(){if(window.__restored)return "restored";const n=document.getElementById("wzNick");if(!n)return "no-wizard";n.value=' + JSON.stringify(nick) + ';wzNickCheck();wzFinish(false).then(function(){enterApp();return "wizard-auto";});return "wizard-auto-started";})()')
+      win.webContents.executeJavaScript('(function(){window.__DEV_AUTOFILL__=true;if(window.__restored)return "restored";const n=document.getElementById("wzNick");if(!n)return "no-wizard";n.value=' + JSON.stringify(nick) + ';wzNickCheck();wzFinish(false).then(function(){enterApp();return "wizard-auto";});return "wizard-auto-started";})()')
         .then(r => console.log('[wizard-dev]', r)).catch(err => console.log('[wizard-dev-err]', String(err)));
       setTimeout(() => {
         win.webContents.executeJavaScript('JSON.stringify({wizardCls:document.getElementById("wizard").className, screenAppHidden:document.getElementById("screen-app").classList.contains("hidden"), sessKeys:Object.keys(sessions).length, friendsN:friends.length})')
@@ -87,7 +87,7 @@ function showMainWindow() {
 
 function createTray() {
   if (tray) return;
-  const iconPath = path.join(__dirname, 'build', 'icon.ico');
+  const iconPath = path.join(__dirname, 'build', 'icon-v2.ico');
   const icon = nativeImage.createFromPath(iconPath);
   tray = new Tray(icon);
   tray.setToolTip('chat for world · 后台保活中');
@@ -106,12 +106,62 @@ if (hasSingleInstanceLock) {
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
   identity.init();
+  profiles.ensure(activeProfileId, { nick: identity.get().nick });
   ipcMain.handle('identity:get', () => identity.publicInfo());
   ipcMain.handle('identity:reset', () => identity.reset());
-  ipcMain.handle('identity:set', (e, patch) => identity.setFields(patch || {}));
+  ipcMain.handle('identity:set', (e, patch) => {
+    const next = identity.setFields(patch || {});
+    if (patch && (Object.prototype.hasOwnProperty.call(patch, 'nick') || Object.prototype.hasOwnProperty.call(patch, 'label'))) {
+      profiles.ensure(activeProfileId, { nick: next.nick, label: patch.label });
+    }
+    return next;
+  });
+  // 新设备恢复：私钥只在主进程读取，用用户密码派生 AES-GCM 密钥后上传密文包。
+  ipcMain.handle('identity:create-recovery', (e, password) => {
+    if (typeof password !== 'string' || password.length < 8) throw new Error('登录密码至少需要 8 位');
+    const id = identity.get();
+    const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
+    const key = crypto.pbkdf2Sync(password, salt, 210000, 32, 'sha256');
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const clear = Buffer.from(JSON.stringify({
+      privateJwk: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub, d: id.x25519.priv },
+      publicJwk: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub }, fp: id.fp
+    }), 'utf8');
+    const ct = Buffer.concat([cipher.update(clear), cipher.final(), cipher.getAuthTag()]);
+    return { salt: salt.toString('base64'), iv: iv.toString('base64'), ct: ct.toString('base64') };
+  });
+  ipcMain.handle('profile:list', () => profiles.list(activeProfileId));
+  ipcMain.handle('profile:create', (e, label) => {
+    const base = profiles.sanitizeId(label) === profiles.DEFAULT_ID ? 'account' : profiles.sanitizeId(label);
+    let id = base;
+    let n = 2;
+    while (profiles.list(activeProfileId).some(p => p.id === id)) id = base + '-' + n++;
+    profiles.ensure(id, { label: String(label || '').trim() || id });
+    return { ok: true, id };
+  });
+  ipcMain.handle('profile:switch', (e, requestedId) => {
+    const id = profiles.sanitizeId(requestedId);
+    if (id === activeProfileId) return { ok: true, current: true };
+    const args = process.argv.slice(1).filter(a => !a.startsWith('--cfw-profile=') && a !== '--background');
+    args.push('--cfw-profile=' + id);
+    app.relaunch({ args });
+    isQuitting = true;
+    app.exit(0);
+    return { ok: true, id };
+  });
   // B12：应用数据（好友/会话/收藏/空间）加密持久化
   ipcMain.handle('appstore:save', (e, json) => appstore.save(json));
   ipcMain.handle('appstore:load', () => appstore.loadPublic());
+  ipcMain.handle('appstore:clear', () => appstore.clear());
+  ipcMain.handle('attachments:save-data-url', (e, payload) => attachments.saveDataUrl(payload || {}));
+  ipcMain.handle('attachments:read-data-url', (e, fileId) => attachments.readDataUrl(fileId));
+  ipcMain.handle('attachments:receive-begin', (e, payload) => attachments.receiveBegin(payload || {}));
+  ipcMain.handle('attachments:receive-chunk', (e, payload) => attachments.receiveChunk(payload || {}));
+  ipcMain.handle('attachments:receive-progress', (e, fileId) => attachments.receiveProgress(fileId));
+  ipcMain.handle('attachments:receive-finish', (e, fileId) => attachments.receiveFinish(fileId));
+  ipcMain.handle('attachments:receive-abort', (e, fileId) => attachments.receiveAbort(fileId));
+  ipcMain.handle('attachments:list', () => attachments.list());
+  ipcMain.handle('attachments:remove', (e, fileId) => attachments.remove(fileId));
   ipcMain.on('window:minimize', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) win.minimize();

@@ -32,6 +32,9 @@ function generate() {
     v: 1,
     createdAt: new Date().toISOString(),
     fp,                                              // 标记 key = X25519 公钥指纹
+    deviceId: 'win:' + crypto.randomBytes(12).toString('hex'),
+    platform: 'windows',
+    deviceLabel: '我的电脑',
     x25519: rawPair(x),
     ed25519: rawPair(e),
     code: null,
@@ -61,6 +64,12 @@ function init() {
   try {
     const raw = JSON.parse(fs.readFileSync(storePath(), 'utf8'));
     cache = JSON.parse(decrypt(raw));
+    if (!cache.deviceId) {
+      cache.deviceId = 'win:' + crypto.randomBytes(12).toString('hex');
+      cache.platform = 'windows';
+      cache.deviceLabel = '我的电脑';
+      persist();
+    }
   } catch (e) {
     cache = generate();
     persist();
@@ -75,6 +84,9 @@ function publicInfo() {
   const id = get();
   return {
     fp: id.fp,
+    deviceId: id.deviceId,
+    platform: id.platform || 'windows',
+    deviceLabel: id.deviceLabel || '我的电脑',
     code: id.code,
     nick: id.nick,
     createdAt: id.createdAt,
@@ -87,7 +99,7 @@ function publicInfo() {
 // 渲染层回写字段（B6：身份码/昵称/验证码 由向导与自举流程写入）
 function setFields(patch) {
   const id = get();
-  ['code', 'nick', 'vc'].forEach(k => { if (patch && k in patch) id[k] = patch[k]; });
+  ['code', 'nick', 'vc', 'deviceLabel'].forEach(k => { if (patch && k in patch) id[k] = patch[k]; });
   persist();
   return publicInfo();
 }

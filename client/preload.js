@@ -7,14 +7,32 @@ contextBridge.exposeInMainWorld('cfw', {
   identity: {
     get: () => ipcRenderer.invoke('identity:get'),
     reset: () => ipcRenderer.invoke('identity:reset'),
-    set: (patch) => ipcRenderer.invoke('identity:set', patch)
+    set: (patch) => ipcRenderer.invoke('identity:set', patch),
+    createRecovery: (password) => ipcRenderer.invoke('identity:create-recovery', password)
+  },
+  profiles: {
+    list: () => ipcRenderer.invoke('profile:list'),
+    create: (label) => ipcRenderer.invoke('profile:create', label),
+    switch: (id) => ipcRenderer.invoke('profile:switch', id)
   },
   crypto: {
     shared: (peerPubB64url) => ipcRenderer.invoke('crypto:shared', peerPubB64url)
   },
   appstore: {
     save: (json) => ipcRenderer.invoke('appstore:save', json),
-    load: () => ipcRenderer.invoke('appstore:load')
+    load: () => ipcRenderer.invoke('appstore:load'),
+    clear: () => ipcRenderer.invoke('appstore:clear')
+  },
+  attachments: {
+    saveDataUrl: (payload) => ipcRenderer.invoke('attachments:save-data-url', payload),
+    readDataUrl: (fileId) => ipcRenderer.invoke('attachments:read-data-url', fileId),
+    receiveBegin: (payload) => ipcRenderer.invoke('attachments:receive-begin', payload),
+    receiveChunk: (payload) => ipcRenderer.invoke('attachments:receive-chunk', payload),
+    receiveProgress: (fileId) => ipcRenderer.invoke('attachments:receive-progress', fileId),
+    receiveFinish: (fileId) => ipcRenderer.invoke('attachments:receive-finish', fileId),
+    receiveAbort: (fileId) => ipcRenderer.invoke('attachments:receive-abort', fileId),
+    list: () => ipcRenderer.invoke('attachments:list'),
+    remove: (fileId) => ipcRenderer.invoke('attachments:remove', fileId)
   },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),

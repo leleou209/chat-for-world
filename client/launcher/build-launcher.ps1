@@ -9,6 +9,7 @@ if (-not (Test-Path -LiteralPath $csc)) {
 }
 
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
-& $csc /nologo /target:winexe /optimize+ /out:$output $source
+$icon = Join-Path $root 'build\icon.ico'
+& $csc /nologo /target:winexe /optimize+ /win32icon:$icon /out:$output $source
 if ($LASTEXITCODE -ne 0) { throw "启动器编译失败（exit $LASTEXITCODE）" }
 Write-Host "启动器已生成：$output" -ForegroundColor Green

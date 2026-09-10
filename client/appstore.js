@@ -47,4 +47,9 @@ function loadPublic() {
   const c = load();
   return { data: c || null, encrypted: storageOk(), storePath: storePath() };
 }
-module.exports = { save, loadPublic, storePath };
+function clear() {
+  cache = null;
+  try { fs.rmSync(storePath(), { force: true }); } catch (e) { return { ok: false, error: e.message }; }
+  return { ok: true, path: storePath() };
+}
+module.exports = { save, loadPublic, storePath, clear };

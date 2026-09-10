@@ -5,10 +5,11 @@
   let API = 'https://chat-for-world-server.leleou209.workers.dev'; // B17：由当前服务器动态切换
 
   const NET = {
-    me: { code: null, fp: null },
+    me: { code: null, fp: null, deviceId: null },
     signalWs: null, relayWs: null,
     peers: {},      // fp -> {pc, dc, status}
     peerCodes: {},  // fp -> 对方身份码（路由用）
+    peerDeviceIds: {}, // fp -> 设备级路由目标（自有设备会话使用）
     peerPubs: {},   // fp -> 对方 X25519 公钥（ECDH 用）
     peerNames: {},  // fp -> 昵称
     keys: {},       // fp -> CryptoKey
@@ -26,32 +27,54 @@
   NET.setApi = function (base) { API = normalizeApi(base); };
 
   /* ---------- WS（B7 信令 + B10 中继共用连接管理） ---------- */
-  function wsConnect(kind, ondata) {
-    const url = API.replace('http', 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code);
+  function wsConnect(kind, ondata, attempt = 0) {
+    const deviceQuery = NET.me.deviceId ? '&deviceId=' + encodeURIComponent(NET.me.deviceId) : '';
+    const url = API.replace('http', 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery;
     const ws = new WebSocket(url);
     ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.from === '__server__') return; route(m); } catch (err) { } };
-    ws.onclose = () => { setTimeout(() => { if (NET.started) wsConnect(kind, ondata); }, 3000); }; // 断线自动重连
+    ws.onopen = () => { ws._cfwAttempt = 0; };
+    ws.onclose = () => {
+      if (!NET.started || document.visibilityState === 'hidden') return;
+      const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
+      const delay = Math.min(30000, 3000 * (2 ** Math.min(attempt, 4)));
+      ws._cfwRetry = setTimeout(() => {
+        if (!NET.started || NET[slot] !== ws) return;
+        NET[slot] = wsConnect(kind, ondata, attempt + 1);
+      }, delay);
+    }; // 断线指数退避；页面不可见时等回前台再恢复，避免异常状态烧掉请求配额
     ws.onerror = () => { try { ws.close(); } catch (e) { } };
     return ws;
   }
 
-  NET.init = function ({ code, fp }) {
+  NET.init = function ({ code, fp, deviceId }) {
     // 保留 setMe 已登记的昵称与公钥；初始化网络连接不能抹掉本机身份。
-    NET.me = Object.assign({}, NET.me, { code, fp });
+    NET.me = Object.assign({}, NET.me, { code, fp, deviceId: deviceId || NET.me.deviceId || null });
     NET.started = true;
+    const previous = [NET.signalWs, NET.relayWs];
+    NET.signalWs = NET.relayWs = null;
+    previous.forEach(ws => { try { ws?._cfwRetry && clearTimeout(ws._cfwRetry); ws && ws.close(); } catch (e) { } });
     NET.signalWs = wsConnect('signal', route);
     NET.relayWs = wsConnect('relay', route);
   };
+  NET.resume = function () {
+    if (!NET.started || !NET.me.code) return;
+    ['signal', 'relay'].forEach(kind => {
+      const slot = kind === 'signal' ? 'signalWs' : 'relayWs', ws = NET[slot];
+      if (!ws || [WebSocket.CLOSED, WebSocket.CLOSING].includes(ws.readyState)) NET[slot] = wsConnect(kind, route);
+    });
+    Object.keys(NET.peerCodes).forEach(fp => NET.connectPeer(fp));
+  };
   NET.stop = function () {
     NET.started = false;
-    [NET.signalWs, NET.relayWs].forEach(ws => { try { if (ws) ws.close(); } catch (e) { } });
+    [NET.signalWs, NET.relayWs].forEach(ws => { try { ws?._cfwRetry && clearTimeout(ws._cfwRetry); if (ws) ws.close(); } catch (e) { } });
     NET.signalWs = NET.relayWs = null;
     Object.keys(NET.peers).forEach(fp => { try { NET.peers[fp].pc && NET.peers[fp].pc.close(); } catch (e) { } });
     NET.peers = {};
   };
 
-  NET.registerPeer = function (fp, { code, pub, name }) {
+  NET.registerPeer = function (fp, { code, pub, name, deviceId }) {
     if (code) NET.peerCodes[fp] = code;
+    if (deviceId) NET.peerDeviceIds[fp] = deviceId;
     if (pub) NET.peerPubs[fp] = pub;
     if (name) NET.peerNames[fp] = name;
     delete NET.keys[fp]; // 公钥变更时重派生
@@ -62,20 +85,37 @@
     if (!to) throw new Error('缺少对方身份码（路由不可达）');
     const r = await fetch(API + '/signal/send', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ to, from: NET.me.fp, data })
+      body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[toFp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data })
     });
     if (!r.ok) throw new Error('信令发送失败（HTTP ' + r.status + '）');
   }
 
+  // ICE 候选通常会在一次握手中产生多条；合并成一个信令请求，避免候选风暴占用 Worker 配额。
+  function queueIceCandidate(fp, candidate) {
+    const p = NET.peers[fp] || (NET.peers[fp] = {});
+    (p.iceQueue || (p.iceQueue = [])).push(candidate);
+    if (p.iceTimer) return;
+    p.iceTimer = setTimeout(() => {
+      p.iceTimer = null;
+      if (!NET.started) return;
+      const batch = (p.iceQueue || []).splice(0);
+      if (batch.length) signalSend(fp, { t: 'ice-batch', c: batch }).catch(() => { });
+    }, 120);
+  }
+
   /* ---------- 分发 ---------- */
+  function routePeerKey(from, fromDeviceId) {
+    if (from === NET.me.fp && fromDeviceId && fromDeviceId !== NET.me.deviceId) return 'self:' + fromDeviceId;
+    return from;
+  }
   function route(m) {
-    const fp = m.from, d = m.data || {};
+    const fp = routePeerKey(m.from, m.fromDeviceId), d = m.data || {};
     if (d.t === 'friend-add') { NET.hooks.onFriendAdd && NET.hooks.onFriendAdd(fp, d.from); return; }
     if (d.t === 'relay') { handleEnvelope(fp, d.env, 'relay'); return; }
-    if (d.t === 'sdp' || d.t === 'sdp-a' || d.t === 'ice') { handleSignal(fp, d); return; }
+    if (d.t === 'sdp' || d.t === 'sdp-a' || d.t === 'ice' || d.t === 'ice-batch') { handleSignal(fp, d); return; }
     if (d.t === 'space') { NET.hooks.onSpace && NET.hooks.onSpace(fp, d.space); return; }
     if (d.t === 'space-req') { NET.hooks.onSpaceReq && NET.hooks.onSpaceReq(fp); return; }
-    if (d.t === 'msg' || d.t === 'read' || d.t === 'typing') { handleEnvelope(fp, d, 'direct'); return; }
+    if (d.t === 'msg' || d.t === 'read' || d.t === 'delivered' || d.t === 'typing') { handleEnvelope(fp, d, 'direct'); return; }
   }
 
   /* ---------- E2E 加密（B9） ---------- */
@@ -116,9 +156,9 @@
   }
   function ensurePC(fp) {
     let p = NET.peers[fp];
-    if (p && p.pc && p.pc.connectionState !== 'closed') return p;
+    if (p && p.pc && !['closed', 'failed'].includes(p.pc.connectionState)) return p;
     const pc = new RTCPeerConnection(RTC_CFG);
-    pc.onicecandidate = e => { if (e.candidate) signalSend(fp, { t: 'ice', c: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }).catch(() => { }); };
+    pc.onicecandidate = e => { if (e.candidate) queueIceCandidate(fp, e.candidate.toJSON ? e.candidate.toJSON() : e.candidate); };
     pc.ondatachannel = e => wireDC(fp, e.channel);
     p = NET.peers[fp] = NET.peers[fp] || {};
     p.pc = pc; p.pendingIce = []; p.status = 'connecting';
@@ -126,12 +166,27 @@
     return p;
   }
   NET.connectPeer = function (fp) {
+    // 与移动端保持确定性的单向发起规则，避免双方同时 createOffer 造成 glare，
+    // 进而出现“公钥已交换但一直连接中”的半连接状态。
+    const remoteDeviceId = NET.peerDeviceIds[fp];
+    if (remoteDeviceId && NET.me.deviceId) {
+      if (String(NET.me.deviceId) > String(remoteDeviceId)) return;
+    } else if (String(NET.me.fp || '') > String(fp || '')) return;
     const p = ensurePC(fp);
     if (p.dc && (p.dc.readyState === 'open' || p.dc.readyState === 'connecting')) return;
     const dc = p.pc.createDataChannel('cfw', { ordered: true });
     wireDC(fp, dc);
     p.pc.createOffer().then(o => p.pc.setLocalDescription(o))
-      .then(() => signalSend(fp, { t: 'sdp', s: p.pc.localDescription }))
+      .then(() => {
+        const offer = { t: 'sdp', s: p.pc.localDescription };
+        p.offer = offer;
+        return signalSend(fp, offer).then(() => {
+          clearTimeout(p.offerRetry);
+          p.offerRetry = setTimeout(() => {
+            if (NET.started && p.pc.signalingState === 'have-local-offer' && !p.pc.remoteDescription) signalSend(fp, offer).catch(() => { });
+          }, 3500);
+        });
+      })
       .catch(err => NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline', err));
   };
   function handleSignal(fp, d) {
@@ -144,10 +199,14 @@
         .then(() => signalSend(fp, { t: 'sdp-a', s: p.pc.localDescription }))
         .catch(() => { });
     } else if (d.t === 'sdp-a') {
+      clearTimeout(p.offerRetry);
       p.pc.setRemoteDescription(new RTCSessionDescription(d.s)).then(() => flushIce(p)).catch(() => { });
-    } else if (d.t === 'ice') {
-      if (p.pc.remoteDescription) p.pc.addIceCandidate(d.c).catch(() => { });
-      else (p.pendingIce || (p.pendingIce = [])).push(d.c);
+    } else if (d.t === 'ice' || d.t === 'ice-batch') {
+      const candidates = d.t === 'ice-batch' && Array.isArray(d.c) ? d.c : [d.c];
+      candidates.filter(Boolean).forEach(candidate => {
+        if (p.pc.remoteDescription) p.pc.addIceCandidate(candidate).catch(() => { });
+        else (p.pendingIce || (p.pendingIce = [])).push(candidate);
+      });
     }
   }
   function flushIce(p) {
@@ -157,7 +216,303 @@
 
   /* ---------- 消息收发（直连优先，中继兜底 B10；超 48KB 自动分块 B14） ---------- */
   NET.chunks = {}; // bigId -> {obj, parts, total}
+  NET.attachmentRx = {}; // senderFp|fileId -> {meta, parts|nativeApi, got}
+  NET.attachmentTx = {}; // fileId -> {totalChunks, sent, state}
+  NET.attachmentAckWaiters = {}; // senderFp|fileId -> {resolve, reject, timer}
+  NET.attachmentResumeWaiters = {}; // senderFp|fileId -> {resolve, timer}
+  NET.attachmentResumeCache = {}; // metadata may arrive before sendAttachment() starts
+  const ATTACHMENT_CHUNK_SIZE = 48000;
+  const ATTACHMENT_MAX_CHUNKS = 100000;
+  // 仅是接收端内存保护，不是产品层文件大小上限；超过后要求后续流式接收实现。
+  const ATTACHMENT_MAX_BUFFER_CHARS = 256 * 1024 * 1024;
+  const ATTACHMENT_RX_TIMEOUT = 5 * 60 * 1000;
+  const MAX_ENVELOPE_CHARS = 200000;
+  const ATTACHMENT_FILE_ID_RE = /^f:[A-Za-z0-9._:-]{8,160}$/;
+  const ATTACHMENT_SHA256_RE = /^[0-9a-f]{64}$/i;
+  const ATTACHMENT_MIME_RE = /^[a-z0-9][a-z0-9!#$&^_.+\-]*\/[a-z0-9][a-z0-9!#$&^_.+\-]*$/;
+  const ATTACHMENT_THUMBNAIL_RE = /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]*={0,2}$/i;
+  function validateAttachmentThumbnail(thumbnail) {
+    if (thumbnail == null) return null;
+    if (typeof thumbnail !== 'object') return '附件缩略图无效';
+    if (thumbnail.mime != null && (!/^image\/(?:jpeg|png)$/i.test(String(thumbnail.mime)) || String(thumbnail.mime).length > 32)) return '附件缩略图 MIME 无效';
+    if (thumbnail.size != null && (!Number.isSafeInteger(thumbnail.size) || thumbnail.size < 0 || thumbnail.size > 200000)) return '附件缩略图大小无效';
+    if (thumbnail.sha256 != null && !ATTACHMENT_SHA256_RE.test(String(thumbnail.sha256))) return '附件缩略图 SHA-256 无效';
+    if (thumbnail.dataUrl != null && (typeof thumbnail.dataUrl !== 'string' || thumbnail.dataUrl.length > 180000 || !ATTACHMENT_THUMBNAIL_RE.test(thumbnail.dataUrl))) return '附件缩略图数据无效';
+    return null;
+  }
+  function validateAttachmentMeta(meta) {
+    if (!meta || typeof meta !== 'object') return '附件元数据无效';
+    if (!ATTACHMENT_FILE_ID_RE.test(String(meta.fileId || ''))) return '附件 fileId 无效';
+    if (!['img', 'file'].includes(String(meta.kind || ''))) return '附件类型无效';
+    if (typeof meta.name !== 'string' || !meta.name.trim() || meta.name.length > 255) return '附件名称无效';
+    const mime = typeof meta.mime === 'string' ? String(meta.mime).toLowerCase().split(';')[0].trim() : '';
+    if (typeof meta.mime !== 'string' || meta.mime.length < 1 || meta.mime.length > 127 || (!ATTACHMENT_MIME_RE.test(mime) && !(meta.kind === 'img' && mime === 'image/*'))) return '附件 MIME 无效';
+    if (!Number.isSafeInteger(meta.size) || meta.size < 0) return '附件大小无效';
+    if (!Number.isInteger(meta.totalChunks) || meta.totalChunks < 1 || meta.totalChunks > ATTACHMENT_MAX_CHUNKS) return '附件分块数量无效';
+    if (!Number.isInteger(meta.chunkSize) || meta.chunkSize < 1 || meta.chunkSize > 65536) return '附件分块大小无效';
+    if (meta.sha256 != null && !ATTACHMENT_SHA256_RE.test(String(meta.sha256))) return '附件 SHA-256 无效';
+    if (meta.createdAt != null && (!Number.isSafeInteger(meta.createdAt) || meta.createdAt < 0)) return '附件时间无效';
+    const thumbnailError = validateAttachmentThumbnail(meta.thumbnail);
+    if (thumbnailError) return thumbnailError;
+    return null;
+  }
+  function validateAttachmentChunk(chunk, meta) {
+    if (!chunk || typeof chunk !== 'object') return '附件分块无效';
+    if (!ATTACHMENT_FILE_ID_RE.test(String(chunk.fileId || ''))) return '附件分块 fileId 无效';
+    if (!Number.isInteger(chunk.seq) || !Number.isInteger(chunk.totalChunks) || chunk.totalChunks < 1 || chunk.totalChunks > ATTACHMENT_MAX_CHUNKS || chunk.seq < 0 || chunk.seq >= chunk.totalChunks) return '附件分块序号无效';
+    if (meta && Number.isInteger(meta.totalChunks) && chunk.totalChunks !== meta.totalChunks) return '附件分块数量不一致';
+    if (typeof chunk.part !== 'string' || chunk.part.length > 65536 || chunk.part.length % 4 === 1 || !/^[A-Za-z0-9+/=_-]*$/.test(chunk.part) || !/^(?:[A-Za-z0-9+/_-]{4})*(?:[A-Za-z0-9+/_-]{2}={0,2}|[A-Za-z0-9+/_-]{3}=?)?$/.test(chunk.part)) return '附件分块编码无效';
+    if (meta && Number.isInteger(meta.chunkSize) && chunk.part.length > Math.min(65536, meta.chunkSize)) return '附件分块大小超出声明';
+    return null;
+  }
+  NET.validateAttachmentMeta = validateAttachmentMeta;
+  NET.validateAttachmentChunk = validateAttachmentChunk;
+  function attachmentKey(fp, fileId) { return String(fp) + '|' + String(fileId); }
+  function normalizeAttachmentResume(object) {
+    if (!object || typeof object !== 'object' || typeof object.fileId !== 'string' || !ATTACHMENT_FILE_ID_RE.test(object.fileId) || !Array.isArray(object.received)) return null;
+    const total = Number(object.totalChunks);
+    if (!Number.isInteger(total) || total < 1 || total > ATTACHMENT_MAX_CHUNKS) return null;
+    const received = [...new Set(object.received.filter(seq => Number.isInteger(seq) && seq >= 0 && seq < total))].sort((a, b) => a - b);
+    return { fileId: object.fileId, totalChunks: total, received };
+  }
+  function waitForAttachmentResume(fp, fileId, timeout = 2500) {
+    const key = attachmentKey(fp, fileId), cached = NET.attachmentResumeCache[key];
+    if (cached) { delete NET.attachmentResumeCache[key]; return Promise.resolve(cached); }
+    const previous = NET.attachmentResumeWaiters[key];
+    if (previous) { clearTimeout(previous.timer); previous.resolve(null); }
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        if (NET.attachmentResumeWaiters[key]?.timer === timer) delete NET.attachmentResumeWaiters[key];
+        resolve(null);
+      }, timeout);
+      NET.attachmentResumeWaiters[key] = { resolve, timer };
+    });
+  }
+  function resolveAttachmentResume(fp, object) {
+    const resume = normalizeAttachmentResume(object);
+    if (!resume) return;
+    const key = attachmentKey(fp, resume.fileId), waiter = NET.attachmentResumeWaiters[key];
+    if (waiter) { clearTimeout(waiter.timer); delete NET.attachmentResumeWaiters[key]; waiter.resolve(resume); return; }
+    NET.attachmentResumeCache[key] = resume;
+    setTimeout(() => { if (NET.attachmentResumeCache[key] === resume) delete NET.attachmentResumeCache[key]; }, ATTACHMENT_RX_TIMEOUT);
+  }
+  function receivedAttachmentSeqs(state) {
+    const total = Number(state?.meta?.totalChunks);
+    if (!Number.isInteger(total) || total < 1) return [];
+    return Object.keys(state.received || {}).map(Number).filter(seq => Number.isInteger(seq) && seq >= 0 && seq < total).sort((a, b) => a - b);
+  }
+  function announceAttachmentResume(fp, state) {
+    const meta = state?.meta;
+    if (!meta?.fileId) return Promise.resolve();
+    const send = () => NET.sendTo(fp, { t: 'attachment-resume', fileId: meta.fileId, totalChunks: meta.totalChunks, received: receivedAttachmentSeqs(state) }).catch(() => {});
+    const chain = state.nativeApi && state.writeChain;
+    return chain && typeof chain.then === 'function' ? chain.then(send, send) : send();
+  }
+  function waitForAttachmentAck(fp, fileId, timeout = 30000) {
+    const key = attachmentKey(fp, fileId);
+    const previous = NET.attachmentAckWaiters[key];
+    if (previous) { clearTimeout(previous.timer); previous.reject(new Error('附件确认被新的传输任务替换')); }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (NET.attachmentAckWaiters[key] && NET.attachmentAckWaiters[key].timer === timer) delete NET.attachmentAckWaiters[key];
+        const error = new Error('等待对端附件确认超时'); error.code = 'ATTACHMENT_ACK_TIMEOUT'; reject(error);
+      }, timeout);
+      NET.attachmentAckWaiters[key] = { resolve, reject, timer };
+    });
+  }
+  function cancelAttachmentAck(fp, fileId, error) {
+    const key = attachmentKey(fp, fileId), waiter = NET.attachmentAckWaiters[key];
+    if (!waiter) return;
+    clearTimeout(waiter.timer); delete NET.attachmentAckWaiters[key];
+    waiter.reject(error || new Error('附件确认已取消'));
+  }
+  function attachmentControlError(message = '附件传输已取消', code = 'ATTACHMENT_CANCELLED') {
+    const error = new Error(message); error.code = code; return error;
+  }
+  function waitAttachmentResume(tx) {
+    if (tx.cancelled) return Promise.reject(attachmentControlError());
+    if (!tx.paused) return Promise.resolve();
+    if (!tx.resumePromise) {
+      tx.resumePromise = new Promise((resolve, reject) => { tx.resumeResolve = resolve; tx.resumeReject = reject; });
+    }
+    return tx.resumePromise;
+  }
+  NET.pauseAttachment = function (fileId) {
+    const tx = NET.attachmentTx[String(fileId || '')];
+    if (!tx || tx.state === 'complete' || tx.state === 'failed' || tx.cancelled) return false;
+    tx.paused = true; tx.state = 'paused';
+    NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(tx.fp, tx);
+    return true;
+  };
+  NET.resumeAttachment = function (fileId) {
+    const tx = NET.attachmentTx[String(fileId || '')];
+    if (!tx || tx.state !== 'paused' || tx.cancelled) return false;
+    tx.paused = false; tx.state = 'sending';
+    if (tx.resumeResolve) tx.resumeResolve();
+    tx.resumePromise = tx.resumeResolve = tx.resumeReject = null;
+    NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(tx.fp, tx);
+    return true;
+  };
+  NET.cancelAttachment = function (fileId) {
+    const tx = NET.attachmentTx[String(fileId || '')];
+    if (!tx || tx.state === 'complete' || tx.cancelled) return false;
+    tx.cancelled = true; tx.paused = false; tx.state = 'cancelled';
+    const error = attachmentControlError();
+    cancelAttachmentAck(tx.fp, tx.fileId, error);
+    if (tx.resumeReject) tx.resumeReject(error);
+    tx.resumePromise = tx.resumeResolve = tx.resumeReject = null;
+    NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(tx.fp, Object.assign({}, tx, { error: error.message }));
+    return true;
+  };
+  function resolveAttachmentAck(fp, obj) {
+    if (!obj || !obj.fileId) return;
+    const key = attachmentKey(fp, obj.fileId), waiter = NET.attachmentAckWaiters[key];
+    if (!waiter) return;
+    clearTimeout(waiter.timer); delete NET.attachmentAckWaiters[key];
+    if (obj.state === 'complete') waiter.resolve(obj);
+    else { const error = new Error(obj.error || '对端附件未完成'); error.code = 'ATTACHMENT_REMOTE_FAILED'; waiter.reject(error); }
+  }
+  function attachmentState(fp, fileId, meta) {
+    const key = attachmentKey(fp, fileId);
+    const current = NET.attachmentRx[key] || { meta: null, parts: [], received: Object.create(null), got: 0, timer: null, writeChain: Promise.resolve() };
+    if (meta) current.meta = Object.assign({}, current.meta || {}, meta);
+    clearTimeout(current.timer);
+    current.timer = setTimeout(() => {
+      if (NET.attachmentRx[key] !== current || current.finishing) return;
+      delete NET.attachmentRx[key];
+      NET.hooks.onAttachmentError && NET.hooks.onAttachmentError(fp, { fileId, error: '附件接收超时' });
+    }, ATTACHMENT_RX_TIMEOUT);
+    NET.attachmentRx[key] = current;
+    return current;
+  }
+  function nativeAttachmentStore() {
+    const api = globalThis.window && window.cfw && window.cfw.attachments;
+    return api && typeof api.receiveBegin === 'function' && typeof api.receiveChunk === 'function' && typeof api.receiveFinish === 'function' ? api : null;
+  }
+  function prepareNativeAttachment(state) {
+    const api = nativeAttachmentStore(), meta = state && state.meta;
+    if (!api || state.nativeStarted || !meta || !Number.isFinite(Number(meta.size))) return;
+    state.nativeStarted = true;
+    state.nativeApi = api;
+    state.writeChain = state.writeChain.then(() => api.receiveBegin(meta)).then(result => {
+      if (!result || !result.ok) throw new Error(result && result.error || '附件接收任务初始化失败');
+      for (const seq of Array.isArray(result.received) ? result.received : []) if (Number.isInteger(Number(seq)) && Number(seq) >= 0) state.received[Number(seq)] = true;
+      const pending = [];
+      for (let seq = 0; seq < state.parts.length; seq++) {
+        if (state.parts[seq] !== undefined && !state.received[seq]) {
+          state.received[seq] = true;
+          pending.push({ fileId: meta.fileId, seq, totalChunks: meta.totalChunks, part: state.parts[seq] });
+        }
+      }
+      state.parts = [];
+      return pending.reduce((chain, chunk) => chain.then(() => api.receiveChunk(chunk).then(saved => {
+        if (!saved || !saved.ok) throw new Error(saved && saved.error || '附件分块落盘失败');
+      })), Promise.resolve());
+    }).then(() => {
+      state.got = Object.keys(state.received).length;
+    }).catch(error => { state.nativeError = error; });
+  }
+  NET.noteAttachmentMeta = function (fp, meta) {
+    if (meta && meta.fileId) attachmentState(fp, meta.fileId, meta);
+  };
+  async function hashAttachmentRaw(raw) {
+    if (!globalThis.crypto || !crypto.subtle) return null;
+    const binary = atob(String(raw || '').replace(/-/g, '+').replace(/_/g, '/'));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  }
+  function safeAttachmentMime(value, kind) {
+    const mime = String(value || '').toLowerCase().split(';')[0].trim();
+    if (kind === 'img') return /^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(mime) ? mime : 'image/png';
+    if (/^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript)$/.test(mime)) return 'application/octet-stream';
+    return /^[a-z0-9][a-z0-9!#$&^_.+\-]*\/[a-z0-9][a-z0-9!#$&^_.+\-]*$/.test(mime) ? mime : 'application/octet-stream';
+  }
+  async function finishAttachment(fp, state, via) {
+    const meta = state.meta;
+    if (state.finishing || !meta || !Number.isInteger(meta.totalChunks) || state.got < meta.totalChunks) return;
+    state.finishing = true;
+    let actual = null, dataUrl = null;
+    const safeMeta = Object.assign({}, meta, { mime: safeAttachmentMime(meta.mime, meta.kind) });
+    try {
+      if (state.nativeApi) {
+        await state.writeChain;
+        if (state.nativeError) throw state.nativeError;
+        const saved = await state.nativeApi.receiveFinish(meta.fileId);
+        if (!saved || !saved.ok) throw new Error(saved && saved.error || '附件接收未完成');
+        Object.assign(safeMeta, saved, { mime: safeAttachmentMime(saved.mime || meta.mime, meta.kind) });
+        actual = String(saved.sha256 || '').toLowerCase() || null;
+        const loaded = await state.nativeApi.readDataUrl(meta.fileId);
+        if (!loaded || !loaded.ok || typeof loaded.dataUrl !== 'string') throw new Error(loaded && loaded.error || '附件缓存读取失败');
+        dataUrl = loaded.dataUrl;
+      } else {
+        const raw = state.parts.join('');
+        const normalized = String(raw || '').replace(/-/g, '+').replace(/_/g, '/');
+        const padding = normalized.endsWith('==') ? 2 : (normalized.endsWith('=') ? 1 : 0);
+        const byteLength = Math.max(0, Math.floor(normalized.length * 3 / 4) - padding);
+        if (Number.isFinite(Number(meta.size)) && Number(meta.size) >= 0 && byteLength !== Number(meta.size)) throw new Error('附件大小校验失败');
+        actual = await hashAttachmentRaw(raw);
+        dataUrl = 'data:' + safeMeta.mime + ';base64,' + raw;
+      }
+      if (meta.sha256 && actual && String(meta.sha256).toLowerCase() !== actual) throw new Error('附件校验失败');
+    } catch (e) {
+      clearTimeout(state.timer);
+      delete NET.attachmentRx[attachmentKey(fp, meta.fileId)];
+      if (state.nativeApi && typeof state.nativeApi.receiveAbort === 'function') state.nativeApi.receiveAbort(meta.fileId).catch(() => {});
+      NET.hooks.onAttachmentError && NET.hooks.onAttachmentError(fp, { fileId: meta.fileId, error: e && e.message || '附件校验失败' });
+      return;
+    }
+    clearTimeout(state.timer);
+    delete NET.attachmentRx[attachmentKey(fp, safeMeta.fileId)];
+    try {
+      const result = NET.hooks.onAttachment && NET.hooks.onAttachment(fp, Object.assign({}, safeMeta, { dataUrl, _via: via }));
+      if (result && typeof result.then === 'function') await result;
+      await NET.sendTo(fp, { t: 'attachment-ack', fileId: safeMeta.fileId, state: 'complete', sha256: actual || safeMeta.sha256 || null });
+    } catch (error) {
+      NET.hooks.onAttachmentError && NET.hooks.onAttachmentError(fp, { fileId: safeMeta.fileId, error: error && error.message || '附件落盘或确认失败' });
+    }
+  }
+  function handleAttachmentMeta(fp, obj, via) {
+    const validationError = validateAttachmentMeta(obj);
+    if (validationError) { NET.hooks.onAttachmentError && NET.hooks.onAttachmentError(fp, { fileId: obj && obj.fileId || null, error: validationError }); return; }
+    const existing = NET.attachmentRx[attachmentKey(fp, obj.fileId)];
+    if (existing && existing.meta && existing.meta.totalChunks !== obj.totalChunks) { NET.hooks.onAttachmentError && NET.hooks.onAttachmentError(fp, { fileId: obj.fileId, error: '附件分块数量不一致' }); return; }
+    const state = attachmentState(fp, obj.fileId, obj);
+    prepareNativeAttachment(state);
+    NET.hooks.onAttachmentMeta && NET.hooks.onAttachmentMeta(fp, obj);
+    announceAttachmentResume(fp, state);
+    finishAttachment(fp, state, via);
+    if (state.nativeApi) state.writeChain.then(() => finishAttachment(fp, state, via)).catch(() => {});
+  }
+  function handleAttachmentChunk(fp, obj, via) {
+    const validationError = validateAttachmentChunk(obj, NET.attachmentRx[attachmentKey(fp, obj.fileId)] && NET.attachmentRx[attachmentKey(fp, obj.fileId)].meta);
+    if (validationError) { NET.hooks.onAttachmentError && NET.hooks.onAttachmentError(fp, { fileId: obj && obj.fileId || null, error: validationError }); return; }
+    const state = attachmentState(fp, obj.fileId, { fileId: obj.fileId, totalChunks: obj.totalChunks });
+    if (state.meta && Number.isInteger(state.meta.totalChunks) && state.meta.totalChunks !== obj.totalChunks) return;
+    if (state.nativeApi) {
+      if (state.received[obj.seq]) return finishAttachment(fp, state, via);
+      state.received[obj.seq] = true;
+      state.got++;
+      state.writeChain = state.writeChain.then(() => {
+        if (state.nativeError) return null;
+        return state.nativeApi.receiveChunk(obj).then(result => {
+          if (!result || !result.ok) throw new Error(result && result.error || '附件分块落盘失败');
+        });
+      }).catch(error => { state.nativeError = error; });
+    } else if (state.parts[obj.seq] === undefined) {
+      state.bufferedChars = Number(state.bufferedChars || 0) + obj.part.length;
+      if (state.bufferedChars > ATTACHMENT_MAX_BUFFER_CHARS) {
+        clearTimeout(state.timer); delete NET.attachmentRx[attachmentKey(fp, obj.fileId)];
+        NET.hooks.onAttachmentError && NET.hooks.onAttachmentError(fp, { fileId: obj.fileId, error: '附件接收达到内存保护阈值，请稍后使用流式传输' });
+        return;
+      }
+      state.parts[obj.seq] = obj.part; state.got++;
+    }
+    finishAttachment(fp, state, via);
+  }
   function handleEnvelope(fp, env, via) {
+    if (!env || typeof env.iv !== 'string' || typeof env.ct !== 'string' || env.iv.length > 256 || env.ct.length > MAX_ENVELOPE_CHARS) return;
     decryptFrom(fp, env).then(obj => {
       obj._via = via;
       if (obj.big) { // 大字段首包：登记分块收集器
@@ -179,6 +534,10 @@
         }
         return;
       }
+      if (obj.t === 'attachment') { handleAttachmentMeta(fp, obj, via); return; }
+      if (obj.t === 'attachment-chunk') { handleAttachmentChunk(fp, obj, via); return; }
+      if (obj.t === 'attachment-resume') { resolveAttachmentResume(fp, obj); return; }
+      if (obj.t === 'attachment-ack') { resolveAttachmentAck(fp, obj); return; }
       dispatchObject(fp, obj);
     }).catch(() => { /* 解密失败：key 不符或损坏，丢弃 */ });
   }
@@ -207,16 +566,87 @@
     await sendRaw(fp, env);
     return viaOf(fp);
   };
+  NET.sendAttachment = async function (fp, meta, dataUrl, options = {}) {
+    const value = String(dataUrl || '');
+    const comma = value.indexOf(',');
+    if (comma < 0) throw new Error('附件数据格式无效');
+    const raw = value.slice(comma + 1);
+    const chunkSize = ATTACHMENT_CHUNK_SIZE;
+    const totalChunks = Math.max(1, Math.ceil(raw.length / chunkSize));
+    if (totalChunks > ATTACHMENT_MAX_CHUNKS) throw new Error('附件分块数量超出协议范围');
+    const header = Object.assign({}, meta || {}, { t: 'attachment', totalChunks, chunkSize });
+    const tx = NET.attachmentTx[header.fileId] = { fileId: header.fileId, fp, totalChunks, sent: 0, state: 'sending', paused: false, cancelled: false };
+    const ack = waitForAttachmentAck(fp, header.fileId);
+    // 元数据发送可能在等待 ACK 前失败；先挂一个空处理，避免取消等待时产生未处理 rejection。
+    ack.catch(() => {});
+    NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);
+    try {
+      await waitAttachmentResume(tx);
+      if (options.announce !== false) await NET.sendTo(fp, header);
+      const remoteResume = await waitForAttachmentResume(fp, header.fileId);
+      const received = new Set(remoteResume && remoteResume.totalChunks === totalChunks ? remoteResume.received : []);
+      for (let seq = 0; seq < totalChunks; seq++) {
+        await waitAttachmentResume(tx);
+        if (received.has(seq)) {
+          tx.sent = seq + 1;
+          NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);
+          continue;
+        }
+        const envelope = await encryptFor(fp, { t: 'attachment-chunk', fileId: header.fileId, seq, totalChunks, part: raw.slice(seq * chunkSize, (seq + 1) * chunkSize) });
+        await sendWithRetry(fp, envelope);
+        tx.sent = seq + 1;
+        NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);
+      }
+      await ack;
+      tx.state = 'complete';
+      NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);
+      return viaOf(fp);
+    } catch (error) {
+      cancelAttachmentAck(fp, header.fileId, error);
+      tx.state = error && error.code === 'ATTACHMENT_CANCELLED' ? 'cancelled' : 'failed';
+      NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, Object.assign({}, tx, { error: error.message }));
+      throw error;
+    } finally {
+      setTimeout(() => { if (NET.attachmentTx[header.fileId] === tx) delete NET.attachmentTx[header.fileId]; }, 10 * 60 * 1000);
+    }
+  };
+  function waitForDataChannelDrain(dc) {
+    if (!dc || dc.bufferedAmount <= 1024 * 1024) return Promise.resolve();
+    return new Promise(resolve => {
+      const done = () => { clearTimeout(timer); dc.removeEventListener('bufferedamountlow', done); resolve(); };
+      const timer = setTimeout(done, 10000);
+      dc.bufferedAmountLowThreshold = 512 * 1024;
+      dc.addEventListener('bufferedamountlow', done, { once: true });
+    });
+  }
+  async function sendWithRetry(fp, envelope) {
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { await sendRaw(fp, envelope); return; } catch (error) {
+        lastError = error;
+        if (error && error.code === 'TARGET_OFFLINE') throw error;
+        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (2 ** attempt)));
+      }
+    }
+    throw lastError || new Error('附件分块发送失败');
+  }
   async function sendRaw(fp, env) {
     const p = NET.peers[fp];
-    if (p && p.dc && p.dc.readyState === 'open') { p.dc.send(JSON.stringify(env)); return; }
+    if (p && p.dc && p.dc.readyState === 'open') { await waitForDataChannelDrain(p.dc); p.dc.send(JSON.stringify(env)); return; }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
-    const r = await fetch(API + '/relay/send', {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    let r;
+    try {
+      r = await fetch(API + '/relay/send', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ to, from: NET.me.fp, data: { t: 'relay', env } })
-    });
+      body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env } }), signal: controller.signal
+      });
+    } finally { clearTimeout(timer); }
     if (!r.ok) throw new Error('中继发送失败（HTTP ' + r.status + '）');
+    const result = await r.json().catch(() => null);
+    if (!result || result.delivered !== true) { const error = new Error('对方未在线，消息已保持本地阻塞'); error.code = 'TARGET_OFFLINE'; throw error; }
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
   }
   function viaOf(fp) { const p = NET.peers[fp]; return (p && p.dc && p.dc.readyState === 'open') ? 'direct' : 'relay'; }
@@ -229,11 +659,14 @@
     if (!d.ok) throw new Error(d.error || 'notify failed');
     return d;
   };
-  NET.setMe = function ({ code, fp, nick, pub }) {
+  NET.setMe = function ({ code, fp, nick, pub, deviceId }) {
     if (code) NET.me.code = code;
     if (fp) NET.me.fp = fp;
     if (nick) NET.peerNames['__me__'] = nick;
     if (pub) NET.me.pub = pub;
+    if (deviceId) NET.me.deviceId = deviceId;
   };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') NET.resume(); });
+  window.addEventListener('online', () => NET.resume());
 })();
 
