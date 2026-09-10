@@ -1,0 +1,203 @@
+[CmdletBinding()]
+param(
+  [switch]$Build,
+  [switch]$RequireAdb,
+  [switch]$SkipDevice,
+  [string]$OutputRoot
+)
+
+$ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$release = Join-Path $root 'release/chat-for-world-0.1.0'
+$apk = Join-Path $release 'android/chat-for-world-mobile-debug-0.1.0.apk'
+$packageName = 'com.chatforworld.mobile.debug'
+
+function Invoke-Capture {
+  param(
+    [Parameter(Mandatory = $true)][string]$File,
+    [string[]]$Arguments = @(),
+    [Parameter(Mandatory = $true)][string]$WorkingDirectory
+  )
+  Push-Location $WorkingDirectory
+  $previousErrorAction = $ErrorActionPreference
+  try {
+    # PowerShell 5.1 将原生程序 stderr 包装成 ErrorRecord；ADB/Gradle 的诊断输出不应中断预检。
+    $ErrorActionPreference = 'Continue'
+    $text = (& $File @Arguments 2>&1 | Out-String).Trim()
+    $code = if ($null -eq $LASTEXITCODE) { 0 } else { [int]$LASTEXITCODE }
+    return [pscustomobject]@{ code = $code; text = $text }
+  } finally {
+    $ErrorActionPreference = $previousErrorAction
+    Pop-Location
+  }
+}
+
+function Add-Check {
+  param([string]$Name, [bool]$Ok, [string]$Detail)
+  $script:checks += [pscustomobject]@{ name = $Name; ok = $Ok; detail = $Detail }
+}
+
+function Assert-Within {
+  param([string]$Path, [string]$Parent)
+  $fullPath = [IO.Path]::GetFullPath($Path)
+  $fullParent = [IO.Path]::GetFullPath($Parent).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+  if (-not $fullPath.StartsWith($fullParent, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "拒绝写入范围外路径：$fullPath"
+  }
+  return $fullPath
+}
+
+$checks = @()
+$nodeFiles = @(
+  'client/renderer/js/app.js',
+  'client/renderer/js/net.js',
+  'client/attachments.js',
+  'mobile/app.js',
+  'mobile/net.js',
+  'server/src/worker.js',
+  'server/src/dos.js',
+  'scripts/test-prune.mjs',
+  'scripts/test-schema.mjs',
+  'scripts/test-recovery.mjs',
+  'scripts/test-devices.mjs',
+  'scripts/test-attachments.cjs',
+  'scripts/test-attachment-schema.mjs',
+  'scripts/test-attachment-controls.mjs',
+  'scripts/test-android-file-chooser.mjs',
+  'scripts/test-attachment-thumbnail.mjs',
+  'scripts/test-share-queue.mjs',
+  'scripts/test-attachment-resource-guards.mjs',
+  'scripts/test-attachment-resume.mjs',
+  'scripts/test-mobile-attachment-binary.mjs',
+  'scripts/test-mobile-file-share.mjs',
+  'scripts/check-plan.mjs'
+)
+foreach ($relative in $nodeFiles) {
+  $result = Invoke-Capture 'node' @('--check', $relative) $root
+  Add-Check "node --check $relative" ($result.code -eq 0) ($result.text | Select-Object -Last 1)
+}
+
+$prune = Invoke-Capture 'npm.cmd' @('run', 'test:prune') (Join-Path $root 'server')
+Add-Check 'server test:prune' ($prune.code -eq 0) ($prune.text | Select-Object -Last 8)
+$schema = Invoke-Capture 'npm.cmd' @('run', 'test:schema') (Join-Path $root 'server')
+Add-Check 'server test:schema' ($schema.code -eq 0) ($schema.text | Select-Object -Last 8)
+
+$recovery = Invoke-Capture 'npm.cmd' @('run', 'test:recovery', '--', '--output', 'output/verification/G3/20260902/recovery-result.json') (Join-Path $root 'server')
+Add-Check 'server test:recovery' ($recovery.code -eq 0) ($recovery.text | Select-Object -Last 12)
+$devices = Invoke-Capture 'npm.cmd' @('run', 'test:devices', '--', '--output', 'output/verification/G3/20260902/devices-result.json') (Join-Path $root 'server')
+Add-Check 'server test:devices' ($devices.code -eq 0) ($devices.text | Select-Object -Last 12)
+
+$attachments = Invoke-Capture 'node' @('scripts/test-attachments.cjs') $root
+Add-Check 'client attachment cache regression' ($attachments.code -eq 0) ($attachments.text | Select-Object -Last 12)
+
+$attachmentSchema = Invoke-Capture 'node' @('scripts/test-attachment-schema.mjs') $root
+Add-Check 'attachment envelope schema regression' ($attachmentSchema.code -eq 0) ($attachmentSchema.text | Select-Object -Last 14)
+$attachmentControls = Invoke-Capture 'node' @('scripts/test-attachment-controls.mjs') $root
+Add-Check 'attachment transfer controls regression' ($attachmentControls.code -eq 0) ($attachmentControls.text | Select-Object -Last 14)
+$androidFileChooser = Invoke-Capture 'node' @('scripts/test-android-file-chooser.mjs') $root
+Add-Check 'Android system file chooser wiring' ($androidFileChooser.code -eq 0) ($androidFileChooser.text | Select-Object -Last 14)
+$attachmentThumbnail = Invoke-Capture 'node' @('scripts/test-attachment-thumbnail.mjs') $root
+Add-Check 'attachment thumbnail wiring' ($attachmentThumbnail.code -eq 0) ($attachmentThumbnail.text | Select-Object -Last 14)
+$shareQueue = Invoke-Capture 'node' @('scripts/test-share-queue.mjs') $root
+Add-Check 'shared attachment concurrency wiring' ($shareQueue.code -eq 0) ($shareQueue.text | Select-Object -Last 14)
+$attachmentGuards = Invoke-Capture 'node' @('scripts/test-attachment-resource-guards.mjs') $root
+Add-Check 'attachment resource guard regression' ($attachmentGuards.code -eq 0) ($attachmentGuards.text | Select-Object -Last 14)
+$mobileFileShare = Invoke-Capture 'node' @('scripts/test-mobile-file-share.mjs') $root
+Add-Check 'mobile system file share wiring' ($mobileFileShare.code -eq 0) ($mobileFileShare.text | Select-Object -Last 14)
+$attachmentResume = Invoke-Capture 'node' @('scripts/test-attachment-resume.mjs') $root
+Add-Check 'attachment resume wiring' ($attachmentResume.code -eq 0) ($attachmentResume.text | Select-Object -Last 14)
+$mobileAttachmentBinary = Invoke-Capture 'node' @('scripts/test-mobile-attachment-binary.mjs') $root
+Add-Check 'mobile binary attachment cache wiring' ($mobileAttachmentBinary.code -eq 0) ($mobileAttachmentBinary.text | Select-Object -Last 14)
+
+$brand = Invoke-Capture (Get-Command powershell.exe -ErrorAction Stop).Source @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts/check-brand-assets.ps1')) $root
+Add-Check 'brand asset transparency and sync' ($brand.code -eq 0) ($brand.text | Select-Object -Last 14)
+
+$planCheck = Invoke-Capture 'node' @('scripts/check-plan.mjs') $root
+Add-Check 'plan/history consistency' ($planCheck.code -eq 0) ($planCheck.text | Select-Object -Last 12)
+
+if ($Build) {
+  $build = Invoke-Capture (Get-Command powershell.exe -ErrorAction Stop).Source @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts/build-all.ps1')) $root
+  Add-Check 'build-all' ($build.code -eq 0) ($build.text | Select-Object -Last 8)
+}
+
+$verify = Invoke-Capture (Get-Command powershell.exe -ErrorAction Stop).Source @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts/verify-release.ps1'), '-AllowDirty') $root
+Add-Check 'verify-release' ($verify.code -eq 0) ($verify.text | Select-Object -Last 8)
+
+$deviceDetail = '未执行'
+if (-not $SkipDevice) {
+  $adbCommand = Get-Command adb.exe -ErrorAction SilentlyContinue
+  $adb = if ($adbCommand) { $adbCommand.Source } else { 'C:\Users\zongy\AppData\Local\Android\Sdk\platform-tools\adb.exe' }
+  if (-not (Test-Path -LiteralPath $adb)) {
+    $deviceDetail = '找不到 adb'
+    Add-Check 'ADB device' (-not $RequireAdb) $deviceDetail
+  } else {
+    $deviceList = Invoke-Capture $adb @('devices') $root
+    $serial = ($deviceList.text -split "`r?`n" | Where-Object { $_ -match "`tdevice$" } | Select-Object -First 1) -replace "`tdevice$", ''
+    if ([string]::IsNullOrWhiteSpace($serial)) {
+      $deviceDetail = '没有处于 device 状态的设备'
+      Add-Check 'ADB device' (-not $RequireAdb) $deviceDetail
+    } elseif (-not (Test-Path -LiteralPath $apk)) {
+      $deviceDetail = '当前 release APK 不存在'
+      Add-Check 'ADB APK' $false $deviceDetail
+    } else {
+      $install = Invoke-Capture $adb @('-s', $serial, 'install', '-r', $apk) $root
+      Add-Check 'ADB install debug APK' ($install.code -eq 0 -and $install.text -match 'Success') ($install.text | Select-Object -Last 2)
+      $stop = Invoke-Capture $adb @('-s', $serial, 'shell', 'am', 'force-stop', $packageName) $root
+      $start = Invoke-Capture $adb @('-s', $serial, 'shell', 'monkey', '-p', $packageName, '1') $root
+      Start-Sleep -Seconds 2
+      $activity = Invoke-Capture $adb @('-s', $serial, 'shell', 'dumpsys', 'activity', 'activities') $root
+      # Android 10/厂商系统有时输出 ResumedActivity，有时输出 mResumedActivity；两者都表示当前前台 Activity。
+      $resumed = $activity.text -match '(?m)(?:mResumedActivity|ResumedActivity)\s*:.*MainActivity'
+      Add-Check 'ADB MainActivity resumed' ($stop.code -eq 0 -and $start.code -eq 0 -and $resumed) (($activity.text -split "`r?`n" | Where-Object { $_ -match '(?:mResumedActivity|ResumedActivity).*MainActivity' } | Select-Object -First 1))
+      $background = Invoke-Capture $adb @('-s', $serial, 'shell', 'input', 'keyevent', 'KEYCODE_HOME') $root
+      Start-Sleep -Seconds 1
+      $resumeStart = Invoke-Capture $adb @('-s', $serial, 'shell', 'monkey', '-p', $packageName, '1') $root
+      Start-Sleep -Seconds 1
+      $resumeActivity = Invoke-Capture $adb @('-s', $serial, 'shell', 'dumpsys', 'activity', 'activities') $root
+      $resumedAfterBackground = $resumeActivity.text -match '(?m)(?:mResumedActivity|ResumedActivity)\s*:.*MainActivity'
+      Add-Check 'ADB background/foreground resume' ($background.code -eq 0 -and $resumeStart.code -eq 0 -and $resumedAfterBackground) (($resumeActivity.text -split "`r?`n" | Where-Object { $_ -match '(?:mResumedActivity|ResumedActivity).*MainActivity' } | Select-Object -First 1))
+      $logcat = Invoke-Capture $adb @('-s', $serial, 'logcat', '-d', '-t', '700') $root
+      $bad = @($logcat.text -split "`r?`n" | Where-Object { $_ -match 'FATAL EXCEPTION|Uncaught (?:Type|Syntax)Error|CfwNative .*could not' })
+      $logDetail = '未发现应用级崩溃或原生桥错误'
+      if ($bad.Count) { $logDetail = ($bad | Select-Object -Last 5) -join "`n" }
+      Add-Check 'ADB recent logcat' ($logcat.code -eq 0 -and $bad.Count -eq 0) $logDetail
+      $deviceDetail = "$serial; 安装/启动/前后台恢复/logcat 已执行"
+    }
+  }
+} else {
+  Add-Check 'ADB device' $false '按参数跳过'
+}
+
+if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
+  $OutputRoot = Join-Path $root ('output/verification/G5/' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+}
+$reportDir = Assert-Within $OutputRoot (Join-Path $root 'output/verification/G5')
+New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
+$manifestPath = Join-Path $release 'manifest.json'
+$manifest = if (Test-Path -LiteralPath $manifestPath) { Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json } else { $null }
+$report = [ordered]@{
+  task = 'G5-R04'
+  generatedAt = (Get-Date).ToUniversalTime().ToString('o')
+  buildRequested = [bool]$Build
+  device = $deviceDetail
+  checks = @($checks)
+  allChecksPassed = (@($checks | Where-Object { -not $_.ok }).Count -eq 0)
+  limitations = @(
+    '本脚本默认只覆盖本机协议/语法/产物和单台 ADB 设备；没有把单机启动当作双设备通过。',
+    'Playwright 页面回归和 client/joint-test.mjs 双实例联测需单独提供运行中的浏览器/客户端实例。',
+    '当前 manifest 若 sourceDirty=true 仍只能作为联调产物。'
+  )
+  manifest = if ($manifest) { @{ version = $manifest.version; generatedAt = $manifest.generatedAt; sourceDirty = $manifest.sourceDirty; artifacts = $manifest.artifacts } } else { $null }
+}
+$report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $reportDir 'result.json') -Encoding utf8
+$lines = @('# G5-R04 自动预检记录', '', "- 生成时间：$($report.generatedAt)", "- 设备：$deviceDetail", "- 总体：$([bool]$report.allChecksPassed)", '')
+foreach ($check in $checks) {
+  $mark = ' '
+  if ($check.ok) { $mark = 'x' }
+  $lines += "- [$mark] $($check.name)：$($check.detail)"
+}
+$lines += @('', '## 限制', '')
+$lines += $report.limitations | ForEach-Object { "- $_" }
+$lines | Set-Content -LiteralPath (Join-Path $reportDir 'result.md') -Encoding utf8
+Write-Output ($report | ConvertTo-Json -Depth 10)
+if (-not $report.allChecksPassed) { exit 1 }
