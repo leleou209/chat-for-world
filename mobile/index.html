@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f8fb">
+  <meta name="description" content="chat for world 移动端轻量试用版">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/app-icon-128.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>chat for world · 移动端</title>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="mobile-header">
+      <div class="brand">
+        <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸">
+        <div>
+          <strong>chat for world</strong>
+          <span>移动端轻量试用</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="server-status" id="serverStatus" type="button" aria-label="服务器设置">
+          <span class="status-dot"></span><span id="serverStatusText">官方服务 · 移动网关</span>
+        </button>
+        <button class="account-button" id="accountButton" type="button" aria-label="账号与设置">
+          <span class="account-avatar" id="accountAvatar">·</span><span id="accountName">登录 / 注册</span><span class="account-chevron">⌄</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main" class="main-content">
+      <section class="view active" data-view="chat" id="view-chat"></section>
+      <section class="view" data-view="contacts" id="view-contacts"></section>
+      <section class="view" data-view="space" id="view-space"></section>
+      <section class="view" data-view="files" id="view-files"></section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="主导航">
+      <button class="nav-item active" type="button" data-nav="chat"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 5.5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3v-3H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z"/></svg></span><span>聊天</span></button>
+      <button class="nav-item" type="button" data-nav="contacts"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.5-3 2.3-4.5 5.5-4.5s5 1.5 5.5 4.5M17 10a2.5 2.5 0 1 0 0-5M16 14.8c2.7.2 4.2 1.6 4.5 4.2"/></svg></span><span>通讯录</span></button>
+      <button class="nav-item" type="button" data-nav="space"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M4.5 20c.7-4.2 3.2-6.3 7.5-6.3s6.8 2.1 7.5 6.3"/></svg></span><span>空间</span></button>
+      <button class="nav-item" type="button" data-nav="files"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6.5h6l2 2h8v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/></svg></span><span>文件</span></button>
+    </nav>
+  </div>
+
+  <input id="mobileFileInput" type="file" hidden>
+  <div id="modalRoot" class="modal-root hidden" aria-hidden="true"></div>
+  <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+  <script src="net.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
