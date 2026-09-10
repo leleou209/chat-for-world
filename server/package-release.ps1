@@ -1,6 +1,14 @@
+[CmdletBinding()]
+param([string]$Version)
+
 $ErrorActionPreference = 'Stop'
-$stage = Join-Path $PSScriptRoot 'dist\chat-for-world-backend-0.1.0'
-$zip = Join-Path $PSScriptRoot 'dist\chat-for-world-backend-0.1.0.zip'
+if ([string]::IsNullOrWhiteSpace($Version)) {
+  $package = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'package.json') | ConvertFrom-Json
+  $Version = [string]$package.version
+}
+if ([string]::IsNullOrWhiteSpace($Version)) { throw '后台版本号为空' }
+$stage = Join-Path $PSScriptRoot "dist\chat-for-world-backend-$Version"
+$zip = Join-Path $PSScriptRoot "dist\chat-for-world-backend-$Version.zip"
 
 if (Test-Path -LiteralPath $stage) {
   $resolvedStage = [IO.Path]::GetFullPath($stage)
@@ -12,7 +20,7 @@ if (Test-Path -LiteralPath $stage) {
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-$files = @('src', 'wrangler.toml', 'package.json', 'package-lock.json', 'deploy.ps1', 'login.mjs', 'SELF-HOST.md')
+$files = @('src', 'wrangler.toml', 'package.json', 'package-lock.json', 'deploy.ps1', 'login.mjs', 'SELF-HOST.md', 'ENVIRONMENTS.md')
 foreach ($file in $files) {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $stage $file) -Recurse -Force
 }

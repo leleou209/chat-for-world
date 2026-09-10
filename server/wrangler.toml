@@ -17,3 +17,41 @@ new_sqlite_classes = ["RegistryDO", "SignalDO", "RelayDO"]
 # 本地开发端口
 [dev]
 port = 8787
+
+[vars]
+CFW_ENV = "base"
+
+# 环境通过 Worker 名称隔离 Durable Object 命名空间；默认部署脚本使用 dev。
+[env.dev]
+name = "chat-for-world-server-dev"
+[env.dev.durable_objects]
+bindings = [
+  { name = "REGISTRY", class_name = "RegistryDO" },
+  { name = "SIGNAL",   class_name = "SignalDO" },
+  { name = "RELAY",    class_name = "RelayDO" }
+]
+[env.dev.vars]
+CFW_ENV = "dev"
+
+[env.staging]
+name = "chat-for-world-server-staging"
+[env.staging.durable_objects]
+bindings = [
+  { name = "REGISTRY", class_name = "RegistryDO" },
+  { name = "SIGNAL",   class_name = "SignalDO" },
+  { name = "RELAY",    class_name = "RelayDO" }
+]
+[env.staging.vars]
+CFW_ENV = "staging"
+
+[env.production]
+# 保持现有官方网关对应的 Worker 名称，避免迁移期间改变正式地址。
+name = "chat-for-world-server"
+[env.production.durable_objects]
+bindings = [
+  { name = "REGISTRY", class_name = "RegistryDO" },
+  { name = "SIGNAL",   class_name = "SignalDO" },
+  { name = "RELAY",    class_name = "RelayDO" }
+]
+[env.production.vars]
+CFW_ENV = "production"

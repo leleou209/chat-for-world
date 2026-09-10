@@ -1,8 +1,17 @@
-# B19 部署脚本：部署 Worker，并可将实际 workers.dev 地址回填客户端默认配置。
+[CmdletBinding()]
+param(
+  [ValidateSet('dev', 'staging', 'production')]
+  [string]$Environment = 'dev',
+  [switch]$WriteClientDefaults
+)
+
+$ErrorActionPreference = 'Stop'
+
+# B19 部署脚本：默认只部署隔离的 dev 环境；生产地址回填必须显式指定。
 # 用法：在 server/ 下执行 .\deploy.ps1；首次部署需要 npx wrangler login。
 # 注意：首次部署需要 npx wrangler login（浏览器授权用户自己的 Cloudflare 账号）。
 
-Write-Host "== chat for world · 服务端部署 ==" -ForegroundColor Cyan
+Write-Host "== chat for world · 服务端部署（$Environment） ==" -ForegroundColor Cyan
 Push-Location "$PSScriptRoot"
 $wrangler = Join-Path $PSScriptRoot 'node_modules\.bin\wrangler.cmd'
 $wranglerJs = Join-Path $PSScriptRoot 'node_modules\wrangler\bin\wrangler.js'
@@ -39,13 +48,16 @@ if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
   Write-Host "使用当前 PowerShell 会话中的 CLOUDFLARE_API_TOKEN（不会写入仓库）。" -ForegroundColor Green
 }
 
-Write-Host "[2/3] 部署 Worker + Durable Objects..." -ForegroundColor Yellow
-$deployOutput = & $wrangler deploy 2>&1 | Out-String
+Write-Host "[2/3] 部署 Worker + Durable Objects（隔离环境：$Environment）..." -ForegroundColor Yellow
+$deployOutput = & $wrangler deploy --config (Join-Path $PSScriptRoot 'wrangler.toml') --env $Environment 2>&1 | Out-String
 Write-Host $deployOutput
 if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
 
 $workerUrl = [regex]::Match($deployOutput, 'https://[^\s\r\n]+\.workers\.dev').Value.TrimEnd('.', ',', ')')
-if ($workerUrl) {
+if ($workerUrl -and $WriteClientDefaults) {
+  if ($Environment -ne 'production') {
+    throw "只有 production 环境允许回填客户端默认地址；当前为 $Environment。"
+  }
   Write-Host "检测到 Worker 地址：$workerUrl" -ForegroundColor Green
   $appPath = Join-Path $PSScriptRoot '..\client\renderer\js\app.js'
   $netPath = Join-Path $PSScriptRoot '..\client\renderer\js\net.js'
@@ -57,6 +69,8 @@ if ($workerUrl) {
   $net = [regex]::Replace($net, "return u \|\| '[^']+'", "return u || '$workerUrl'")
   Set-Content -LiteralPath $netPath -Value $net -Encoding utf8
   Write-Host "已回填客户端默认地址；请回到 client/ 重新执行 npm run dist。" -ForegroundColor Green
+} elseif ($workerUrl) {
+  Write-Host "检测到 Worker 地址：$workerUrl；未修改客户端默认地址（如确需修改，请加 -WriteClientDefaults 且使用 -Environment production）。" -ForegroundColor Green
 } else {
   Write-Host "未从 wrangler 输出解析到 workers.dev 地址，请手工回填。" -ForegroundColor Yellow
 }

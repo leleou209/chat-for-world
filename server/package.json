@@ -1,12 +1,20 @@
 {
   "name": "chat-for-world-server",
   "version": "0.1.0",
+  "type": "module",
   "description": "chat for world · Cloudflare Workers + Durable Objects（注册表/信令/中继）",
   "private": true,
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --config wrangler.toml",
+    "test:prune": "node ../scripts/test-prune.mjs",
+    "test:schema": "node ../scripts/test-schema.mjs",
+    "test:recovery": "node ../scripts/test-recovery.mjs",
+    "test:devices": "node ../scripts/test-devices.mjs",
     "login": "node --dns-result-order=ipv4first ./login.mjs login",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy --config wrangler.toml --env dev",
+    "deploy:dev": "wrangler deploy --config wrangler.toml --env dev",
+    "deploy:staging": "wrangler deploy --config wrangler.toml --env staging",
+    "deploy:production": "wrangler deploy --config wrangler.toml --env production"
   },
   "devDependencies": {
     "wrangler": "^3.99.0"

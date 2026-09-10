@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cfw-mobile-gateway",
+  "compatibility_date": "2026-09-01",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "mobile"
+  },
+  "compatibility_flags": [
+    "nodejs_compat"
+  ]
+}
