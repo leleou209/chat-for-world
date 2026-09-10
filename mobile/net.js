@@ -32,6 +32,75 @@
     new Uint8Array(value).forEach(c => { out += String.fromCharCode(c); });
     return btoa(out);
   };
+  const bufToB64url = value => bufToB64(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  /* X25519-JS-BEGIN 纯 JS X25519（RFC 7748）兜底：老 WebView（如华为 Chromium 88）的 WebCrypto 不支持 X25519 算法名。
+     仅依赖 BigInt/Uint8Array，输出与 WebCrypto X25519 deriveBits 逐字节一致，保证与桌面端互通。 */
+  const XJS_P = (1n << 255n) - 19n;
+  function xjsDecodeU(bytes) {
+    let v = 0n;
+    for (let i = 31; i >= 0; i--) v = (v << 8n) | BigInt(bytes[i] & 255);
+    return v & ((1n << 255n) - 1n); // RFC 7748：解码 u 时掩码最高位
+  }
+  function xjsClampScalar(bytes) {
+    const k = new Uint8Array(bytes.slice(0, 32));
+    k[0] &= 248; k[31] &= 127; k[31] |= 64; // RFC 7748 clamp
+    let v = 0n;
+    for (let i = 31; i >= 0; i--) v = (v << 8n) | BigInt(k[i]);
+    return v;
+  }
+  function xjsEncodeLE(value) {
+    const out = new Uint8Array(32);
+    let v = ((value % XJS_P) + XJS_P) % XJS_P;
+    for (let i = 0; i < 32; i++) { out[i] = Number(v & 255n); v >>= 8n; }
+    return out;
+  }
+  function xjsMul(a, b) { return a * b % XJS_P; }
+  function xjsSub(a, b) { return (a - b + XJS_P) % XJS_P; }
+  function xjsInv(v) {
+    let r = 1n, b = v % XJS_P, e = XJS_P - 2n; // 费马小定理求乘法逆元
+    while (e > 0n) { if (e & 1n) r = r * b % XJS_P; b = b * b % XJS_P; e >>= 1n; }
+    return r;
+  }
+  function xjsCswap(swap, a, b) { const d = (0n - swap) & (a - b); return [a - d, b + d]; }
+  function xjsScalarMult(scalarBytes, uBytes) {
+    const k = xjsClampScalar(scalarBytes);
+    const x1 = xjsDecodeU(uBytes) % XJS_P;
+    let x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n, swap = 0n;
+    for (let t = 254; t >= 0; t--) {
+      const kt = (k >> BigInt(t)) & 1n;
+      swap ^= kt;
+      [x2, x3] = xjsCswap(swap, x2, x3);
+      [z2, z3] = xjsCswap(swap, z2, z3);
+      swap = kt;
+      const A = (x2 + z2) % XJS_P, AA = xjsMul(A, A);
+      const B = xjsSub(x2, z2), BB = xjsMul(B, B);
+      const E = xjsSub(AA, BB);
+      const C = (x3 + z3) % XJS_P, D = xjsSub(x3, z3);
+      const DA = xjsMul(D, A), CB = xjsMul(C, B);
+      const sum = (DA + CB) % XJS_P, diff = xjsSub(DA, CB);
+      x3 = xjsMul(sum, sum);
+      z3 = xjsMul(xjsMul(diff, diff), x1);
+      x2 = xjsMul(AA, BB);
+      z2 = xjsMul(E, (AA + 121665n * E) % XJS_P);
+    }
+    [x2, x3] = xjsCswap(swap, x2, x3);
+    [z2, z3] = xjsCswap(swap, z2, z3);
+    return xjsEncodeLE(xjsMul(x2, xjsInv(z2)));
+  }
+  /* X25519-JS-END */
+  let x25519SubtleCache = null;
+  function detectX25519Subtle() {
+    if (x25519SubtleCache !== null) return Promise.resolve(x25519SubtleCache);
+    const probe = new Uint8Array(32); probe[0] = 9;
+    x25519SubtleCache = (async () => {
+      try {
+        await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'X25519', x: bufToB64url(probe) }, { name: 'X25519' }, false, []);
+        await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+        return true;
+      } catch (e) { return false; }
+    })();
+    return x25519SubtleCache;
+  }
   async function fingerprint(x) {
     const digest = await crypto.subtle.digest('SHA-256', b64ToBuf(x));
     return [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
@@ -106,9 +175,20 @@
         }
       } catch (e) { clearStoredIdentity(); }
     }
-    const pair = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
-    const publicJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
-    const privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+    let publicJwk, privateJwk;
+    if (await detectX25519Subtle()) {
+      const pair = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+      publicJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+      privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+    } else {
+      // 老 WebView 兜底：纯 JS 生成 X25519 密钥对，JWK 格式与 WebCrypto exportKey 一致
+      const priv = crypto.getRandomValues(new Uint8Array(32));
+      priv[0] &= 248; priv[31] &= 127; priv[31] |= 64; // RFC 7748 clamp，与 WebCrypto 私钥表示一致
+      const base = new Uint8Array(32); base[0] = 9;
+      const pub = xjsScalarMult(priv, base);
+      publicJwk = { kty: 'OKP', crv: 'X25519', x: bufToB64url(pub) };
+      privateJwk = { kty: 'OKP', crv: 'X25519', x: bufToB64url(pub), d: bufToB64url(priv) };
+    }
     const id = { privateJwk, publicJwk, pub: { x25519: publicJwk.x }, fp: await fingerprint(publicJwk.x), deviceId: newDeviceId() };
     persistStoredIdentity(JSON.stringify({ privateJwk, publicJwk, fp: id.fp, deviceId: id.deviceId }));
     NET.identity = id;
@@ -266,9 +346,15 @@
     const peer = NET.peerPubs[fp];
     const x = typeof peer === 'string' ? peer : peer && peer.x25519;
     if (!x || !NET.identity) throw new Error('缺少对方 X25519 公钥');
-    const privateKey = await crypto.subtle.importKey('jwk', NET.identity.privateJwk, { name: 'X25519' }, false, ['deriveBits']);
-    const publicKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'X25519', x }, { name: 'X25519' }, false, []);
-    const shared = await crypto.subtle.deriveBits({ name: 'X25519', public: publicKey }, privateKey, 256);
+    let shared;
+    if (await detectX25519Subtle()) {
+      const privateKey = await crypto.subtle.importKey('jwk', NET.identity.privateJwk, { name: 'X25519' }, false, ['deriveBits']);
+      const publicKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'X25519', x }, { name: 'X25519' }, false, []);
+      shared = await crypto.subtle.deriveBits({ name: 'X25519', public: publicKey }, privateKey, 256);
+    } else {
+      // 老 WebView 兜底：纯 JS 标量乘，输出与 WebCrypto deriveBits 逐字节一致
+      shared = xjsScalarMult(b64ToBuf(NET.identity.privateJwk.d), b64ToBuf(x));
+    }
     const raw = await crypto.subtle.digest('SHA-256', shared);
     const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
     NET.keys[fp] = key;

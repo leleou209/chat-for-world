@@ -100,7 +100,8 @@ if (-not $SkipChecks) {
     'scripts/test-attachment-resource-guards.mjs',
     'scripts/test-attachment-resume.mjs',
     'scripts/test-mobile-attachment-binary.mjs',
-    'scripts/test-mobile-file-share.mjs'
+    'scripts/test-mobile-file-share.mjs',
+    'scripts/test-mobile-x25519.mjs'
   )
   foreach ($relative in $syntaxFiles) {
     Invoke-Checked -File 'node' -Arguments @('--check', $relative) -WorkingDirectory $root
