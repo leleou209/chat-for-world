@@ -512,7 +512,7 @@
     finishAttachment(fp, state, via);
   }
   function handleEnvelope(fp, env, via) {
-    if (!env || typeof env.iv !== 'string' || typeof env.ct !== 'string' || env.iv.length > 256 || env.ct.length > MAX_ENVELOPE_CHARS) return;
+    if (!env || typeof env.iv !== 'string' || typeof env.ct !== 'string' || env.iv.length > 256 || env.ct.length > MAX_ENVELOPE_CHARS) { console.warn('[net] envelope dropped: malformed', via, fp && String(fp).slice(0, 8)); return; }
     decryptFrom(fp, env).then(obj => {
       obj._via = via;
       if (obj.big) { // 大字段首包：登记分块收集器
@@ -539,7 +539,7 @@
       if (obj.t === 'attachment-resume') { resolveAttachmentResume(fp, obj); return; }
       if (obj.t === 'attachment-ack') { resolveAttachmentAck(fp, obj); return; }
       dispatchObject(fp, obj);
-    }).catch(() => { /* 解密失败：key 不符或损坏，丢弃 */ });
+    }).catch(err => { console.warn('[net] envelope dropped: decrypt', via, fp && String(fp).slice(0, 8), err && err.message); /* 解密失败：key 不符或损坏，丢弃 */ });
   }
   function dispatchObject(fp, obj) {
     if (obj.t === 'space') { NET.hooks.onSpace && NET.hooks.onSpace(fp, obj.space); return; }

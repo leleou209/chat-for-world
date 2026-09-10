@@ -624,7 +624,7 @@ function renderMessages(){
   box.scrollTop=box.scrollHeight;
 }
 let MIDSEQ=0;
-function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),read:who==='them'&&current===key};if(who==='me'){m.mid=++MIDSEQ;m.receipt='blocked'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
+function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),read:who==='them'&&current===key};if(who==='me'){m.mid=(me&&me.fp?me.fp.replace(/[^0-9A-Fa-f]/g,''):'L')+':'+(++MIDSEQ);m.receipt='blocked'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
   if(current===key)renderMessages();else s.unread++;
   renderSessions();return m}
 function newAttachmentId(){

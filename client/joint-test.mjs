@@ -95,20 +95,21 @@ async function main() {
   const viaA = await A.evalJS(`((sessionFor('bob')||{msgs:[]}).msgs.find(m=>m.text&&m.text.indexOf('来自 bob')>=0)||{})._via`);
   report('消息通道标注（direct=WebRTC / relay=中继）', !!viaA.value, `via=${viaA.value}`);
 
-  // ── 6. 回执：B 的消息被 A 阅读 → read=true ──
-  await sleep(1500);
-  const bRead = await B.evalJS(`(function(){const s=sessionFor('alice');if(!s)return 'no-sess';const m=s.msgs.find(m=>m.who==='me'&&m.text&&m.text.indexOf('来自 bob')>=0);return m?m.read:'no-msg';})()`);
-  report('B 收到已读回执（✓✓）', bRead.value === true, `read=${bRead.value}`);
-
-  // ── 7. A → B 回复 ──
+  // ── 6. A 打开会话并回复（当前口径：打开会话即标记已读）──
   await A.evalJS(`(async function(){openSession('bob');$('msgInput').value='收到！alice 回复';await send();})()`);
   const bGot = await waitFor(B, `(sessionFor('alice')&&sessionFor('alice').msgs.some(m=>m.who==='them'&&m.text==='收到！alice 回复'))`, 'B 收到回复', 15000);
   report('B 收到 A 的回复', bGot === true);
 
+  // ── 7. 回执：A 打开会话已读 B 的消息 → read=true ──
+  await sleep(1500);
+  const bRead = await B.evalJS(`(function(){const s=sessionFor('alice');if(!s)return 'no-sess';const m=s.msgs.find(m=>m.who==='me'&&m.text&&m.text.indexOf('来自 bob')>=0);return m?m.read:'no-msg';})()`);
+  report('B 收到已读回执（✓✓）', bRead.value === true, `read=${bRead.value}`);
+
   // ── 8. 空间同步：A 改签名 → B 侧好友档案更新 ──
   await A.evalJS(`(async function(){me.space.sign='深海泡泡鲸饲养员';await broadcastSpace();})()`);
-  const bSpace = await waitFor(B, `(friends.find(f=>f.fp===${JSON.stringify(fpA)})||{}).space&&friends.find(f=>f.fp===${JSON.stringify(fpA)}).space.sign`, 'B 收到空间同步', 15000);
-  report('B 同步到 A 的空间签名', String(bSpace && (bSpace.value || bSpace)).indexOf('饲养员') >= 0, `sign=${bSpace && (bSpace.value || bSpace)}`);
+  const bSpace = await waitFor(B, `(function(){const f=friends.find(f=>f.fp===${JSON.stringify(fpA)});return !!(f&&f.space&&f.space.sign&&f.space.sign.indexOf('饲养员')>=0);})()`, 'B 收到空间同步', 15000);
+  const bSign = await B.evalJS(`(function(){const f=friends.find(f=>f.fp===${JSON.stringify(fpA)});return f&&f.space?f.space.sign:'no-friend';})()`);
+  report('B 同步到 A 的空间签名', bSpace === true, `sign=${bSign && bSign.value}`);
 
   // ── 9. 撤回 ──
   await B.evalJS(`(async function(){const s=sessionFor('alice');if(!s)return 'no-sess';const i=s.msgs.findIndex(m=>m.who==='me'&&!m.recall);if(i<0)return 'no-msg';recallMsg(i);return 'recalled';})()`);
