@@ -199,7 +199,7 @@ v1 保留 `mobile/` 作为共享页面来源，不立即重写 React Native 或�
 - [ ] Windows 代码签名、安装器元数据和托盘/任务栏图标干净环境验收。
 - [ ] Android release keystore、APK/AAB、`versionCode` 和版本号自动递增。
 - [ ] 一条命令构建 Windows、Android、后台包、manifest 和 SHA-256 清单。
-- [ ] 自动运行 Playwright、协议测试、ADB 安装/启动/抓日志/截图和真机报告；当前已写入 `scripts/preflight.ps1`，可自动执行语法、服务端负向测试、产物校验和单台 ADB 回归，Playwright/双实例联测仍待接入。
+- [ ] 自动运行 Playwright、协议测试、ADB 安装/启动/抓日志/截图和真机报告；当前已写入 `scripts/preflight.ps1`，可自动执行语法、服务端负向测试、产物校验和单台 ADB 回归；Playwright 截图与双实例联测已独立运行（桌面双实例 15/15 于 `output/verification/G5/20260910-desktop-joint/`，桌面↔Android 模拟器移动端配对 13/13 及附件/恢复码扩展 6/6 于 `output/verification/G5/20260911-emulator-mobile/`，按铁律仅记局部验证），真机报告仍待实机。
 - [ ] 覆盖升级、卸载保留数据、重装恢复、回滚和失败升级恢复。
 - [ ] 崩溃收集必须脱敏，不上传消息明文、私钥、验证码和完整联系人数据。
 - [ ] 发布包、后台包、配置和签名材料分离，建立最小回滚手册。

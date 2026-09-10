@@ -4,6 +4,33 @@
 >
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 
+### 2026-09-11
+
+- **建构 94 · B20 桌面双实例联测达成 15/15 并重建发布产物**（局部验证）（119b995）
+  - 阶段：G2/B20；CDP 驱动双 Electron 实例对本地 wrangler dev 联测。
+  - 根因一：pushMsg 的 me 消息 mid 用本地自增序号，双端各自 mid=1 时接收端去重把新消息误判为已存在（回 delivered+read 后丢弃）——修复为「指纹去冒号:序号」全局唯一 ID（移动端本用时间戳+随机数，无需改）。
+  - 根因二：联测 waitFor 把占位符「（对方未设置）」当真值首轮通过——改为精确匹配签名内容；插桩时间线证明 space 广播 2.1s 内正常应用。
+  - 证据：`output/verification/G5/20260910-desktop-joint/` 15/15；probe-b2/probe-space/probe-relay-timing 毫秒时间线插桩。
+  - 经验：wrangler dev 的 DO 状态持久化在 `server/.wrangler/state`，重置需删目录；CFW_DEV_AUTOFILL 与手工跑向导并发会产生迟到 enterApp→seed() 清空 friends 的竞态，联测不设 AUTOFILL。
+  - 产物：build-all 重建，manifest sourceCommit=119b995、sourceDirty=false。
+
+- **建构 95 · 持久化补漏：空间同步/已读回执/撤回状态落盘 + 关窗 flush**（局部验证）（f429d47）
+  - 勘误：此前「netOnFriendAdd 不落盘」结论有误（经 renderSessions→persistState 已落盘）；真实缺口是 netOnSpace 完全不落盘、netOnMessage 的 read/recall 分支不落盘、beforeunload 不 flush 600ms 防抖存档。
+  - 修复：三处补 persistState；persistState 防抖体抽为 saveNow，beforeunload 时 clearTimeout+saveNow()。
+  - 证据：联测回归 15/15；新增 `verify-persist.mjs` 五项断言全过（B 重载空间签名存留、A 侧 read 回执存留、A 重载撤回状态存留、防抖窗口内改签名立即重载不丢）。
+  - 经验：联测前须同清 `server/.wrangler/state`（DO 状态）与客户端 app 级文件（`%APPDATA%\chat-for-world-client-*` 的 store/app-state/profile），否则旧 app-state 迟到恢复预填好友列表造成「错码拒绝」假阴性；移动端 onMobileFriendAdd/onMobileSpace/read/delivered 均同步 persist() 无防抖缺口；移动端无 recall 处理属 plan/stage-plan 范围外差异，实机按已知差异记录。
+
+- **建构 96 · Android 模拟器联调支持与桌面↔模拟器移动端配对联测**（局部验证）（6b7772b + 文档同步）
+  - 阶段：G2/G5-R04；按「先电脑端、后手机端」交错推进，用桌面联测经验驱动移动端验证。
+  - 代码：MainActivity 仅 debug 构建开启 WebView 远程调试与 MIXED_CONTENT_ALWAYS_ALLOW（release 运行时判定不变）；新增 `android/app/src/debug/AndroidManifest.xml`（usesCleartextTraffic=true + tools:replace，仅 debug 合并生效）。
+  - 冒烟 5/5：应用加载、API 指向 10.0.2.2:8787、ensureIdentity 预热（Keystore 初始化窗口期）、注册领码、双 WS；排错沉淀：昵称 ≤16 字符（服务端上限）、CDP fill+submit 须同一原子 eval、WebView devtools socket 随重启换 PID 需重建转发。
+  - 配对联测 13/13：双端自举、验证码加好友、双向加密消息（via=relay）、已读回执、空间同步——移动端消息路径首次与真实对端实链路打通。
+  - 扩展 6/6：桌面→模拟器 200KB（5×48000B 分块）附件逐字节一致落盘（transfer=complete、persist=true）；恢复码清身份（localStorage+原生 Keystore）后昵称+密码登录完整还原 fp/pub/code 并重连 WS。实测发现（符合协议设计）：恢复资料仅含身份密钥，清数据+恢复登记新设备槽（android 限 2），多轮恢复需在设备管理撤销旧槽。
+  - 网络实测：桌面默认 `*.workers.dev` 被当前网络 DNS 污染不可达（解析至无关 IP 段）；`cfw-mobile-gateway.pages.dev` 正常（registry API 200、WS 升级 101）且边缘转发同一官方 Worker/RegistryDO——实机测试桌面端在向导用该网关作自定义服务器。
+  - 证据：`output/verification/G5/20260911-emulator-mobile/`（result.md、drive-mobile-smoke/joint-mobile-desktop/joint-attach-recovery 三脚本及输出日志）。
+  - 文档同步：plan.md G5-R04 证据、stage-plan.md G5-R04 证据、readme 状态表刷新至 2026-09-11 并补「网络环境」条目；状态层级不变，同机双实例/模拟器按铁律只记局部验证。
+  - 边界：真机报告与双设备通过仍待实机；工作区随本条目提交保持干净。
+
 ### 2026-09-10
 
 - **建构 92 · 视觉 P0 修复、移动端主题对齐与统一检测**（局部验证）

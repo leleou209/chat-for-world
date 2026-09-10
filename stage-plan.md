@@ -250,7 +250,7 @@ v1 保留 `mobile/` 作为页面单一来源，先升级 Android 壳的安全存
 | G5-R01 | Windows 代码签名、安装器元数据、托盘/任务栏图标干净环境验收 | 未开始 | 安装截图、签名检查 |
 | G5-R02 | Android release keystore、APK/AAB、`versionCode` 自动递增 | 未开始 | 构建 manifest、签名校验 |
 | G5-R03 | 一条命令构建 Windows、Android、后台包和 SHA-256 清单 | 局部验证 | `scripts/build-all.ps1`、构建日志和 `manifest.json` |
-| G5-R04 | 自动运行 Playwright、协议测试、ADB 安装/启动/抓日志/截图 | 局部验证 | `scripts/preflight.ps1`、`scripts/check-brand-assets.ps1`、`output/verification/G5/20260902-mobile-blob-streaming-final/result.json`；语法、服务端负向测试、附件缓存与 envelope/schema/控制/缩略图/共享并发/资源保护/续传/移动二进制缓存回归、Android 文件选择器与移动系统分享 wiring、品牌资源透明度/跨端 SHA-256 同步、产物校验、单台 ADB 安装/启动/前后台恢复/logcat 已自动执行，Playwright 页面截图和双实例联测仍需独立运行 |
+| G5-R04 | 自动运行 Playwright、协议测试、ADB 安装/启动/抓日志/截图 | 局部验证 | `scripts/preflight.ps1`、`scripts/check-brand-assets.ps1`、`output/verification/G5/20260902-mobile-blob-streaming-final/result.json`；语法、服务端负向测试、附件缓存与 envelope/schema/控制/缩略图/共享并发/资源保护/续传/移动二进制缓存回归、Android 文件选择器与移动系统分享 wiring、品牌资源透明度/跨端 SHA-256 同步、产物校验、单台 ADB 安装/启动/前后台恢复/logcat 已自动执行；Playwright 页面截图与双实例联测已独立运行——桌面双实例 15/15（`output/verification/G5/20260910-desktop-joint/`）、桌面↔Android 模拟器移动端配对 13/13 及附件/恢复码扩展 6/6（`output/verification/G5/20260911-emulator-mobile/`，CDP 驱动真实 Electron 与模拟器 APK 实链路互通，按铁律记局部验证）；真机报告仍待实机 |
 | G5-R05 | 覆盖升级、卸载保留数据、重装恢复、失败升级回滚 | 未开始 | 升级矩阵和回滚记录 |
 | G5-R06 | 发布包、后台包、配置和签名材料分离 | 局部验证 | 包内容扫描、密钥扫描 |
 | G5-R07 | 崩溃收集脱敏，不上传消息明文、私钥、验证码和完整联系人数据 | 未开始 | 脱敏样本和负向测试 |

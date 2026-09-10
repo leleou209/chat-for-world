@@ -4,15 +4,15 @@
 >
 > **状态以 `plan.md` 最新审计为准。** 历史里的“完成”表示当时的代码建构或局部验收，不等于双设备通过，更不等于可发布。
 
-## 1. 当前真实状态（2026-09-02）
+## 1. 当前真实状态（2026-09-11）
 
 | 能力层 | 已写代码 | 已验证证据 | 当前状态 | 尚缺证据/工作 |
 | --- | --- | --- | --- | --- |
 | Cloudflare Worker / RegistryDO / SignalDO / RelayDO / 移动网关 | 有 | 线上接口、错误码、心跳、网关冒烟；本地限流 429/Retry-After、schema 负向和半年清退模拟 | **局部验证** | 生产压测、配额观测、生产运维审计 |
 | Windows 身份、账号、聊天、通讯录、空间、文件页、托盘 | 有 | 浏览器走查、语法检查、统一构建、单台 ADB 预检；最新桌面 token 已写入 | **局部验证** | 最新双主题/禁用态截图、头像与 Logo 多尺寸、干净安装回归 |
-| E2E 文字消息、回执、P2P/Relay | 有 | 同机隔离浏览器/发布包双实例曾通过 | **局部验证** | 两台真实设备/不同网络最终回归 |
-| 图片与文件消息 | 有 | 新消息使用 `fileId` 元数据、桌面加密缓存、Windows 接收分块独立加密落盘、移动 IndexedDB 二进制 `Blob`/`ArrayBuffer` 缓存与分块暂存；恢复发送优先按 Blob slice 读取，网络 envelope 仍在边界编码；图片增加受限缩略图即时预览；桌面/移动端接入本地“我的共享”并发槽位和无产品文件大小上限的资源保护；移动已落盘附件增加 Web Share API 入口并保留下载回退；附件断点续传协商已接线；`scripts/test-attachments.cjs`、`test-attachment-schema.mjs`、`test-attachment-thumbnail.mjs`、`test-attachment-controls.mjs`、`test-share-queue.mjs`、`test-attachment-resource-guards.mjs`、`test-attachment-resume.mjs`、`test-mobile-attachment-binary.mjs`、`test-mobile-file-share.mjs` 覆盖缓存恢复、乱序/重复/缺块、SHA-256、字段拒绝、缩略图边界、本地暂停/继续/取消、并发调度 wiring、资源保护负向路径、续传 wiring、二进制本地缓存、Blob 分块读取和分享 wiring | **局部验证** | 旧消息迁移、10 MB 级双向传输、原图替换、UI 边界仍临时生成 Data URL、断网/重启双设备恢复、远端申请者历史/队列公平性、流式大文件压力和双设备证据；移动缓存 Keystore 加密、真实 Android 分享面板和下载管理仍待 G3 |
-| 移动 Web/PWA 与 Android WebView Debug APK | 有 | Playwright 390/320 窄屏长中文截图、真实 Android 安装启动与前后台恢复 | **局部验证** | 双设备消息/文件、系统字体缩放、后台切换与断网恢复 |
+| E2E 文字消息、回执、P2P/Relay | 有 | CDP 驱动真实 Electron 双实例联测 15/15（`output/verification/G5/20260910-desktop-joint/`，含持久化回归）；桌面 Electron↔Android 模拟器 APK 实链路配对 13/13（双向加密消息、验证码加好友、已读回执、空间同步，`output/verification/G5/20260911-emulator-mobile/`） | **局部验证** | 两台真实设备/不同网络最终回归 |
+| 图片与文件消息 | 有 | 新消息使用 `fileId` 元数据、桌面加密缓存、Windows 接收分块独立加密落盘、移动 IndexedDB 二进制 `Blob`/`ArrayBuffer` 缓存与分块暂存；恢复发送优先按 Blob slice 读取，网络 envelope 仍在边界编码；图片增加受限缩略图即时预览；桌面/移动端接入本地“我的共享”并发槽位和无产品文件大小上限的资源保护；移动已落盘附件增加 Web Share API 入口并保留下载回退；附件断点续传协商已接线；桌面→模拟器移动端 200KB（5×48000B 分块）中转传输逐字节一致并标记已下载（`output/verification/G5/20260911-emulator-mobile/`）；`scripts/test-attachments.cjs`、`test-attachment-schema.mjs`、`test-attachment-thumbnail.mjs`、`test-attachment-controls.mjs`、`test-share-queue.mjs`、`test-attachment-resource-guards.mjs`、`test-attachment-resume.mjs`、`test-mobile-attachment-binary.mjs`、`test-mobile-file-share.mjs` 覆盖缓存恢复、乱序/重复/缺块、SHA-256、字段拒绝、缩略图边界、本地暂停/继续/取消、并发调度 wiring、资源保护负向路径、续传 wiring、二进制本地缓存、Blob 分块读取和分享 wiring | **局部验证** | 旧消息迁移、10 MB 级双向传输、原图替换、UI 边界仍临时生成 Data URL、断网/重启双设备恢复、远端申请者历史/队列公平性、流式大文件压力和双设备证据；移动缓存 Keystore 加密、真实 Android 分享面板和下载管理仍待 G3 |
+| 移动 Web/PWA 与 Android WebView Debug APK | 有 | Playwright 390/320 窄屏长中文截图、真实 Android 安装启动与前后台恢复；模拟器注册冒烟 5/5、桌面↔模拟器配对 13/13、恢复码清身份后 Keystore 密钥完整还原闭环（`output/verification/G5/20260911-emulator-mobile/`） | **局部验证** | 双设备消息/文件、系统字体缩放、后台切换与断网恢复 |
 | Android Keystore 身份 bridge / 网络恢复 / 文件选择器 / FCM / Foreground Service | Keystore bridge、网络恢复监听、系统文件选择器有 | bridge 构建、APK 启动、WebView 存储与文件选择器静态回归 | **局部验证**（A01/A05/A07） | Keystore 真实账号迁移；真机选择/打开恢复；后台/锁屏/进程回收矩阵；下载、分享、FCM/前台服务仍待 G3 |
 | 面向用户的 Windows/Android 发布 | 有构建产物 | Debug APK 可安装；Windows 包曾生成 | **局部验证（尚不可发布）** | 签名 release APK/AAB、干净机器安装、双设备全链路 |
 
@@ -37,6 +37,7 @@ chat for world 是个人/小圈子的隐私聊天软件：Windows 使用 Electro
 - **在线状态**：桌面与移动前台心跳约 45 秒，服务端 65 秒无心跳后判离线；正常退出会发送取消自举，崩溃/断电依赖 TTL。Android 壳已监听系统网络变化并通知 WebView 恢复信令/P2P，但后台 WebView 仍不承诺永久在线，原生 FCM/前台服务仍未实现。
 - **设备与消息接受**：每个账号最多 2 台 Windows + 2 台 Android；自有设备自动显示为“我的电脑 / 我的手机”，无需邀请。发送必须在双方网络联通并建立 P2P/Relay 后完成；`✓×` 是本地阻塞队列，`✓` 是对方已收未读，`✓✓` 是已读。服务器不保存文字离线消息。
 - **消息链路**：WebRTC DataChannel 优先，失败后经 RelayDO 转发密文；X25519 + AES-GCM 端到端加密。当前 P2P 代码已写并做过同机隔离联调，尚未完成两台真实设备验收。
+- **网络环境**：桌面默认官方地址为 `*.workers.dev`；在 DNS 污染/拦截该域的网络（已实测部分大陆网络解析到无关 IP 导致连接超时）不可达。移动端 Pages 网关 `cfw-mobile-gateway.pages.dev` 边缘转发到同一官方 Worker/RegistryDO（实测 registry API 与 WebSocket 升级均正常），受影响网络的桌面用户可在首启向导选「自定义服务器」填该网关地址，与移动端默认网关同源互通。
 - **附件边界**：新发送的图片/文件以 `fileId` 元数据消息关联独立的本地缓存，再经加密 envelope 按约 48 KB 字符分块传输；桌面缓存使用 `safeStorage` 包装文件密钥，Windows 接收端已经按块独立加密落盘并在完成时按序合并，移动试用壳新增 IndexedDB 分块暂存，仅在完成阶段组装 Data URL。当前已有直连背压、Relay 超时/有限重试、接收超时、SHA-256 校验、本地传输队列、接收端 `attachment-ack`、本地暂停/继续/取消和回退路径资源保护；附件正文不进入消息存档，任务按目标串行重试。旧历史和兼容输入仍可能包含 Data URL，移动数据库级加密、断点续传、完整失败恢复和双设备验收尚未闭合，因此不能标为产品完成。
 - **本地化与多账号**：聊天、好友、空间和文件元数据优先本地保存；Windows 已有 DPAPI 加密存档和账号目录，移动身份 JSON 已有 Android Keystore bridge，原生多账号隔离仍未实现。
 - **服务器保留**：用户通常不主动注销或清除本地账本；管理员可定期清退超过 6 个月未上线的服务器登记、路由和临时元数据，不删除设备本地聊天、空间或附件。
