@@ -84,7 +84,7 @@ function notifyOffline(){
   }catch(e){ /* 关闭阶段网络请求失败时由 TTL 兜底 */ }
 }
 window.addEventListener('pagehide',notifyOffline);
-window.addEventListener('beforeunload',notifyOffline);
+window.addEventListener('beforeunload',()=>{try{clearTimeout(saveTimer);saveNow();}catch(e){}notifyOffline();});
 
 /* ================= 工具 ================= */
 const $=id=>document.getElementById(id);
@@ -1510,19 +1510,21 @@ let saveTimer=null;
 function persistState(){
   if(!me||!(window.cfw&&window.cfw.appstore))return;
   clearTimeout(saveTimer);
-  saveTimer=setTimeout(()=>{
-    try{
-      const strip=s=>JSON.parse(JSON.stringify(s,(k,v)=>(k==='img'||k==='fileData'||k==='avatarImg'||k==='dataUrl')?undefined:v));
-      const slim={
-        me:{nick:me.nick,code:me.code,vc:me.vc,fp:me.fp,pub:me.pub,deviceId:me.deviceId||null,deviceLabel:me.deviceLabel||'我的电脑',cur:me.cur,bootstrapped:me.bootstrapped,servers:(me.servers||[]).map(s=>({name:s.name,url:s.url,code:s.code||null,bootstrapped:!!s.bootstrapped})),space:{avatar:me.space.avatar,sign:me.space.sign,posts:me.space.posts||[]}},
-        friends:friends.filter(f=>f.real||f.group),
-        sessions:strip(sessions),
-        outbox:outbox.map(task=>({id:task.id,kind:task.kind,sessionId:task.sessionId,fp:task.fp,mid:task.mid,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()})),
-        midSeq:MIDSEQ
-      };
-      window.cfw.appstore.save(slim).catch(()=>{});
-    }catch(e){}
-  },600);
+  saveTimer=setTimeout(saveNow,600);
+}
+function saveNow(){ // 立即写盘：防抖到期或关窗前 flush，避免最后 600ms 内的变化丢失
+  if(!me||!(window.cfw&&window.cfw.appstore))return;
+  try{
+    const strip=s=>JSON.parse(JSON.stringify(s,(k,v)=>(k==='img'||k==='fileData'||k==='avatarImg'||k==='dataUrl')?undefined:v));
+    const slim={
+      me:{nick:me.nick,code:me.code,vc:me.vc,fp:me.fp,pub:me.pub,deviceId:me.deviceId||null,deviceLabel:me.deviceLabel||'我的电脑',cur:me.cur,bootstrapped:me.bootstrapped,servers:(me.servers||[]).map(s=>({name:s.name,url:s.url,code:s.code||null,bootstrapped:!!s.bootstrapped})),space:{avatar:me.space.avatar,sign:me.space.sign,posts:me.space.posts||[]}},
+      friends:friends.filter(f=>f.real||f.group),
+      sessions:strip(sessions),
+      outbox:outbox.map(task=>({id:task.id,kind:task.kind,sessionId:task.sessionId,fp:task.fp,mid:task.mid,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()})),
+      midSeq:MIDSEQ
+    };
+    window.cfw.appstore.save(slim).catch(()=>{});
+  }catch(e){}
 }
 function broadcastSpace(){ // B13：向所有真实好友推送空间快照
   friends.filter(f=>f.real).forEach(f=>NET.sendTo(f.fp,{t:'space',space:publicSpace()}).catch(()=>{}));
@@ -1670,7 +1672,7 @@ async function netOnMessage(fp,obj){
     const s=sessionFor(name);if(!s)return;
     let hit=false;
     s.msgs.forEach(m=>{ if(m.who==='me'&&obj.mids&&obj.mids.includes(m.mid)){m.read=true;m.receipt='read';hit=true;} });
-    if(hit&&current===name)renderMessages();
+    if(hit){persistState();if(current===name)renderMessages();}
   }else if(obj.t==='delivered'){
     const s=sessionFor(name);if(!s)return;
     let hit=false;s.msgs.forEach(m=>{if(m.who==='me'&&obj.mids&&obj.mids.includes(m.mid)&&m.receipt==='blocked'){m.receipt='delivered';hit=true}});
@@ -1700,7 +1702,7 @@ async function netOnMessage(fp,obj){
     const name=fpToSession(fp);const s=sessionFor(name);if(!s)return;
     let hit=false;
     s.msgs.forEach(m=>{if(m.who==='them'&&obj.mids&&obj.mids.includes(m.mid)){m.recall=true;hit=true;}});
-    if(hit&&current===name)renderMessages();
+    if(hit){persistState();if(current===name)renderMessages();}
   }
 }
 function netOnAttachmentError(fp,obj){
@@ -1731,6 +1733,7 @@ function netOnFriendAdd(fp,from){
 function netOnSpace(fp,space){ // B13：好友空间同步
   const f=friends.find(x=>x.fp===fp);if(!f||!space)return;
   f.space=Object.assign({},f.space,space,{avatar:f.space&&f.space.avatar?space.avatar||f.space.avatar:'whale'});
+  persistState(); // 空间同步必须落盘，否则重启后回退为占位符
   toast('「'+f.name+'」的空间已更新');
 }
 function netOnSpaceReq(fp){
