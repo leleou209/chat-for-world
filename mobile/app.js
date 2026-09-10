@@ -1,0 +1,761 @@
+const API_KEY='cfw-mobile-api';
+// 移动网络可能拦截 workers.dev；Pages 网关在边缘转发到同一 Worker/DO。
+const DEFAULT_API='https://cfw-mobile-gateway.pages.dev';
+const LEGACY_API='https://chat-for-world-server.leleou209.workers.dev';
+const mascot='assets/mascot-bubble-whale.png';
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const initials=name=>String(name||'?').trim().slice(0,1).toUpperCase();
+const avatar=(person,cls='')=>person&&person.whale?`<div class="avatar ${cls}"><img src="${mascot}" alt="泡泡鲸"></div>`:`<div class="avatar ${person&&person.group?'group ':''}${cls}">${esc(initials(person&&person.name))}</div>`;
+const nowTime=()=>new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+function localFingerprint(){
+  const key='cfw-mobile-fp';
+  let fp=localStorage.getItem(key);
+  if(fp)return fp;
+  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
+  fp=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join(':').toUpperCase();
+  localStorage.setItem(key,fp);
+  return fp;
+}
+
+const state={
+  page:'chat',chatId:null,contactFilter:'all',contactId:null,spaceId:'me',fileFilter:'all',
+  searchMatches:[],
+  authenticated:false,
+  me:{name:'',sign:'',code:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()},
+  friends:[], sessions:{}, files:[], outbox:[]
+};
+const mobileAttachmentProgressLast={};
+const ATTACH_DB='cfw-mobile-attachments-v1';
+let shareConcurrency=1,activeAttachmentTransfers=0;
+const attachmentSlotWaiters=[];
+function normalizeMobileShareConcurrency(value){const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:1}
+function pumpMobileAttachmentSlots(){const limit=normalizeMobileShareConcurrency(shareConcurrency);while(activeAttachmentTransfers<limit&&attachmentSlotWaiters.length)attachmentSlotWaiters.shift()()}
+function acquireMobileAttachmentSlot(){return new Promise(resolve=>{const grant=()=>{activeAttachmentTransfers++;let released=false;resolve(()=>{if(released)return;released=true;activeAttachmentTransfers=Math.max(0,activeAttachmentTransfers-1);pumpMobileAttachmentSlots()})};if(activeAttachmentTransfers<normalizeMobileShareConcurrency(shareConcurrency))grant();else attachmentSlotWaiters.push(grant)})}
+function setMobileShareConcurrency(value){shareConcurrency=normalizeMobileShareConcurrency(value);pumpMobileAttachmentSlots();renderFiles()}
+let attachDbPromise=null;
+function openAttachmentDb(){
+  if(attachDbPromise)return attachDbPromise;
+  if(!window.indexedDB)return Promise.resolve(null);
+  attachDbPromise=new Promise((resolve,reject)=>{
+    const request=indexedDB.open(ATTACH_DB,2);
+    request.onupgradeneeded=()=>{
+      const db=request.result;
+      if(!db.objectStoreNames.contains('attachments'))db.createObjectStore('attachments',{keyPath:'fileId'});
+      const receiving=db.objectStoreNames.contains('receiving')?request.transaction.objectStore('receiving'):db.createObjectStore('receiving',{keyPath:'fileId'});
+      if(!receiving.indexNames.contains('updatedAt'))receiving.createIndex('updatedAt','updatedAt',{unique:false});
+      const chunks=db.objectStoreNames.contains('chunks')?request.transaction.objectStore('chunks'):db.createObjectStore('chunks',{keyPath:'id'});
+      if(!chunks.indexNames.contains('fileId'))chunks.createIndex('fileId','fileId',{unique:false});
+    };
+    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error||new Error('附件数据库打开失败'));
+  });
+  return attachDbPromise;
+}
+function attachmentTx(db,stores,mode,run){
+  return new Promise((resolve,reject)=>{const tx=db.transaction(stores,mode);let result;try{result=run(tx)}catch(error){reject(error);return}tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error||new Error('附件事务失败'));tx.onabort=()=>reject(tx.error||new Error('附件事务中止'))});
+}
+function clearMobileReceiveChunks(db,fileId){
+  return new Promise((resolve,reject)=>{const tx=db.transaction('chunks','readwrite'),index=tx.objectStore('chunks').index('fileId'),request=index.openCursor(IDBKeyRange.only(fileId));request.onsuccess=()=>{const cursor=request.result;if(cursor){cursor.delete();cursor.continue()}};request.onerror=()=>reject(request.error||new Error('附件分块清理失败'));tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||new Error('附件分块清理失败'));tx.onabort=()=>reject(tx.error||new Error('附件分块清理中止'))});
+}
+function mobileAttachmentReceiveStore(){
+  const store={
+    async begin(meta){
+      const db=await openAttachmentDb();if(!db)return {received:[]};
+      const existing=await new Promise((resolve,reject)=>{const tx=db.transaction('receiving','readonly'),request=tx.objectStore('receiving').get(meta.fileId);request.onsuccess=()=>resolve(request.result||null);request.onerror=()=>reject(request.error||new Error('附件任务读取失败'))});
+      if(existing&&existing.totalChunks===meta.totalChunks&&Number(existing.size)===Number(meta.size)&&String(existing.sha256||'')===String(meta.sha256||''))return {received:Array.isArray(existing.received)?existing.received:[]};
+      await clearMobileReceiveChunks(db,meta.fileId);
+      const record={fileId:meta.fileId,totalChunks:meta.totalChunks,size:Number(meta.size)||0,sha256:String(meta.sha256||''),received:[],receivedBytes:0,meta:{...meta},updatedAt:Date.now()};
+      await attachmentTx(db,'receiving','readwrite',tx=>tx.objectStore('receiving').put(record));
+      return {received:[]};
+    },
+    async writeChunk(meta){
+      const db=await openAttachmentDb();if(!db)return;
+      const fileId=String(meta.fileId||''),seq=Number(meta.seq),part=String(meta.part||''),bytes=attachmentBytes('data:application/octet-stream;base64,'+part);
+      await attachmentTx(db,['receiving','chunks'],'readwrite',tx=>{
+        const receiving=tx.objectStore('receiving'),chunks=tx.objectStore('chunks'),chunkId=fileId+'|'+seq;
+        chunks.put({id:chunkId,fileId,seq,totalChunks:Number(meta.totalChunks),bytes:bytes.buffer,byteLength:bytes.byteLength,storage:'binary-v1'});
+        const request=receiving.get(fileId);request.onsuccess=()=>{const record=request.result;if(!record)return;const has=Array.isArray(record.received)&&record.received.includes(seq);record.received=Array.from(new Set([...(record.received||[]),seq])).sort((a,b)=>a-b);if(!has)record.receivedBytes=Number(record.receivedBytes||0)+bytes.byteLength;record.updatedAt=Date.now();receiving.put(record)};
+      });
+    },
+    async finish(meta){
+      const db=await openAttachmentDb();if(!db)return null;
+      const record=await new Promise((resolve,reject)=>{const tx=db.transaction('receiving','readonly'),request=tx.objectStore('receiving').get(meta.fileId);request.onsuccess=()=>resolve(request.result||null);request.onerror=()=>reject(request.error||new Error('附件任务读取失败'))});
+      if(!record||!Array.isArray(record.received)||record.received.length!==Number(meta.totalChunks))throw new Error('附件分块尚未收齐');
+      const chunks=await new Promise((resolve,reject)=>{const tx=db.transaction('chunks','readonly'),request=tx.objectStore('chunks').index('fileId').getAll(IDBKeyRange.only(meta.fileId));request.onsuccess=()=>resolve((request.result||[]).sort((a,b)=>a.seq-b.seq));request.onerror=()=>reject(request.error||new Error('附件分块读取失败'))});
+      if(chunks.length!==Number(meta.totalChunks))throw new Error('附件分块记录缺失');
+      const mime=String(meta.mime||'application/octet-stream').toLowerCase().split(';')[0].trim()||'application/octet-stream';
+      const parts=chunks.map(item=>item&&item.bytes&&typeof item.bytes.byteLength==='number'?new Uint8Array(item.bytes):item&&item.bytes instanceof Uint8Array?item.bytes:attachmentBytes('data:application/octet-stream;base64,'+String(item&&item.part||'')));
+      if(typeof Blob==='function')return mobileBlobToDataUrl(new Blob(parts,{type:mime})).then(dataUrl=>({dataUrl,mime,size:parts.reduce((sum,part)=>sum+part.byteLength,0),storage:'binary-v1'}));
+      const raw=chunks.map(item=>String(item&&item.part||'')).join('');
+      return {dataUrl:'data:'+mime+';base64,'+raw,mime,size:Math.max(0,Math.floor(raw.length*3/4)),storage:'data-url-fallback'};
+    },
+    async abort(fileId){const db=await openAttachmentDb();if(!db)return;await clearMobileReceiveChunks(db,fileId);await attachmentTx(db,'receiving','readwrite',tx=>tx.objectStore('receiving').delete(fileId))},
+    async complete(fileId){const db=await openAttachmentDb();if(!db)return;await clearMobileReceiveChunks(db,fileId);await attachmentTx(db,'receiving','readwrite',tx=>tx.objectStore('receiving').delete(fileId))}
+  };
+  return store;
+}
+const MobileAttachmentStore=mobileAttachmentReceiveStore();
+window.MobileAttachmentStore=MobileAttachmentStore;
+function attachmentBytes(dataUrl){
+  const value=String(dataUrl||''),comma=value.indexOf(',');if(comma<0)throw new Error('附件数据格式无效');
+  const raw=value.slice(comma+1),normalized=raw.replace(/-/g,'+').replace(/_/g,'/'),bin=atob(normalized),bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);return bytes;
+}
+function mobileDataUrlMime(dataUrl){
+  const match=String(dataUrl||'').match(/^data:([^;,]+)?(?:;[^,]*)?,/i);
+  return match&&match[1]?match[1].toLowerCase():'application/octet-stream';
+}
+function mobileDataUrlToBlob(dataUrl,mime){
+  if(typeof Blob!=='function')return null;
+  return new Blob([attachmentBytes(dataUrl)],{type:String(mime||mobileDataUrlMime(dataUrl))});
+}
+function mobileBytesToBase64(bytes){
+  const value=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes||[]);let out='';
+  for(let offset=0;offset<value.length;offset+=0x8000)out+=String.fromCharCode(...value.subarray(offset,Math.min(value.length,offset+0x8000)));
+  return btoa(out);
+}
+function mobileBlobToDataUrl(blob){
+  if(!blob)return Promise.resolve(null);
+  if(typeof FileReader==='function')return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(reader.error||new Error('附件读取失败'));reader.readAsDataURL(blob)});
+  if(typeof blob.arrayBuffer==='function')return blob.arrayBuffer().then(buffer=>'data:'+(blob.type||'application/octet-stream')+';base64,'+mobileBytesToBase64(new Uint8Array(buffer)));
+  return Promise.reject(new Error('当前设备不支持二进制附件读取'));
+}
+async function attachmentHash(dataUrl){
+  const bytes=attachmentBytes(dataUrl),digest=await crypto.subtle.digest('SHA-256',bytes);
+  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function mobileAttachmentId(){const bytes=new Uint8Array(12);crypto.getRandomValues(bytes);return 'f:'+Date.now().toString(36)+':'+[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('')}
+function attachmentMetaOnly(meta){
+  const out={};
+  ['fileId','kind','name','mime','size','thumbnail','totalChunks','chunkSize','sha256','transferState'].forEach(key=>{
+    if(meta&&meta[key]!==undefined&&meta[key]!==null)out[key]=meta[key];
+  });
+  return out;
+}
+function attachmentTransferMeta(dataUrl,meta){
+  const value=String(dataUrl||''),raw=value.slice(value.indexOf(',')+1);
+  return {...meta,totalChunks:Math.max(1,Math.ceil(raw.length/48000)),chunkSize:48000};
+}
+function createMobileAttachmentThumbnail(dataUrl){
+  if(typeof Image==='undefined'||typeof document==='undefined'||!/^data:image\//i.test(String(dataUrl||'')))return Promise.resolve(null);
+  return new Promise(resolve=>{
+    const image=new Image();
+    image.onload=()=>{try{const max=256,scale=Math.min(1,max/image.naturalWidth||1,max/image.naturalHeight||1),w=Math.max(1,Math.round(image.naturalWidth*scale)),h=Math.max(1,Math.round(image.naturalHeight*scale)),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');if(!ctx)return resolve(null);ctx.drawImage(image,0,0,w,h);const thumb=canvas.toDataURL('image/jpeg',.72);resolve(thumb.length<=180000?{mime:'image/jpeg',dataUrl:thumb,size:Math.max(0,Math.round((thumb.length-23)*3/4))}:null)}catch(error){resolve(null)}};
+    image.onerror=()=>resolve(null);
+    image.src=String(dataUrl);
+  });
+}
+function mobileAttachmentThumbnailData(meta){
+  const value=meta&&meta.thumbnail&&typeof meta.thumbnail.dataUrl==='string'?meta.thumbnail.dataUrl:'';
+  return /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]*={0,2}$/i.test(value)&&value.length<=180000?value:null;
+}
+async function saveMobileAttachment(dataUrl,meta){
+  const base=attachmentMetaOnly(meta),sha256=base.sha256||await attachmentHash(dataUrl);base.sha256=sha256;
+  const db=await openAttachmentDb();
+  if(db){
+    const blob=mobileDataUrlToBlob(dataUrl,base.mime),record={fileId:base.fileId,blob,mime:base.mime,name:base.name,size:base.size,sha256:base.sha256,storage:blob?'binary-v1':'data-url-fallback'};
+    if(!blob)record.dataUrl=dataUrl;
+    await new Promise((resolve,reject)=>{const tx=db.transaction('attachments','readwrite');tx.objectStore('attachments').put(record);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('附件写入失败'))})
+  }
+  return base;
+}
+async function readMobileAttachment(fileId){
+  const preferBlob=arguments[1]&&arguments[1].preferBlob===true;
+  const db=await openAttachmentDb();if(!db)return null;
+  const record=await new Promise((resolve,reject)=>{const tx=db.transaction('attachments','readonly'),request=tx.objectStore('attachments').get(fileId);request.onsuccess=()=>resolve(request.result||null);request.onerror=()=>reject(request.error||new Error('附件读取失败'))});
+  if(record&&!preferBlob&&!record.dataUrl&&record.blob)record.dataUrl=await mobileBlobToDataUrl(record.blob);
+  return record;
+}
+const pendingMobileAttachments={};
+function markMobileAttachmentFailed(fileId){
+  if(!fileId)return;
+  state.sessions&&Object.values(state.sessions).forEach(session=>(session.messages||[]).forEach(message=>{if(message.attachment&&message.attachment.fileId===fileId)message.attachment={...message.attachment,transferState:'failed'}}));
+  const file=state.files.find(item=>item.fileId===fileId);if(file)file.status='传输失败';
+  persist();render();
+}
+let API=localStorage.getItem(API_KEY)||DEFAULT_API;
+if(API===LEGACY_API){API=DEFAULT_API;localStorage.setItem(API_KEY,API)}
+
+function friend(id){return state.friends.find(f=>f.id===id)}
+function showToast(message,error=false){const root=document.getElementById('toastRoot'),el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;root.appendChild(el);setTimeout(()=>el.remove(),2400)}
+function mobileReceipt(message){if(message.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收">✓×</span>';if(message.read||message.receipt==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';return '<span class="receipt sent" title="对方已接收，尚未阅读">✓</span>'}
+const mobileOutboxTimers={},mobileOutboxLocks={};
+function queueMobileMessage(sessionId,fp,message,payload){
+  if(!message||!fp)return;
+  const id='msg:'+String(message.mid||'');
+  if(!state.outbox.some(task=>String(task&&task.id)===id))state.outbox.push({id,kind:'message',sessionId,fp,mid:message.mid,payload,attempts:0,nextAt:0,createdAt:Date.now()});
+  persist();
+}
+function scheduleMobileOutbox(task,delay){
+  const id=String(task&&task.id||'');if(!id)return;
+  clearTimeout(mobileOutboxTimers[id]);
+  mobileOutboxTimers[id]=setTimeout(()=>{delete mobileOutboxTimers[id];flushMobileOutbox(task.fp,false).catch(()=>{})},Math.max(1000,delay||1000));
+}
+async function readMobileAttachmentForTask(task,message){
+  const inline=message&&(message.img||message.fileData);
+  if(inline)return inline;
+  const saved=await readMobileAttachment(task.fileId,{preferBlob:true});
+  if(!saved||(!saved.dataUrl&&!saved.blob))throw new Error('附件缓存不存在');
+  if(task.payload&&task.payload.attachment&&task.payload.attachment.sha256&&saved.sha256&&task.payload.attachment.sha256!==saved.sha256)throw new Error('附件缓存校验失败');
+  return saved.blob&&typeof saved.blob.slice==='function'&&typeof saved.blob.arrayBuffer==='function'?saved.blob:saved.dataUrl;
+}
+function queueMobileAttachment(sessionId,fp,message,payload){
+  const fileId=payload&&payload.attachment&&payload.attachment.fileId;if(!message||!fp||!fileId)return;
+  const id='att:'+String(fileId);
+  if(!state.outbox.some(task=>String(task&&task.id)===id))state.outbox.push({id,kind:'attachment',sessionId,fp,mid:message.mid,fileId,payload,attempts:0,nextAt:0,paused:false,createdAt:Date.now()});
+  if(message.attachment)message.attachment={...message.attachment,transferState:'queued'};
+  persist();
+}
+function mobileAttachmentTask(fileId){return state.outbox.find(task=>task&&task.kind==='attachment'&&String(task.fileId)===String(fileId))||null}
+function mobileAttachmentMessage(task){return task&&state.sessions[task.sessionId]?.messages?.find(item=>item.mid===task.mid)||null}
+function setMobileAttachmentStatus(fileId,status){state.files.filter(file=>String(file.fileId)===String(fileId)).forEach(file=>{file.status=status})}
+function refreshMobileAttachmentViews(task){if(task&&state.chatId===task.sessionId)renderChat();renderFiles();persist()}
+function pauseMobileAttachment(fileId){
+  const task=mobileAttachmentTask(fileId),message=mobileAttachmentMessage(task),active=window.MobileNet&&MobileNet.pauseAttachment&&MobileNet.pauseAttachment(fileId);
+  if(!task&&!active)return showToast('这个附件当前没有可暂停的传输',true);
+  if(task){task.paused=true;clearTimeout(mobileOutboxTimers[String(task.id)]);if(message?.attachment)message.attachment={...message.attachment,transferState:'paused'};setMobileAttachmentStatus(fileId,'已暂停')}
+  refreshMobileAttachmentViews(task);showToast('附件传输已暂停');
+}
+function resumeMobileAttachment(fileId){
+  const task=mobileAttachmentTask(fileId),message=mobileAttachmentMessage(task),active=window.MobileNet&&MobileNet.resumeAttachment&&MobileNet.resumeAttachment(fileId);
+  if(!task&&!active)return showToast('这个附件当前没有可继续的传输',true);
+  if(task){task.paused=false;task.nextAt=0;if(message?.attachment)message.attachment={...message.attachment,transferState:'queued'};setMobileAttachmentStatus(fileId,'共享中');flushMobileOutbox(task.fp,false).catch(()=>{})}
+  refreshMobileAttachmentViews(task);showToast('附件传输已继续');
+}
+function cancelMobileAttachment(fileId){
+  const task=mobileAttachmentTask(fileId),message=mobileAttachmentMessage(task),active=window.MobileNet&&MobileNet.cancelAttachment&&MobileNet.cancelAttachment(fileId);
+  if(!task&&!active)return showToast('这个附件当前没有可取消的传输',true);
+  if(task){clearTimeout(mobileOutboxTimers[String(task.id)]);state.outbox=state.outbox.filter(item=>String(item&&item.id)!==String(task.id));if(message?.attachment)message.attachment={...message.attachment,transferState:'cancelled'};setMobileAttachmentStatus(fileId,'已取消')}
+  refreshMobileAttachmentViews(task);showToast('附件传输已取消');
+}
+function retryMobileAttachment(fileId){
+  const task=mobileAttachmentTask(fileId),message=mobileAttachmentMessage(task);
+  if(!task)return showToast('没有找到可重试的附件任务',true);
+  task.paused=false;task.attempts=0;task.nextAt=0;if(message?.attachment)message.attachment={...message.attachment,transferState:'queued'};setMobileAttachmentStatus(fileId,'共享中');
+  refreshMobileAttachmentViews(task);flushMobileOutbox(task.fp,true).catch(()=>{});
+}
+async function flushMobileOutbox(fp,notify){
+  if(!fp||mobileOutboxLocks[fp]||!window.MobileNet)return;
+  const pending=state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&task.fp===fp&&Number(task.nextAt||0)<=Date.now());
+  if(!pending.length)return;
+  mobileOutboxLocks[fp]=true;
+  try{
+    for(const task of pending){
+      if(task.kind==='attachment'&&task.paused)continue;
+      const message=state.sessions[task.sessionId]?.messages?.find(item=>item.mid===task.mid);
+      if(!message){state.outbox=state.outbox.filter(item=>String(item&&item.id)!==String(task.id));continue}
+      let releaseAttachmentSlot=null;
+      try{
+        let via;
+        if(task.kind==='attachment'){
+          releaseAttachmentSlot=await acquireMobileAttachmentSlot();
+          if(task.paused)continue;
+          if(message.attachment)message.attachment={...message.attachment,transferState:'sending'};
+          const dataUrl=await readMobileAttachmentForTask(task,message);
+          via=await MobileNet.sendTo(fp,task.payload);
+          await MobileNet.sendAttachment(fp,task.payload.attachment,dataUrl,{announce:false});
+          if(message.attachment)message.attachment={...message.attachment,transferState:'complete'};
+        }else via=await MobileNet.sendTo(fp,task.payload);
+        message.receipt='delivered';
+        const f=mobileFriendByFp(fp);if(f){f.online=true;f.mode=via==='direct'?'P2P 直连':'服务器中转（加密）'}
+        state.outbox=state.outbox.filter(item=>String(item&&item.id)!==String(task.id));
+        persist();
+        if(state.chatId===task.sessionId)renderChat();
+      }catch(error){
+        if(task.kind==='attachment'&&error&&error.code==='ATTACHMENT_CANCELLED'){
+          if(message.attachment)message.attachment={...message.attachment,transferState:'cancelled'};
+          state.outbox=state.outbox.filter(item=>String(item&&item.id)!==String(task.id));
+          setMobileAttachmentStatus(task.fileId,'已取消');
+          refreshMobileAttachmentViews(task);
+          break;
+        }
+        if(task.kind==='attachment'&&message.attachment)message.attachment={...message.attachment,transferState:'queued'};
+        task.attempts=Math.min(12,Number(task.attempts||0)+1);
+        task.nextAt=Date.now()+Math.min(5*60*1000,Math.max(5000,15000*(2**Math.min(task.attempts-1,5))));
+        persist();scheduleMobileOutbox(task,task.nextAt-Date.now());
+        if(notify)showToast('对方当前未接收，消息已保留在本地',true);
+        break;
+      }finally{if(releaseAttachmentSlot)releaseAttachmentSlot()}
+    }
+  }finally{delete mobileOutboxLocks[fp]}
+}
+function flushAllMobileOutbox(){
+  const now=Date.now();
+  state.outbox.forEach(task=>{if(task&&!task.paused&&Number(task.nextAt||0)>now)scheduleMobileOutbox(task,Number(task.nextAt)-now)});
+  Array.from(new Set(state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&Number(task.nextAt||0)<=now).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushMobileOutbox(fp,false).catch(()=>{}));
+}
+function persist(){
+  const sessions=JSON.parse(JSON.stringify(state.sessions,(key,value)=>(key==='img'||key==='fileData'||key==='dataUrl')?undefined:value));
+  const files=state.files.map(file=>{const copy={...file};delete copy.data;return copy});
+  const outbox=state.outbox.map(task=>({id:task.id,kind:task.kind,sessionId:task.sessionId,fp:task.fp,mid:task.mid,fileId:task.fileId||null,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()}));
+  localStorage.setItem('cfw-mobile-state',JSON.stringify({version:3,me:state.me,friends:state.friends.filter(f=>f.real),sessions,files,outbox}));
+}
+async function hydrateMobileAttachments(){
+  const jobs=[];
+  Object.values(state.sessions).forEach(session=>(session.messages||[]).forEach(message=>{
+    const attachment=message.attachment;if(!attachment?.fileId||message.img||message.fileData)return;
+    jobs.push(readMobileAttachment(attachment.fileId).then(record=>{if(!record||attachment.sha256&&record.sha256&&attachment.sha256!==record.sha256)return;if(attachment.kind==='img'||String(attachment.mime||record.mime||'').startsWith('image/'))message.img=record.dataUrl;else message.fileData=record.dataUrl}).catch(()=>{}));
+  }));
+  state.files.forEach(file=>{if(!file.fileId||file.data)return;jobs.push(readMobileAttachment(file.fileId).then(record=>{if(record)file.data=record.dataUrl}).catch(()=>{}))});
+  await Promise.all(jobs);render();
+}
+function loadPersisted(){try{const saved=JSON.parse(localStorage.getItem('cfw-mobile-state')||'null');if(!saved||![2,3].includes(saved.version))return;if(saved.me)state.me={...state.me,...saved.me,fp:saved.me.fp||state.me.fp};state.authenticated=!!(state.me.name&&state.me.code);if(Array.isArray(saved.friends))state.friends=saved.friends.filter(f=>f&&f.real);if(saved.sessions)state.sessions=saved.sessions;if(Array.isArray(saved.files))state.files=saved.files;if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&& (task.kind==='message'||task.kind==='attachment') && task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}))}catch(e){localStorage.removeItem('cfw-mobile-state')}}
+function setPage(page){state.page=page;if(page!=='chat')state.chatId=null;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));render();window.scrollTo({top:0,behavior:'smooth'})}
+function render(){
+  const nav=document.querySelector('.bottom-nav');
+  if(!state.authenticated){renderWelcome();nav?.classList.add('hidden');updateHeader();return}
+  nav?.classList.remove('hidden');
+  renderChat();renderContacts();renderSpace();renderFiles();
+  updateHeader();
+}
+function updateHeader(){
+  const status=document.getElementById('serverStatus'),label=document.getElementById('serverStatusText');label.textContent=API===DEFAULT_API?'官方服务 · 移动网关':'自定义服务';status.classList.toggle('connected',API===DEFAULT_API);
+  const account=document.getElementById('accountName'),avatarEl=document.getElementById('accountAvatar');
+  if(account)account.textContent=state.authenticated?(state.me.name||'未命名'):'登录 / 注册';
+  if(avatarEl)avatarEl.textContent=state.authenticated?initials(state.me.name):'·';
+}
+let mobileHeartbeatTimer=null;
+function sendMobileHeartbeat(){
+  if(state.me.code&&state.me.bootstrapped)fetch(`${API}/registry/heartbeat`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'})}).catch(()=>{});
+}
+function restartMobileHeartbeat(){
+  clearInterval(mobileHeartbeatTimer);
+  mobileHeartbeatTimer=state.authenticated?setInterval(sendMobileHeartbeat,45000):null;
+}
+function mobileFriendByFp(fp){return state.friends.find(f=>f.real&&f.fp===fp)}
+async function syncOwnDeviceSessions(){
+  if(!state.me||!state.me.code||!window.MobileNet)return;
+  const response=await fetch(`${API}/registry/devices?code=${encodeURIComponent(state.me.code)}`);
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data||!data.ok)throw new Error(data&&data.error||`HTTP ${response.status}`);
+  const devices=Array.isArray(data.devices)?data.devices:[],seen=new Set();
+  devices.forEach(device=>{
+    if(!device||!device.id||device.id===state.me.deviceId)return;
+    const fp='self:'+device.id,label=String(device.label||(device.platform==='windows'?'我的电脑':'我的手机')).slice(0,40);
+    seen.add(device.id);
+    let existing=state.friends.find(item=>item.selfDevice&&item.deviceId===device.id);
+    if(!existing){
+      existing={id:fp,name:label,online:Date.now()-Number(device.lastSeen||0)<65000,mode:'等待连接',sign:'我的自有设备',fp,code:state.me.code,pub:state.me.pub,deviceId:device.id,selfDevice:true,real:true,whale:true,space:{sign:'我的自有设备',posts:[]}};
+      state.friends.push(existing);
+    }else{
+      existing.id=fp;existing.name=label;existing.code=state.me.code;existing.pub=state.me.pub;existing.deviceId=device.id;existing.online=Date.now()-Number(device.lastSeen||0)<65000;
+      if(!existing.online&&existing.mode!=='P2P 直连'&&existing.mode!=='服务器中转（加密）')existing.mode='离线';
+    }
+    state.sessions[fp]=state.sessions[fp]||{unread:0,last:'',time:'',messages:[]};
+    MobileNet.registerPeer(fp,{code:state.me.code,pub:state.me.pub,name:label,deviceId:device.id});
+    MobileNet.connectPeer(fp);
+  });
+  state.friends.filter(item=>item.selfDevice&&!seen.has(item.deviceId)).forEach(item=>{item.online=false;item.mode='已撤销或离线'});
+  persist();render();
+}
+function onMobileStatus(fp,status){
+  const f=mobileFriendByFp(fp);if(!f)return;
+  if(status==='direct'){f.online=true;f.mode='P2P 直连'}
+  else if(status==='relay'){f.online=true;f.mode='服务器中转（加密）'}
+  else if(status==='offline'){f.online=false;f.mode='离线'}
+  else if(status==='connecting'){f.mode='连接中…'}
+  if(status==='direct'||status==='relay')flushMobileOutbox(fp,false);
+  persist();
+  if(state.page==='chat')renderChat();
+}
+function onMobileNetwork(info){
+  if(state.page==='chat'&&document.visibilityState==='visible')renderChat();
+}
+async function onMobileAttachment(fp,object){
+  const f=mobileFriendByFp(fp);if(!f||!object||!object.fileId)return;
+  const s=state.sessions[f.id],pendingKey=String(fp)+'|'+String(object.fileId);
+  const message=s&&s.messages&&s.messages.find(item=>item.attachment&&item.attachment.fileId===object.fileId);
+  if(!message){pendingMobileAttachments[pendingKey]=object;return;}
+  try{
+    const meta=await saveMobileAttachment(object.dataUrl,{...(message.attachment||{}),...object});
+    try{await MobileAttachmentStore.complete(object.fileId)}catch(e){}
+    message.attachment={...meta,transferState:'complete'};
+    if(meta.kind==='img'||String(meta.mime||'').startsWith('image/'))message.img=object.dataUrl;else message.fileData=object.dataUrl;
+    const file=state.files.find(item=>item.fileId===object.fileId);if(file){file.data=object.dataUrl;file.status='已下载'}
+    persist();if(state.page==='chat'&&state.chatId===f.id)renderChat();renderFiles();
+  }catch(error){showToast(`附件接收失败：${error.message}`,true)}
+}
+function onMobileAttachmentMeta(fp,object){
+  if(!object||!object.fileId)return;
+  const f=mobileFriendByFp(fp),s=f&&state.sessions[f.id],message=s&&s.messages&&s.messages.find(item=>item.attachment&&item.attachment.fileId===object.fileId);
+  if(!message)return;
+  message.attachment={...(message.attachment||{}),...object,transferState:message.attachment?.transferState==='failed'?'failed':'receiving'};
+  persist();
+  if(state.page==='chat'&&state.chatId===f.id)renderChat();
+  renderFiles();
+}
+function onMobileAttachmentProgress(fp,tx){
+  if(!tx||!tx.fileId)return;
+  const task=mobileAttachmentTask(tx.fileId),message=mobileAttachmentMessage(task);if(!message)return;
+  const now=Date.now(),last=mobileAttachmentProgressLast[tx.fileId]||0;
+  if(tx.state==='sending'&&now-last<250)return;
+  mobileAttachmentProgressLast[tx.fileId]=now;
+  const total=Math.max(1,Number(tx.totalChunks)||1),sent=Math.max(0,Number(tx.sent)||0);
+  const transferState=tx.state==='paused'?'paused':tx.state==='cancelled'?'cancelled':tx.state==='complete'?'complete':tx.state==='failed'?'failed':'sending';
+  message.attachment={...(message.attachment||{}),transferState,sentChunks:sent,totalChunks:total,progress:Math.min(100,Math.round(sent*100/total))};
+  const file=state.files.find(item=>String(item.fileId)===String(tx.fileId));
+  if(file){file.status=transferState==='paused'?'已暂停'+(message.attachment.progress==null?'':' · '+message.attachment.progress+'%'):transferState==='sending'?'共享中 · '+message.attachment.progress+'%':transferState==='cancelled'?'已取消':transferState==='complete'?'已上传':transferState==='failed'?'传输失败':file.status}
+  if(state.page==='chat'&&state.chatId===task?.sessionId)renderChat();
+  renderFiles();
+}
+async function onMobileMessage(fp,object){
+  const f=mobileFriendByFp(fp);if(!f)return;
+  const s=state.sessions[f.id]||(state.sessions[f.id]={unread:0,messages:[]});
+  if(object.t==='msg'){
+    const attachment=object.attachment||null;
+    if(attachment&&MobileNet.noteAttachmentMeta)MobileNet.noteAttachmentMeta(fp,attachment);
+    const duplicate=(s.messages||[]).find(item=>item.mid&&item.mid===object.id);
+    if(duplicate){
+      MobileNet.sendTo(fp,{t:'delivered',mids:[object.id]}).catch(()=>{});
+      if(state.chatId===f.id)MobileNet.sendTo(fp,{t:'read',mids:[object.id]}).catch(()=>{});
+      return;
+    }
+    const isImage=(object.kind==='img'||attachment?.kind==='img'),file=object.file||(attachment?.kind==='file'?{name:attachment.name||'未命名文件',size:attachment.size?Math.max(1,Math.round(attachment.size/1024))+' KB':'未知大小'}:null),isFile=!!file;
+    const text=isFile?'[文件] '+(file.name||'文件'):isImage?'[图片]':String(object.text||'');
+    const receivedAttachment=attachment?{...attachment,transferState:attachment.transferState||'receiving'}:null;
+    const message={who:'them',text:isImage?'[图片]':text,time:nowTime(),mid:object.id||null,read:state.chatId===f.id,img:isImage&&typeof object.img==='string'?object.img:null,file:isFile?file:null,fileData:isFile&&typeof object.fileData==='string'?object.fileData:null,attachment:receivedAttachment};
+    s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();
+    if(isFile||isImage){state.files.unshift({id:'remote-'+Date.now(),fileId:attachment?.fileId||null,session:f.id,name:file?.name||attachment?.name||'图片',size:file?.size|| (attachment?.size?Math.max(1,Math.round(attachment.size/1024))+' KB':'图片'),direction:'download',status:message.img||message.fileData?'已下载':'下载中 · 等待上传者',data:message.img||message.fileData||null,meta:f.name+' · '+nowTime()});}
+    if(state.chatId!==f.id)s.unread=(s.unread||0)+1;
+    const inline=object.img||object.fileData;
+    if(inline){
+      try{message.attachment=await saveMobileAttachment(inline,{...(attachment||{}),fileId:attachment?.fileId||mobileAttachmentId(),kind:attachment?.kind||(object.kind==='img'?'img':'file'),name:file?.name||'图片',mime:attachment?.mime||(object.kind==='img'?'image/*':'application/octet-stream'),size:attachment?.size||0});}catch(error){showToast(`附件缓存失败：${error.message}`,true)}
+    }
+    if(attachment&&pendingMobileAttachments[fp+'|'+attachment.fileId]){const data=pendingMobileAttachments[fp+'|'+attachment.fileId];delete pendingMobileAttachments[fp+'|'+attachment.fileId];await onMobileAttachment(fp,data)}
+    persist();
+    MobileNet.sendTo(fp,{t:'delivered',mids:[object.id]}).catch(()=>{});
+    if(state.chatId===f.id)MobileNet.sendTo(fp,{t:'read',mids:[object.id]}).catch(()=>{});
+    if(state.page==='chat'&&state.chatId===f.id&&document.activeElement?.id!=='messageInput')renderChat();
+  }else if(object.t==='read'){
+    (s.messages||[]).forEach(m=>{if(m.who==='me'&&object.mids&&object.mids.includes(m.mid)){m.read=true;m.receipt='read'}});persist();if(state.page==='chat'&&state.chatId===f.id)renderChat();
+  }else if(object.t==='delivered'){
+    (s.messages||[]).forEach(m=>{if(m.who==='me'&&object.mids&&object.mids.includes(m.mid)&&m.receipt==='blocked')m.receipt='delivered'});persist();if(state.page==='chat'&&state.chatId===f.id)renderChat();
+  }
+}
+function onMobileAttachmentError(fp,object){
+  const f=mobileFriendByFp(fp),s=f&&state.sessions[f.id],m=s&&s.messages&&s.messages.find(item=>item.attachment&&item.attachment.fileId===object.fileId);
+  if(m)m.attachment={...m.attachment,transferState:'failed'};
+  const file=state.files.find(item=>item.fileId===object.fileId);if(file)file.status='传输失败';
+  persist();render();showToast(object&&object.error||'附件传输失败',true);
+}
+function onMobileFriendAdd(fp,from){
+  if(!from||!from.code||!from.pub||mobileFriendByFp(fp))return;
+  const id='remote-'+String(fp).replace(/[^A-Z0-9]/gi,'').slice(0,20);
+  const f={id,name:from.nick||'新联系人',online:true,mode:'连接中…',sign:'已通过验证码建立连接',fp,code:from.code,pub:from.pub,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
+  state.friends.push(f);state.sessions[id]={unread:0,last:'已添加好友，等待消息',time:nowTime(),messages:[]};
+  MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:f.name});MobileNet.connectPeer(fp);persist();render();showToast(`收到「${f.name}」的好友请求`);
+}
+function onMobileSpace(fp,space){const f=mobileFriendByFp(fp);if(!f||!space)return;f.space={...(f.space||{}),...space};persist();}
+function onMobileSpaceReq(fp){if(!MobileNet||!state.me.code)return;MobileNet.sendTo(fp,{t:'space',space:{sign:state.me.sign||'未设置签名',posts:[]}}).catch(()=>{});}
+async function startMobileNetwork(){
+  if(!state.authenticated||!window.MobileNet)return;
+  try{
+    const id=await MobileNet.ensureIdentity();
+    state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
+    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:state.me.fp,pub:state.me.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    const identity=await identityResponse.json();
+    if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
+    if(identity.code&&identity.code!==state.me.code){state.me.code=identity.code;state.me.bootstrapped=false;}
+    persist();
+    MobileNet.setApi(API);MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
+    MobileNet.hooks={onStatus:onMobileStatus,onNetwork:onMobileNetwork,onMessage:onMobileMessage,onAttachmentMeta:onMobileAttachmentMeta,onAttachmentProgress:onMobileAttachmentProgress,onAttachment:onMobileAttachment,onAttachmentError:onMobileAttachmentError,onFriendAdd:onMobileFriendAdd,onSpace:onMobileSpace,onSpaceReq:onMobileSpaceReq};
+    MobileNet.init({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
+    setTimeout(flushAllMobileOutbox,500);
+    restartMobileHeartbeat();
+    state.friends.filter(f=>f.real&&f.fp&&f.code).forEach(f=>{MobileNet.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.name});MobileNet.connectPeer(f.fp)});
+    syncOwnDeviceSessions().catch(error=>showToast(`自有设备同步失败：${error.message}`,true));
+  }catch(error){showToast(`网络初始化失败：${error.message}`,true);}
+}
+let welcomeMode='register';
+function renderWelcome(){
+  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view==='chat'));
+  const root=document.getElementById('view-chat');
+  if(welcomeMode==='login'){
+    root.innerHTML=`<div class="welcome-page"><div class="welcome-card"><img src="${mascot}" alt="泡泡鲸" class="welcome-mascot"><p class="eyebrow">已有账号</p><h1>登录你的身份</h1><p class="welcome-copy">使用注册时设置的密码恢复端到端密钥。密码不会保存到本机或服务器。</p><form class="modal-form" id="loginForm"><label for="loginNick">昵称</label><input id="loginNick" minlength="2" maxlength="16" placeholder="你的公开昵称" required autocomplete="username"><label for="loginPassword">登录密码</label><input id="loginPassword" type="password" minlength="8" placeholder="至少 8 位" required autocomplete="current-password"><button class="modal-primary" type="submit">验证并登录</button></form><button class="modal-secondary" type="button" data-action="welcome-register">返回注册</button><p class="welcome-note">只有设置过恢复密码的账号才能在新设备登录；旧账号请先在已登录设备补设。</p></div></div>`;
+    return;
+  }
+  root.innerHTML=`<div class="welcome-page"><div class="welcome-card"><img src="${mascot}" alt="泡泡鲸" class="welcome-mascot"><p class="eyebrow">首次使用</p><h1>先创建你的身份</h1><p class="welcome-copy">昵称会和服务器身份码绑定。注册完成后，通讯录、空间和文件记录都只显示你的真实数据。</p><form class="modal-form" id="setupForm"><label for="setupNick">昵称</label><input id="setupNick" minlength="2" maxlength="16" placeholder="例如：泡泡鲸" required autocomplete="nickname"><label for="setupPassword">登录密码</label><input id="setupPassword" type="password" minlength="8" placeholder="至少 8 位，用于新设备恢复" required autocomplete="new-password"><label for="setupPasswordConfirm">确认密码</label><input id="setupPasswordConfirm" type="password" minlength="8" placeholder="再次输入登录密码" required autocomplete="new-password"><label for="setupVc">加好友验证码（可选）</label><input id="setupVc" placeholder="留空表示公开可添加" inputmode="numeric"><button class="modal-primary" type="submit">注册并进入</button></form><button class="modal-secondary" type="button" data-action="open-login">已有账号，使用密码登录</button><p class="welcome-note">密码只用于加密保存身份密钥；忘记密码无法恢复端到端聊天记录。</p></div></div>`;
+}
+function renderChat(){
+  const root=document.getElementById('view-chat');
+  if(state.chatId){
+    const f=friend(state.chatId),s=state.sessions[state.chatId]||{messages:[]};
+    root.innerHTML=`<div class="chat-detail"><div class="sub-head"><button class="back" type="button" data-action="chat-back">‹</button>${avatar(f)}<div><h2>${esc(f?.name||'会话')}</h2><p>${f?.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f?.mode||'端到端加密')}</p></div></div><div class="message-list">${(s.messages||[]).map(m=>`<div class="message ${m.who==='me'?'me':''}">${m.who!=='me'?avatar(f,'small'):''}<div class="message-content"><div class="message-bubble">${renderMessageContent(m)}</div><div class="message-meta">${esc(m.time||'')}${m.who==='me'?mobileReceipt(m):''}</div></div></div>`).join('')||'<div class="empty">还没有消息</div>'}</div><form class="composer" id="composer"><button class="round-action" type="button" data-action="pick-file" aria-label="发送图片或文件">＋</button><input id="messageInput" autocomplete="off" placeholder="输入消息…"><button class="round-action send" type="submit" aria-label="发送">↑</button></form></div>`;
+    return;
+  }
+  const sessions=state.friends.filter(f=>state.sessions[f.id]);
+  root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>聊天</h1><p>端到端加密 · P2P 优先 · ${sessions.length} 个会话</p></div><button class="head-action" type="button" data-action="add-contact">＋ 添加</button></div><div class="session-list">${sessions.map(f=>{const s=state.sessions[f.id];return `<button class="session-card" type="button" data-chat="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.name)}${f.group?'<small class="badge">群聊</small>':''}</span><span class="item-sub">${esc(s.last||'暂无消息')}</span></span><span class="item-time">${esc(s.time||'')}</span>${s.unread?`<span class="unread">${s.unread}</span>`:'<span class="online-dot '+(f.online?'on':'')+'"></span>'}</button>`}).join('')}</div>${sessions.length?'':'<div class="card empty"><img src="'+mascot+'" alt="泡泡鲸"><div>还没有会话，去通讯录添加联系人吧</div></div>'}`;
+}
+function renderMessageContent(message){
+  let html='';
+  const imageAttachment=!!(message.attachment&&message.attachment.kind==='img')||!!message.img;
+  const imgTx=imageAttachment&&message.attachment?String(message.attachment.transferState||''):'';
+  const imgInFlight=!!imgTx&&imgTx!=='complete'&&imgTx!=='failed'&&imgTx!=='cancelled';
+  if(message.img&&!imgInFlight){html+=`<img class="message-image" src="${esc(message.img)}" alt="图片">`;}
+  else if(imageAttachment&&imgInFlight&&(message.img||mobileAttachmentThumbnailData(message.attachment))){html+=`<img class="message-image message-thumb" src="${esc(message.img||mobileAttachmentThumbnailData(message.attachment))}" alt="图片预览" title="${imgTx==='paused'?'原图传输已暂停':(message.who==='me'?'原图发送中…':'原图接收中…')}">`;}
+  else if(imageAttachment){html+=`<span class="message-attachment-placeholder ${imgTx==='failed'?'failed':''}">${imgTx==='failed'?'图片传输失败':(imgTx==='paused'?'图片传输已暂停':(message.who==='me'?'图片发送中…':'图片接收中…'))}</span>`;}
+  if(message.file){
+    const label=esc(message.file.name||'未命名文件'),size=esc(message.file.size||'未知大小');
+    html+=message.fileData?`<a class="message-file" href="${esc(message.fileData)}" download="${label}"><span>⌁</span><span>${label}</span><small>${size}</small></a>`:`<span class="message-file"><span>⌁</span><span>${label}</span><small>${size}${message.attachment?.transferState==='failed'?' · 传输失败':' · 接收中'}</small></span>`;
+  }
+  const text=String(message.text||'');
+  if(text&&!(imageAttachment&&text==='[图片]')&&!(message.file&&text.startsWith('[文件]'))){html+=esc(text);}
+  return html||'<span class="message-placeholder">[空消息]</span>';
+}
+function renderContacts(){
+  const root=document.getElementById('view-contacts'),people=state.friends.filter(f=>!f.group),groups=state.friends.filter(f=>f.group);
+  const list=state.contactFilter==='friends'?people:state.contactFilter==='groups'?groups:state.friends;
+  const selected=friend(state.contactId)||list[0];
+  if(selected)state.contactId=selected.id;
+  root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>通讯录</h1><p>管理好友、群聊和联系人资料</p></div><button class="head-action" type="button" data-action="add-contact">＋ 添加</button></div><div class="filter-row">${[['all','全部 '+state.friends.length],['friends','好友 '+people.length],['groups','群聊 '+groups.length]].map(([k,t])=>`<button class="filter ${state.contactFilter===k?'active':''}" type="button" data-contact-filter="${k}">${t}</button>`).join('')}</div><div class="contact-list">${list.map(f=>`<button class="contact-card ${selected&&selected.id===f.id?'selected':''}" type="button" data-contact="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.name)}</span><span class="item-sub">${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.sign||f.mode||'联系人')}</span></span><span class="online-dot ${f.online?'on':''}"></span><span class="item-chevron">›</span></button>`).join('')||'<div class="card empty">还没有联系人</div>'}</div>${selected?contactDetail(selected):''}`;
+}
+function contactDetail(f){const s=state.sessions[f.id],posts=f.space?.posts||[];return `<div class="section-label">选中联系人</div><article class="card detail-card"><div class="profile-hero">${avatar(f)}<div><h2>${esc(f.name)}</h2><p>${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.online?f.mode:'离线')}</p></div></div><div class="detail-actions">${s?'<button class="detail-button dark" type="button" data-chat="'+f.id+'">发消息</button>':''}${!f.group?'<button class="detail-button" type="button" data-space="'+f.id+'">查看空间</button>':''}${s?'<button class="detail-button" type="button" data-file-session="'+f.id+'">会话文件</button>':''}</div>${f.group?'<div class="section-label">群成员</div><div class="info-list">'+(f.members||[]).map(m=>'<div class="info-row"><span>'+esc(m)+'</span><span>群成员</span></div>').join('')+'</div>':'<div class="info-list"><div class="info-row"><span>在线状态</span><span>'+esc(f.online?f.mode:'离线')+'</span></div><div class="info-row"><span>标记 key</span><span>'+esc(f.fp||'未交换')+'</span></div></div><div class="section-label">空间动态</div>'+(posts.length?posts.map(p=>'<div class="post">'+esc(p.text||'')+'<small>'+esc(p.t||'')+'</small></div>').join(''):'<div class="empty">还没有动态</div>')}</article>`}
+function renderSpace(){
+  const root=document.getElementById('view-space'),people=state.friends.filter(f=>!f.group),selected=state.spaceId==='me'?state.me:friend(state.spaceId)||state.me,isMe=state.spaceId==='me';
+  root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>空间</h1><p>左侧选择自己或联系人，右侧查看空间资料</p></div></div><div class="section-label">自己与联系人</div><div class="space-list"><button class="space-card ${isMe?'selected':''}" type="button" data-space="me">${avatar(state.me,'me')}<span class="item-main"><span class="item-title">${esc(state.me.name)}（我）</span><span class="item-sub">本机资料 · 可编辑</span></span><span class="item-chevron">›</span></button>${people.map(f=>`<button class="space-card ${!isMe&&selected.id===f.id?'selected':''}" type="button" data-space="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.name)}</span><span class="item-sub">${f.online?'在线':'离线'} · 空间</span></span><span class="item-chevron">›</span></button>`).join('')}</div><div class="section-label">${isMe?'我的资料':'联系人资料'}</div>${isMe?`<article class="card detail-card space-editor"><div class="field"><label>昵称</label><input id="spaceNick" value="${esc(state.me.name)}" maxlength="16"></div><div class="field"><label>签名</label><textarea id="spaceSign" maxlength="80">${esc(state.me.sign||'')}</textarea></div><div class="field"><label>说明</label><p style="margin:0;color:var(--muted);font-size:11px;line-height:1.55">试用版资料保存在当前浏览器。原生 Android 版会接入正式身份密钥和端到端空间同步。</p></div><button class="save-button" type="button" data-action="save-space">保存资料</button></article>`:spaceDetail(selected)}`;
+}
+function spaceDetail(f){const posts=f?.space?.posts||[];return `<article class="card detail-card"><div class="profile-hero">${avatar(f)}<div><h2>${esc(f?.name||'联系人')}</h2><p>${esc(f?.online?f.mode:'离线')}</p></div></div><div class="info-list"><div class="info-row"><span>签名</span><span>${esc(f?.space?.sign||f?.sign||'未设置')}</span></div><div class="info-row"><span>空间权限</span><span>只读 · 加密通道</span></div></div><div class="section-label">TA 的动态</div>${posts.length?posts.map(p=>`<div class="post">${esc(p.text||'')}<small>${esc(p.t||'')}</small></div>`).join(''):'<div class="empty">还没有动态</div>'}</article>`}
+function mobileAttachmentTransferControls(file){
+  if(!file.fileId)return '';
+  const task=mobileAttachmentTask(file.fileId),tx=window.MobileNet&&MobileNet.attachmentTx&&MobileNet.attachmentTx[file.fileId];
+  if(!task&&!tx)return '';
+  const paused=!!(task&&task.paused)||!!(tx&&tx.state==='paused');
+  if(String(file.status||'').includes('失败'))return `<span class="file-transfer-actions"><button class="file-action" type="button" data-action="retry-attachment" data-file-id="${esc(file.fileId)}" aria-label="重试">↻</button><button class="file-action" type="button" data-action="cancel-attachment" data-file-id="${esc(file.fileId)}" aria-label="移除任务">×</button></span>`;
+  return `<span class="file-transfer-actions"><button class="file-action" type="button" data-action="${paused?'resume-attachment':'pause-attachment'}" data-file-id="${esc(file.fileId)}" aria-label="${paused?'继续':'暂停'}">${paused?'▶':'Ⅱ'}</button><button class="file-action" type="button" data-action="cancel-attachment" data-file-id="${esc(file.fileId)}" aria-label="取消">×</button></span>`;
+}
+async function shareMobileAttachment(fileId){
+  const file=state.files.find(item=>String(item&&item.fileId)===String(fileId));
+  if(!file||!file.data)return showToast('文件尚未完整落盘，暂时不能分享',true);
+  if(typeof navigator.share!=='function'||typeof File!=='function')return showToast('当前系统不支持文件分享，请使用下载按钮',true);
+  try{
+    const response=await fetch(file.data),blob=await response.blob(),item=new File([blob],file.name||'文件',{type:blob.type||'application/octet-stream'});
+    if(typeof navigator.canShare==='function'&&!navigator.canShare({files:[item]}))throw new Error('当前系统不支持文件分享');
+    await navigator.share({title:file.name||'chat for world',files:[item]});
+  }catch(error){if(error&&error.name==='AbortError')return;showToast('系统分享失败：'+(error&&error.message||'未知错误'),true)}
+}
+function renderFiles(){
+  const root=document.getElementById('view-files');
+  const visible=state.fileFilter==='all'?state.files:state.fileFilter==='downloads'?state.files.filter(f=>f.direction==='download'):state.fileFilter==='shares'?state.files.filter(f=>f.direction==='share'):state.files.filter(f=>f.session===state.fileFilter);
+  const sessionNames=state.friends.filter(f=>state.sessions[f.id]);
+  root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>文件管理</h1><p>按会话查看传输记录，文件本体只保存在本机</p></div></div><div class="file-help"><b>P2P 共享：</b>上传者需要保持在线；我的共享一次处理一个文件，其余申请排队。当前并发人数 <input class="share-concurrency" type="number" min="1" step="1" inputmode="numeric" aria-label="共享并发人数" value="${shareConcurrency}" onchange="setMobileShareConcurrency(this.value)"> 人。</div><div class="filter-row">${[['all','全部'],['downloads','下载'],['shares','我的共享']].map(([k,t])=>`<button class="filter ${state.fileFilter===k?'active':''}" type="button" data-file-filter="${k}">${t}</button>`).join('')}</div><div class="section-label">会话文件</div><div class="filter-row">${sessionNames.map(f=>`<button class="filter ${state.fileFilter===f.id?'active':''}" type="button" data-file-filter="${f.id}">${esc(f.name)}</button>`).join('')}</div><div class="file-list">${visible.map(f=>{const p=friend(f.session),name=esc(f.name),download=f.data?`<a class="file-action" href="${esc(f.data)}" download="${name}" aria-label="下载">↓</a>`:'',share=f.data?`<button class="file-action" type="button" data-action="share-file" data-file-id="${esc(f.fileId)}" aria-label="分享">↗</button>`:'';return `<article class="file-card"><div class="file-icon">⌁</div><div class="item-main"><div class="item-title">${name}</div><div class="item-sub">${esc(f.meta||p?.name||'会话')} · ${esc(f.size)}</div></div><div class="file-status ${String(f.status||'').includes('下载中')||String(f.status||'').includes('暂停')?'wait':''}">${esc(f.status||'')}</div>${download}${share}${mobileAttachmentTransferControls(f)}</article>`}).join('')||'<div class="card empty">这个分类还没有文件</div>'}</div>`;
+}
+
+function openModal(content){const root=document.getElementById('modalRoot');root.classList.remove('drawer-root');root.innerHTML=`<div class="modal" role="dialog" aria-modal="true">${content}</div>`;root.classList.remove('hidden');root.setAttribute('aria-hidden','false')}
+function closeModal(){const root=document.getElementById('modalRoot');root.classList.add('hidden');root.classList.remove('drawer-root');root.innerHTML='';root.setAttribute('aria-hidden','true')}
+function openAddContact(){openModal(`<div class="modal-top"><h2>添加联系人</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>可以公开自己，也可以搜索当前服务器中已经自举的成员。</p><div class="mode-grid"><button class="mode-card" type="button" data-action="open-bootstrap"><b>自举</b><span>公开自我，让更多人找到你</span></button><button class="mode-card" type="button" data-action="open-search"><b>搜索</b><span>搜索当前服务器中的自举成员</span></button></div>`)}
+function openBootstrap(){openModal(`<div class="modal-top"><h2>${state.me.bootstrapped?'管理自举':'自举'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>公开身份会同步到当前服务器。昵称必须唯一，验证码留空表示允许好友直接添加。</p><form class="modal-form" id="bootstrapForm"><div><label>公开昵称</label><input id="bootstrapNick" value="${esc(state.me.name)}" maxlength="16"></div><div><label>加好友验证码（选填）</label><input id="bootstrapVc" placeholder="只发给想加你的朋友" value="${esc(state.me.vc||'')}"></div><button class="modal-primary" type="submit">${state.me.bootstrapped?'更新公开资料':'保存自举状态'}</button>${state.me.bootstrapped?'<button class="modal-secondary" type="button" data-action="cancel-bootstrap">取消自举</button>':''}</form>`)}
+function openSearch(){state.searchMatches=[];openModal(`<div class="modal-top"><h2>搜索成员</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>输入完整昵称，查询当前 Cloudflare 服务中已自举的成员。</p><form class="modal-form" id="searchForm"><input id="searchNick" placeholder="完整昵称" required><button class="modal-primary" type="submit">搜索当前服务器</button></form><div id="searchResults" class="search-results"></div>`)}
+function openSettings(){openModal(`<div class="modal-top"><h2>服务器设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>当前移动试用版支持切换到自建 Worker 地址。</p><form class="modal-form" id="settingsForm"><input id="apiInput" value="${esc(API)}" inputmode="url"><button class="modal-primary" type="submit">保存服务地址</button></form><button class="modal-secondary" type="button" data-action="reset-api">恢复官方服务</button>`)}
+function openAccountDrawer(){
+  const root=document.getElementById('modalRoot');
+  root.classList.add('drawer-root');root.classList.remove('hidden');root.setAttribute('aria-hidden','false');
+  root.innerHTML=`<aside class="drawer" role="dialog" aria-modal="true"><div class="drawer-head">${avatar(state.me,'drawer-avatar')}<div><strong>${esc(state.me.name||'未登录')}</strong><span>${state.me.code?'身份码已保存':'尚未注册'}</span></div><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="drawer-list">${state.authenticated?`<button type="button" data-action="open-bootstrap"><span class="drawer-icon">✎</span><span><b>修改昵称与自举</b><small>管理服务器上的公开身份</small></span><i>›</i></button><button type="button" data-action="open-recovery"><span class="drawer-icon">🔐</span><span><b>设置登录密码</b><small>在新设备恢复此账号</small></span><i>›</i></button><button type="button" data-action="open-devices"><span class="drawer-icon">▣</span><span><b>设备管理</b><small>查看、重命名或撤销登录设备</small></span><i>›</i></button><button type="button" data-action="open-diagnostics"><span class="drawer-icon">⌁</span><span><b>连接诊断</b><small>查看信令、P2P 和中转状态</small></span><i>›</i></button>`:''}<button type="button" data-action="open-settings"><span class="drawer-icon">⚙</span><span><b>服务器设置</b><small>切换官方或自建服务</small></span><i>›</i></button><button type="button" data-action="account-switch"><span class="drawer-icon">⇄</span><span><b>切换账号</b><small>清除本机后重新注册其他身份</small></span><i>›</i></button></div><div class="drawer-foot"><button class="drawer-danger" type="button" data-action="reset-local">清除本机数据并重新注册</button><p>只会清理此设备的本地记录，不会删除服务器账号。</p></div></aside>`;
+}
+function deviceSeenText(value){const stamp=Number(value||0);if(!stamp)return '未上报';const age=Math.max(0,Date.now()-stamp);if(age<65000)return '现在在线';if(age<3600000)return Math.floor(age/60000)+' 分钟前';if(age<86400000)return Math.floor(age/3600000)+' 小时前';return Math.floor(age/86400000)+' 天前'}
+function renderMobileDevices(devices){
+  const box=document.getElementById('mobileDeviceList');if(!box)return;
+  if(!devices.length){box.innerHTML='<div class="empty">服务器还没有登记其他设备</div>';return}
+  box.innerHTML=devices.map(device=>{const current=device.id===state.me.deviceId,platform=device.platform==='android'?'Android':'Windows';return `<div class="device-item"><div class="device-item-main"><b>${esc(device.label||platform)}${current?' · 当前':''}</b><small>${platform} · ${esc(device.id)} · ${deviceSeenText(device.lastSeen)}</small></div><div class="device-item-actions"><button type="button" data-device-rename="${esc(device.id)}">重命名</button>${current?'':'<button type="button" data-device-revoke="'+esc(device.id)+'">撤销</button>'}</div></div>`}).join('');
+  box.querySelectorAll('[data-device-rename]').forEach(button=>button.addEventListener('click',()=>renameMobileDevice(button.dataset.deviceRename)));
+  box.querySelectorAll('[data-device-revoke]').forEach(button=>button.addEventListener('click',()=>revokeMobileDevice(button.dataset.deviceRevoke)));
+}
+async function refreshMobileDevices(){
+  const box=document.getElementById('mobileDeviceList');if(!box||!state.me.code)return;
+  box.innerHTML='<div class="empty">正在读取设备…</div>';
+  try{const response=await fetch(`${API}/registry/devices?code=${encodeURIComponent(state.me.code)}`),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);renderMobileDevices(Array.isArray(data.devices)?data.devices:[])}catch(error){box.innerHTML='<div class="empty">读取设备失败：'+esc(error.message)+'</div>'}
+}
+function openDevices(){
+  openModal(`<div class="modal-top"><h2>设备管理</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>同一账号最多登录 2 台 Windows 和 2 台 Android。撤销后设备下次上线需要重新登记。</p><div id="mobileDeviceList" class="device-list-mobile"><div class="empty">正在读取设备…</div></div><button class="modal-secondary" type="button" data-action="refresh-devices">刷新设备</button>`);
+  refreshMobileDevices();
+}
+async function renameMobileDevice(id){
+  const next=window.prompt('设备名称','我的设备');if(next===null)return;
+  const label=next.trim();if(!label){showToast('设备名称不能为空',true);return}
+  try{const response=await fetch(`${API}/registry/devices/rename`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:id,deviceLabel:label})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);await refreshMobileDevices();await syncOwnDeviceSessions();showToast('设备名称已更新')}catch(error){showToast(`设备重命名失败：${error.message}`,true)}
+}
+async function revokeMobileDevice(id){
+  if(id===state.me.deviceId){showToast('当前设备不能在本机撤销',true);return}
+  if(!window.confirm('撤销此设备？它下次上线需要重新登记。'))return;
+  try{const response=await fetch(`${API}/registry/devices/revoke`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:id})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);await refreshMobileDevices();await syncOwnDeviceSessions();showToast('设备已撤销')}catch(error){showToast(`设备撤销失败：${error.message}`,true)}
+}
+function socketState(socket){return !socket?'未启动':(['CONNECTING','OPEN','CLOSING','CLOSED'][socket.readyState]||'未知')}
+function openDiagnostics(){
+  const peers=Object.entries(window.MobileNet?.peers||{}),signal=socketState(window.MobileNet?.signalWs),relay=socketState(window.MobileNet?.relayWs);
+  openModal(`<div class="modal-top"><h2>连接诊断</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>用于真机联测排查。消息仍保持端到端加密，下面只显示连接状态。</p><div class="info-list"><div class="info-row"><span>信令 WebSocket</span><span>${esc(signal)}</span></div><div class="info-row"><span>中转 WebSocket</span><span>${esc(relay)}</span></div><div class="info-row"><span>网络</span><span>${navigator.onLine?'在线':'离线'}</span></div></div><div class="section-label">联系人连接</div>${peers.length?`<div class="info-list">${peers.map(([fp,p])=>`<div class="info-row"><span>${esc(fp)}</span><span>${esc(p.dc?.readyState==='open'?'P2P 直连':p.status==='relay'?'服务器中转':p.pc?.connectionState||p.status||'等待')}</span></div>`).join('')}</div>`:'<div class="empty">还没有建立联系人连接</div>'}<button class="modal-primary" type="button" data-action="resume-network">重新连接</button>`);
+}
+function openRecovery(){
+  openModal(`<div class="modal-top"><h2>设置登录密码</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>密码用于在新设备解密恢复身份密钥。服务器只保存加密资料，忘记密码无法恢复历史消息。</p><form class="modal-form" id="recoveryForm"><label>新密码</label><input id="recoveryPassword" type="password" minlength="8" placeholder="至少 8 位" required autocomplete="new-password"><label>确认密码</label><input id="recoveryConfirm" type="password" minlength="8" placeholder="再次输入" required autocomplete="new-password"><button class="modal-primary" type="submit">保存恢复密码</button></form>`);
+}
+async function saveRecovery(event){
+  event.preventDefault();
+  const password=document.getElementById('recoveryPassword').value,confirm=document.getElementById('recoveryConfirm').value,button=event.target.querySelector('button[type="submit"]');
+  if(password.length<8||password!==confirm){showToast(password!==confirm?'两次输入的密码不一致':'登录密码至少需要 8 位',true);return}
+  button.disabled=true;button.textContent='正在加密保存…';
+  try{
+    const recovery=await MobileNet.createRecovery(password),response=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:state.me.fp,pub:state.me.pub,password,recovery})}),data=await response.json();
+    if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);
+    closeModal();showToast('登录密码已更新，可用于新设备恢复','ok');
+  }catch(error){button.disabled=false;button.textContent='保存恢复密码';showToast(`保存失败：${error.message}`,true)}
+}
+function resetLocalData(){
+  window.MobileNet?.stop?.();
+  window.MobileNet?.clearIdentityStorage?.();
+  localStorage.removeItem('cfw-mobile-state');localStorage.removeItem('cfw-mobile-nick');localStorage.removeItem('cfw-mobile-fp');
+  state.authenticated=false;state.me={name:'',sign:'',code:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()};state.friends=[];state.sessions={};state.files=[];closeModal();render();showToast('本机数据已清除，请重新注册');
+}
+function openAccountSwitch(){
+  openModal(`<div class="modal-top"><h2>切换账号</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>移动端当前只保留一个活动身份。切换前请先清除本机数据，再使用新的昵称注册；服务器账号不会被删除。</p><button class="modal-primary" type="button" data-action="reset-local">清除本机并重新注册</button>`);
+}
+async function setupAccount(event){
+  event.preventDefault();
+  const nick=document.getElementById('setupNick').value.trim(),password=document.getElementById('setupPassword').value,confirm=document.getElementById('setupPasswordConfirm').value,vc=document.getElementById('setupVc').value.trim(),button=event.target.querySelector('button[type="submit"]');
+  if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return}
+  if(password.length<8){showToast('登录密码至少需要 8 位',true);return}
+  if(password!==confirm){showToast('两次输入的密码不一致',true);return}
+  button.disabled=true;button.textContent='正在注册…';
+  try{
+    const localIdentity=await MobileNet.ensureIdentity();
+    const recovery=await MobileNet.createRecovery(password);
+    state.me={...state.me,fp:localIdentity.fp,pub:localIdentity.pub,deviceId:localIdentity.deviceId};
+    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:state.me.fp,pub:state.me.pub,password,recovery,deviceId:localIdentity.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    const identity=await identityResponse.json();
+    if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
+    const bootstrapResponse=await fetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:identity.code,nick,vc})});
+    const bootstrap=await bootstrapResponse.json();
+    if(!bootstrapResponse.ok||!bootstrap.ok)throw new Error(bootstrap.error||`HTTP ${bootstrapResponse.status}`);
+    state.me={...state.me,name:nick,code:identity.code,vc:vc||null,deviceId:localIdentity.deviceId,bootstrapped:true};state.authenticated=true;persist();render();startMobileNetwork();showToast('注册成功，欢迎加入 chat for world');
+  }catch(error){button.disabled=false;button.textContent='注册并进入';showToast(error.message==='nick already in use'?'这个昵称已被占用，请换一个':`注册失败：${error.message}`,true)}
+}
+async function loginAccount(event){
+  event.preventDefault();
+  const nick=document.getElementById('loginNick').value.trim(),password=document.getElementById('loginPassword').value,button=event.target.querySelector('button[type="submit"]');
+  button.disabled=true;button.textContent='正在验证…';
+  try{
+    const response=await fetch(`${API}/registry/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nick,password})});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);
+    const id=await MobileNet.restoreRecovery(data.recovery,password,data.fp);
+    const deviceResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    const deviceData=await deviceResponse.json();
+    if(!deviceResponse.ok||!deviceData.ok)throw new Error(deviceData.error||`HTTP ${deviceResponse.status}`);
+    state.me={...state.me,name:data.nick||nick,code:data.code,vc:null,deviceId:id.deviceId,bootstrapped:!!data.listed,fp:id.fp,pub:id.pub,whale:true};
+    state.authenticated=true;welcomeMode='register';persist();render();startMobileNetwork();showToast('登录成功，已恢复本机身份');
+  }catch(error){
+    button.disabled=false;button.textContent='验证并登录';
+    const message=error.message==='account not found'?'服务器没有这个昵称：请先在 Windows 端连接官方服务并完成自举':error.message==='password incorrect'?'密码不正确':error.message;
+    showToast(`登录失败：${message}`,true);
+  }
+}
+async function searchServer(){const q=document.getElementById('searchNick').value.trim(),box=document.getElementById('searchResults');if(!q)return;box.innerHTML='<div class="empty">正在查询…</div>';const controller=typeof AbortController==='function'?new AbortController():null,timer=setTimeout(()=>controller?.abort(),12000);try{const response=await fetch(`${API}/registry/search?nick=${encodeURIComponent(q)}`,controller?{signal:controller.signal}:undefined);const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);state.searchMatches=(data.matches||[]).map(r=>({...r,nick:q}));box.innerHTML=state.searchMatches.length?state.searchMatches.map((r,i)=>{const added=state.friends.some(f=>f.real&&f.fp===r.fp);return `<div class="search-result" data-search-index="${i}"><div class="avatar">${esc(q.slice(0,1))}</div><div class="item-main"><div class="item-title">${esc(q)} <span class="online-dot ${r.online?'on':''}"></span></div><small>${r.online?'在线':'离线'} · 服务器已绑定身份，验证后再建立好友档案</small></div><button class="search-add${added?' done':''}" type="button" data-action="add-search-result" data-search-index="${i}"${added?' disabled':''}>${added?'已添加':'添加好友'}</button></div>`}).join(''):'<div class="empty">没有找到已自举成员</div>';document.getElementById('serverStatus').classList.add('connected');document.getElementById('serverStatusText').textContent='服务已连接'}catch(error){const message=error.name==='AbortError'?'请求超时，请检查网络或服务地址':error.message;box.innerHTML=`<div class="empty">查询失败：${esc(message)}</div>`;showToast('服务器连接失败',true)}finally{clearTimeout(timer)}}
+function openFriendRequest(index){
+  const r=state.searchMatches[index];
+  if(!r)return;
+  if(state.friends.some(f=>f.real&&f.fp===r.fp)){showToast('该联系人已经添加');return}
+  openModal(`<div class="modal-top"><h2>添加 ${esc(r.nick||'联系人')}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${r.online?'对方当前在线。':'对方当前离线，验证成功后请求会暂存。'}<br>请输入对方自举时设置的加好友验证码；对方未设置验证码时可留空。</p><form class="modal-form" id="friendAddForm" data-search-index="${index}"><input id="friendVc" placeholder="对方提供的验证码（可留空）" autocomplete="one-time-code"><button class="modal-primary" type="submit">验证并添加</button></form><div id="friendAddStatus" class="empty" hidden></div>`);
+}
+async function sendFriendRequest(event){
+  event.preventDefault();
+  const index=Number(event.target.dataset.searchIndex),r=state.searchMatches[index],vc=document.getElementById('friendVc').value.trim(),button=event.target.querySelector('button[type="submit"]'),status=document.getElementById('friendAddStatus');
+  if(!r)return;
+  button.disabled=true;button.textContent='正在验证…';status.hidden=false;status.textContent='正在向服务器验证联系人…';
+  try{
+    const verifyResponse=await fetch(`${API}/registry/verify`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:r.fp,vc})});
+    const verified=await verifyResponse.json();
+    if(!verifyResponse.ok||!verified.ok)throw new Error(verified.error||`HTTP ${verifyResponse.status}`);
+    status.textContent='验证码正确，正在发送好友请求…';
+    const notifyResponse=await fetch(`${API}/signal/notify-add`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fromFp:state.me.fp,fromCode:state.me.code||null,fromNick:state.me.name,fromPub:state.me.pub||null,toFp:r.fp,vc})});
+    const notified=await notifyResponse.json();
+    if(!notifyResponse.ok||!notified.ok)throw new Error(notified.error||`HTTP ${notifyResponse.status}`);
+    const id=`remote-${r.fp.replace(/[^A-Z0-9]/gi,'').slice(0,20)}`;
+    const f={id,name:verified.nick||r.nick,online:!!r.online,mode:r.online?'P2P 待建立':'等待对方上线',sign:'已通过验证码建立连接',fp:r.fp,code:verified.code,pub:verified.pub,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
+    state.friends=state.friends.filter(x=>x.fp!==r.fp);state.friends.push(f);state.sessions[id]={unread:0,last:'已添加好友，等待消息',time:nowTime(),messages:[]};
+    if(window.MobileNet){MobileNet.registerPeer(r.fp,{code:verified.code,pub:verified.pub,name:f.name});MobileNet.connectPeer(r.fp)}
+    persist();state.searchMatches=[];closeModal();state.chatId=id;setPage('chat');showToast(`已添加「${f.name}」为好友`);
+  }catch(error){status.textContent=error.message==='wrong vc'?'验证码不正确，请核对后重试':`添加失败：${error.message}`;button.disabled=false;button.textContent='验证并添加';showToast('好友验证失败',true)}
+}
+async function saveBootstrap(event){
+  event.preventDefault();const nick=document.getElementById('bootstrapNick').value.trim(),vc=document.getElementById('bootstrapVc').value.trim(),button=event.target.querySelector('button[type="submit"]');
+  if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return}
+  if(!state.me.code){showToast('当前身份尚未注册，请先完成首次注册',true);return}
+  button.disabled=true;button.textContent='正在保存…';
+  try{const response=await fetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,nick,vc})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);state.me.name=nick;state.me.vc=vc||null;state.me.bootstrapped=true;persist();closeModal();render();showToast('公开资料已同步到服务器')}catch(error){button.disabled=false;button.textContent='保存自举状态';showToast(error.message==='nick already in use'?'这个昵称已被占用，请换一个':`保存失败：${error.message}`,true)}}
+async function cancelBootstrap(){
+  if(state.me.code){try{await fetch(`${API}/registry/unbootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code})})}catch(e){}}
+  state.me.bootstrapped=false;persist();closeModal();render();showToast('已取消公开自举')
+}
+function saveSpace(){const nick=document.getElementById('spaceNick').value.trim(),sign=document.getElementById('spaceSign').value.trim();if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return}state.me.name=nick;state.me.sign=sign||'未设置签名';localStorage.setItem('cfw-mobile-nick',nick);persist();render();showToast('空间资料已保存')}
+function sendMessage(event){event.preventDefault();const input=document.getElementById('messageInput'),text=input.value.trim();if(!text||!state.chatId)return;const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),message={who:'me',text,time:nowTime(),mid,receipt:'blocked'};s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();persist();renderChat();document.getElementById('messageInput')?.focus();if(f?.real&&window.MobileNet){queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'text',id:mid,text,ts:Date.now()});flushMobileOutbox(f.fp,true).catch(()=>{});}}
+function addLocalFile(file){
+  if(!file||!state.chatId)return;
+  const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),isImage=String(file.type||'').startsWith('image/'),reader=new FileReader();
+  reader.onload=async event=>{
+    const data=String(event.target.result||''),time=nowTime(),name=file.name||'未命名文件',size=Math.max(1,Math.round(file.size/1024))+' KB',id='local-'+Date.now(),thumbnail=isImage?await createMobileAttachmentThumbnail(data):null,cached=await saveMobileAttachment(data,{fileId:mobileAttachmentId(),kind:isImage?'img':'file',name,mime:file.type||'application/octet-stream',size:file.size,thumbnail}),attachment=attachmentTransferMeta(data,cached);
+    const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
+    let message;
+    if(isImage){
+      message={who:'me',text:'[图片]',img:data,time,mid,receipt:'blocked',attachment};s.messages.push(message);s.last='[图片]';
+    }else{
+      message={who:'me',text:'[文件] '+name,file:{name,size},fileData:data,time,mid,receipt:'blocked',attachment};s.messages.push(message);s.last='[文件] '+name;
+    }
+    s.time=time;
+    state.files.unshift({id,fileId:attachment.fileId,session:state.chatId,name,size,direction:'share',status:'共享中',data,meta:(f?.name||'会话')+' · '+time});
+    persist();render();showToast(isImage?'图片已发送并加入共享记录':'文件已加入我的共享队列');
+    if(f?.real&&window.MobileNet){
+      const payload=isImage?{t:'msg',kind:'img',id:mid,attachment,text:'',ts:Date.now()}:{t:'msg',kind:'file',id:mid,file:{name,size},attachment,text:'',ts:Date.now()};
+      queueMobileAttachment(state.chatId,f.fp,message,payload);
+      flushMobileOutbox(f.fp,true).catch(()=>{});
+    }
+  };
+  reader.onerror=()=>showToast('读取文件失败，请重试',true);
+  reader.readAsDataURL(file);
+}
+function handleAction(target){
+  const action=target.dataset.action;
+  if(action==='close-modal')return closeModal();
+  if(action==='open-account')return openAccountDrawer();
+  if(action==='open-login'){welcomeMode='login';return renderWelcome();}
+  if(action==='welcome-register'){welcomeMode='register';return renderWelcome();}
+  if(action==='add-contact')return openAddContact();
+  if(action==='open-bootstrap')return openBootstrap();
+  if(action==='open-search')return openSearch();
+  if(action==='add-search-result')return openFriendRequest(Number(target.dataset.searchIndex));
+  if(action==='open-settings')return openSettings();
+  if(action==='open-recovery')return openRecovery();
+  if(action==='open-devices')return openDevices();
+  if(action==='refresh-devices')return refreshMobileDevices();
+  if(action==='open-diagnostics')return openDiagnostics();
+  if(action==='resume-network'){MobileNet.resume?.();closeModal();return showToast('已请求重新连接')}
+  if(action==='pause-attachment')return pauseMobileAttachment(target.dataset.fileId);
+  if(action==='resume-attachment')return resumeMobileAttachment(target.dataset.fileId);
+  if(action==='cancel-attachment')return cancelMobileAttachment(target.dataset.fileId);
+  if(action==='retry-attachment')return retryMobileAttachment(target.dataset.fileId);
+  if(action==='share-file')return shareMobileAttachment(target.dataset.fileId);
+  if(action==='account-switch')return openAccountSwitch();
+  if(action==='reset-local')return resetLocalData();
+  if(action==='cancel-bootstrap')return cancelBootstrap();
+  if(action==='reset-api'){API=DEFAULT_API;localStorage.removeItem(API_KEY);closeModal();render();return showToast('已恢复官方服务')}
+  if(action==='chat-back'){state.chatId=null;renderChat();return}
+  if(action==='pick-file'){document.getElementById('mobileFileInput').click();return}
+  if(action==='save-space')return saveSpace();
+}
+document.addEventListener('click',event=>{
+  const target=event.target.closest('[data-action],[data-nav],[data-chat],[data-contact],[data-space],[data-file-filter],[data-contact-filter],[data-file-session]');
+  if(!target)return;
+  if(target.dataset.nav){if(!state.authenticated)return showToast('请先注册或登录',true);return setPage(target.dataset.nav)}
+  if(target.dataset.chat){state.chatId=target.dataset.chat;const f=friend(state.chatId),s=state.sessions[state.chatId];const unreadIds=(s?.messages||[]).filter(message=>message.who==='them'&&!message.read&&message.mid).map(message=>message.mid);if(s){s.unread=0;(s.messages||[]).forEach(message=>{if(message.who==='them')message.read=true})}setPage('chat');if(f?.real&&window.MobileNet){MobileNet.connectPeer(f.fp);if(unreadIds.length)MobileNet.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{})}persist();return}
+  if(target.dataset.contact){state.contactId=target.dataset.contact;renderContacts();return}
+  if(target.dataset.space){state.spaceId=target.dataset.space;setPage('space');return}
+  if(target.dataset.fileFilter){state.fileFilter=target.dataset.fileFilter;renderFiles();return}
+  if(target.dataset.fileSession){state.fileFilter=target.dataset.fileSession;setPage('files');return}
+  if(target.dataset.contactFilter){state.contactFilter=target.dataset.contactFilter;renderContacts();return}
+  handleAction(target);
+});
+ document.addEventListener('submit',event=>{if(event.target.id==='composer')sendMessage(event);if(event.target.id==='setupForm')setupAccount(event);if(event.target.id==='loginForm')loginAccount(event);if(event.target.id==='recoveryForm')saveRecovery(event);if(event.target.id==='bootstrapForm')saveBootstrap(event);if(event.target.id==='friendAddForm')sendFriendRequest(event);if(event.target.id==='searchForm'){event.preventDefault();searchServer()}if(event.target.id==='settingsForm'){event.preventDefault();const value=document.getElementById('apiInput').value.trim().replace(/\/$/,'');if(!/^https?:\/\//i.test(value)){showToast('服务地址需要以 http:// 或 https:// 开头',true);return}API=value;localStorage.setItem(API_KEY,API);closeModal();render();showToast('服务地址已保存')}});
+ document.getElementById('serverStatus').addEventListener('click',openSettings);
+ document.getElementById('accountButton').addEventListener('click',openAccountDrawer);
+document.getElementById('modalRoot').addEventListener('click',event=>{if(event.target===event.currentTarget)closeModal()});
+document.addEventListener('keydown',event=>{if(event.key==='Escape')closeModal()});
+document.getElementById('mobileFileInput').addEventListener('change',event=>{addLocalFile(event.target.files[0]);event.target.value=''})
+loadPersisted();render();
+hydrateMobileAttachments().catch(()=>{});
+startMobileNetwork();
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
