@@ -11,8 +11,16 @@ output/
 .wrangler/
 .wrangler-auth/
 .wrangler-auth*/
+android/.gradle/
+android/**/build/
+android/local.properties
 .playwright-cli/
 
 # 环境与密钥
 .dev.vars
 *.local
+
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example

@@ -1,0 +1,133 @@
+# chat for world · 协议与数据模型基线
+
+> 版本：`protocol-v1` · 2026-09-02
+>
+> 这是 G0 的可检查基线。新写入附件已使用元数据与独立缓存；当前客户端仍保留旧版临时字段作为兼容输入，迁移完成前不得继续扩展旧格式。
+
+## 1. 公共约束
+
+- 所有客户端到客户端的正文都在端侧加密；服务器只接触路由字段和密文 envelope。
+- `protocolVersion` 必须存在且为正整数；未知版本必须拒绝或走明确的兼容分支。
+- `id` 在发送方本地唯一且幂等；重复收到同一 `id` 不得重复落库或重复通知。
+- 时间字段使用 Unix 毫秒；服务器时间只用于在线 TTL 和审计，不作为消息正文时间的唯一来源。
+- 入站数据必须校验类型、长度、序号、总数、来源指纹和目标设备。
+
+## 2. 身份、设备与会话
+
+```json
+{
+  "accountId": "sha256:<stable-local-account-id>",
+  "deviceId": "win:<random-id> | android:<random-id>",
+  "platform": "windows | android",
+  "deviceLabel": "我的电脑 | 我的手机 | 用户自定义名称",
+  "identityFp": "XX:XX:...",
+  "x25519Pub": "base64url",
+  "serverCode": "123 456",
+  "protocolVersion": 1
+}
+```
+
+同一 `accountId` 的设备槽位由服务端登记、客户端展示；每个平台最多两个槽位。注册、登录或心跳可以携带 `deviceId/platform/deviceLabel`，服务端提供 `GET /registry/devices?code=...`、`POST /registry/devices/rename` 和 `POST /registry/devices/revoke` 管理槽位。旧客户端不携带设备字段时仍按单身份兼容运行；设备级 WebSocket 路由和“我的电脑/我的手机”自聊天属于 G3-A03，尚未验收。账号密钥与设备密钥的分层和撤销策略在 G3/G4 继续细化。
+
+## 3. 加密 envelope
+
+```json
+{
+  "protocolVersion": 1,
+  "id": "msg-or-transfer-id",
+  "fromFp": "sender-fingerprint",
+  "toFp": "receiver-fingerprint",
+  "kind": "msg | chunk | control",
+  "iv": "base64",
+  "ct": "base64",
+  "createdAt": 0
+}
+```
+
+`iv` 只用于该 envelope 的 AES-GCM 随机 nonce；`ct` 包括认证标签。服务器不得解密、改写或持久化解密后的对象。
+
+## 4. 文字消息对象
+
+```json
+{
+  "t": "msg",
+  "id": "m:<sender-device-id>:<monotonic-seq>",
+  "sessionId": "session-id",
+  "text": "端侧明文，进入 envelope 前加密",
+  "createdAt": 0,
+  "receipt": "blocked | delivered | read"
+}
+```
+
+UI 映射：`blocked` = `✓×`，`delivered` = `✓`，`read` = `✓✓`。服务端只可以暂存信令/好友通知的最小元数据，不可以替客户端保存 `text`。
+
+## 5. 附件对象
+
+```json
+{
+  "t": "attachment",
+  "fileId": "f:<random-id>",
+  "name": "example.png",
+  "mime": "image/png",
+  "size": 0,
+  "thumbnail": { "mime": "image/jpeg", "size": 0, "sha256": "hex", "dataUrl": "data:image/jpeg;base64,…" },
+  "totalChunks": 1,
+  "chunkSize": 49152,
+  "sha256": "hex",
+  "createdAt": 0
+}
+```
+
+`thumbnail.dataUrl` 是可选的、最多 180000 个字符的 JPEG/PNG 小图，仅用于元数据到达后的即时预览；原图本体不放入普通消息历史。发送方和接收方通过 `fileId` 关联本地加密缓存。`chunk` 对象只能引用一个 `fileId`：
+
+```json
+{
+  "t": "chunk",
+  "fileId": "f:<random-id>",
+  "seq": 0,
+  "totalChunks": 1,
+  "part": "base64"
+}
+```
+
+普通消息中的 `id` 仍作为消息 ID 关联附件；附件头和每个分块使用 `fileId` 关联。接收端必须先校验 `0 <= seq < totalChunks`、块大小和总块数，再幂等写入；当前实现完成后重新计算文件级 SHA-256，块级 hash 仍是后续增强项。
+
+接收端在收到同一附件头时，可以回报已经持久化的分块序号，帮助发送端在断线重试后跳过重复传输：
+
+```json
+{ "t": "attachment-resume", "fileId": "f:<random-id>", "totalChunks": 3, "received": [0, 2] }
+```
+
+`received` 只允许是 `0 <= seq < totalChunks` 的整数集合；发送端收到不匹配或非法回报时必须忽略并回退为全量发送。旧客户端不发送该控制对象时，发送端等待短超时后同样回退，不改变兼容性。该协商只传递分块序号，不传递附件正文，也不代表服务器保存了任何分块。
+
+接收端完成本地缓存写入、文件大小和 SHA-256 校验后，必须向发送端回送一次确认：
+
+```json
+{ "t": "attachment-ack", "fileId": "f:<random-id>", "state": "complete", "sha256": "hex" }
+```
+
+发送端在收到该确认前保持任务为 `sending`；确认超时或收到失败状态时，任务回到本地队列并按退避策略重试。确认本身只证明对端已完成本地接收，不代表服务器保存了附件。
+
+当前实现使用约 48 KB 字符块：直连发送在 DataChannel `bufferedAmount` 超过阈值时等待 drain，Relay 请求设置 10 秒超时并对可重试错误最多重试 3 次；移动恢复发送优先从本地 `Blob.slice()` 按块读取，只有在现有加密 envelope 边界编码为 Base64，旧 Data URL 源仍兼容。Windows 接收端已将每块以独立 AES-GCM 临时文件落盘，完成后按序解密合并到本地加密缓存，再校验大小和文件级 SHA-256；移动 WebView 新写入的附件分块已在 IndexedDB 使用二进制 `ArrayBuffer`，完成时以 `Blob` 组装并只在现有 UI 边界临时转换为 Data URL，旧 `part`/`dataUrl` 记录保持兼容，数据库级加密尚待 G3。桌面与移动网络层在创建接收任务前统一校验附件类型、名称、MIME、大小、分块参数、SHA-256、序号和 Base64 编码，拒绝不合规输入并进入错误回调；证据见 `scripts/test-attachment-schema.mjs` 和 `scripts/test-mobile-attachment-binary.mjs`。接收端在 5 分钟内未收齐分块会清理任务并报告超时，同时有仅用于无持久化回退路径的资源保护阈值（不构成产品层文件大小上限），收到附件头后会回送已落盘序号，完整缓存后回送 `attachment-ack`。断点续传协商已完成源码 wiring 局部验证，但断网/重启后的双设备恢复、流式大文件和移动端数据库加密仍属于 G1/G3 未闭合项。
+
+## 6. 控制与回执
+
+```json
+{ "t": "receipt", "messageId": "...", "state": "delivered | read", "at": 0 }
+{ "t": "transfer", "fileId": "...", "state": "queued | sending | receiving | paused | failed | complete", "seq": 0 }
+```
+
+`queued` 只存在本地，代表 `✓×`；`delivered/read` 由对端端侧回执确认。任何超时、重放、哈希不一致或目标设备不匹配都必须进入 `failed`，不得静默标记完成。
+
+文字消息和附件元数据在发送端进入本地 outbox 后才尝试投递：队列项包含任务 `id`、类型、目标指纹、会话 ID、消息 ID、发送次数和下次尝试时间；直连或中继确认成功后删除队列项，失败则按退避时间重试，最长间隔 5 分钟。附件任务只保存 `fileId` 和元数据，附件本体继续留在本地加密缓存；同一目标默认串行发送，同时受“我的共享”本机全局槽位控制，用户可选择本机并发人数。该并发入口只调度本地任务，不代表服务器保存文件、远端队列公平性或双设备吞吐已经完成。outbox 不上传服务器，也不改变服务器“不保存文字离线正文”的边界。接收端按消息 `id` 去重，允许发送端在进程崩溃或重试后安全重发；附件分块接收确认与跨重启续传仍属于后续闭合项。
+
+## 7. 版本与迁移
+
+当前 B14 的 `img`、`fileData` 和大字段 `big` 只属于临时兼容格式；新消息路径已写入 `attachment` 元数据并通过独立分块发送。G1 迁移目标：
+
+1. 读取旧消息时生成确定性的 `fileId`，不修改原消息正文。
+2. 将仍存在的 Data URL 一次性写入本地附件缓存并记录 hash。
+3. 新写入消息只保存附件元数据，历史 UI 通过 `fileId` 查询缓存。
+4. 迁移失败保留原消息并显示“附件待恢复”，禁止静默丢弃。
+
+本轮本地账本新增 `outbox` 字段（移动端存档版本由 2 升至 3，读取仍兼容版本 2）；outbox 保存待发送文字消息或附件任务的最小信息，附件正文不进入 JSON 存档，清退服务器登记不会删除本地队列。旧版本只含文字任务时可直接读取；未知任务类型必须丢弃，避免迁移出错。附件任务现在支持本地 `paused` 状态、继续、取消、失败重试和按块数节流进度反馈；取消是终态且不报送成功。断点续传协商已写入两端网络层，未收到对端回报时兼容回退全量发送；远端取消协议、断网/重启双设备证据和接收确认仍待 G1-F04/G2 验收。

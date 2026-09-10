@@ -1,8 +1,429 @@
 # history.md — 开发经历
 
-> 按实施日期记录每次建构的思路、计划与执行结果；倒带修正时不删除旧条目，标注其被哪次建构替代并另起新条目补记，保证文档与实际一体。
+> 按时间倒序记录每次建构的思路、计划与执行结果，最新日期与最新建构置顶；倒带修正时不删除旧条目，标注其被哪次建构替代并另起新条目补记，保证文档与实际一体。
+>
+> **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
+
+### 2026-09-10
+
+- **建构 92 · 视觉 P0 修复、移动端主题对齐与统一检测**（局部验证）
+  - 阶段：G1 视觉/品牌；按“先电脑端、后手机端、最后统一检测”交错推进。
+  - 桌面端：主题 token 统一（收藏图标、主题开关描边不再写死白色/低对比）；泡泡鲸头像变体锚点归位（风筝-手部、围巾-颈部、耳罩-头部）；Logo 去光晕重建干净圆角徽章，输出 Windows 多尺寸 ico、Android mipmap+自适应图标、PWA 512/maskable（`scripts/build-brand-icons.py`）。
+  - 双端：图片消息结构统一——传输中两端均按 `transferState` 显示暗化缩略预览与“发送中/接收中/已暂停”文案，完成态由原图替换，失败态明确提示。
+  - 移动端：token 断链清零（`--card2`→`--card-soft`、`--text`→`--ink`），气泡中文严格断行（`line-break: strict`），390/320 双宽度最小气泡宽度达标。
+  - 证据：`output/verification/G1/20260910-visual-p0/`（桌面 3 张 + 移动 390/320 截图、result.json，minOk 通过、无页面错误）。
+  - 统一检测：build-all 重新生成 Windows 安装/便携/启动器、Android Debug APK、后台包与统一 release；preflight 27 项检查全绿（Node 语法、协议负向、附件回归、品牌资源透明度、plan/history 一致性、发布清单）。
+  - 边界：本轮为源码级与浏览器级验证；真实双设备视觉一致性、传输吞吐仍按 plan.md 四级状态推进，不因本轮提升。
+
+- **建构 93 · 基线分块提交决策执行**（文档建构，无新增功能代码）
+  - 思路：工作区自 `6c62a50` 起 sourceDirty（建构 86-90 波次积压），history.md 建构 90 明确“等待基线清理决策”；本轮实机测试前需要干净基线，故执行分块入库。
+  - 执行：按块提交 5 笔——移动端壳与网关（android/mobile-gateway/mobile 页面）、服务端（worker/部署配置/wrangler）、桌面客户端（附件缓存/Profile/身份/构建配置）、脚本套件（build-all/preflight/发布校验/回归测试）、文档与规划（五大文档 + docs/ + stage-plan）；同时清除 2026-09-02 误生成的垃圾文件 `true)`（Playwright eval 报错被 shell 重定向产生）。
+  - 验收：`git status` 干净，后续构建产物 manifest 不再带 sourceDirty 标记；成熟度口径不变，以 plan.md 审计为准。
+
+### 2026-09-02
+
+- **建构 90 · 第五文档 appeal.md（开发诉求）建立**（文档建构，无新增功能代码）
+  - 思路：用户在讨论四大件如何复现到其他项目时提出，项目还缺一个专门保留“想法流动”的位置——很多表达以“可不可以 / 要不要重构”出现，完整想象一开始说不清且会随过程流动，只记结果的文档会丢掉动机与演变。
+  - 计划：新增 `appeal.md`，核心块为总体建构目的、想要实现的具体情景、当前用户表达的核心想法（基于历史与当前诉求的综合判断）、用户需求和表达的历史；同步 agent.md 公约（随做随记指向 appeal.md）、readme / plan 互链、根目录“五大文档”口径。
+  - 边界口径：appeal.md 只记录与总结诉求，不是排期承诺；进入执行必须先落入 plan.md / stage-plan.md，成熟度仍以 plan.md 审计为准。
+  - 验收：五份文档互链一致，appeal.md 四个核心块齐全；`node scripts/check-plan.mjs` 通过。
+  - 文档同步：本次即文档变更本体；未单独提交（工作区自 `6c62a50` 起 sourceDirty，等待基线清理决策，见建构 50 / 52 边界）。
+
+- **建构 89 · 二进制缓存进入统一构建与真机预检**（局部验证）
+  - 阶段：G1-F02/G1-F03、G5-R04。
+  - 统一构建重新生成 Windows 安装包、便携包、启动器、Android Debug APK 和后台包；新测试脚本已纳入构建/预检，所有 Node 语法、协议负向、附件回归、品牌资源和发布清单检查通过。
+  - 使用真实 Android 设备 `EVED522831006340` 完成 Debug APK 覆盖安装、启动、前后台恢复与最近 logcat 检查；证据见 `output/verification/G5/20260902-mobile-blob-streaming-final/result.json`。
+  - 产物 manifest 已更新 SHA-256；由于工作区仍有未提交变更，产物继续标记为 `sourceDirty=true`，只能用于联调。
+
+- **建构 88 · 移动附件二进制本地缓存与重组峰值收口**（局部验证）
+  - 阶段：G1-F02/G1-F03。
+  - 移动 IndexedDB 新写入的附件本体改存 `Blob`，接收分块改存 `ArrayBuffer` 与真实字节长度，不再把 Base64 `part` 或完整 Data URL 作为本地持久化主格式；旧记录仍可读取，Blob 不可用时保留显式回退。
+  - 完成任务先以 Blob 组装，再在现有聊天/文件/分享 UI 边界临时生成 Data URL，保持现有调用方兼容；网络 envelope 仍维持 Base64，避免本次局部优化扩大协议变更范围。
+  - 新增 `scripts/test-mobile-attachment-binary.mjs` 并接入 `build-all.ps1` / `preflight.ps1`；源码检查与 Chromium IndexedDB 实际写入回归通过，证据见 `output/verification/G1/20260902-mobile-binary-cache/result.json` 与 `result.md`。
+  - 边界：Android WebView 存储配额、Keystore 数据库加密、进程回收恢复、低内存曲线、双设备传输与 ACK 仍未通过，G1/G2/G3 不提升为双设备或可发布。
+
+- **建构 87 · 附件断点续传协商与重复消息恢复上下文**（局部验证）
+  - 阶段：G1-F04。
+  - 桌面/移动接收端在附件头到达后回报已落盘的分块序号；发送端按序跳过已确认分块，等待回报超时则兼容回退全量发送，服务器仍只转发密文。
+  - 修复重复消息短路先于 `noteAttachmentMeta` 的问题，保证发送端重试时接收端仍能重新打开持久化分块任务。
+  - 新增 `scripts/test-attachment-resume.mjs`，接入统一构建和预检；局部证据见 `output/verification/G1/20260902-attachment-resume/result.json` 与 `result.md`。
+  - 边界：断网/重启后的真实双设备续传、Android 真机恢复、吞吐与大文件压力仍未通过，不提升 G1/G2 为双设备通过。
+
+- **建构 86 · Android 已落盘附件的系统分享入口**（局部验证）
+  - 阶段：G3-A07。
+  - 移动文件管理页对已完整落盘的附件增加 Web Share API 文件分享按钮；系统不支持文件分享、附件尚未落盘或用户取消时均给出明确回退/提示，不影响本地账本和 P2P 传输状态。
+  - 新增 `scripts/test-mobile-file-share.mjs` 并纳入统一构建/预检；证据见 `output/verification/G3/20260902-mobile-file-share/result.json` 与 `result.md`。
+  - 边界：本次只证明页面和 API wiring，不代表真实 Android 分享面板、DownloadManager、运行时媒体权限、本地附件目录或大文件内存行为已通过。
+
+- **建构 85 · 附件资源保护边界负向回归**（局部验证）
+  - 阶段：G1-F07。
+  - 明确产品不设置文件大小上限：桌面/移动端可接受安全整数级文件声明和协议最大分块边界；超出单块协议边界的输入会被拒绝。
+  - 两端保留仅用于无持久化回退路径的接收内存保护，避免把资源阈值误写成产品文件大小限制；流式落盘、速率压力和大文件性能仍需真实设备验证。
+  - 验收：新增 `scripts/test-attachment-resource-guards.mjs`，验证两端校验器和源码保护路径；证据见 `output/verification/G1/20260902-attachment-resource-guards/result.json` 与 `result.md`。
+  - 边界：本次只提升 G1-F07 到“局部验证”，不代表双设备、大文件或断点续传通过。
+
+- **建构 84 · “我的共享”本地并发调度 wiring**（局部验证）
+  - 阶段：G1-F06。
+  - 桌面端与移动端新增全局附件槽位调度器，文件管理页提供本机并发人数选择；任务完成、失败、取消、暂停等待都会释放槽位并继续后续任务。
+  - 发送仍遵守上传者在线和本地阻塞队列语义；服务器不保存文件本体，也没有把并发入口解释成服务端吞吐上限。
+  - 验收：新增 `scripts/test-share-queue.mjs`，并纳入 `build-all.ps1` / `preflight.ps1`；结果见 `output/verification/G1/20260902-share-queue/result.json` 与 `result.md`。
+  - 边界：尚未证明双设备吞吐、远端申请者历史、队列公平性、断点续传或大文件性能，G1 仍保持局部验证。
+
+- **建构 83 · 图片缩略图与原图分离的首版 wiring**（局部验证）
+  - 阶段：G1-F05。
+  - 桌面/移动端选图后生成最多 256px、180000 字符以内的 JPEG 缩略图；缩略图仅随附件元数据发送，接收端先显示预览，原图完成后继续覆盖为本地缓存内容。
+  - 两端网络层新增缩略图 MIME、Data URL、大小和 SHA-256 校验；预览地址统一转义，避免把远端元数据直接拼入 HTML。
+  - 验收：`scripts/test-attachment-thumbnail.mjs` 与 `scripts/test-attachment-schema.mjs` 通过，证据见 `output/verification/G1/20260902-attachment-thumbnail/result.json`。
+  - 构建复核：`scripts/build-all.ps1` 和 `scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-thumbnail-final` 通过；最新联调产物清单为 `release/chat-for-world-0.1.0/manifest.json`，单台 ADB 设备安装/启动/前后台恢复/logcat 通过。
+  - 边界：仍未证明双设备缩略图到达、原图替换、重启恢复或三页面 `fileId` 索引一致；G1 保持局部验证。
+
+- **建构 82 · Android 系统文件选择器回调收口**（局部验证）
+  - 阶段：G3-A07。
+  - `MainActivity` 已将 WebView 文件选择请求交给系统 picker，显式追加单次 `FLAG_GRANT_READ_URI_PERMISSION`，允许 WebView 读取 picker 返回的 `content://` URI。
+  - 选择器被替换、用户取消、启动失败或 Activity 销毁时都会释放并回调 `ValueCallback`，避免文件输入永久卡在等待状态。
+  - 新增 `scripts/test-android-file-chooser.mjs`，并纳入 `build-all.ps1` / `preflight.ps1` 的语法和静态回归；证据见 `output/verification/G3/20260902-android-file-chooser/result.json`。
+  - 统一构建与预检：`scripts/build-all.ps1` 和 `scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g3-a07-final2` 通过；Android Debug APK 已重新编译并在单台 ADB 设备上安装/启动/前后台恢复通过，最新产物清单为 `release/chat-for-world-0.1.0/manifest.json`。
+  - 边界：证据只覆盖原生 wiring、清理路径和构建可检查性，不代表真实设备已完成选择、打开、下载或分享；下载管理、系统分享、运行时媒体权限、本地附件目录以及双设备附件恢复仍未闭合。
+  - 下一步：获得第二台独立 Android 后，将 picker 选择、图片/文件打开、重启恢复纳入 G2 真机矩阵；之后单独实现下载/分享能力。
+
+- **建构 81 · 附件本地暂停/继续/取消与失败重试控制**（局部验证）
+  - 修补：桌面与移动网络层为活动附件发送任务增加 `paused`、`cancelled` 控制，发送循环在公告和每个分块前检查暂停/取消；取消进入终态并拒绝重复控制，不把取消误报为成功。
+  - 修补：桌面/移动 outbox 持久化暂停状态，文件管理页提供暂停、继续、取消按钮，失败任务提供重试；发送分块进度写回统一附件状态并按 250ms 节流刷新聊天/文件页；不改变服务器边界，附件正文仍只从本地缓存读取。
+  - 验收：新增 `scripts/test-attachment-controls.mjs`，隔离 VM 分别加载两端 `net.js`，验证 `sending → paused → sending → cancelled` 和终态拒绝；结果见 `output/verification/G1/20260902-attachment-controls/result.json` 与 `result.md`。
+  - 构建复核：`scripts/build-all.ps1`、`verify-release.ps1 -AllowDirty` 和 `scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-controls-final3` 全部通过；15 项自动检查及单台 Android `EVED522831006340` 安装/启动/前后台恢复/logcat 通过，manifest 仍为 `sourceDirty=true`、未签名联调产物。
+  - 边界：本次不等于断网/重启断点续传、远端取消协议或双设备附件 ACK 验收，G1-F04 仍为“局部验证”。
+
+- **建构 80 · 附件 envelope/schema 负向回归**（局部验证）
+  - 修补：桌面与移动网络层增加一致的附件元数据/分块校验，拒绝非法 `fileId`、类型、名称、MIME、大小、分块数量/大小、SHA-256、时间、序号、总块数、Base64 字符/填充和超出声明块大小的输入；校验失败统一进入附件错误回调，不创建接收任务。
+  - 验收：新增 `scripts/test-attachment-schema.mjs`，在隔离 VM 中加载两端 `net.js`，合法元数据/图片通配 MIME/分块通过，15 类非法样例均拒绝，桌面与移动返回结果一致；证据见 `output/verification/G1/20260902-attachment-schema/result.json` 与 `result.md`。
+  - 构建复核：`scripts/build-all.ps1`、`verify-release.ps1 -AllowDirty` 和 `scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-schema-final` 已纳入 schema 脚本；14 项自动检查及单台 Android `EVED522831006340` 安装/启动/前后台恢复/logcat 通过。
+  - 边界：这是 schema 层局部证据，不覆盖真实加密 envelope 解密、双设备恶意输入、断线恢复或大文件压力；G1-F08 提升为“局部验证”，G1 仍保持“局部验证”。
+
+- **建构 79 · 移动 IndexedDB 分块刷新恢复回归**（局部验证）
+  - 验收：使用 Chromium via Playwright 打开 `mobile/index.html`，清空 `cfw-mobile-attachments-v1` 后建立 3 块脱敏附件任务，按乱序写入 seq=1/0、重复 seq=1，刷新页面后重新开始任务，补写 seq=2 并完成组装；结果见 `output/verification/G1/20260902-mobile-indexeddb/result.json` 与 `result.md`。
+  - 结果：乱序块可持久化，重复块幂等，刷新后恢复 seq=0/1，补齐缺块后 `finish` 成功，返回 Data URL（长度 62）。
+  - 构建复核：文档更新后重新执行 `scripts/build-all.ps1`、`verify-release.ps1 -AllowDirty` 和 `scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-indexeddb-final2`，14 项自动检查及单台 Android `EVED522831006340` 安装/启动/前后台恢复/logcat 均通过；当前 manifest 仍为 `sourceDirty=true`、未签名联调产物。
+  - 边界：这只证明浏览器 IndexedDB 暂存路径，不等于真实 APK 双设备传输、设备级加密、`attachment-ack`、断线恢复或大文件性能；G1-F02/G1-F03 仍为“已写代码”，G1 仍为“局部验证”。
+
+- **建构 78 · 桌面双主题与运行时颜色 token 复核**（局部验证）
+  - 修补：移动端本人头像背景改为 `var(--accent-soft)`，桌面已读回执颜色抽为 `--receipt-read`，避免控件在深色主题下脱离统一语义色。
+  - 验收：Playwright 进入当前桌面主界面并打开设置飞页，分别保存纸白与深海主题截图 `output/playwright/g1-desktop-paper-current.png`、`g1-desktop-deep-current.png`、`g1-desktop-settings-paper-current.png`、`g1-desktop-settings-deep-current.png`，并保存开发状态面板 `output/playwright/g1-status-panel-current.png`；截图确认背景、输入控件、主题卡、缩放按钮和附件状态标记随主题/状态切换，`input:disabled`、`.btn-send:disabled` 与 `.btn-primary:disabled` 规则已静态存在。
+  - 构建：随后重新执行 `scripts/build-all.ps1`，`verify-release.ps1 -AllowDirty` 与 `scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-status-final` 全部通过；清单见 `release/chat-for-world-0.1.0/manifest.json`，单台 Android `EVED522831006340` 安装/启动/前后台恢复/logcat 通过。
+  - 边界：本次仅是桌面浏览器与源码 token 层证据，未覆盖真实 APK 深色/系统字体、安装后 Logo 或双设备附件；产物 `sourceDirty=true`、未签名，仅供联调，G1 仍为“局部验证”。
+
+- **建构 77 · 图片附件状态修补后的联调产物与移动视觉回归**（局部验证）
+  - 构建：重新执行 `scripts/build-all.ps1`，生成更新后的 Windows NSIS/portable/launcher、Android Debug APK 和后台源码包；`verify-release.ps1 -AllowDirty` 回算清单通过，最新清单见 `release/chat-for-world-0.1.0/manifest.json`。
+  - 验收：`scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-image-state` 全部通过，包含 14 项 Node/服务端/附件/品牌/计划检查、单台 Android `EVED522831006340` 安装/启动/前后台恢复/logcat；Playwright 390×844 静态回归见 `output/playwright/g1-image-state-current.png`，确认图片接收中占位、横向中文和底栏布局正常。
+  - 边界：本次不等于真实双设备图片预览或重启恢复；产物 `sourceDirty=true`、未签名，仅供联调，G1 仍为“局部验证”。
+
+- **建构 76 · 图片附件接收状态与跨端渲染语义统一**（已写代码）
+  - 修补：桌面和移动端收到附件元数据后统一进入 `receiving` 状态；图片正文未完成时显示明确的“图片接收中…”，失败时显示“图片传输失败”，不再出现桌面空气泡或两端含义不同的 `[图片]` 标签。
+  - 修补：附件完成后显式写入 `transferState=complete`，并继续从本地缓存设置 `img/fileData`；远端图片消息统一保留 `[图片]` 兼容文本，仅在没有预览时显示占位，避免重复显示标签。
+  - 修补：增加桌面 `onAttachmentMeta` 与移动 `onMobileAttachmentMeta` 即时刷新回调，元数据到达、正文完成和失败路径均更新聊天与文件管理页面。
+  - 验收：桌面、移动、网络层 `node --check` 通过；该修补尚需真实 Windows↔Android 双设备图片传输、重启恢复和预览截图验收，G1-U05 仍为“已写代码”，G1 仍为“局部验证”。
+
+- **建构 75 · 品牌资源透明度与跨端一致性检查**（已写代码 / 局部验证）
+  - 修补：新增 `scripts/check-brand-assets.ps1`，对桌面/移动端 11 个品牌资源执行预期尺寸、角点 Alpha、透明像素和跨端 SHA-256 一致性检查，覆盖启动图标、任务栏/托盘尺寸、泡泡鲸吉祥物和 ICO 资源；用于发现截图中“非透明背景遮挡物”和下底盘 Logo 缺失的资源级问题。
+  - 验收：品牌资源检查通过；`scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-brand-final2` 全部检查通过，报告见该目录 `result.json` 与 `result.md`。该报告同时包含 13 项 Node 语法、服务端清退/schema/恢复/设备槽位、附件缓存回归、计划一致性、产物清单和单台 ADB 安装/启动/前后台恢复/logcat。
+  - 边界：资源检查只证明文件层透明度、尺寸和跨端同步，不替代 Windows/Android 安装后的任务栏、托盘、启动器多尺寸截图；G1-U03 仍为“已写代码”，G1 仍为“局部验证”，产物 `sourceDirty=true` 且未签名，仅供联调。
+
+- **建构 74 · 头像源同步后的全量产物复核**（局部验证）
+  - 验收：头像 SVG 修补后重新执行 `scripts/build-all.ps1`，再由 `verify-release.ps1 -AllowDirty` 回算 Windows NSIS/portable/launcher、Android Debug APK 和后台源码包；清单见 `release/chat-for-world-0.1.0/manifest.json`。
+  - 预检：`scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-final` 全部通过，含 13 项 Node 语法、服务端清退/schema/恢复/设备槽位、附件缓存回归、计划一致性、SHA-256 清单和设备 `EVED522831006340` 的安装/启动/前后台恢复/logcat。
+  - 边界：产物仍记录 `sourceDirty=true`，未签名，仅供联调；Playwright 视觉截图与单台 ADB 不能替代 G2 双设备矩阵，也不能提升 G1 为“双设备通过”。
+
+- **建构 73 · 泡泡鲸头像变体锚点统一**（已写代码 / 局部验证）
+  - 修补：同步 `client/renderer/index.html` 与 `demo.html` 的头像变体 SVG；风筝线改从右侧手部起点连接，增加可见手部锚点，避免穿过眼睛；围巾改为颈部窄带并从右侧垂落，耳罩上移到头部两侧，保持所有变体共用同一 `av-base` 坐标系。
+  - 验收：静态渲染当前六种变体并截图 `output/playwright/g1-avatar-anchors-current.png`；截图确认风筝、围巾和耳罩不再落在脸部/腹部错误位置。该截图是源文件渲染证据，不代表 Windows/Android 安装器多尺寸资源已验收。
+  - 边界：头像透明背景像素、裁切安全区、16/32/128/256/1024 多尺寸和任务栏/托盘/Android 启动器显示仍待 G1-U03 逐项检查；G1 继续保持“局部验证”，未提升为双设备或可发布。
+
+- **建构 72 · G1 附件缓存回归纳入统一预检**（已写代码 / 局部验证）
+  - 修补：新增 `scripts/test-attachments.cjs`，使用隔离临时目录和 Electron mock，不触碰真实 userData；覆盖本地缓存读写、接收任务重启恢复、乱序分块、重复分块幂等、SHA-256/大小校验、缺块、取消和非法输入。
+  - 验收：`node scripts/test-attachments.cjs` 通过（55 字节、3 块）；`scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-visual-attachment` 全部检查通过，包含 Node 语法、服务端清退/schema/恢复/设备槽位、计划一致性、发布清单、单台 ADB 安装/启动/前后台恢复/logcat；报告见该目录 `result.json` 与 `result.md`。
+  - 边界：该回归证明桌面本地缓存和协议基础行为可重复，不代表移动端数据库级加密、真实双设备附件传输、断点续传、暂停/取消或可发布签名包；G1 仍为“局部验证”，manifest `sourceDirty=true`。
+
+- **建构 71 · G1 视觉 token 与移动中文排版局部收口**（已写代码 / 局部验证）
+  - 修补：桌面 `client/renderer/css/app.css` 与移动 `mobile/styles.css` 统一补充主题 token，移除按钮/输入框/弹窗/消息状态的关键硬编码颜色；补充禁用、离线、已读/未读、危险态和深色 scrim 的语义色，避免控件脱离环境背景。
+  - 修补：移动消息气泡改为 `width: fit-content`、最小宽度、`white-space: pre-wrap`、`writing-mode: horizontal-tb` 与可控断行，解决中文单字竖排和长文本不可读；页面主体、底部导航和按钮继承主题文字色。
+  - 验收：Playwright 本地静态页在 390×844 与 320×720 视口注入隔离测试账本，长中文消息均保持横向排版并正常换行，气泡宽高合理，底部导航贴合视口，颜色读取为主题 token；截图见 `output/playwright/g1-mobile-chat-current.png`、`output/playwright/g1-mobile-chat-narrow-current.png`。JS 语法、`git diff --check`、计划检查、统一构建和 `preflight.ps1 -OutputRoot output/verification/G5/20260902-g1-visual` 均通过。
+  - 边界：这是局部浏览器/单台 ADB 证据，不代表桌面双主题与禁用态逐项通过，也不代表头像装饰、Logo 多尺寸、系统字体缩放、真实 APK 图片消息或 G1 附件协议已完成；G1 继续保持“局部验证”，`sourceDirty=true`，当前产物仅供联调。
+
+- **建构 70 · 产品化阶段计划状态再审计（G0–G6）**（已写代码 / 局部验证）
+  - 修订：复核 `stage-plan.md` 中 56 个任务的状态和证据，视觉五项（G1-U01–U05）从“局部验证”降回“已写代码”，因为当前没有与最新源码对应的双主题、头像、Logo、窄屏和图片消息逐项验收证据；避免把历史截图或代码存在误当成当前产品成熟度。
+  - 修订：Android Keystore bridge（G3-A01）和统一预检入口（G5-R04）提升为“局部验证”，但把验证范围限定为 Debug WebView/单台 ADB/自动脚本；真实账号迁移、双设备和发布壳仍未通过。
+  - 验收：`node scripts/check-plan.mjs` 通过，阶段状态仍为 G0/G1/G2/G4/G5“局部验证”、G3“已写代码”、G6“暂缓”；任务数 56，`history.md` 日期保持倒序。
+  - 边界：本次只修正文档状态与证据口径，不宣称任何双设备通过或可发布；G2 真机矩阵仍是当前唯一主门槛。
+
+- **建构 69 · Windows/Android 设备管理入口与全量产物回归（G3-A02/A03）**（已写代码 / 局部验证）
+  - 修补：Windows 设置 → 身份增加设备列表、当前设备标识、重命名和撤销入口；Android 账号抽屉增加设备管理飞页，当前设备不可误撤销，其他设备支持重命名/撤销。
+  - 修补：设备管理操作只改服务器登记和自有设备会话状态，不删除本地聊天、空间或附件账本；撤销后自有设备会话保留为离线，重新登记可复用槽位。
+  - 验收：`node --check`（桌面/移动/服务端）、`npm --prefix server run test:devices`、统一 `build-all.ps1`、`preflight.ps1 -OutputRoot output/verification/G5/20260902-device-management` 均通过；单台 ADB `EVED522831006340` 安装、启动、前后台恢复和 logcat 通过。最新产物清单见 `release/chat-for-world-0.1.0/manifest.json`。
+  - 边界：`sourceDirty=true`，Windows 未签名、Android 仍为 Debug；设备管理尚无双真机操作证据，G3-A02/A03 不能提升为“双设备通过”，G2 仍是当前主门槛。
+
+- **建构 68 · 自有设备会话与设备级中继路由代码接通（G3-A03 开始）**（已写代码 / 局部验证）
+  - 修补：Windows 与 Android 网络层在信令/中继请求中携带 `fromDeviceId`、`toDeviceId`；服务端 `RouterDO` 按 `code|deviceId` 管理 WebSocket，支持定向投递和排除发送源的同账号设备广播，避免“我的电脑/我的手机”误投到错误设备。
+  - 修补：移动端补齐 `MobileNet.init` 的设备参数，并根据 `/registry/devices` 自动创建“我的电脑/我的手机”自有设备会话；会话使用 `self:<deviceId>` 稳定键、复用本地账本，撤销或超时设备只标记离线，不删除本地记录。
+  - 验收：`scripts/test-devices.mjs` 增加 RelayDO 定向路由、同账号广播排除发送源的内存测试；服务端槽位、路由、旧客户端兼容测试通过。该证据不等于真实双设备 P2P 或附件/消息双向验收。
+  - 边界：G3-A03 仍为“已写代码”；需要真实 Windows↔Android、Android↔Android 设备连接日志和消息回执后，才可提升为“局部验证”。
+
+- **建构 67 · 账号设备槽位与管理接口局部验收（G3-A02 开始）**（已写代码 / 局部验证）
+  - 修补：RegistryDO 现在按 `deviceId/platform/deviceLabel` 登记设备；每个账号最多 2 台 Windows 和 2 台 Android，注册/登录/心跳重复登记会更新在线时间，超限返回 409；旧客户端不携带设备字段仍兼容。
+  - 修补：增加 `GET /registry/devices`、`POST /registry/devices/rename`、`POST /registry/devices/revoke`，撤销后槽位可重新登记；接口只返回设备元数据，不暴露私钥、恢复包或消息正文。
+  - 修补：Windows 身份和 Android WebView 身份生成稳定的安装级 `deviceId`，注册与心跳携带平台/默认“我的电脑”“我的手机”标签；移动端密码登录恢复身份后会重新登记当前设备槽位。
+  - 验收：`npm run test:devices` 通过，覆盖四槽位上限、第三台拒绝、列表、重命名、撤销、槽位复用、登录登记和旧客户端兼容；报告见 `output/verification/G3/20260902/devices-result.json`。
+  - 边界：这只是服务端槽位与客户端登记的局部验证；设备级 WebSocket 路由、“我的电脑/我的手机”自聊天、三台真实设备限制和 Android 设备管理页面仍未完成，G3 整体仍为“已写代码”。
+
+- **建构 66 · Android 前后台恢复自动验收（G3-A05 局部收口）**（已写代码 / 局部验证）
+  - 修补：`scripts/preflight.ps1` 在 ADB 安装/启动后增加 `HOME → 重新拉起 → dumpsys activity` 检查，确认 WebView 壳回到前台仍由 `MainActivity` 承载，并继续筛查 logcat。
+  - 验收：预检报告中的 `ADB background/foreground resume`、安装、启动、语法、服务端清退/schema/恢复测试和 manifest 校验均通过；证据见 `output/verification/G5/20260902-plan-check/result.json`。
+  - 边界：这只是单台 Android 的前后台局部证据，不代表锁屏、进程回收、换网、前台服务或双设备连接恢复通过；G3 整体仍为“已写代码”。
+
+- **建构 65 · 账号恢复往返与密码轮换局部验收（G3-A04 开始）**（已写代码 / 局部验证）
+  - 修补：新增 `scripts/test-recovery.mjs`，以 Node WebCrypto 复现移动端 PBKDF2 + AES-GCM 恢复包；覆盖身份创建、自举、正确登录、恢复解密、错误密码、未知账号、未设置恢复密码和密码轮换。
+  - 验收：`npm run test:recovery` 通过，服务器只比较恢复密码哈希并返回密文恢复资料，测试报告不写入私钥或真实身份指纹；预检会自动更新 `output/verification/G3/20260902/recovery-result.json`。
+  - 边界：原生多账号隔离、账号切换、真实设备迁移和设备丢失清除仍未完成，G3 继续保持“已写代码”，G2 双设备矩阵不受此测试替代。
+
+- **建构 64 · 阶段计划规范化与自动一致性检查（G0 文档基线补强）**（已写代码 / 局部验证）
+  - 修补：在 `stage-plan.md` 增加开发原则、证据先于勾选、失败路径、服务器边界和发布链隔离规则；明确 G0–G6 的阶段出口、依赖、回退条件和交付模板。
+  - 修补：新增 `scripts/check-plan.mjs`，自动检查 G0–G6 阶段总表、56 个任务 ID、状态值、证据列、本地文档链接，以及 `history.md` 日期倒序；`scripts/build-all.ps1` 和 `scripts/preflight.ps1` 已接入该检查。
+  - 验收：`node scripts/check-plan.mjs` 与 `scripts/preflight.ps1 -OutputRoot output/verification/G5/20260902-plan-check` 通过；证据见 `output/verification/G5/20260902-plan-check/result.json`。当前阶段状态仍以 `stage-plan.md` 为准，未提升任何产品出口。
+  - 边界：本次只强化计划与检查基础设施，没有把单台 ADB 启动或文档检查误记为双设备通过；当前联调产物仍 `sourceDirty=true`，不可发布。
+
+- **建构 63 · 统一发布前自动预检入口（G5-R04 开始）**（已写代码 / 局部验证）
+  - 修补：新增 `scripts/preflight.ps1`，统一执行桌面/移动/服务端 JS 语法检查、G4 清退与 schema 负向测试、当前产物清单校验，并在发现 ADB 设备时自动覆盖安装、启动 Android Debug APK、确认 `MainActivity` 前台状态和筛查最近 logcat。
+  - 验收：在设备 `EVED522831006340` 上完成 ADB 安装/启动/logcat，全部自动检查通过；报告见 `output/verification/G5/20260902-082724/result.json` 与 `result.md`。
+  - 边界：脚本明确记录单台设备不等于双设备通过，Playwright 页面回归和 `client/joint-test.mjs` 双实例联测仍需独立运行；当前产物 `sourceDirty=true`，不可发布。
+  - 当前联调产物沿用 `release/chat-for-world-0.1.0/manifest.json`：Windows NSIS `75FF607E22BD6206612A70040D3F7218F11938EF73BB93C37889D125532C42B5`，portable `EF1F289DEFE5548E59D73C87801E95A14EC1946F21899F2AED9D41A57B885C78`，启动器 `F038426E1718719EA735C3D0A9EF5C8B70D49DE319855725E5228D8026DD2AA1`，Android Debug APK `579290AC6E04EDB5723D5C0467808D54CAD4A9AB131182F3E0EA5BCC1C1151F4`，后台源码包 `223130429F31F77B2B9E6F05994F906E93FEFF7AC0345C67F68F507A9A78F6B4`。
+
+- **建构 62 · 服务端入口负向 schema 验收（G4-C06 局部收口）**（已写代码 / 局部验证）
+  - 修补：新增 `scripts/test-schema.mjs` 与 `server` 的 `test:schema` 入口；把构建前语法检查扩展到清退和 schema 验收脚本，防止只验证业务源码而漏掉运维测试。
+  - 验收：Registry 缺少指纹、非法昵称、缺少搜索参数；Signal/Relay 缺少 `to/from/data`、超大信封；非法 JSON 等负向请求均得到预期 400/413；证据见 `output/verification/G4/20260902/schema-result.json`。
+  - 边界：这是内存 DO 的入口校验局部证据，不等于线上 WAF、附件恶意输入、跨实例压测或 schema 版本迁移完成。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `75FF607E22BD6206612A70040D3F7218F11938EF73BB93C37889D125532C42B5`，portable `EF1F289DEFE5548E59D73C87801E95A14EC1946F21899F2AED9D41A57B885C78`，启动器 `F038426E1718719EA735C3D0A9EF5C8B70D49DE319855725E5228D8026DD2AA1`，Android Debug APK `579290AC6E04EDB5723D5C0467808D54CAD4A9AB131182F3E0EA5BCC1C1151F4`，后台源码包 `223130429F31F77B2B9E6F05994F906E93FEFF7AC0345C67F68F507A9A78F6B4`；`sourceDirty=true`，仅供联调。
+
+- **建构 61 · 半年未上线清退边界与可重复验收（G4-C08 局部收口）**（已写代码 / 局部验证）
+  - 修补：新增 `scripts/test-prune.mjs` 内存验收脚本，并加入 `server` 的 `test:prune` 入口；脚本覆盖 Registry 清退的 dry-run/apply、用户/指纹/昵称索引一致性、清退后同一指纹重新登记，以及 Signal/Relay 过期临时元数据清理。
+  - 边界：验证明确不接触客户端本地账本；服务端 `/admin/prune` 仍保留至少 180 天门槛、非生产命名空间保护和生产二次确认，真实 Cloudflare 环境演练尚未进行。
+  - 验收：`npm run test:prune`、Node 语法检查、`git diff --check`、Android Gradle Debug 构建、统一构建和 `verify-release.ps1 -AllowDirty` 通过；证据见 `output/verification/G4/20260902/prune-result.json`。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `DEBE2E1F2C8F8006AF94FC46E99A417B38520FE8649EED92FDF72111CE7EA27D`，portable `0C3632539FC36A242700B5454A8ACE0319797591E6DC24A1EDF62C0F90DE4174`，启动器 `43B4432883B1F434514A87D368D0BF07B264A5A794F145F1240DBBF53947B47E`，Android Debug APK `579290AC6E04EDB5723D5C0467808D54CAD4A9AB131182F3E0EA5BCC1C1151F4`，后台源码包 `011A21462E1265901A118401C44F8C26ED03A676966FAE68AA92B3541C9647BC`；`sourceDirty=true`，仅供联调。
+
+- **建构 60 · Android 系统网络变化监听与 WebView 恢复通知（G3-A05 局部收口）**（已写代码 / 局部验证）
+  - 修补：Android 壳申请 `ACCESS_NETWORK_STATE`，注册系统 `ConnectivityManager.NetworkCallback`，把当前在线状态和 Wi-Fi/蜂窝/以太网/VPN 传给 WebView；页面收到网络恢复后主动恢复信令 WebSocket 与联系人连接。
+  - 验收：Java/Gradle Debug 构建、统一构建、`verify-release.ps1 -AllowDirty`、ADB 覆盖安装和 `MainActivity` 前台启动通过；Debug WebView DevTools 验证 `MobileNet.onNativeNetworkChanged` 能更新 transport 并保留 `resume` 入口，最近 logcat 未发现应用级脚本异常。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `8E980F32EE1D4AEB1C09FE9C69F77EDF97D3E35E61B7940EF988C63A6E363553`，portable `DCE0C1C516226A1184854C0A0D8EA18C7706CED9E34C055D569C2AC98D207D9A`，启动器 `6EFF2C8BE410D965B1143B68BE7BC290D4810FEF5F506EDF242B7C28003FAF65`，Android Debug APK `579290AC6E04EDB5723D5C0467808D54CAD4A9AB131182F3E0EA5BCC1C1151F4`，后台源码包 `6F1CC9E010696EF81D8292B00534E9B50BC070FA295B6C2D9CB32FE9CD8C68AF`；`sourceDirty=true`，仅供联调。
+  - 未闭合：后台/锁屏/进程回收/断网换网真机矩阵、前台服务、FCM、多设备槽位和 G3 出口仍未完成。
+
+- **建构 59 · 移动 WebView 分块 IndexedDB 暂存（G1-F03 边界补齐）**（已写代码 / 局部验证）
+  - 修补：移动接收端新增 `receiving` 与 `chunks` 两类 IndexedDB 对象，按 `fileId`/`seq` 暂存接收分块、记录进度并支持任务超时/取消清理；网络层优先走该存储，只有 IndexedDB 不可用时才使用既有内存保护回退。
+  - 修补：完成阶段从持久化分块按序组装 Data URL，再沿用大小、SHA-256、附件落盘和 `attachment-ack` 流程；保存成功后清理接收临时任务，保存失败时保留任务供后续处理。
+  - 修补：元数据到达后会等待接收存储初始化再尝试完成，避免应用重启后“所有分块已在本地但没有新的分块”时停在接收状态；桌面原生缓存路径同步补上同一触发。
+  - 验收：`node --check mobile/net.js mobile/app.js`、统一构建和 `verify-release.ps1 -AllowDirty` 通过；新 APK 安装到 `EVED522831006340` 后，经 Debug WebView DevTools 对 `MobileAttachmentStore` 进行两块乱序写入、完成组装和清理回归，并在重启 APK 后确认已收分块可恢复。尚未注入真实加密 envelope 或进行大文件曲线，IndexedDB 尚未接入 Android Keystore 加密。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `17CAAE0248E978E75E614D841771F058E2C5438292996B934525A03A3C0A27AD`，portable `0CEC0DDC9828D6DA1739556E14A32C4D4FBC048398348FA279291571875CBAB4`，启动器 `D2DFE61BE3F17D13F594B49CA2E5573FC2BF045B3B40282EA1ACAC7568257BB8`，Android Debug APK `3DB2CAC2D47AFFC2C9D0AA49AF8937416658F7FC210BED9DAB6A8F4FD3252CB1`，后台源码包 `6F1CC9E010696EF81D8292B00534E9B50BC070FA295B6C2D9CB32FE9CD8C68AF`；`sourceDirty=true`，仅供联调。
+  - 边界：这不是移动附件成品化完成；完成阶段仍会生成完整 Data URL，跨重启续传、断点/缺块协议、数据库级加密和双设备附件证据继续未闭合。
+
+- **建构 58 · 当前联调 APK 单设备启动基线（G2-B01 局部验证）**（局部验证）
+  - 验收：使用附件接收改动后的统一 APK 覆盖安装到 TDTech TDT-MA01（Android 10 / API 29，`EVED522831006340`），强制停止后重新启动 `com.chatforworld.mobile.debug`；`MainActivity` 保持前台，最近 logcat 未发现应用崩溃、脚本异常或原生桥异常。
+  - 产物：APK SHA-256 `0BB8605F0619FC4A282EA153B05201CF48E8760D6DF942EC547ECDBBFD26900C`；证据在 `output/verification/G2/20260902/`。
+  - 边界：仅证明单设备安装/启动基线；双设备注册、P2P/Relay、阻塞消息、附件和网络矩阵仍未开始，不能替代 G2 真机联机出口。
+
+- **建构 57 · Windows 附件分块加密落盘与缓存读取修复（G1-F03 局部收口）**（已写代码 / 局部验证）
+  - 修补：桌面接收端不再把所有分块正文保存在 `parts[]`；每个分块使用独立 AES-GCM 密钥派生上下文加密写入 `attachments/incoming`，进度索引记录已收序号，完成后按序解密、计算文件级 SHA-256、写入正式本地加密缓存并清理临时块。支持乱序块、重复块和进程中断后的已写块恢复。
+  - 修补：修复 `client/attachments.js` 读取缓存时将整个索引项传给 `unwrapKey` 的错误，改为读取索引项的 `key` 字段；已落盘图片/文件现在可被重新读回。
+  - 修补：新增 preload/主进程接收 API（begin/chunk/progress/finish/abort），渲染网络层优先使用 Windows 原生分块缓存；没有该桥时保留移动/浏览器内存回退，并在元数据晚到时迁移已收内存块。
+  - 验收：Node 模拟 Electron 的乱序两块、SHA-256 读回、取消清理通过；Electron Debug 实例经 CDP 调用 preload API，`encrypted:true` 且读回内容一致；相关 JS 语法检查和 `git diff --check` 通过。证据在 `output/verification/G1/20260902/`。
+  - 未闭合：移动端流式持久化、跨设备传输、缺块清单/断点续传、暂停/取消 UI 和 G2 真机附件矩阵仍未完成，G1 继续保持局部验证。
+
+- **建构 56 · 云端入口限流第一版（G4-C02 局部收口）**（已写代码 / 局部验证）
+  - 修补：RegistryDO 按 IP、身份指纹和昵称对身份领取、登录、自举、取消自举、心跳、精确搜索和验证码校验建立一分钟窗口；SignalDO/RelayDO 对 WebSocket Upgrade、加密信令发送建立 IP、身份码、from/to 组合桶；Worker 编排层在好友通知进入内部 DO 前再做边缘限流。
+  - 修补：超限统一返回 HTTP 429、`Retry-After` 和 `retryAfter`，并通过 CORS 暴露 `retry-after` 供客户端退避；桶数量有 2048 上限并清理过期/最早项，避免异常请求把内存键无限放大；管理员重置/清退仍使用独立强认证入口。
+  - 验收：本地 Wrangler dev 启动成功；`/registry/identity` 正常请求返回 200；同一来源连续登录触发第 13 次请求返回 429，响应包含 `Retry-After`；`node --check server/src/dos.js server/src/worker.js` 与 `git diff --check` 通过。
+  - 证据：`docs/rate-limits.md` 记录入口、阈值、组合维度、客户端退避和生产复核要求；当前只能标记 G4-C02 为局部验证，尚无跨实例全局限流、Analytics 配额指标、告警和异常封禁证据。
+  - 统一构建：`build-all.ps1` 与 `verify-release.ps1 -AllowDirty` 通过；本次附件改动后的最新联调产物 SHA-256 为 Windows NSIS `8D705DFFD0BC6DBB76D7119BDCC3DB4B89CAB495FA96ED0F8FF0AD94CD2840C8`、portable `CC97BBD264C6933D802099563283B759026A34F7044F3A9D352484D7F43AFD6B`、启动器 `282D483D3DF3C625767653277EB9FB6298AEE8D39EA0B72D745543703C9AD811`、Android Debug APK `0BB8605F0619FC4A282EA153B05201CF48E8760D6DF942EC547ECDBBFD26900C`、后台包 `6F1CC9E010696EF81D8292B00534E9B50BC070FA295B6C2D9CB32FE9CD8C68AF`；`manifest.json` 标记 `sourceDirty=true`，仍不可作为发布包。
+
+- **建构 55 · Android Keystore 身份存储 bridge（G3-A01 开始）**（已写代码 / 局部验证）
+  - 修补：Android WebView 壳新增 `CfwNative` 同步桥，使用 Android Keystore AES-GCM 加密保存移动端身份 JSON；移动网络层启动时优先读取原生存储，首次发现旧 `localStorage` 身份会尝试迁移并清理旧副本，桥不可用时保留兼容回退。
+  - 修补：移动端“清除本机数据”现在同时删除 Keystore bridge 中的身份密文和旧 WebView 存储，避免测试重置后残留身份；桥接层不记录私钥、密码或消息明文。
+  - 验收：`node --check`（移动端与 Worker/DO）、`git diff --check`、Android Gradle Debug 构建、统一全平台构建、`verify-release.ps1 -AllowDirty` 均通过；测试机 `EVED522831006340` 安装并启动新 APK，启动后 `logcat` 未发现崩溃、脚本异常、网络错误或原生桥异常。
+  - 证据：`output/verification/G3/20260902/result.md`、`devices.json` 与对应 `manifest.json` 已归档；记录了 bridge 保存/读取/删除/删后重建 key 的直接回归，并明确区分“原生桥可用”和“应用身份迁移流程尚待验收”。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `E3FE94C37738592ACB3114DAD2F2278B60D1566A59EEFC38A8A5701D158C34C2`，portable `3F25D4380D9DECFEF56B7292F6DC21E259ED557EDDE84E9A4168F77CCA2FC121`，启动器 `D4FA92F5566BA282A71F43F074EFF57B816BA889C4979FD44D55A1B073AFD39C`，Android Debug APK `9A8CA9C6DFFD6099D501C708746A729E62A3CE70F20B8A06718EDB7CB9E89AA6`，后台源码包 `47638620CF36A1257942DA8BE9B13B88BABBAA70F8FB3235A0D08E45574F1922`。manifest 标记 `sourceDirty=true`，均为未签名联调产物。
+  - 未闭合：Keystore bridge 的原生保存/读取/删除、删后 key 重建及旧身份迁移已在 Debug WebView 直接验证，但真实账号首次注册、密码恢复、清理后重新登录及双设备设备槽位尚未通过；原生 X25519、Android 多账号隔离、FCM、前台服务、附件数据库加密和 G3 出口仍未完成。
+
+- **建构 54 · 附件完成确认与测试机启动回归**（已写代码 / 局部验证）
+  - 修补：桌面与移动网络层新增 `attachment-ack`。接收端完成本地缓存写入、大小和 SHA-256 校验后回 ACK；发送端在 ACK 到达前保持 `sending`，确认超时或失败回到本地任务重试。
+  - 修补：补齐 ACK 等待被提前中断时的 rejection 清理，避免元数据发送失败造成未处理 Promise；协议文档、阶段计划和 README 同步改为“协议已写代码、双设备证据待补”。
+  - 验收：两端 JS 语法检查、`git diff --check`、统一构建和产物清单校验通过；ADB 识别测试设备 `EVED522831006340`，新 APK 安装成功并启动 `com.chatforworld.mobile.debug/com.chatforworld.mobile.MainActivity`，启动后 `logcat` 未发现崩溃、脚本异常或网络错误。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `12851EA0AD01DC193559BF20C83D9C6484D657EB337B07BA09D00DB2D426657D`，portable `F21FCF979148E772CE2E18488930DC4AE985A989A9E02FF4BEA0435E9DE205B7`，启动器 `D61200825231893883ABFFB37E1C4232034BB828ED04777E2658F8063A276DF1`，Android Debug APK `8504A5752124ABCF34F1A73E6D7FAB96D22DF40129293F09C02304ECB2CF3E6C`，后台源码包 `47638620CF36A1257942DA8BE9B13B88BABBAA70F8FB3235A0D08E45574F1922`。manifest 标记 `sourceDirty=true`，均为未签名联调产物。
+  - 未闭合：附件接收仍是内存分块数组（已有资源保护阈值），暂停/取消/断点续传、真实双设备 ACK/恢复和 G2 矩阵尚未完成。
+
+- **建构 53 · 文字与附件本地传输队列（G1-F04 局部收口）**（已写代码 / 局部验证）
+  - 修补：桌面与移动端的文字消息继续使用本地 outbox，新增附件元数据任务；队列只保存 `fileId`、目标指纹、会话/消息 ID、元数据和重试时间，附件正文仍从本地加密缓存读取，不进入消息 JSON。
+  - 修补：按目标串行发送附件，沿用 DataChannel 背压、Relay 超时和退避重试；任务在进程重启后可恢复，成功后更新附件状态并移出队列，避免离线时直接丢失上传任务。
+  - 修补：桌面与移动端读取旧存档时兼容文字任务和附件任务，未知任务类型会过滤；接收端消息 ID 去重保持不变。
+  - 验收：桌面/移动/服务端 JS 语法检查、`git diff --check`、全量统一构建、`verify-release.ps1 -AllowDirty`、根网关及服务端 dev/staging/production Wrangler dry-run 通过；Playwright 窄屏运行时无页面错误，并验证移动文字任务离线时持久化为 `✓×`、设置重试时间，恢复连接后移出队列并变为 `✓`；另验证附件任务读取本地缓存后完成 `queued → sending → complete` 并移出队列。尚未完成真实双设备附件队列、暂停/取消/断点和接收端确认验收。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `E8024FE132FECA043F979188E3EB5E190E7EB09A63D79F7EE194288D9393EBA0`，portable `01D812E4457D5136FAF10A25AFE7F640FF1D48AFDB83B812CF1A12CAC4A88291`，启动器 `DA44BC737E80C50B1789BA3A61B8AF2D23BA5EB8A18FE9A761C2278DCA3910E5`，Android Debug APK `21EFDC6E89D61EB9505FBD27C48AD2770851BB1C5CA59FB1DE08CA9498EB172F`，后台源码包 `47638620CF36A1257942DA8BE9B13B88BABBAA70F8FB3235A0D08E45574F1922`。manifest 标记 `sourceDirty=true`，均为未签名联调产物。
+  - 文档同步：`plan.md`、`stage-plan.md`、`readme.md` 与 `docs/protocol-schema.md` 已将“本地队列已写入代码”和“附件断点/接收确认未验收”分开记录。
+
+- **建构 52 · Alpha 基线快照与回滚证据**（已写代码 / 局部验证）
+  - 修补：新增 `scripts/create-baseline.ps1`，从当前工作区封存源码、协议、计划、历史和构建脚本，排除依赖、缓存、构建产物及本机 SDK 路径，并生成同版本 JSON 清单。
+  - 验收：快照内容检查通过，确认保留 `client/build` 品牌资源且不包含 `node_modules`、Android 构建目录、`.wrangler` 或 `local.properties`；快照 SHA-256 为 `C473A8E3726E1AED65BD50FFC17297061BE1809B06BDF35B848A8A53CFF50454`，文件数 85。
+  - 边界：快照记录 `sourceCommit=6c62a501c595ebc3ba5f8b40d405a14406c24a65` 与 `sourceDirty=true`，因此 G0-E01 只能提升为“局部验证”，仍需用户确认后在干净工作区建立正式 Alpha 标签。
+
+- **建构 51 · 移动网关 Wrangler 项目名规范化**（已写代码 / 局部验证）
+  - 定位：根目录网关配置的项目名为 `chat for world`，不符合 Wrangler 仅允许小写字母、数字和短横线的约束；直接运行 Wrangler 会在配置解析阶段失败。
+  - 修补：将根配置项目名改为合法且与已部署 Pages 项目一致的 `cfw-mobile-gateway`；服务端仍强制使用 `server/wrangler.toml`，不与网关配置混用。
+  - 验收：根配置 `wrangler deploy --dry-run` 成功读取移动静态资源；三套服务端环境显式配置 dry-run 仍通过。该修补不改变账号、消息或附件协议。
+
+- **建构 50 · 统一产物来源标记补强**（已写代码 / 局部验证）
+  - 修补：统一构建 manifest 现在除 `sourceCommit` 外，记录工作区是否存在未提交改动、状态摘要 SHA-256 和 Node/npm/PowerShell/声明中的 Wrangler/Gradle 工具链版本；当源码来自脏工作区时，产物不再伪装成干净提交构建。
+  - 修补：新增 `scripts/verify-release.ps1`，逐项回算 manifest 中的路径、字节数和 SHA-256；默认拒绝脏工作区，只有显式 `-AllowDirty` 才允许验证联调包。
+  - 验收：PowerShell 脚本解析、桌面/移动/服务端 JS 语法检查、`git diff --check`、三环境 Wrangler dry-run 和全量统一构建通过。当前 manifest 明确标记 `sourceDirty=true`，因此本轮产物只作为联调包，不构成 Alpha 基线或可发布版本。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `1440712B00E37561C18C5BD9FB721FBABE2D4FA52733E4D5D1FC40C0A4DEFA38`，portable `D692115791DC30C5F1CDEC2E0AF84C247C995A92C0247C148AF90E70C8AB0E4F`，启动器 `B5F27A9711FDAB1090844514C51C636DE44DC71C2F407FA37E467095EC8975F0`，Android Debug APK `210F825914D866475BBAD6BCA97CFB881D6AB6B0DB01F29A7A7D4649821D0F05`，后台源码包 `47638620CF36A1257942DA8BE9B13B88BABBAA70F8FB3235A0D08E45574F1922`。
+  - 未闭合：G0-E01 基线标签、环境线上负向测试、双设备矩阵、Android Keystore 和正式签名仍未完成；工作区清理必须由用户确认后再做，不能用删除方式伪造基线。
+
+- **建构 49 · Wrangler 配置选择固定与三环境复核**（已写代码 / 局部验证）
+  - 定位：仓库根目录的移动网关 `wrangler.jsonc` 会被 Wrangler 向上搜索误选，服务端从 `server/` 部署时可能读取到错误项目并报环境不存在。
+  - 修补：服务端 `dev`、`deploy:dev`、`deploy:staging`、`deploy:production` 和 `deploy.ps1` 均显式指定 `server/wrangler.toml`；三环境 dry-run 均确认 `REGISTRY/SIGNAL/RELAY` 绑定和 `CFW_ENV` 正确。
+  - 验收：语法检查、差异检查、三环境配置 dry-run、后台压缩包内容检查和全量统一构建通过；仍未进行真实线上权限负向测试和双设备联机验收。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `5BCC81DE9499C8ADF747F4066C630A63377BC4B45EF232F680A083ECF0EC50E3`，portable `97217BC870F64DFC54D7B4C0B1FC5860CDB69F9CC8C5A164EC52A830F60D6B85`，启动器 `AE84C90CA48CBF7A7986EDF346AF1F07F5CD84C74A36047B83C40EE70EDA538E`，Android Debug APK `210F825914D866475BBAD6BCA97CFB881D6AB6B0DB01F29A7A7D4649821D0F05`，后台源码包 `47638620CF36A1257942DA8BE9B13B88BABBAA70F8FB3235A0D08E45574F1922`。均为未签名联调产物。
+
+- **建构 48 · 入站边界与发布包一致性**（已写代码 / 局部验证）
+  - 安全边界：服务端 `/signal/send` 与 `/relay/send` 现在校验 `to/from/data` 类型和 128 KB 信令包上限；桌面/移动端拒绝超长或形状错误的加密 envelope，继续由附件分块校验限制资源。
+  - 运维边界：生产环境全量 `/admin/reset` 必须携带 `x-admin-confirm: reset-production`；后台压缩包按 `server/package.json` 动态取版本，并包含 `ENVIRONMENTS.md`，构建脚本不再依赖固定后台版本号。
+  - 验收：三套 Wrangler dry-run、服务端内存清退测试、桌面/移动/服务端 JS 语法检查、`git diff --check`、Playwright 移动状态符号冒烟（本地阻塞消息显示 `✓×`）和全量统一构建通过；仍未替代线上权限负向测试或双设备矩阵。
+  - 最新联调产物（`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `FF3CAF6BE38B0F951685538A62460E111D852930D8C8231797C17D48C22EF91A`，portable `13298B822C6BFCC45F6D3ABE88DCC24BF7FCDBE1F1DF2D60CD441BBF0D6C8A01`，启动器 `EF9238BCCF53B03E244B0235EFDDE4B6B179BEF23A76DC843C5987B5E812BD31`，Android Debug APK `210F825914D866475BBAD6BCA97CFB881D6AB6B0DB01F29A7A7D4649821D0F05`，后台源码包 `9E19ACE718AE03535A88999FC148ADF034EFB8BBCE7A2FD18E94BF033B73A908`。均为未签名联调产物。
+
+- **建构 47 · 附件发送背压与在线语义收口**（已写代码 / 局部验证）
+  - 修补：桌面与移动端的直连 DataChannel 在缓冲量超过阈值时等待 drain；Relay 请求增加 10 秒超时，针对可重试错误最多重试 3 次，明确收到 `delivered:false` 时报告“对方未在线，消息已保持本地阻塞”，避免把未接收误记成发送成功。
+  - 修补：附件发送任务记录 `fileId`、总块数、已发送块数和状态，向 UI 提供可选进度钩子；接收端按 `fileId` 设置 5 分钟超时、校验总块数一致性和文件字节数，超时/大小错误进入失败回调。
+  - 边界：当前仍是内存分块数组和 Data URL 读入，未实现流式磁盘写入、对端接收确认、跨进程/跨重启断点续传、暂停/取消和“我的共享”队列；这些继续留在 G1，不把本轮代码写成附件成品。
+  - 验收：桌面/移动/服务端 JS 语法检查与 `git diff --check` 通过；Playwright 移动欢迎页冒烟通过；统一构建入口重新生成带 SHA-256 的版本目录。此前联调产物为 Windows 安装包 `27CFDA4DF3AD7F5D866484273B7B3D8B2ABDEDC39064706EA85FA48A3816B386`、portable `8E958A6FEFA5775DAA375498AF9C94BFC4EF7385485CC01293ECC190807D80D9`、启动器 `0AE317E1ADBE1BA99C00FE55DC7C1BFE39DDCA611155AAFA2D46D7A83724E3AA`、Android Debug APK `C04D47457D71F0C041557D979168BDD36013AC9D7C858D4B0F0093C9DDA170F8`、后台源码包 `7C33CF3DED967ADD2A8DD2317A78D9B7871155AFDBC8B3682E54D12A54370351`；尚未进行 Windows↔Android 双设备附件失败注入，G1 仍为“局部验证”。
+
+- **建构 46 · 环境隔离、统一构建与测试数据清退边界**（已写代码 / 局部验证）
+  - 工程：新增 `scripts/build-all.ps1` 作为 Windows、Android、后台源码包的统一构建入口，按版本目录输出并生成 `manifest.json`（提交号、UTC 时间、平台、类型、字节数和 SHA-256）；本轮构建源提交号为 `6c62a501c595ebc3ba5f8b40d405a14406c24a65`。
+  - 工程：后台压缩包改为从 `server/package.json` 读取版本号，并随包携带 `ENVIRONMENTS.md`，避免客户端版本升级后仍输出固定的 `0.1.0` 后台文件名。
+  - 环境：`server/wrangler.toml`、`server/deploy.ps1` 和 `server/ENVIRONMENTS.md` 固化 dev/staging/production 三套 Worker 名称与 Durable Object 命名空间；三套环境显式声明 DO 绑定并通过 Wrangler dry-run 验证；移动网关通过 `CFW_ORIGIN` 指向对应环境，默认部署不再误写生产客户端地址。
+  - 运维：新增受保护的 `/admin/prune`。默认 dry-run，只接受至少 180 天以前的截止时间；注册表按 `lastSeen` 清理服务端身份/昵称索引，信令/路由仅清理带排队时间的临时元数据；dev/staging 实际执行要求 `e2e-` 等命名空间或显式管理确认。生产全量 `/admin/reset` 另需 `reset-production` 明确确认。`scripts/prune-test-data.ps1` 提供预览与执行入口，不触碰客户端本地账本。
+  - 验收：`node --check`（Worker/DO）、注册表与信令清退逻辑的内存存储测试、三套环境 Wrangler dry-run、`git diff --check`、Android Debug 构建、Windows NSIS/portable/启动器构建和后台压缩包构建通过；页面 Playwright 冒烟保持通过。该结果仍是“局部验证”，未替代真实 Cloudflare 三环境和双设备证据。
+  - 统一产物（环境隔离复核构建，`release/chat-for-world-0.1.0/manifest.json`）：Windows 安装包 `4960A2A4FACE6F8E643163B6840067510609E3532D9F20A4E1A3994404A6C4FB`，portable `C3FF1C191BB844B3BFD34A325B21919BCC30DC9A90534254C9A69A0B473F2F4B`，启动器 `F9F7AAEA71AE3ACDE775953A2AF1E837943D7670ED700E56C5A90D29B25713FF`，Android Debug APK `3680EA204EF60F07F72B09CA1D1C8A6FAA93C16AEABC5916C688ABE78E33A98F`，后台源码包 `7C33CF3DED967ADD2A8DD2317A78D9B7871155AFDBC8B3682E54D12A54370351`。均为未签名联调产物。
+  - 未闭合：G0-E01 基线标签、三环境线上负向访问测试和设备证据仍未完成；`/admin/reset` 仍是仅限演示环境的全量清空，不作为生产日常清理；G1 附件传输的流式背压、超时重试、断点续传和任务队列继续保持局部验证。
+
+- **建构 45 · 附件元数据与本地缓存第一版**（已写代码 / 局部验证）
+  - 修补：桌面新附件消息改为发送 `fileId`、名称、类型、大小、块数等元数据，附件本体写入 Electron `safeStorage` 包装密钥的本地加密缓存；持久化聊天记录只保留可恢复的引用。
+  - 修补：移动试用壳增加 IndexedDB 附件缓存，消息历史只保留附件元数据；收到独立附件分块后再补齐图片预览或文件记录。
+  - 修补：桌面与移动端增加 `attachment` / `attachment-chunk` 加密协议处理，按约 48 KB 字符分块，校验文件标识、总块数、序号和块大小；保留旧 `img/fileData/big` 兼容输入。
+  - 精修：接收端在重组后计算 SHA-256，校验失败进入明确的“传输失败”状态；消息元数据采用白名单，禁止 `dataUrl`、缓存密钥和内部字段回写本地账本；发送消息到达时会把附件元数据登记到接收分块器，避免为省请求而重复发送头包。
+  - 安全边界：接收附件 MIME 做白名单归一化，图片只允许常见位图格式，HTML/SVG/脚本类文件降级为 `application/octet-stream`，避免把远端元数据直接变成可执行的 Data URL。
+  - 验收：桌面/移动 JS 语法检查、Android Debug 构建、Windows Electron 构建和 Playwright 页面冒烟通过；本轮最终 Windows 安装包 SHA-256 为 `2A8A37441EA560DD917C813F1A3AE57C53753778C9E96ACBD58E3EA71898CBBF`，portable 为 `A63601D2281E49FFB3F70C6F6A49E6AD84BA23E261F5B44B5C1FCD9E7761AD96`，Android Debug APK 为 `6266E708DDCC9D4DDD9BB8BD19EF4DC539516B650F96A83C05E60CDB86FF0A44`；此前构建 hash 仍保留在旧历史条目中。这只能证明代码、构建和单端页面路径。
+  - 未闭合：移动缓存尚未进入 Android Keystore，旧历史迁移、流式背压、SHA-256 完整校验、断点/失败恢复、上传队列和 Windows↔Android 双设备附件证据仍未完成；G1 继续保持“局部验证”。
+  - 文档同步：`readme.md`、`plan.md`、`stage-plan.md`、`docs/issues.md`、`docs/protocol-schema.md` 和 `demo.html` 已改为区分新路径与旧兼容路径，不再把附件标为完成。
+
+- **建构 44 · 产品化阶段执行计划**（计划文档，无新增功能代码）
+  - 将 `plan.md` 保持为 G0–G6 的路线、边界和阶段出口，新增 `stage-plan.md` 作为执行层，按任务 ID 拆分依赖、状态、证据、验收和回滚条件。
+  - 明确五种排期/成熟度表达：未开始、已写代码、局部验证、双设备通过、可发布；任何 `[x]` 或构建成功都不能替代真实设备证据。
+  - 固化证据归档结构：`output/verification/<阶段>/<日期>/` 下记录结果、设备网络、脱敏日志、截图和构建 manifest；正式产物按版本目录隔离。
+  - 将 G0–G5 的出口改为可检查清单，并把 Win↔Win、Win↔Android、Android↔Android、异常恢复、附件校验、云端运维和签名发布纳入明确门槛；G6 继续暂缓。
+  - 当前判断不变：G0 未开始；G1/G2/G4/G5 仍为局部验证；G3 未开始；G6 暂缓；没有阶段达到“双设备通过”或“可发布”。
+  - 本次仅更新计划与索引，没有宣称新增功能已完成；下一阶段入口为 G0 基线冻结。
+
+- **建构 43 · Alpha 产品化重规划**（计划重制，无新增功能代码）
+  - 结论：项目已经跨过概念原型，进入“可联机早期 Alpha”；核心路线（Windows、Android WebView、Cloudflare、账号恢复、搜索、好友验证、P2P/Relay、加密文字消息）成立，但距离普通用户长期使用仍有明显差距。
+  - 基线评估：产品/架构 75%、Windows 65%、Android 40%、云端 60%、UI 45%、测试与发布 35%、安全 50%；这些百分比只用于排期和风险沟通，不作为验收标准。
+  - 决策：活动计划从旧 B 编号切换为 G0–G6——G0 基线冻结、G1 体验与附件、G2 真机可靠性、G3 Android 正式壳、G4 云端与安全、G5 发布工程、G6 体验增强。旧 B1–B42 只保留作历史追溯。
+  - 排序：冻结功能 → 完成附件本地缓存/分块/校验/恢复 → 关闭 B20 真机矩阵 → 将 WebView 试用壳升级为 Keystore/通知/后台完整的正式 Android 壳 → 补云端运维和正式发布链 → 最后扩展非核心体验。
+  - 范围决策：Android v1 暂保留 `mobile/` 共享页面，不立即重写 React Native；公开 Beta 至少要求两台 Android + 一台 Windows 完成 Win↔Win、Win↔Android、Android↔Android 和异常恢复矩阵。
+  - 产品规则补充：每个账号最多 2 台 Windows + 2 台 Android；自有设备自动显示为“我的电脑 / 我的手机”，无需邀请。文字消息必须在双方联通后发送，`✓×` 为本地阻塞队列、`✓` 为已收未读、`✓✓` 为已读；服务器不保存离线正文。
+  - 数据规则补充：用户通常不主动注销或清除本地账本；管理员可清退超过 6 个月未上线的服务器登记、路由和临时元数据，但不删除本地聊天、空间或附件。FCM 仅预留给视频电话等紧急控制请求和安全提醒。
+  - 产物：`plan.md` 重制为当前 G0–G6 活动路线，旧 B1–B42 详情不再在计划中重复维护；四级状态口径继续有效。
+
+- **建构 42 · 全局文档状态审计**（文档修订，无新增功能代码）
+  - 发现：`plan.md` 曾把 B14 图片/文件传输勾选为完成，但桌面 `persistState()` 会剥离 `img/fileData`，附件仍以 Data URL 临时携带，历史恢复与跨设备预览没有闭环。
+  - 发现：`readme.md` 对移动端身份和消息链路的表述过于接近正式产品；实际 `android/` 是复用 `mobile/` 的 WebView Debug 试用壳，原生 Keystore、FCM、后台保活、系统文件下载和签名发布均未开始。
+  - 修订：四大文档统一使用四级状态；区块 `[x]` 只代表代码已写，B1–B19、B21–B24 和 B32–B41 的当前最高证据统一标为“局部验证”，B20 保持未完成，B25/A0–A5 标为原生未开始。
+  - 当前证据：`node --check`（桌面/移动 JS）、`git diff --check`、Gradle `assembleDebug`、Playwright 移动聊天消息 DOM 检查均通过；Debug APK `30B9DF105DA5A492E807B1B3FBB8C95AF6AB259640CD0B3663FC20598BD140E6` 已安装到 Vivo 测试机并启动 `MainActivity`。这仍属于局部验证。
+  - 进度快照：当前计划审计区块 33 个已有代码并完成局部验证（23 个基础区块 + 10 个移动试用扩展；B31 为由 B24 覆盖的历史设计纪要，不重复计数），0 个区块达到“双设备通过”，0 个客户端版本达到“可发布”；B20 未完成，B25/A0–A5 原生 Android 未开始。
+  - 结论：当前没有任何完整产品能力达到“双设备通过”，没有客户端版本达到“可发布”；下一步先闭合附件本地缓存/校验和真实双设备回归。
+
+- **建构 41 · 低消耗网络策略**（已写代码 / 局部验证）
+  - 修补：移动端页面隐藏时不为已失败的 WebSocket 槽位启动新重连，回前台自动补建；已建立的连接保持，避免当前无推送机制时漏收消息；桌面/移动在线心跳统一从 30 秒调整为 45 秒。
+  - 优化：WebRTC ICE 候选在 120 毫秒窗口内合并为 `ice-batch`，接收端兼容旧的单条 `ice`，减少握手阶段的 `/signal/send` 请求。
+  - 边界：桌面端仍保持托盘常驻长连接；外部请求防护继续由 Cloudflare Analytics 与限流规则负责。
+  - 验收：Windows 安装包已重建，SHA-256：`F38F1D7E669D5F6D004C05CF51E6C48E79CA644F18847A1FB07BFB642A6981AE`；Android Debug APK 已重建，SHA-256：`2CEA7A380ADF8C272D10472A74932EA763AD2BF680C24E6F27E3058E0E20492B`；Playwright 已通过移动端聊天/通讯录/空间/文件四页导航。portable 仍被当前运行实例占用，暂保留旧文件；真机前后台恢复与 P2P 回归待执行。
+
+- **建构 40 · 配额异常与客户端重连退避**（已写代码 / 局部验证）
+  - 定位：Windows 取消自举时，云端已清理的旧身份码会返回 `unknown code`；旧版桌面/移动 WebSocket 在失败时固定 2.5–3 秒重连，可能把免费 Workers 日请求配额迅速放大。
+  - 修补：取消自举遇到旧码先用本机 X25519 身份重新领取新码并提示重新自举；桌面与移动端 WebSocket 改为指数退避（上限 30 秒），隐藏页面暂停，前台/联网恢复再连接，并清理旧连接槽位。
+  - 安全核对：仓库未发现 Cloudflare/API 管理令牌明文；90% 配额更符合请求放大假设，是否存在外部访问需由 Cloudflare Analytics 与令牌审计确认。
+  - 验收：桌面/移动 JS 语法检查与差异检查通过；Windows 安装包已重建，SHA-256：`EE15E95AFF7FB07BE9413E75F652660E118158C33450587CA9EBD24A9EF23269`；Android Debug APK 已重建，SHA-256：`9051D4854FF50964030FBD92E9BEECB3E18EB8E10A0E66C3B5228DE24D0CE3F2`。portable 旧文件因当前运行中的实例占用，待退出后覆盖更新。
+
+- **建构 39 · 云端清理后的旧身份码自愈**（已写代码 / 局部验证）
+  - 定位：全量清理云端演示注册表后，Windows 本地存档仍显示旧身份；Android 按昵称查询云端自然返回无此账号。
+  - 修补：Windows 心跳收到 `unknown code` 时，使用现有本机密钥重新领取身份码，保留本地数据并要求重新自举；移动登录页区分“服务器无此昵称”和密码错误。
+  - 验收：移动/桌面 JS 语法检查通过；架构确认两端共享同一 Worker/DO，Pages 仅为移动兼容入口。
+
+- **建构 38 · Android 试用端前后台恢复与连接诊断**（已写代码 / 局部验证）
+  - 修补：移动端网络层增加 WebSocket 槽位恢复、在线事件和页面回前台重连；失败/关闭的 PeerConnection 会重新创建；Android Activity `onResume` 主动触发恢复，销毁前停止网络。
+  - 体验：账号侧栏新增“连接诊断”，展示信令、中转、网络与联系人 P2P 状态，提供手动重新连接，不暴露身份密钥、验证码或消息。
+  - 验收：Android Debug APK 构建成功；移动 JS 语法、Java 编译、`git diff --check` 通过。APK SHA-256：`95ADCB77F821912A21014002D08F4D9997E66BEDE73A3F3D8ADD78C97D4894C6`。
+
+- **建构 37 · 网络链路、登录恢复与交付环境收口**（已写代码 / 局部验证）
+  - 定位：Pages 网关把 WebSocket 的 101 响应重新包装成普通 Response，线上返回 1101/500；手机因此没有信令/中继连接，桌面端出现“公钥已交换但一直连接中”。
+  - 修补：网关对 101 直接透传；桌面/移动端统一单向 offer 规则并增加一次幂等重发；移动端当前聊天会刷新 P2P/中继状态。两套无缓存独立浏览器会话真实完成注册、加好友，双方 `connectionState=connected`、DataChannel=`open`，并完成双向加密消息。
+  - 账号：新增 `/registry/login` 和 PBKDF2 + AES-GCM 加密恢复包；移动端首启设置密码、登录页恢复身份，账号侧栏可为旧账号补设恢复密码。服务器不保存明文密码或私钥。
+  - UI：通讯录详情移除置顶/免打扰，空间联系人和文件会话接入统一右键菜单；桌面飞页去除 backdrop blur，改为轻量合成动画。
+  - 环境：设备截图归档到 `output/screenshots/device/`；交付包整理为 `release/chat-for-world-0.1.0/windows|android|backend`，旧 ZIP 放入 `release/archive/`；README 补充稳定目录与构建约定。
+  - 验收：Worker/Pages 网关部署成功，回归账号已清除；桌面 NSIS/portable 和 Android Debug APK 重建，APK SHA-256：`DD2B3C5C50048770F4BF7CB230A0EBBCA0398298754309BBBF2CAACDBACAA85A`。
 
 ### 2026-09-01
+
+- **建构 36 · 演示环境清零与移动端首启收口**（代码建构完成；当前：局部验证）
+  - 定位：手机端仍显示 `niki`、同名和测试群，底部导航退化为四个无样式字符按钮；桌面端旧存档/种子也会让未登录状态看起来像已登录。
+  - 修补：移动端移除全部运行时演示数据，新增真实首启注册页（身份码申请 + 唯一昵称自举）；新增顶部账号侧栏、设置/修改自举/重注册入口，底部导航改为 SVG 图标与安全区布局。
+  - 桌面端正式包关闭自动种子，旧存档恢复过滤非真实联系人；本机清理按钮现在删除加密 app-state 并重置身份。
+  - 服务端新增 Secret 保护的 `/admin/reset`，覆盖 Registry/Signal/Relay 三个 Durable Object；已执行一次性全量清理，结果 `registry=0, signal=1, relay=0`（信令残留 1 条已删除）。
+  - 验收：JS 语法检查通过，Android Debug APK 构建成功，线上重置接口返回 200；管理令牌仅在本机进程中使用。
+
+- **建构 35 · 移动端加好友链路**（代码建构完成；当前：局部验证）
+  - 定位：移动端搜索结果此前只是静态卡片，没有“添加好友”入口；Pages 网关仅代理 `/registry/search`，好友验证 POST 无法到达 Worker。
+  - 修补：搜索结果增加添加按钮和验证码飞页；通过 `/registry/verify` 校验后调用 `/signal/notify-add`，成功后写入本地真实联系人并创建会话，联系人档案可持久化。
+  - 网关：统一代理 `/registry`、`/signal`、`/relay` 的 GET/POST/OPTIONS；服务端允许未设置验证码的公开自举成员直接通过验证，并保留带验证码成员的哈希校验。
+  - 验收：线上临时账号完成身份创建、自举、搜索、无验证码验证、好友通知（离线暂存）和取消自举回归；Android Debug APK 构建通过。实机当前处于锁屏，待解锁后覆盖安装确认 UI。
+
+- **建构 34 · 移动网络网关与搜索修补**（代码建构完成；当前：局部验证）
+  - 定位：真实测试机将 `chat-for-world-server.leleou209.workers.dev` 解析到不可用地址，Chrome 直开同样返回 `ERR_CONNECTION_TIMED_OUT`；主机访问 Worker 正常，因此不是 Registry 搜索逻辑或空结果。
+  - 修补：新增 `mobile-gateway/_worker.js`，部署 Pages 项目 `cfw-mobile-gateway`，生产地址 `https://cfw-mobile-gateway.pages.dev`，边缘转发仍落到原官方 Worker/RegistryDO；移动端默认 API 改为该网关。
+  - 兼容：保留移动端自定义服务地址；将 Service Worker 缓存升级为 v2，避免更新 APK 后继续加载旧 `app.js`。
+  - 验收：主机、Vivo V2339FA 实机均能从网关返回 `niki` 的在线注册记录；APK 重新构建通过。
+
+- **建构 33 · Android Debug APK 试用壳**（代码建构完成；当前：局部验证）
+  - 新增独立 `android/` Gradle 工程，使用原生 Java Activity + WebView 直接承载 `mobile/` 页面资源，补充返回键、系统文件选择器、泡泡鲸应用图标和网络权限。
+  - Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`，包名 `com.chatforworld.mobile.debug`；保留官方/自定义 Cloudflare Worker 搜索入口。
+  - 验收：Gradle 构建成功；本机 Android 16 模拟器安装、启动成功；日志未发现 `FATAL EXCEPTION`。正式 Android 身份、WebRTC、FCM、后台保活仍留在 B25。
+
+- **建构 32 · 移动端轻量 Web/PWA 试用版**（代码建构完成；当前：局部验证）
+  - 新增 `mobile/` 静态前端，提供聊天、通讯录、空间、文件管理四页，底部导航、联系人详情、空间资料编辑、文件分类和“添加联系人”飞页。
+  - 搜索成员真实请求当前 Cloudflare Worker `/registry/search`；服务器地址支持在移动端设置中切换；本地演示消息和“我的共享”队列可用于部署试用。
+  - 增加 PWA manifest、Service Worker 和泡泡鲸图标；明确不伪造正式身份密钥，原生 Android/WebRTC/FCM/后台保活仍留在 B25。
+  - 验收：Playwright 390×844 检查聊天发送、四页切换、空间选择、通讯录详情；静态资源加载正常，无横向溢出。
+
+- **建构 31 · Windows 信息架构精修 + Android 工具链配置**（代码建构完成；当前：局部验证）
+  - Windows：一级导航固定为聊天/通讯录/空间/文件管理；二级左栏按一级页面切换；三级右侧分别承载联系人资料、对象空间和会话文件详情；“添加联系人”飞页统一自举/搜索；文件分类改为“下载/我的共享”，补充 P2P 上传者在线依赖、排队与共享并发人数入口。
+  - 验收：Playwright 已通过通讯录、空间、文件页面切换，联系人右键菜单，添加联系人→自举/搜索飞页，文件会话列表包含群聊，以及 390px 无横向溢出。
+  - Android：确认 Java 17、Android SDK/Emulator/Command-line Tools 已安装；用户级 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 与常用 SDK 路径已配置，`adb` 和模拟器版本检查通过；暂不创建 `mobile/` 工程。
+  - 交付：NSIS 安装包、portable 包与泡泡鲸图标启动器均已按本轮界面精修重新生成。
+
+- **B25 安卓端计划更新**
+  - 结果：已在 `plan.md` 置顶新增 Android A0–A5 设计计划，暂定 React Native CLI + TypeScript，覆盖身份与本地数据、聊天/通讯录/空间/文件管理、在线态与推送、文件传输、安全测试和 APK/AAB 发布。
+  - 当前状态：A0–A5 尚未开工；桌面 renderer 仅作为 390px 响应式视觉基线，尚未生成 Android 安装包。
+
+- **建构 29 · B24 桌面导航与资料管理收口**
+  - 结果：顶栏新增聊天/通讯录/我的空间/文件管理四主页面；移除身份栏重复的“我的空间”；新增会话文件索引（全部文件、正在下载、我的上传、按会话筛选）；聊天列表与通讯录共用联系人右键菜单；应用窗口、托盘和 Windows 构建图标切换为泡泡鲸。
+  - 验收：Playwright 已通过四页切换、右键菜单和 390px 响应式无横向溢出检查；NSIS/portable 已重新打包。
+
+- **B19/B20 线上发布验收**
+  - 使用有效 Cloudflare OAuth 授权部署 `chat-for-world-server`，线上地址为 `https://chat-for-world-server.leleou209.workers.dev`；Worker/Registry/Signal/Relay 与 CORS 均已验证。
+  - 重新打包 NSIS 与 portable 客户端；两份 portable 实例连接线上服务完成 B20 联测，15/15 通过，覆盖好友、E2E 消息/回执、中继、空间同步、撤回与 `enc:true` 本地存档。
+  - B20 仍保留未勾选：当前双实例运行在同一台主机，待两台真实机器及 Windows computer-use 防火墙确认完成最终验收。
+  - 追加修复：发布包启动旧存档时自动把 localhost 官方服务迁移到线上 Worker，并在设置→服务器→官方服务连接窗口验证迁移结果。
 
 - **Presence 在线态修补**（客户端 `app.js`）
   - 问题：Cloudflare Durable Object 不会感知 Electron 进程是否正常退出；原实现只依赖 30 秒心跳，因此正常关窗后最多保留一个 65 秒窗口，且启动恢复时要等下一轮心跳。
@@ -17,7 +438,46 @@
   - 计划：隐藏 Electron 原生深色标题栏与默认图标，按页面视觉 Token 自定义品牌、标签和窗口控制。
   - 结果：无边框窗口 + 应用内拖拽标题栏完成；“聊天 / 我的空间”标签、连接状态和最小化/最大化/关闭按钮均可用。真实窗口截图确认主界面从标题栏下方正确布局。
 
+- **B23 本地账号与昵称身份收口**
+  - 计划：回应“未登录却能看到聊天”“我的空间应独立成页”“本地多账号切换/改名”“身份码不便外发”四项体验问题。
+  - 结果：首启向导期间隐藏聊天导航，已有本机账号仅在本地存档恢复后进入会话；“我的空间”改为主导航独立页面；新增本地账号目录、账号列表、新建并重启切换，账号之间隔离身份密钥/好友/聊天记录；昵称改名时同步当前服务器。RegistryDO 增加昵称唯一索引与冲突 409，旧昵称改名后释放；搜索结果不再展示身份码或标记 key，好友仍通过验证码确认，身份码仅留在客户端与服务器内部。完成 Local Worker 端点回归、Playwright 页面交互和 NSIS/portable 重打包。
+
+### 2026-08-31
+
+- **B19 OAuth 回调修复**
+  - 定位 Windows 全局 Wrangler 将 OAuth 回调绑定到 `::1:8976`、浏览器访问 `localhost` 失败，以及旧全局刷新令牌导致登录卡住的问题。
+  - 增加项目内 `npm run login`：使用 IPv4 优先、项目独立授权缓存和关闭非必要 metrics；部署脚本复用同一入口。
+  - 已验证 `127.0.0.1:8976` 可建立回调连接；线上部署仍需用户完成 Cloudflare 授权。
+
+- **建构 25 续 · B19 授权路径补强**
+  - 结果：发现过期 OAuth 会话会让 Wrangler 在 `whoami` 阶段长时间等待；部署脚本改为直接进入 OAuth，或优先使用当前 PowerShell 会话的 `CLOUDFLARE_API_TOKEN`，并在自建文档补充临时令牌用法。令牌不写入仓库；线上部署仍待有效授权。
+
+- **建构 25 续 · 通信层健壮性补丁**
+  - 修补：ICE 候选在远端 SDP 到达前进入队列并在设置远端描述后冲刷；Signal/Relay HTTP 非 2xx 现在会显式失败；DataChannel 非法 JSON 会被安全丢弃。
+  - 验收：语法检查通过，正式 NSIS/portable 包重新构建成功；此前双实例直连/中继回归作为基线保留。
+
+- **建构 25 续 · 发布包冒烟验收**
+  - 结果：重新执行 `npm run dist -- --publish never`，NSIS 与 portable 均成功生成；从 portable 包启动并确认正式包默认停留在首启向导，不再执行开发自动填充。
+
+- **建构 25 续 · 双实例回归与身份状态修补**
+  - 修补：`NET.init` 保留 `setMe` 登记的本机昵称/公钥，避免好友通知缺失公钥导致 ECDH 失败。
+  - 验收：最新代码双实例完成首启领码、自举、搜索、错误/正确验证码加好友、公钥指纹核对、WebRTC 直连、AES-GCM 消息/回执、100KB 分块、空间同步与 Relay 回退。
+
+- **建构 25 续 · B19 部署可用性收口**
+  - 结果：Worker/DO 响应补齐 CORS 与 OPTIONS；Windows 部署脚本改为固定使用 `server/node_modules/.bin/wrangler.cmd`，部署成功后自动解析 workers.dev 地址并回填客户端默认 API。未执行线上部署（当前环境未登录 Cloudflare）。
+
+- **建构 25 · B12–B18 终检修补与打包**
+  - 思路：承接既有实现，先修复会导致 MVP 失效的边界断点，再收口多服务器、自建文档和 Windows 分发。
+  - 修补：修复 app-state 双重 JSON 与旧存档迁移；恢复服务器/当前实例字段；为好友/群会话引入稳定 sid 以支持同名；服务器地址动态贯穿 Registry/Signal/Relay；加密空间消息正确分发；附件分块保存 total；群邀请加入前校验群验证码。
+  - B16 选定本阶段体验项：星标、撤回、置顶、双主题/缩放；其余体验池仍未实现。
+  - 验收：`node --check` 全部通过；本地 Worker 身份/自举/搜索/验证码流程通过；Signal 在线/离线暂存与 Relay 转发通过；Electron 实例实际验证旧存档迁移、服务器切换、同名会话隔离；electron-builder NSIS 与 portable 构建成功。
+  - 终检追加：修正完整 `pub` 对象与 X25519 字符串的边界，双端 ECDH/AES-GCM 首条消息、100KB 分块、空间同步、Relay 回退、群验证码邀请与真实搜索加好友均通过；首启自动填充改为仅 `CFW_DEV_AUTOFILL=1` 开发开关，正式包不再自动代填。
+  - 安全追加：验证码哈希改为随机盐格式并在重新自举时清除旧码；客户端加好友流程按 X25519 公钥重算并核对标记 key。
+  - 遗留：B19 实际 Cloudflare 部署需要用户 `wrangler login` 授权；B20 双机真联调尚未完成。
+
 ### 2026-08-30
+
+> 早期建构的完整原始详情按依赖顺序保留；需要查看最新进度时，以本文件顶部的日期分组和 `plan.md` 的最新设计计划为准。
 
 - **建构 1 · 仓库初始化与开发公约**（`55f4bbb`）
   - 思路：动工前先立规矩，让后续每一步都可单独回滚修正。
@@ -138,40 +598,3 @@
   - 思路：本地优先——数据永远在本机加密落盘，网络只做同步与传输；群聊先做"邀请码+成员扇出"最小协议，协议深化留待 B15 后续。
   - 计划：appstore.js（B12）；space/space-req 消息（B13）；net.js big/chunk 分块重组 + 附件接加密通道（B14）；g-invite/g-join/g-members/gmsg 扇出协议（B15）；recall/pinned（B16）。补丁脚本 patch-app.mjs 以锚点校验方式改 app.js（13 处全中）。
   - 结果：完成。B12 验收：向导→主界面→app-state.json（enc:true DPAPI 密文）→重启循环可用。踩坑记录：①窗口被遮挡时首帧不绘制造成"白屏"假象（CSS 动画 both 填充加剧，已移除填充模式；最大化触发重绘即恢复）；②双 Electron 实例并发会锁坏 userData 缓存（清缓存目录解决）；③a11y 树时有时无时用主进程 executeJavaScript 驱动真实函数作为验收脚手架。下一步：B17 自建文档 → B18 打包。
-
-- **建构 25 · B12–B18 终检修补与打包**（2026-08-31）
-  - 思路：承接既有实现，先修复会导致 MVP 失效的边界断点，再收口多服务器、自建文档和 Windows 分发。
-  - 修补：修复 app-state 双重 JSON 与旧存档迁移；恢复服务器/当前实例字段；为好友/群会话引入稳定 sid 以支持同名；服务器地址动态贯穿 Registry/Signal/Relay；加密空间消息正确分发；附件分块保存 total；群邀请加入前校验群验证码。
-  - B16 选定本阶段体验项：星标、撤回、置顶、双主题/缩放；其余体验池仍未实现。
-  - 验收：`node --check` 全部通过；本地 Worker 身份/自举/搜索/验证码流程通过；Signal 在线/离线暂存与 Relay 转发通过；Electron 实例实际验证旧存档迁移、服务器切换、同名会话隔离；electron-builder NSIS 与 portable 构建成功。
-  - 终检追加：修正完整 `pub` 对象与 X25519 字符串的边界，双端 ECDH/AES-GCM 首条消息、100KB 分块、空间同步、Relay 回退、群验证码邀请与真实搜索加好友均通过；首启自动填充改为仅 `CFW_DEV_AUTOFILL=1` 开发开关，正式包不再自动代填。
-  - 安全追加：验证码哈希改为随机盐格式并在重新自举时清除旧码；客户端加好友流程按 X25519 公钥重算并核对标记 key。
-  - 遗留：B19 实际 Cloudflare 部署需要用户 `wrangler login` 授权；B20 双机真联调尚未完成。
-
-- **建构 25 续 · B19 部署可用性收口**（2026-08-31）
-  - 结果：Worker/DO 响应补齐 CORS 与 OPTIONS；Windows 部署脚本改为固定使用 `server/node_modules/.bin/wrangler.cmd`，部署成功后自动解析 workers.dev 地址并回填客户端默认 API。未执行线上部署（当前环境未登录 Cloudflare）。
-
-- **建构 25 续 · 双实例回归与身份状态修补**（2026-08-31）
-  - 修补：`NET.init` 保留 `setMe` 登记的本机昵称/公钥，避免好友通知缺失公钥导致 ECDH 失败。
-  - 验收：最新代码双实例完成首启领码、自举、搜索、错误/正确验证码加好友、公钥指纹核对、WebRTC 直连、AES-GCM 消息/回执、100KB 分块、空间同步与 Relay 回退。
-
-- **建构 25 续 · 发布包冒烟验收**（2026-08-31）
-  - 结果：重新执行 `npm run dist -- --publish never`，NSIS 与 portable 均成功生成；从 portable 包启动并确认正式包默认停留在首启向导，不再执行开发自动填充。
-
-- **建构 25 续 · 通信层健壮性补丁**（2026-08-31）
-  - 修补：ICE 候选在远端 SDP 到达前进入队列并在设置远端描述后冲刷；Signal/Relay HTTP 非 2xx 现在会显式失败；DataChannel 非法 JSON 会被安全丢弃。
-  - 验收：语法检查通过，正式 NSIS/portable 包重新构建成功；此前双实例直连/中继回归作为基线保留。
-
-- **建构 25 续 · B19 授权路径补强**（2026-08-31）
-  - 结果：发现过期 OAuth 会话会让 Wrangler 在 `whoami` 阶段长时间等待；部署脚本改为直接进入 OAuth，或优先使用当前 PowerShell 会话的 `CLOUDFLARE_API_TOKEN`，并在自建文档补充临时令牌用法。令牌不写入仓库；线上部署仍待有效授权。
-## 2026-08-31 · B19 OAuth 回调修复
-
-- 定位 Windows 全局 Wrangler 将 OAuth 回调绑定到 `::1:8976`、浏览器访问 `localhost` 失败，以及旧全局刷新令牌导致登录卡住的问题。
-- 增加项目内 `npm run login`：使用 IPv4 优先、项目独立授权缓存和关闭非必要 metrics；部署脚本复用同一入口。
-- 已验证 `127.0.0.1:8976` 可建立回调连接；线上部署仍需用户完成 Cloudflare 授权。
-## 2026-09-01 · B19/B20 线上发布验收
-
-- 使用有效 Cloudflare OAuth 授权部署 `chat-for-world-server`，线上地址为 `https://chat-for-world-server.leleou209.workers.dev`；Worker/Registry/Signal/Relay 与 CORS 均已验证。
-- 重新打包 NSIS 与 portable 客户端；两份 portable 实例连接线上服务完成 B20 联测，15/15 通过，覆盖好友、E2E 消息/回执、中继、空间同步、撤回与 `enc:true` 本地存档。
-- B20 仍保留未勾选：当前双实例运行在同一台主机，待两台真实机器及 Windows computer-use 防火墙确认完成最终验收。
-- 追加修复：发布包启动旧存档时自动把 localhost 官方服务迁移到线上 Worker，并在设置→服务器→官方服务连接窗口验证迁移结果。
