@@ -53,13 +53,19 @@ public final class MainActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         webView = new WebView(this);
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+        final boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        if (debuggable) {
             WebView.setWebContentsDebuggingEnabled(true);
         }
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(true);
+        // 页面固定为 https://appassets.androidplatform.net；联调本地 http 后端（10.0.2.2 / adb reverse）
+        // 属跨协议混合内容，默认被 WebView 拦截。仅在 debug 构建放行，release 维持默认禁 mixed content。
+        if (debuggable) {
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        }
         // The system picker returns content:// URIs. Keep content access enabled so
         // WebView can stream the selected file; the picker still grants one URI only.
         settings.setAllowContentAccess(true);

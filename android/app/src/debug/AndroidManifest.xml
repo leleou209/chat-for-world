@@ -1,0 +1,9 @@
+<!-- Debug-only overlay: allow cleartext so emulator/adb-reverse can reach a local
+     wrangler dev backend (http://10.0.2.2:8787 / http://127.0.0.1:8787).
+     Release builds keep usesCleartextTraffic="false" from the main manifest. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:usesCleartextTraffic="true"
+        tools:replace="android:usesCleartextTraffic" />
+</manifest>
