@@ -349,9 +349,9 @@ body.dev .dev-tag{display:block}
   </g>
   <symbol id="av-whale" viewBox="0 0 96 96"><use href="#av-base"/></symbol>
   <symbol id="av-hat" viewBox="0 0 96 96"><use href="#av-base"/><path d="M28 41c1-13 10-19 21-19s20 6 21 19z" fill="#FF8A3D"/><rect x="26" y="39" width="45" height="7" rx="3.5" fill="#D95A0B"/><circle cx="49" cy="19" r="4.5" fill="#FFE3C9"/></symbol>
-  <symbol id="av-kite" viewBox="0 0 96 96"><use href="#av-base"/><path d="M34 54C50 50 62 42 74 32" stroke="#94A3B8" stroke-width="1.6" fill="none"/><path d="M75 16l9 11-9 11-9-11z" fill="#0EA5E9"/><path d="M75 16v22M66 27h18" stroke="#0284C7" stroke-width="1.4"/><path d="M72 38l-2 5 5 0zM79 39l4 3 2-5z" fill="#0284C7"/></symbol>
-  <symbol id="av-scarf" viewBox="0 0 96 96"><use href="#av-base"/><path d="M26 64c14 7 34 7 48-1l3 6c-16 9-38 9-54 1z" fill="#DC2626"/><path d="M68 66l9 15 7-4-7-14z" fill="#B91C1C"/><path d="M74 83l1 4M78 81l2 4M83 78l2 4" stroke="#B91C1C" stroke-width="1.6" stroke-linecap="round"/></symbol>
-  <symbol id="av-hp" viewBox="0 0 96 96"><use href="#av-base"/><path d="M27 42c2-12 11-18 22-18s20 6 22 18" stroke="#0E1E33" stroke-width="4.5" fill="none" stroke-linecap="round"/><rect x="21" y="40" width="10" height="14" rx="4.5" fill="#0EA5E9"/><rect x="66" y="40" width="10" height="14" rx="4.5" fill="#0EA5E9"/></symbol>
+  <symbol id="av-kite" viewBox="0 0 96 96"><use href="#av-base"/><path d="M65 58C69 52 72 45 75 38" stroke="#94A3B8" stroke-width="1.6" fill="none"/><path d="M57 57c4-2 8-1 10 2-3 3-7 3-10 1z" fill="#16304F"/><path d="M75 16l9 11-9 11-9-11z" fill="#0EA5E9"/><path d="M75 16v22M66 27h18" stroke="#0284C7" stroke-width="1.4"/><path d="M72 38l-2 5 5 0zM79 39l4 3 2-5z" fill="#0284C7"/></symbol>
+  <symbol id="av-scarf" viewBox="0 0 96 96"><use href="#av-base"/><path d="M43 36c9 3 14 10 14 18 0 7-4 14-10 17l-7-3c6-3 9-8 9-14 0-7-4-12-10-15z" fill="#DC2626"/><path d="M50 68l11 8-4 6-11-8z" fill="#B91C1C"/><path d="M49 75l1 6M53 78l2 6M58 79l1 6" stroke="#B91C1C" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="av-hp" viewBox="0 0 96 96"><use href="#av-base"/><path d="M21 50C23 40 30 32 39 32c5 0 9 4 11 9" stroke="#0E1E33" stroke-width="4.5" fill="none" stroke-linecap="round"/><rect x="41" y="42" width="11" height="15" rx="5.5" fill="#0EA5E9"/></symbol>
   <symbol id="av-sprout" viewBox="0 0 96 96"><use href="#av-base"/><path d="M49 32c0-5 2-8 5-10" stroke="#16A34A" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M54 21c5-3 10-2 12 2-4 3-9 3-12-2z" fill="#22C55E"/><path d="M49 30c-4-4-9-4-12 0 3 4 8 4 12 0z" fill="#4ADE80"/></symbol>
 </svg>
 
@@ -620,7 +620,7 @@ body.dev .dev-tag{display:block}
   <div class="feat"><div class="fn">✓ 搜索：完整昵称精确匹配，同名选中后靠验证码消歧</div><div class="fm">服务端 · 注册表 DO / L4</div></div>
   <div class="feat"><div class="fn">✓ 加好友：昵称 + 验证码校验，交换标记 key 指纹防冒名</div><div class="fm">L3 信任 · 信令 DO</div></div>
   <div class="feat"><div class="fn">✓ 端到端加密文字聊天 + 送达/已读回执（✓/✓✓）</div><div class="fm">L3 消息协议 / L2 通道</div></div>
-  <div class="feat"><div class="fn">✓ 附件：聊天与晒晒支持图片/文件（UI 预演；P2P 分块传输规划中）</div><div class="fm">L3 消息协议 / L2</div></div>
+    <div class="feat"><div class="fn">◐ 附件：聊天与晒晒支持图片/文件（本地缓存 + 加密分块；断点、校验和双设备验收进行中）</div><div class="fm">L3 消息协议 / L2 · 局部验证</div></div>
   <div class="feat"><div class="fn">✓ 星标收藏：消息可打星，身份栏菜单统一查看（仅存本机）</div><div class="fm">L4 / L3</div></div>
   <div class="feat"><div class="fn">✓ 群聊：演示版群会话（成员署名/群资料卡/群验证码）；协议规划中</div><div class="fm">L3 · 规划中</div></div>
   <div class="feat"><div class="fn">✓ 身份栏（TG式，侧栏底部）与资料弹卡（QQ式，点头像弹出）</div><div class="fm">L4 布局范式</div></div>
@@ -633,7 +633,7 @@ body.dev .dev-tag{display:block}
   <div class="feat"><div class="fn">✓ 聊天记录本地加密存储（不上传）</div><div class="fm">L3 存储</div></div>
   <div class="feat"><div class="fn">✓ 视觉资产：SVG 功能图标、chat-globe logo、吉祥物「泡泡鲸」</div><div class="fm">L4 · 初稿，正式版待定稿</div></div>
   <div class="feat"><div class="fn">○ 体验优化规划：撤回 · 引用回复 · 表情回应 · 置顶/免打扰 · 本地全文搜索 · 双主题与缩放 · 托盘通知 · 定时销毁</div><div class="fm">L4 · 待排期</div></div>
-  <div class="feat"><div class="fn">○ 群聊协议完善 / 离线留言 / 文件 P2P 分块 / 语音视频</div><div class="fm">MVP 后候选</div></div>
+  <div class="feat"><div class="fn">○ 群聊协议完善 / 断点续传与暂停 / 语音视频</div><div class="fm">MVP 后候选</div></div>
 </div>
 
 <div id="toasts"></div>
