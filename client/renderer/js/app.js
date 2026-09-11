@@ -1,6 +1,6 @@
 /* chat for world · 渲染层逻辑 —— 自 demo.html（建构14 版）迁移；B6 起逐步接入真实数据 */
 /* ================= 预填数据（vc=加好友验证码；id 仅服务器内部使用，不出现在 UI） ================= */
-const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev'; // B19 部署后替换为官方 Worker 地址
+const DEFAULT_API='https://cfw-mobile-gateway.pages.dev'; // 官方 Pages 边缘网关：workers.dev 在部分网络被 DNS 污染（2026-09-11 裁决）
 const OFFICIAL={name:'官方服务',url:DEFAULT_API};
 let API=DEFAULT_API;
 function normalizeApi(base){
@@ -176,10 +176,15 @@ function wzGo(n){
   [1,2,3].forEach(i=>{$('wz'+i).classList.toggle('hidden',i!==n);$('sd'+i).classList.toggle('on',i<=n)});
   $('wz4').classList.add('hidden');
 }
-function wzNickCheck(){
-  const v=$('wzNick').value.trim(),h=$('wzNickHint');
-  if(v.length<2||v.length>16){h.textContent='昵称需要 2–16 个字符';h.className='hint mut';$('wz1Next').disabled=true;return}
-  h.textContent='昵称格式可用 ✓（发布到服务器时会检查是否已被占用）';h.className='hint ok';$('wz1Next').disabled=false;
+function wz1Check(){
+  // 双端统一（2026-09-11 裁决）：注册需昵称 + 登录密码（≥8 位，两次一致）
+  const nick=$('wzNick').value.trim(),pw=$('wzPassword').value,pwc=$('wzPasswordConfirm').value,h=$('wzNickHint'),hp=$('wzPasswordHint');
+  if(nick.length<2||nick.length>16){h.textContent='昵称需要 2–16 个字符';h.className='hint mut';}
+  else{h.textContent='昵称格式可用 ✓（发布到服务器时会检查是否已被占用）';h.className='hint ok';}
+  if(pw&&pw.length<8){hp.textContent='密码至少需要 8 位';hp.className='hint err';}
+  else if(pwc&&pw!==pwc){hp.textContent='两次输入的密码不一致';hp.className='hint err';}
+  else{hp.textContent='密码用于本机身份管理与加密，并只加密恢复包上云——服务器拿不到明文密码或私钥';hp.className='hint mut';}
+  $('wz1Next').disabled=!(nick.length>=2&&nick.length<=16&&pw.length>=8&&pw===pwc);
 }
 function wzPick(el){
   document.querySelectorAll('#wz2 .radio-opt').forEach(o=>o.classList.toggle('sel',o===el));
@@ -188,7 +193,8 @@ function wzPick(el){
   if(wiz.server==='custom')$('wzUrl').focus();
 }
 async function wzFinish(skipped){
-  const nick=$('wzNick').value.trim();
+  const nick=$('wzNick').value.trim(),password=$('wzPassword').value;
+  if(password.length<8||password!==$('wzPasswordConfirm').value){toast('请先设置至少 8 位的登录密码且两次输入一致','err');wzGo(1);return}
   // B6：昵称与密钥用本机真实身份（指纹来自主进程密钥对）
   let realFp=null,realPub=null,realDevice=null;
   try{ const info=await window.cfw.identity.get(); realFp=info.fp; realPub=info.pub; realDevice=info; }catch(e){}
@@ -206,18 +212,23 @@ async function wzFinish(skipped){
   }
   [1,2,3].forEach(i=>{$('wz'+i).classList.add('hidden');$('sd'+i).classList.add('on')});
   $('wz4').classList.remove('hidden');
-  $('wzEnter').classList.add('hidden');$('wzCodeBox').classList.add('hidden');
+  $('wzEnter').classList.add('hidden');$('wzRetry').classList.add('hidden');$('wzLocalOnly').classList.add('hidden');
+  $('wzCodeBox').classList.add('hidden');
   const seq=$('wzSeq');seq.innerHTML='';
   const step=t=>{seq.innerHTML+='<div>▸ '+t+'</div>'};
   if(skipped){
     $('wz4Title').textContent='已跳过服务器连接';
     step('未连接任何服务器——身份码将在首次连接时发放');
     step('进入后可在「设置」中随时添加并连接服务器');
+    $('wzEnter').classList.remove('hidden');
   }else{
     $('wz4Title').textContent='连接 '+target.name+'…';
     me.cur=0;
     try{
-      const d=await api('/identity',{method:'POST',body:JSON.stringify({fp:me.fp,pub:realPub,...devicePayload(realDevice)})});
+      // 双端统一：注册携带登录密码与加密恢复包，服务器不保存明文密码或私钥
+      let recovery=null;
+      try{ recovery=await window.cfw.identity.createRecovery(password); }catch(e){ throw new Error('生成恢复包失败：'+e.message); }
+      const d=await api('/identity',{method:'POST',body:JSON.stringify({fp:me.fp,pub:realPub,password,recovery,...devicePayload(realDevice)})});
       me.code=d.code;
       target.code=d.code;
       if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick});
@@ -225,13 +236,15 @@ async function wzFinish(skipped){
       step('服务器发放身份码 ✓');
     }catch(err){
       step('✕ 连接失败：'+err.message);
-      step('未领取到身份码——重启应用可重试');
+      step('未领取到身份码——可重试连接，或暂不连接仅本地使用');
       toast('领取身份码失败：'+err.message,'err');
     }
     $('wzCode').textContent=me.code||'——';
     $('wzCodeBox').classList.remove('hidden');
+    // 失败语义（2026-09-11 裁决）：未领到身份码不得直接进入聊天，只给重试或仅本地使用
+    if(me.code)$('wzEnter').classList.remove('hidden');
+    else{$('wzRetry').classList.remove('hidden');$('wzLocalOnly').classList.remove('hidden');}
   }
-  $('wzEnter').classList.remove('hidden');
 }
 function enterApp(){
   $('wizard').classList.add('hidden');

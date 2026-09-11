@@ -65,7 +65,7 @@ function createWindow() {
   if (process.env.CFW_DEV_AUTOFILL === '1') {
     const nick = process.env.CFW_DEV_NICK || 'niki';
     win.webContents.on('did-finish-load', () => {
-      win.webContents.executeJavaScript('(function(){window.__DEV_AUTOFILL__=true;if(window.__restored)return "restored";const n=document.getElementById("wzNick");if(!n)return "no-wizard";n.value=' + JSON.stringify(nick) + ';wzNickCheck();wzFinish(false).then(function(){enterApp();return "wizard-auto";});return "wizard-auto-started";})()')
+      win.webContents.executeJavaScript('(function(){window.__DEV_AUTOFILL__=true;if(window.__restored)return "restored";const n=document.getElementById("wzNick");if(!n)return "no-wizard";n.value=' + JSON.stringify(nick) + ';document.getElementById("wzPassword").value="cfw-dev-autofill-1";document.getElementById("wzPasswordConfirm").value="cfw-dev-autofill-1";wz1Check();wzFinish(false).then(function(){enterApp();return "wizard-auto";});return "wizard-auto-started";})()')
         .then(r => console.log('[wizard-dev]', r)).catch(err => console.log('[wizard-dev-err]', String(err)));
       setTimeout(() => {
         win.webContents.executeJavaScript('JSON.stringify({wizardCls:document.getElementById("wizard").className, screenAppHidden:document.getElementById("screen-app").classList.contains("hidden"), sessKeys:Object.keys(sessions).length, friendsN:friends.length})')

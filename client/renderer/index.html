@@ -102,8 +102,11 @@
     <div id="wz1">
       <div class="wz-title">给自己起一个昵称</div>
       <div class="wz-sub">必填。之后「自举」时会默认用这个昵称在服务器上公开自己。</div>
-      <input id="wzNick" placeholder="昵称（2–16 个字符）" oninput="wzNickCheck()">
+      <input id="wzNick" placeholder="昵称（2–16 个字符）" oninput="wz1Check()">
       <div class="hint mut" id="wzNickHint">昵称发布到服务器时会绑定当前本机身份；已被占用的昵称不能重复使用</div>
+      <input id="wzPassword" type="password" placeholder="登录密码（至少 8 位）" oninput="wz1Check()" style="margin-top:10px">
+      <input id="wzPasswordConfirm" type="password" placeholder="确认登录密码" oninput="wz1Check()" style="margin-top:8px">
+      <div class="hint mut" id="wzPasswordHint">密码用于本机身份管理与加密，并只加密恢复包上云——服务器拿不到明文密码或私钥</div>
       <div class="wz-btns">
         <button class="btn-primary" id="wz1Next" disabled onclick="wzGo(2)">下一步</button>
       </div>
@@ -114,7 +117,7 @@
       <div class="wz-sub">服务器负责名字公布与查找（注册表 / 信令 / 中继）。默认使用官方 Cloudflare 服务，也可填入自建服务器地址，或先跳过。</div>
       <div class="radio-opt sel" data-v="official" onclick="wzPick(this)">
         <span class="dot on" style="margin-top:6px"></span>
-        <div><div class="rt">官方服务（已内置 · 推荐）</div><div class="rd">https://chat-for-world-server.leleou209.workers.dev — Cloudflare Workers + Durable Objects，无需本机安装服务器</div></div>
+        <div><div class="rt">官方服务（已内置 · 推荐）</div><div class="rd">https://cfw-mobile-gateway.pages.dev — Cloudflare Workers + Durable Objects（Pages 边缘网关，适配拦截 workers.dev 的网络），无需本机安装服务器</div></div>
       </div>
       <div class="radio-opt" data-v="custom" onclick="wzPick(this)">
         <span class="dot" style="margin-top:6px"></span>
@@ -152,7 +155,11 @@
         <div class="code-big" id="wzCode"></div>
         <div class="wz-sub" style="text-align:center">这是服务器交付给你的<b style="color:var(--ink)">身份码</b>，与聊天记录一起本地持久化。<br><b style="color:var(--ink)">它仅面向服务器</b>——加好友用的是自举时设置的「验证码」，别把两者弄混。</div>
       </div>
-      <div class="wz-btns"><button class="btn-primary hidden" id="wzEnter" onclick="enterApp()">进入聊天</button></div>
+      <div class="wz-btns">
+        <button class="btn-primary hidden" id="wzEnter" onclick="enterApp()">进入聊天</button>
+        <button class="btn-primary hidden" id="wzRetry" onclick="wzFinish(false)">重试连接</button>
+        <button class="btn-ghost hidden" id="wzLocalOnly" onclick="enterApp()">暂不连接，仅本地使用</button>
+      </div>
     </div>
   </div>
 </div>
