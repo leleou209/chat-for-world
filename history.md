@@ -4,6 +4,14 @@
 >
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 
+### 2026-09-12
+
+- **建构 98 · 桌面端附件 Blob 流式发送**（已写代码）
+  - 思路：桌面端 `sendAttachment` 此前只接受 Data URL 字符串，`readAttachmentForTask` 每次发送都从加密缓存读出完整 Data URL（base64 全量常驻内存）；移动端已支持 Blob 源（`blob.slice()` 分块），桌面端应对齐，降低大文件传输的内存峰值。
+  - 改动：`client/attachments.js` 新增 `readBlob(fileId)` 返回解密后的 `ArrayBuffer`；`client/main.js` / `preload.js` 暴露 `attachments:read-blob` IPC；`client/renderer/js/net.js` 的 `sendAttachment` 接受 Blob 源（与移动端一致，`byteChunkSize = floor(chunkSize*3/4)`，`blob.slice()` 逐块读取并 Base64 编码）；`client/renderer/js/app.js` 的 `readAttachmentForTask` 优先走 `readBlob` 构造 Blob，失败时回退 Data URL 路径。
+  - 验收：`node --check` 全部通过；`scripts/test-attachments.cjs` 7 项通过；`scripts/test-attachment-schema.mjs` 双端一致性通过；`scripts/test-attachment-resume.mjs` 通过。
+  - 边界：`readBlob` 内部仍一次性解密完整文件（AES-GCM 无法部分解密），Blob 构造后由 `slice()` 流式发送；真正的零拷贝流式需要重构缓存为分块加密存储，留待后续。当前改动减少的是发送阶段的 Data URL 常驻和 base64 切片开销，不改变协议语义。状态=已写代码，待实机大文件传输验证后升级。
+
 ### 2026-09-11
 
 - **建构 97 · 媒体按需拉取（attachment-pull）与图片灯箱预览双端补全**（已写代码）
