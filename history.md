@@ -6,6 +6,12 @@
 
 ### 2026-09-12
 
+- **建构 99 · 双端文件页可视化进度条**（已写代码）
+  - 思路：文件管理页此前只有文字百分比（如"共享中 · 45%"），没有可视化进度反馈；补上进度条让用户直观看到传输进度。
+  - 改动：桌面 `client/renderer/css/app.css` 新增 `.file-progress` / `.bar` 样式（3px 高度圆角条，`--accent` 主色，暂停/失败分别用 `--warn` / `--danger`）；`client/renderer/js/app.js` 新增 `fileProgressBar(r)` 辅助函数，在 `renderFilesPage` 的 `.meta` 区域内插入进度条；移动端 `mobile/styles.css` 对应样式与 `mobileFileProgressBar(f)` 辅助函数，在 `renderFiles` 的 file-card 内插入。进度条仅在传输中/暂停/排队/失败时显示，完成和空闲状态不渲染。
+  - 验收：`node --check` 双端通过；CSS 变量 `--accent` / `--warn` / `--danger` 在明暗主题均已定义。
+  - 边界：进度百分比数据来自现有 `r.progress` / `f.progress` 字段（由 `onAttachmentProgress` 回调更新），未改变传输协议或调度逻辑。状态=已写代码，待实机截图验收。
+
 - **建构 98 · 桌面端附件 Blob 流式发送**（已写代码）
   - 思路：桌面端 `sendAttachment` 此前只接受 Data URL 字符串，`readAttachmentForTask` 每次发送都从加密缓存读出完整 Data URL（base64 全量常驻内存）；移动端已支持 Blob 源（`blob.slice()` 分块），桌面端应对齐，降低大文件传输的内存峰值。
   - 改动：`client/attachments.js` 新增 `readBlob(fileId)` 返回解密后的 `ArrayBuffer`；`client/main.js` / `preload.js` 暴露 `attachments:read-blob` IPC；`client/renderer/js/net.js` 的 `sendAttachment` 接受 Blob 源（与移动端一致，`byteChunkSize = floor(chunkSize*3/4)`，`blob.slice()` 逐块读取并 Base64 编码）；`client/renderer/js/app.js` 的 `readAttachmentForTask` 优先走 `readBlob` 构造 Blob，失败时回退 Data URL 路径。
