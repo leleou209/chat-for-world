@@ -6,6 +6,11 @@
 
 ### 2026-09-12
 
+- **建构 100 · 聊天消息附件状态文案补百分比**（已写代码）
+  - 思路：文件页已有进度条（建构 99），但聊天气泡里附件状态仍是纯文字（"图片发送中…""原图接收中…"），用户在聊天界面看不到具体进度。
+  - 改动：桌面 `client/renderer/js/app.js` 与移动 `mobile/app.js` 的消息渲染中，当 `transferState` 为 `sending`/`receiving`/`pulling`/`paused` 且 `attachment.progress` 有值时，在状态文案后追加百分比（如"原图发送中 45%…""文件接收中 78%"）。覆盖图片、视频、文件三类附件的 tooltip、占位符和文件 chip 状态。
+  - 验收：`node --check` 双端通过。状态=已写代码，待实机截图验收。
+
 - **建构 99 · 双端文件页可视化进度条**（已写代码）
   - 思路：文件管理页此前只有文字百分比（如"共享中 · 45%"），没有可视化进度反馈；补上进度条让用户直观看到传输进度。
   - 改动：桌面 `client/renderer/css/app.css` 新增 `.file-progress` / `.bar` 样式（3px 高度圆角条，`--accent` 主色，暂停/失败分别用 `--warn` / `--danger`）；`client/renderer/js/app.js` 新增 `fileProgressBar(r)` 辅助函数，在 `renderFilesPage` 的 `.meta` 区域内插入进度条；移动端 `mobile/styles.css` 对应样式与 `mobileFileProgressBar(f)` 辅助函数，在 `renderFiles` 的 file-card 内插入。进度条仅在传输中/暂停/排队/失败时显示，完成和空闲状态不渲染。
