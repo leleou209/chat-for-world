@@ -155,6 +155,7 @@ app.whenReady().then(() => {
   ipcMain.handle('appstore:clear', () => appstore.clear());
   ipcMain.handle('attachments:save-data-url', (e, payload) => attachments.saveDataUrl(payload || {}));
   ipcMain.handle('attachments:read-data-url', (e, fileId) => attachments.readDataUrl(fileId));
+  ipcMain.handle('attachments:read-blob', (e, fileId) => attachments.readBlob(fileId));
   ipcMain.handle('attachments:receive-begin', (e, payload) => attachments.receiveBegin(payload || {}));
   ipcMain.handle('attachments:receive-chunk', (e, payload) => attachments.receiveChunk(payload || {}));
   ipcMain.handle('attachments:receive-progress', (e, fileId) => attachments.receiveProgress(fileId));

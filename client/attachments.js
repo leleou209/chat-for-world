@@ -116,6 +116,13 @@ function readDataUrl(fileId) {
   return { ok: true, fileId: result.item.fileId, mime: result.item.mime, size: result.item.size, sha256: result.item.sha256, dataUrl: 'data:' + result.item.mime + ';base64,' + result.bytes.toString('base64') };
 }
 
+function readBlob(fileId) {
+  const result = readBytes(fileId);
+  if (!result) return { ok: false, error: 'attachment not found' };
+  const ab = result.bytes.buffer.slice(result.bytes.byteOffset, result.bytes.byteOffset + result.bytes.byteLength);
+  return { ok: true, fileId: result.item.fileId, mime: result.item.mime, size: result.item.size, sha256: result.item.sha256, buffer: ab };
+}
+
 function validReceiveId(fileId) {
   return /^f:[A-Za-z0-9._:-]{8,160}$/.test(String(fileId || ''));
 }
@@ -276,4 +283,4 @@ function remove(fileId) {
   return { ok: true, existed: true };
 }
 
-module.exports = { saveDataUrl, readDataUrl, receiveBegin, receiveChunk, receiveProgress, receiveFinish, receiveAbort, list, remove, rootPath, indexPath };
+module.exports = { saveDataUrl, readDataUrl, readBlob, receiveBegin, receiveChunk, receiveProgress, receiveFinish, receiveAbort, list, remove, rootPath, indexPath };

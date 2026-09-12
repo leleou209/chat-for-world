@@ -743,8 +743,18 @@ function scheduleOutbox(task,delay){
 }
 async function readAttachmentForTask(task,message){
   const inline=message&&(message.img||message.fileData);
-  if(inline)return inline;
   const api=window.cfw&&window.cfw.attachments;
+  // 优先 Blob 流式：避免整文件 Data URL 常驻内存
+  if(api&&api.readBlob&&task.fileId){
+    try{
+      const saved=await api.readBlob(task.fileId);
+      if(saved&&saved.ok&&saved.buffer){
+        if(task.payload&&task.payload.attachment&&task.payload.attachment.sha256&&saved.sha256&&task.payload.attachment.sha256!==saved.sha256)throw new Error('附件缓存校验失败');
+        return new Blob([saved.buffer],{type:saved.mime||'application/octet-stream'});
+      }
+    }catch(e){/* fall through to dataUrl path */}
+  }
+  if(inline)return inline;
   if(!api||!api.readDataUrl)throw new Error('当前环境无法读取附件缓存');
   const saved=await api.readDataUrl(task.fileId);
   if(!saved||!saved.ok||!saved.dataUrl)throw new Error('附件缓存不存在');

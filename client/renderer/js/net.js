@@ -566,18 +566,26 @@
     await sendRaw(fp, env);
     return viaOf(fp);
   };
-  NET.sendAttachment = async function (fp, meta, dataUrl, options = {}) {
-    const value = String(dataUrl || '');
-    const comma = value.indexOf(',');
-    if (comma < 0) throw new Error('附件数据格式无效');
-    const raw = value.slice(comma + 1);
+  NET.sendAttachment = async function (fp, meta, dataSource, options = {}) {
     const chunkSize = ATTACHMENT_CHUNK_SIZE;
-    const totalChunks = Math.max(1, Math.ceil(raw.length / chunkSize));
+    const byteChunkSize = Math.floor(chunkSize * 3 / 4);
+    const isBlob = dataSource && typeof dataSource.slice === 'function' && typeof dataSource.arrayBuffer === 'function' && Number.isFinite(Number(dataSource.size));
+    let raw = '', totalChunks = 0;
+    if (isBlob) {
+      const sourceSize = Number(dataSource.size);
+      if (Number.isFinite(Number(meta && meta.size)) && Number(meta.size) !== sourceSize) throw new Error('附件缓存大小与元数据不一致');
+      totalChunks = Math.max(1, Math.ceil(sourceSize / byteChunkSize));
+    } else {
+      const value = String(dataSource || '');
+      const comma = value.indexOf(',');
+      if (comma < 0) throw new Error('附件数据格式无效');
+      raw = value.slice(comma + 1);
+      totalChunks = Math.max(1, Math.ceil(raw.length / chunkSize));
+    }
     if (totalChunks > ATTACHMENT_MAX_CHUNKS) throw new Error('附件分块数量超出协议范围');
     const header = Object.assign({}, meta || {}, { t: 'attachment', totalChunks, chunkSize });
     const tx = NET.attachmentTx[header.fileId] = { fileId: header.fileId, fp, totalChunks, sent: 0, state: 'sending', paused: false, cancelled: false };
     const ack = waitForAttachmentAck(fp, header.fileId);
-    // 元数据发送可能在等待 ACK 前失败；先挂一个空处理，避免取消等待时产生未处理 rejection。
     ack.catch(() => {});
     NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);
     try {
@@ -592,7 +600,14 @@
           NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);
           continue;
         }
-        const envelope = await encryptFor(fp, { t: 'attachment-chunk', fileId: header.fileId, seq, totalChunks, part: raw.slice(seq * chunkSize, (seq + 1) * chunkSize) });
+        let part;
+        if (isBlob) {
+          const buffer = await dataSource.slice(seq * byteChunkSize, Math.min(Number(dataSource.size), (seq + 1) * byteChunkSize)).arrayBuffer();
+          part = bufToB64(new Uint8Array(buffer));
+        } else {
+          part = raw.slice(seq * chunkSize, (seq + 1) * chunkSize);
+        }
+        const envelope = await encryptFor(fp, { t: 'attachment-chunk', fileId: header.fileId, seq, totalChunks, part });
         await sendWithRetry(fp, envelope);
         tx.sent = seq + 1;
         NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);

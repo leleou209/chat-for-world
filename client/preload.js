@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('cfw', {
   attachments: {
     saveDataUrl: (payload) => ipcRenderer.invoke('attachments:save-data-url', payload),
     readDataUrl: (fileId) => ipcRenderer.invoke('attachments:read-data-url', fileId),
+    readBlob: (fileId) => ipcRenderer.invoke('attachments:read-blob', fileId),
     receiveBegin: (payload) => ipcRenderer.invoke('attachments:receive-begin', payload),
     receiveChunk: (payload) => ipcRenderer.invoke('attachments:receive-chunk', payload),
     receiveProgress: (fileId) => ipcRenderer.invoke('attachments:receive-progress', fileId),
