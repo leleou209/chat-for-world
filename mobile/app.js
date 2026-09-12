@@ -556,22 +556,23 @@ function renderMessageContent(message){
   const videoAttachment=!!(message.attachment&&message.attachment.kind==='video');
   const mediaAttachment=message.attachment&&(message.attachment.kind==='img'||message.attachment.kind==='video')?message.attachment:null;
   const imgTx=mediaAttachment?String(mediaAttachment.transferState||''):'';
+  const imgPct=imgTx==='sending'||imgTx==='receiving'||imgTx==='pulling'||imgTx==='paused'?(mediaAttachment.progress==null?'':' '+mediaAttachment.progress+'%'):'';
   const imgInFlight=!!imgTx&&imgTx!=='complete'&&imgTx!=='failed'&&imgTx!=='cancelled'&&!(message.who==='me'&&imgTx==='ready');
   const thumbData=mediaAttachment?mobileAttachmentThumbnailData(mediaAttachment):null;
   const canPull=message.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed');
   const pullAttrs=canPull?` data-action="pull-attachment" data-file-id="${esc(mediaAttachment.fileId)}" style="cursor:pointer"`:'';
-  const mediaTip=imgTx==='ready'?(message.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中…':'原图下载中…'):imgTx==='paused'?'原图传输已暂停':(message.who==='me'?(videoAttachment?'视频发送中…':'原图发送中…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中…'));
+  const mediaTip=imgTx==='ready'?(message.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:(message.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
   if(videoAttachment){
     if(message.fileData)html+=`<video class="message-image" src="${esc(message.fileData)}" controls preload="metadata"></video>`;
     else if(thumbData)html+=`<img class="message-image message-thumb" src="${esc(thumbData)}" alt="视频预览" title="${mediaTip}"${pullAttrs}>`;
-    else html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${pullAttrs}>${imgTx==='failed'?'视频传输失败 · 点击重试':(message.who==='me'?'视频发送中…':(imgTx==='pulling'?'视频下载中…':'视频 · 点击加载'))}</span>`;
+    else html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${pullAttrs}>${imgTx==='failed'?'视频传输失败 · 点击重试':(message.who==='me'?'视频发送中'+imgPct+'…':(imgTx==='pulling'?'视频下载中'+imgPct+'…':'视频 · 点击加载'))}</span>`;
   }
   else if(message.img&&!imgInFlight){html+=`<img class="message-image" src="${esc(message.img)}" alt="图片" title="点击预览" data-action="preview-image" style="cursor:zoom-in">`;}
   else if(imageAttachment&&imgInFlight&&(message.img||thumbData)){html+=`<img class="message-image message-thumb" src="${esc(message.img||thumbData)}" alt="图片预览" title="${mediaTip}"${pullAttrs}>`;}
-  else if(imageAttachment){html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${canPull?pullAttrs:''}>${imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='paused'?'图片传输已暂停':(message.who==='me'?'图片发送中…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中…')))}</span>`;}
+  else if(imageAttachment){html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${canPull?pullAttrs:''}>${imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='paused'?'图片传输已暂停'+imgPct:(message.who==='me'?'图片发送中'+imgPct+'…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中'+imgPct+'…')))}</span>`;}
   if(message.file){
     const label=esc(message.file.name||'未命名文件'),size=esc(message.file.size||'未知大小');
-    const fileState=message.fileData?'':(message.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中…':' · 接收中'):' · 接收中');
+    const fileState=message.fileData?'':(message.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
     html+=message.fileData?`<a class="message-file" href="${esc(message.fileData)}" download="${label}"><span>⌁</span><span>${label}</span><small>${size}</small></a>`:`<span class="message-file"><span>⌁</span><span>${label}</span><small>${size}${fileState}</small></span>`;
   }
   const text=String(message.text||'');

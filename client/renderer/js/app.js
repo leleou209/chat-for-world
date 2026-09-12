@@ -637,21 +637,22 @@ function renderMessages(){
       const videoAttachment=!!(m.attachment&&m.attachment.kind==='video');
       const mediaAttachment=m.attachment&&(m.attachment.kind==='img'||m.attachment.kind==='video')?m.attachment:null;
       const imgTx=mediaAttachment?String(mediaAttachment.transferState||''):'';
+      const imgPct=imgTx==='sending'||imgTx==='receiving'||imgTx==='pulling'||imgTx==='paused'?(mediaAttachment.progress==null?'':' '+mediaAttachment.progress+'%'):'';
       const imgInFlight=!!imgTx&&imgTx!=='complete'&&imgTx!=='failed'&&imgTx!=='cancelled'&&!(m.who==='me'&&imgTx==='ready');
       const thumbData=mediaAttachment?attachmentThumbnailData(mediaAttachment):null;
       const canPull=m.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed');
       const pullClick=canPull?' onclick="requestAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="cursor:pointer"':'';
-      const mediaTip=imgTx==='ready'?(m.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中…':'原图下载中…'):imgTx==='paused'?'原图传输已暂停':(m.who==='me'?(videoAttachment?'视频发送中…':'原图发送中…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中…'));
+      const mediaTip=imgTx==='ready'?(m.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:(m.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
       if(videoAttachment){
         if(m.fileData)inner+='<video class="msg-img" src="'+esc(m.fileData)+'" controls preload="metadata"></video>';
         else if(thumbData)inner+='<img class="msg-img msg-thumb" src="'+esc(thumbData)+'" alt="视频预览" title="'+mediaTip+'"'+pullClick+'>';
-        else inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+pullClick+'>'+(imgTx==='failed'?'视频传输失败 · 点击重试':(m.who==='me'?'视频发送中…':(imgTx==='pulling'?'视频下载中…':'视频 · 点击加载')))+'</span>';
+        else inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+pullClick+'>'+(imgTx==='failed'?'视频传输失败 · 点击重试':(m.who==='me'?'视频发送中'+imgPct+'…':(imgTx==='pulling'?'视频下载中'+imgPct+'…':'视频 · 点击加载')))+'</span>';
       }
       else if(m.img&&!imgInFlight)inner+='<img class="msg-img" src="'+esc(m.img)+'" alt="图片" title="点击预览" onclick="openImagePreview('+i+')">';
       else if(imageAttachment&&imgInFlight&&(m.img||thumbData))inner+='<img class="msg-img msg-thumb" src="'+esc(m.img||thumbData)+'" alt="图片预览" title="'+mediaTip+'"'+pullClick+'>';
-      else if(imageAttachment)inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+(canPull?pullClick:'')+'>'+(imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='paused'?'图片传输已暂停':(m.who==='me'?'图片发送中…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中…'))))+'</span>';
+      else if(imageAttachment)inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+(canPull?pullClick:'')+'>'+(imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='paused'?'图片传输已暂停'+imgPct:(m.who==='me'?'图片发送中'+imgPct+'…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中'+imgPct+'…'))))+'</span>';
       if(m.file){
-        const fileState=m.fileData?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中…':' · 接收中'):' · 接收中');
+        const fileState=m.fileData?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
         inner+=(m.fileData?'<a class="fchip" href="'+m.fileData+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+fileState+'</i>'+(m.fileData?'</a>':'</span>');
       }
       if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]'))inner+=esc(m.text);
