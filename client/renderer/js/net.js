@@ -243,7 +243,7 @@
   function validateAttachmentMeta(meta) {
     if (!meta || typeof meta !== 'object') return '附件元数据无效';
     if (!ATTACHMENT_FILE_ID_RE.test(String(meta.fileId || ''))) return '附件 fileId 无效';
-    if (!['img', 'file'].includes(String(meta.kind || ''))) return '附件类型无效';
+    if (!['img', 'video', 'file'].includes(String(meta.kind || ''))) return '附件类型无效';
     if (typeof meta.name !== 'string' || !meta.name.trim() || meta.name.length > 255) return '附件名称无效';
     const mime = typeof meta.mime === 'string' ? String(meta.mime).toLowerCase().split(';')[0].trim() : '';
     if (typeof meta.mime !== 'string' || meta.mime.length < 1 || meta.mime.length > 127 || (!ATTACHMENT_MIME_RE.test(mime) && !(meta.kind === 'img' && mime === 'image/*'))) return '附件 MIME 无效';

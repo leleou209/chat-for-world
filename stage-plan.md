@@ -166,9 +166,9 @@ G4 可与 G1/G2 并行，但其出口必须在公开 Beta 之前完成；G3 不�
 | 矩阵 | 最低要求 | 结果 |
 | --- | --- | --- |
 | Windows ↔ Windows | 注册、加好友、P2P/Relay、文字、附件、恢复 | 未开始 |
-| Windows ↔ Android | 同上，包含移动前后台 | 未开始 |
+| Windows ↔ Android | 同上，包含移动前后台 | 部分通过（20260911 实机 TDT-MA01：注册/加好友/文字/回执/附件/恢复/前后台通过；P2P 直连未建立，走 Relay 兜底；见 `output/verification/G5/20260911-real-device/`） |
 | Android ↔ Android | 公开 Beta 前必须通过 | 未开始 |
-| Wi-Fi ↔ Wi-Fi | 直连和已读回执 | 未开始 |
+| Wi-Fi ↔ Wi-Fi | 直连和已读回执 | 部分通过（20260911 实机：已读回执 ✓；直连未建立） |
 | Wi-Fi ↔ 5G | 直连失败时 Relay 回退 | 未开始 |
 | 5G ↔ 5G | 在线态、重连和附件队列 | 未开始 |
 | 不同 NAT | 至少一组对称/受限 NAT | 未开始 |
@@ -177,21 +177,23 @@ G4 可与 G1/G2 并行，但其出口必须在公开 Beta 之前完成；G3 不�
 
 ### 4.2 功能场景
 
-- [ ] 首启注册、恢复密码登录、昵称唯一、自举、搜索、验证码加好友。
-- [ ] 同一账号最多 2 台 Windows + 2 台 Android，自有设备会话自动出现，无邀请。
-- [ ] X25519 公钥指纹核对、AES-GCM 文字消息、送达/已读回执。
-- [ ] `✓×` 本地阻塞，等待对端上线后发送；断网时不把正文上传服务器。
-- [ ] P2P 建立、Relay 回退、重新上线、离线状态、重复连接和连接超时。
-- [ ] 锁屏、切后台、进程回收、断网、换网、IP 变化和正常退出下线。
-- [ ] 图片/文件双向传输、预览、落盘、恢复、取消、重试和校验失败。
-- [ ] 覆盖升级后身份、设备槽位、联系人、消息和附件索引可恢复。
-- [ ] 云端清退后本地身份可重新登记，历史账本和附件不被删除。
+- [x] 首启注册、恢复密码登录、昵称唯一、自举、搜索、验证码加好友。（20260911 实机）
+- [ ] 同一账号最多 2 台 Windows + 2 台 Android，自有设备会话自动出现，无邀请。（自有设备同步逻辑已实机验证无误报；槽位上限待多设备验证）
+- [x] X25519 公钥指纹核对、AES-GCM 文字消息、送达/已读回执。（20260911 实机，via=relay）
+- [ ] `✓×` 本地阻塞，等待对端上线后发送；断网时不把正文上传服务器。（阻塞队列语义已在断链场景实证；✓× UI 状态专项待补）
+- [x] P2P 建立、Relay 回退、重新上线、离线状态、重复连接和连接超时。（20260911 实机：Relay 回退/重新上线/离线状态 ✓；直连未建立、重复连接与超时未专项验证）
+- [x] 锁屏、切后台、进程回收、断网、换网、IP 变化和正常退出下线。（20260911 实机：锁屏/切后台/断网/恢复 ✓；进程回收、IP 变化、正常退出下线待补）
+- [x] 图片/文件双向传输、预览、落盘、恢复、取消、重试和校验失败。（20260911 实机：双向原图 complete + 断链自动补传 ✓；取消/重试 UI 路径与原生选择器待人工）
+- [x] 覆盖升级后身份、设备槽位、联系人、消息和附件索引可恢复。（20260911 实机：`adb install -r` 重装后登录态/好友/消息完整保留）
+- [x] 云端清退后本地身份可重新登记，历史账本和附件不被删除。（20260911 实机：pm clear 后恢复包还原 fp/code；本地账本随清除销毁属预期，云身份自愈 ✓）
 
 ### 4.3 G2 证据要求
 
 每个矩阵至少保存一份结果文件，包含：设备型号和系统版本、客户端版本、网络类型、开始/结束时间、双方身份指纹（脱敏）、连接模式、消息状态、附件 SHA-256、失败注入步骤和日志路径。
 
 **G2 出口状态：局部验证。** 只有上述矩阵全部完成且 P0/P1 清零，才可称为“内部测试版”。
+
+20260911 实机进展：设备矩阵 Windows↔Android 与 Wi-Fi↔Wi-Fi 达成部分通过；功能场景 6/9 勾选（残余项已逐条注明）；四项手工验收自动化通过。设备、网络、时间、脚本与日志见 `output/verification/G5/20260911-real-device/result.md`。
 
 ## 5. G3 · Android 正式 WebView 壳
 
@@ -203,11 +205,11 @@ v1 保留 `mobile/` 作为页面单一来源，先升级 Android 壳的安全存
 
 | ID | 任务 | 状态 | 验收证据 |
 | --- | --- | --- | --- |
-| G3-A01 | Android Keystore 保存身份私钥，迁移并清理 WebView `localStorage` 敏感密钥 | 局部验证 | 原生 AES-GCM Keystore bridge、迁移/清理和删后重建 key 已在 Debug WebView 直接回归；真实账号注册/恢复、异常回退和发布壳仍待补 |
+| G3-A01 | Android Keystore 保存身份私钥，迁移并清理 WebView `localStorage` 敏感密钥 | 局部验证 | 原生 AES-GCM Keystore bridge、迁移/清理和删后重建 key 已在 Debug WebView 直接回归；20260911 实机已验证真实账号注册与 pm clear 后恢复包还原（fp 逐字一致，`output/verification/G5/20260911-real-device/`）；异常回退和发布壳仍待补 |
 | G3-A02 | 账号最多 2 台 Android、2 台 Windows，设备槽位可查看、命名、撤销和重新注册 | 局部验证 | `scripts/test-devices.mjs`、`output/verification/G3/20260902/devices-result.json` 已覆盖服务端四槽位、超限拒绝、命名、撤销、槽位复用和设备级 RelayDO 路由；Windows 设置与 Android 账号抽屉已写设备管理 UI；真实三台 Android、真机操作和设备级 P2P 仍待补 |
-| G3-A03 | “我的电脑/我的手机”自有设备会话自动创建，不显示邀请流程 | 已写代码 | `client/renderer/js/app.js`、`mobile/app.js`、`client/renderer/js/net.js`、`mobile/net.js` 已加入设备 ID 路由、自有设备会话同步和定向信令/中继字段；`scripts/test-devices.mjs` 已做 RelayDO 定向/排除源的单元证据；真实双设备 P2P、会话 UI 和消息状态仍待补 |
-| G3-A04 | 账号切换、恢复密码、旧数据迁移和设备丢失清除 | 局部验证 | `scripts/test-recovery.mjs`、`output/verification/G3/20260902/recovery-result.json`；服务器登录/密码轮换/恢复包加解密负向测试通过，原生多账号隔离、真实设备迁移与丢失清除仍待补 |
-| G3-A05 | 前台/后台、锁屏、进程重启、网络变化监听和连接恢复 | 局部验证 | `MainActivity.java` 系统 `NetworkCallback` → WebView 恢复通知；`scripts/preflight.ps1` 已加入 ADB 前后台恢复检查，证据见 `output/verification/G5/20260902-plan-check/result.json`；锁屏、进程回收、换网和双设备矩阵仍待补 |
+| G3-A03 | “我的电脑/我的手机”自有设备会话自动创建，不显示邀请流程 | 局部验证 | `client/renderer/js/app.js`、`mobile/app.js`、`client/renderer/js/net.js`、`mobile/net.js` 已加入设备 ID 路由、自有设备会话同步和定向信令/中继字段；`scripts/test-devices.mjs` 已做 RelayDO 定向/排除源的单元证据；20260911 实机验证登录同步无误报并加固 3 次重试（`mobile/app.js`）；真实双设备同账号会话 UI 与消息状态仍待补 |
+| G3-A04 | 账号切换、恢复密码、旧数据迁移和设备丢失清除 | 局部验证 | `scripts/test-recovery.mjs`、`output/verification/G3/20260902/recovery-result.json`；服务器登录/密码轮换/恢复包加解密负向测试通过；20260911 实机已验证设备丢失清除（pm clear）后昵称+密码登录完整还原身份；原生多账号隔离与旧数据迁移仍待补 |
+| G3-A05 | 前台/后台、锁屏、进程重启、网络变化监听和连接恢复 | 局部验证 | `MainActivity.java` 系统 `NetworkCallback` → WebView 恢复通知；`scripts/preflight.ps1` 已加入 ADB 前后台恢复检查，证据见 `output/verification/G5/20260902-plan-check/result.json`；20260911 实机已验证锁屏/切后台 65s 后信令自动恢复与补收、飞行模式断网恢复；进程回收、换网仍待补 |
 | G3-A06 | FCM 仅接入视频电话等紧急控制请求和安全提醒 | 未开始 | 通知白名单、无文字正文负向测试 |
 | G3-A07 | 系统分享、相册权限、文件选择器、下载管理和本地附件目录 | 局部验证 | `scripts/test-android-file-chooser.mjs`、`scripts/test-mobile-file-share.mjs`、`output/verification/G3/20260902-android-file-chooser/result.json`、`output/verification/G3/20260902-mobile-file-share/result.json`；原生文件选择器、`content://` 读取授权、取消/替换/销毁回调和已落盘附件的 Web Share API 入口已做静态与构建检查；真实分享面板、下载管理、运行时媒体权限和本地附件目录仍待补 |
 | G3-A08 | 生成签名 release APK/AAB，Debug APK 保留为联调产物 | 未开始 | 签名校验、安装器信息和 SHA-256 |

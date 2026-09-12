@@ -392,7 +392,7 @@ function collectFileRows(){
     const f=friend(key),label=f?f.name:key;
     (s.msgs||[]).forEach((m,index)=>{
       const attachment=m.attachment||{},transferState=attachment.transferState||((m.fileData||m.img)?'complete':'receiving');
-      const pending=['queued','sending','paused','receiving'].includes(transferState);
+      const pending=['queued','sending','paused','receiving','pulling'].includes(transferState);
       const progress=Number.isFinite(Number(attachment.progress))?Math.max(0,Math.min(100,Number(attachment.progress))):null;
       if(m.file)rows.push({id:key+':'+index,key,label,fileId:attachment.fileId||null,name:m.file.name||'未命名文件',size:m.file.size||'未知大小',data:m.fileData||null,kind:m.who==='me'?'upload':'download',time:m.t||'—',transferState,progress,pending});
       else if(m.img||attachment.kind==='img')rows.push({id:key+':img:'+index,key,label,fileId:attachment.fileId||null,name:attachment.name||'图片',size:attachment.size?fmtSize(attachment.size):'图片',data:m.img||null,kind:m.who==='me'?'upload':'download',time:m.t||'—',transferState,progress,pending,image:true});
@@ -451,7 +451,7 @@ function renderFilesPage(){
   const title=filesFilter==='downloads'?'下载':filesFilter==='shares'?'我的共享':filesFilter==='all'?'全部文件':(sessionEntries.find(x=>x.key===filesFilter)||{}).label||'会话文件';
   body.innerHTML=`<div class="detail-page file-detail-page"><div class="workspace-main-head"><div><div class="workspace-main-title">${title}</div><div class="workspace-main-sub">P2P 传输：文件不经过云端，上传者需保持在线；每个文件独立成为共享任务。</div></div></div>
     <div class="file-policy"><svg class="ic"><use href="#i-upload"/></svg><span>我的共享一次只上传一个文件，其余申请排队。每个文件独立成为共享任务，可查看下载历史、排队顺序和速度；并发人数 <input class="share-concurrency" type="number" min="1" step="1" inputmode="numeric" aria-label="共享并发人数" value="${shareConcurrency}" onchange="setShareConcurrency(this.value)"> 人</span></div>
-     ${visible.length?visible.map((r,i)=>{const state=r.transferState,status=state==='failed'?'传输失败':state==='cancelled'?'已取消':state==='paused'?'已暂停'+(r.progress==null?'':' · '+r.progress+'%'):r.kind==='upload'?(r.pending?(r.progress==null?'共享排队中':'共享中 · '+r.progress+'%'):'共享中 · '+shareConcurrency+' 人并发'):r.pending?'下载中 · 0% · 排队 1':'已下载 · 100%';return `<div class="file-row"><div class="file-icon"><svg class="ic"><use href="#i-${r.image?'img':'clip'}"/></svg></div><div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}</div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}${r.kind==='upload'?' · 排队 0':r.pending?' · 速度等待上传者':''}</div></div><span class="status ${r.pending||state==='failed'?'wait':''}">${status}</span>${r.data&&!r.pending?'<a class="file-action" href="'+r.data+'" download="'+esc(r.name)+'" title="下载"><svg class="ic"><use href="#i-download"/></svg></a>':'<button class="file-action" type="button" title="等待上传者在线" onclick="toast(\'等待上传者在线后开始传输\')"><svg class="ic"><use href="#i-download"/></svg></button>'}${attachmentTransferControls(r)}<button class="file-action" type="button" title="打开会话" onclick="showPage(\'chat\');openSession(\'${esc(r.key)}\')"><svg class="ic"><use href="#i-chat"/></svg></button></div>`}).join(''):'<div class="hint mut" style="margin-top:12px">这个分类还没有文件。可以在聊天窗口底部使用回形针发送文件。</div>'}
+     ${visible.length?visible.map((r,i)=>{const state=r.transferState,status=state==='failed'?'传输失败':state==='cancelled'?'已取消':state==='paused'?'已暂停'+(r.progress==null?'':' · '+r.progress+'%'):state==='ready'?(r.kind==='upload'?'等待对方下载 · 点击后传输':'等待下载 · 点击获取'):state==='pulling'?'下载中 · 0%':r.kind==='upload'?(r.pending?(r.progress==null?'共享排队中':'共享中 · '+r.progress+'%'):'共享中 · '+shareConcurrency+' 人并发'):r.pending?'下载中 · 0% · 排队 1':'已下载 · 100%';return `<div class="file-row"><div class="file-icon"><svg class="ic"><use href="#i-${r.image?'img':'clip'}"/></svg></div><div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}</div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}${r.kind==='upload'?' · 排队 0':r.pending?' · 速度等待上传者':''}</div></div><span class="status ${r.pending||state==='failed'?'wait':''}">${status}</span>${r.data&&!r.pending?'<a class="file-action" href="'+r.data+'" download="'+esc(r.name)+'" title="下载"><svg class="ic"><use href="#i-download"/></svg></a>':(r.kind==='download'&&r.fileId&&(state==='ready'||state==='failed')?'<button class="file-action" type="button" title="点击下载" onclick="requestAttachmentPull(\''+esc(r.key)+'\',\''+esc(r.fileId)+'\')"><svg class="ic"><use href="#i-download"/></svg></button>':'<button class="file-action" type="button" title="等待上传者在线" onclick="toast(\'等待上传者在线后开始传输\')"><svg class="ic"><use href="#i-download"/></svg></button>')}${attachmentTransferControls(r)}<button class="file-action" type="button" title="打开会话" onclick="showPage(\'chat\');openSession(\'${esc(r.key)}\')"><svg class="ic"><use href="#i-chat"/></svg></button></div>`}).join(''):'<div class="hint mut" style="margin-top:12px">这个分类还没有文件。可以在聊天窗口底部使用回形针发送文件。</div>'}
   </div>`;
    renderFilesSidebar();
    bindAttachmentTransferControls(body);
@@ -621,13 +621,27 @@ function renderMessages(){
     else{
       if(m.from&&m.who==='them')inner+='<span class="from">'+esc(m.from)+'</span>';
       const imageAttachment=!!(m.attachment&&m.attachment.kind==='img')||!!m.img;
-      const imgTx=imageAttachment&&m.attachment?String(m.attachment.transferState||''):'';
-      const imgInFlight=!!imgTx&&imgTx!=='complete'&&imgTx!=='failed'&&imgTx!=='cancelled';
-      if(m.img&&!imgInFlight)inner+='<img class="msg-img" src="'+esc(m.img)+'" alt="图片" onclick="toast(\'图片经 P2P 通道加密传输\')">';
-      else if(imageAttachment&&imgInFlight&&(m.img||attachmentThumbnailData(m.attachment)))inner+='<img class="msg-img msg-thumb" src="'+esc(m.img||attachmentThumbnailData(m.attachment))+'" alt="图片预览" title="'+(imgTx==='paused'?'原图传输已暂停':(m.who==='me'?'原图发送中…':'原图接收中…'))+'">';
-      else if(imageAttachment)inner+='<span class="attachment-placeholder '+(imgTx==='failed'?'failed':'')+'">'+(imgTx==='failed'?'图片传输失败':(imgTx==='paused'?'图片传输已暂停':(m.who==='me'?'图片发送中…':'图片接收中…')))+'</span>';
-      if(m.file)inner+=(m.fileData?'<a class="fchip" href="'+m.fileData+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+(m.fileData?'':(m.attachment&&m.attachment.transferState==='failed'?' · 传输失败':' · 接收中'))+'</i>'+(m.fileData?'</a>':'</span>');
-      if(m.text&&!(imageAttachment&&m.text==='[图片]'))inner+=esc(m.text);
+      const videoAttachment=!!(m.attachment&&m.attachment.kind==='video');
+      const mediaAttachment=m.attachment&&(m.attachment.kind==='img'||m.attachment.kind==='video')?m.attachment:null;
+      const imgTx=mediaAttachment?String(mediaAttachment.transferState||''):'';
+      const imgInFlight=!!imgTx&&imgTx!=='complete'&&imgTx!=='failed'&&imgTx!=='cancelled'&&!(m.who==='me'&&imgTx==='ready');
+      const thumbData=mediaAttachment?attachmentThumbnailData(mediaAttachment):null;
+      const canPull=m.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed');
+      const pullClick=canPull?' onclick="requestAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="cursor:pointer"':'';
+      const mediaTip=imgTx==='ready'?(m.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中…':'原图下载中…'):imgTx==='paused'?'原图传输已暂停':(m.who==='me'?(videoAttachment?'视频发送中…':'原图发送中…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中…'));
+      if(videoAttachment){
+        if(m.fileData)inner+='<video class="msg-img" src="'+esc(m.fileData)+'" controls preload="metadata"></video>';
+        else if(thumbData)inner+='<img class="msg-img msg-thumb" src="'+esc(thumbData)+'" alt="视频预览" title="'+mediaTip+'"'+pullClick+'>';
+        else inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+pullClick+'>'+(imgTx==='failed'?'视频传输失败 · 点击重试':(m.who==='me'?'视频发送中…':(imgTx==='pulling'?'视频下载中…':'视频 · 点击加载')))+'</span>';
+      }
+      else if(m.img&&!imgInFlight)inner+='<img class="msg-img" src="'+esc(m.img)+'" alt="图片" title="点击预览" onclick="openImagePreview('+i+')">';
+      else if(imageAttachment&&imgInFlight&&(m.img||thumbData))inner+='<img class="msg-img msg-thumb" src="'+esc(m.img||thumbData)+'" alt="图片预览" title="'+mediaTip+'"'+pullClick+'>';
+      else if(imageAttachment)inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+(canPull?pullClick:'')+'>'+(imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='paused'?'图片传输已暂停':(m.who==='me'?'图片发送中…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中…'))))+'</span>';
+      if(m.file){
+        const fileState=m.fileData?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中…':' · 接收中'):' · 接收中');
+        inner+=(m.fileData?'<a class="fchip" href="'+m.fileData+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+fileState+'</i>'+(m.fileData?'</a>':'</span>');
+      }
+      if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]'))inner+=esc(m.text);
     }
     inner+='<span class="t">'+(m.t!=='—'?m.t:'')+(m.who==='me'?rcpt(m)+(m.recall?'':'<svg class="ic st" title="撤回" onclick="event.stopPropagation();recallMsg('+i+')"><use href="#i-trash"/></svg>'):'')+'<svg class="ic st '+(m.star?'on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><use href="#i-star"/></svg></span>';
     const avTap=m.who==='me'?"openSpace('me')":"openPersonCard('"+(m.from||current)+"')";
@@ -662,6 +676,20 @@ function createAttachmentThumbnail(dataUrl){
     image.onload=()=>{try{const max=256,scale=Math.min(1,max/image.naturalWidth||1,max/image.naturalHeight||1),w=Math.max(1,Math.round(image.naturalWidth*scale)),h=Math.max(1,Math.round(image.naturalHeight*scale)),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');if(!ctx)return resolve(null);ctx.drawImage(image,0,0,w,h);const thumb=canvas.toDataURL('image/jpeg',.72);resolve(thumb.length<=180000?{mime:'image/jpeg',dataUrl:thumb,size:Math.max(0,Math.round((thumb.length-23)*3/4))}:null)}catch(error){resolve(null)}};
     image.onerror=()=>resolve(null);
     image.src=String(dataUrl);
+  });
+}
+function createVideoThumbnail(dataUrl){
+  if(typeof document==='undefined'||!/^data:video\//i.test(String(dataUrl||'')))return Promise.resolve(null);
+  return new Promise(resolve=>{
+    const video=document.createElement('video');
+    video.muted=true;video.playsInline=true;video.preload='metadata';
+    let settled=false;
+    const done=value=>{if(settled)return;settled=true;clearTimeout(timer);try{video.pause();video.removeAttribute('src');video.load()}catch(error){}resolve(value)};
+    const timer=setTimeout(()=>done(null),6000);
+    video.onloadeddata=()=>{try{video.currentTime=Math.min(.5,(Number(video.duration)||1)/3)}catch(error){setTimeout(()=>done(null),1500)}};
+    video.onseeked=()=>{try{const max=256,scale=Math.min(1,max/(video.videoWidth||1),max/(video.videoHeight||1)),w=Math.max(1,Math.round((video.videoWidth||1)*scale)),h=Math.max(1,Math.round((video.videoHeight||1)*scale)),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');if(!ctx)return done(null);ctx.drawImage(video,0,0,w,h);const thumb=canvas.toDataURL('image/jpeg',.72);done(thumb.length<=180000?{mime:'image/jpeg',dataUrl:thumb,size:Math.max(0,Math.round((thumb.length-23)*3/4))}:null)}catch(error){done(null)}};
+    video.onerror=()=>done(null);
+    video.src=String(dataUrl);
   });
 }
 function attachmentThumbnailData(meta){
@@ -757,6 +785,47 @@ function retryAttachment(fileId){
   task.paused=false;task.attempts=0;task.nextAt=0;if(message?.attachment)message.attachment=Object.assign({},message.attachment,{transferState:'queued'});
   refreshAttachmentViews(task);flushOutbox(task.fp,true).catch(()=>{});
 }
+const pullTimers={};
+function showImageLightbox(src){
+  if(!src)return;
+  let box=document.getElementById('imgLightbox');
+  if(!box){box=document.createElement('div');box.id='imgLightbox';box.className='img-lightbox';box.addEventListener('click',()=>box.classList.remove('open'));document.body.appendChild(box)}
+  box.innerHTML='<img src="'+esc(src)+'" alt="图片预览">';
+  box.classList.add('open');
+}
+function openImagePreview(index){
+  const s=sessionFor(current),m=s&&s.msgs&&s.msgs[Number(index)];
+  const src=m&&m.img;
+  if(!src)return toast('图片尚未就绪，无法预览','err');
+  showImageLightbox(src);
+}
+function attachmentPullTipText(kind){return kind==='video'?'对方未响应下载请求，点击重试':'对方未响应下载请求，点击原图重试'}
+async function requestAttachmentPull(key,fileId){
+  const s=sessionFor(key),fid=String(fileId||'');if(!s||!fid)return;
+  const m=s.msgs.find(item=>item.attachment&&String(item.attachment.fileId)===fid);
+  if(!m||!m.attachment||m.who!=='them')return;
+  const tx=String(m.attachment.transferState||'');
+  if(['queued','sending','receiving','pulling','complete'].includes(tx))return;
+  const f=friend(key);
+  if(!f||!f.real||!f.fp||!window.NET)return toast('对方暂不可达，无法下载','err');
+  m.attachment=Object.assign({},m.attachment,{transferState:'pulling'});
+  persistState();renderMessages();renderFilesPage();
+  try{await NET.sendTo(f.fp,{t:'attachment-pull',fileId:fid})}
+  catch(error){
+    if(String(m.attachment.transferState)==='pulling'){m.attachment=Object.assign({},m.attachment,{transferState:'failed'});persistState();renderMessages();renderFilesPage()}
+    return toast('下载请求发送失败：'+(error&&error.message||'通道未就绪'),'err');
+  }
+  clearTimeout(pullTimers[fid]);
+  pullTimers[fid]=setTimeout(()=>{
+    delete pullTimers[fid];
+    const s2=sessionFor(key),m2=s2&&s2.msgs.find(item=>item.attachment&&String(item.attachment.fileId)===fid);
+    if(m2&&m2.attachment&&String(m2.attachment.transferState)==='pulling'){
+      m2.attachment=Object.assign({},m2.attachment,{transferState:'failed'});persistState();
+      if(current===key)renderMessages();renderFilesPage();
+      toast(attachmentPullTipText(m2.attachment.kind),'err');
+    }
+  },20000);
+}
 async function flushOutbox(fp,notify){
   if(!fp||outboxLocks[fp]||!window.NET)return;
   const pending=outbox.filter(task=>task&&task.fp===fp&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&Number(task.nextAt||0)<=Date.now());
@@ -850,11 +919,11 @@ function attachImg(inp){
   let transferMeta=null;
   const rd=new FileReader();
   rd.onload=async e=>{
-    if(rf&&rf.real&&window.NET){ // B14：真实好友加密分块发送
+    if(rf&&rf.real&&window.NET){ // B14：真实好友加密分块发送；图片/视频只发缩略图，对方点击后按需拉取
       try{
-        const dataUrl=e.target.result,thumbnail=await createAttachmentThumbnail(dataUrl),cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'img',name:f.name||'图片',mime:f.type||'image/*',size:f.size,thumbnail}),meta=attachmentTransferMeta(dataUrl,cached);transferMeta=meta;
+        const dataUrl=e.target.result,thumbnail=await createAttachmentThumbnail(dataUrl),cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'img',name:f.name||'图片',mime:f.type||'image/*',size:f.size,thumbnail}),meta=Object.assign(attachmentTransferMeta(dataUrl,cached),{transferState:'ready'});transferMeta=meta;
         const m=pushMsg(current,'me','[图片]',null,{img:dataUrl,attachment:meta});
-        queueAttachment(current,rf.fp,m,{t:'msg',kind:'img',id:m.mid,attachment:meta,text:'',ts:Date.now()});
+        outboxMessage(friendId(rf),rf.fp,m,{t:'msg',kind:'img',id:m.mid,attachment:meta,text:'',ts:Date.now()});
         flushOutbox(rf.fp,true).catch(()=>{});
       }catch(err){markAttachmentFailed(current,transferMeta&&transferMeta.fileId);toast('发送图片失败：'+err.message,'err')}
     }else{botReply(current,'img')}
@@ -868,13 +937,23 @@ function attachFile(inp){
   let transferMeta=null;
   const rd=new FileReader();
   rd.onload=async e=>{
-    if(rf&&rf.real&&window.NET){ // B14：文件=元数据+dataURL 分块
+    if(rf&&rf.real&&window.NET){ // B14：文件=元数据+dataURL 分块；视频只发缩略图，对方点击后按需拉取
       try{
-        const dataUrl=e.target.result,cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'file',name:f.name,mime:f.type||'application/octet-stream',size:f.size}),meta=attachmentTransferMeta(dataUrl,cached);transferMeta=meta;
-        const file={name:f.name,size:fmtSize(f.size)};
-        const m=pushMsg(current,'me','',null,{file,fileData:dataUrl,attachment:meta});
-        queueAttachment(current,rf.fp,m,{t:'msg',kind:'file',id:m.mid,file,attachment:meta,text:'',ts:Date.now()});
-        flushOutbox(rf.fp,true).catch(()=>{});
+        const dataUrl=e.target.result;
+        if(/^video\//i.test(String(f.type||''))){
+          const thumbnail=await createVideoThumbnail(dataUrl),cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'video',name:f.name,mime:f.type||'video/mp4',size:f.size,thumbnail}),meta=Object.assign(attachmentTransferMeta(dataUrl,cached),{transferState:'ready'});transferMeta=meta;
+          const file={name:f.name,size:fmtSize(f.size)};
+          const m=pushMsg(current,'me','[视频]',null,{file,fileData:dataUrl,attachment:meta});
+          outboxMessage(friendId(rf),rf.fp,m,{t:'msg',kind:'video',id:m.mid,file,attachment:meta,text:'',ts:Date.now()});
+          flushOutbox(rf.fp,true).catch(()=>{});
+          toast('视频已发送，对方点击后开始传输');
+        }else{
+          const cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'file',name:f.name,mime:f.type||'application/octet-stream',size:f.size}),meta=attachmentTransferMeta(dataUrl,cached);transferMeta=meta;
+          const file={name:f.name,size:fmtSize(f.size)};
+          const m=pushMsg(current,'me','',null,{file,fileData:dataUrl,attachment:meta});
+          queueAttachment(current,rf.fp,m,{t:'msg',kind:'file',id:m.mid,file,attachment:meta,text:'',ts:Date.now()});
+          flushOutbox(rf.fp,true).catch(()=>{});
+        }
       }catch(err){markAttachmentFailed(current,transferMeta&&transferMeta.fileId);toast('发送文件失败：'+err.message,'err')}
     }else{botReply(current,'file')}
   };
@@ -1617,6 +1696,18 @@ setInterval(() => {
       }
     }).catch(() => {});
   }
+  // 在线态补漏（2026-09-11 实机验收发现）：relay 好友离线时没有 DataChannel 关闭事件，
+  // 好友卡片会一直显示在线。随心跳顺带轮询服务器在场判定（65s TTL），翻转本地在线态。
+  if (s && s.bootstrapped) {
+    friends.filter(f=>f.real&&!f.group&&!f.selfDevice&&f.fp&&f.code).forEach(f=>{
+      api('/search?nick='+encodeURIComponent(f.name)).then(d=>{
+        const m=(d.matches||[]).find(x=>x.fp===f.fp);
+        if(!m)return;
+        const online=!!m.online;
+        if(f.online!==online){f.online=online;f.lastSeen=online?'现在在线':'刚才';renderBadge();render();}
+      }).catch(()=>{});
+    });
+  }
 }, 45000);
 
 /* ===== B7/B8/B9/B10：网络事件处理（由 net.js 回调） ===== */
@@ -1661,16 +1752,16 @@ async function netOnMessage(fp,obj){
   const name=fpToSession(fp);if(!name)return;
   if(obj.t==='msg'){
     const attachment=obj.attachment||null;
-    if(attachment&&NET.noteAttachmentMeta)NET.noteAttachmentMeta(fp,attachment);
+    if(attachment&&NET.noteAttachmentMeta&&(obj.img||obj.fileData||attachment.kind==='file'))NET.noteAttachmentMeta(fp,attachment);
     const existing=sessionFor(name)?.msgs?.find(item=>item.mid&&item.mid===obj.id);
     if(existing){
       NET.sendTo(fp,{t:'delivered',mids:[obj.id]}).catch(()=>{});
       if(current===name)NET.sendTo(fp,{t:'read',mids:[obj.id]}).catch(()=>{});
       return;
     }
-    const file=obj.file||(attachment&&attachment.kind==='file'?{name:attachment.name||'未命名文件',size:attachment.size?fmtSize(attachment.size):'未知大小'}:null);
+    const file=obj.file||(attachment&&(attachment.kind==='file'||attachment.kind==='video')?{name:attachment.name||'未命名文件',size:attachment.size?fmtSize(attachment.size):'未知大小'}:null);
     const receivedAttachment=attachment?Object.assign({},attachment,{transferState:attachment.transferState||'receiving'}):null;
-    const m=pushMsg(name,'them',obj.text||(attachment&&attachment.kind==='img'?'[图片]':''),null,{mid:obj.id,img:obj.img||null,file,fileData:obj.fileData||null,attachment:receivedAttachment,_via:obj._via});
+    const m=pushMsg(name,'them',obj.text||(attachment&&attachment.kind==='video'?'[视频]':attachment&&attachment.kind==='img'?'[图片]':''),null,{mid:obj.id,img:obj.img||null,file,fileData:obj.fileData||null,attachment:receivedAttachment,_via:obj._via});
     const inline=obj.img||obj.fileData;
     if(m&&inline){
       try{
@@ -1716,6 +1807,24 @@ async function netOnMessage(fp,obj){
     let hit=false;
     s.msgs.forEach(m=>{if(m.who==='them'&&obj.mids&&obj.mids.includes(m.mid)){m.recall=true;hit=true;}});
     if(hit){persistState();if(current===name)renderMessages();}
+  }
+  else if(obj.t==='attachment-pull'){ // 对方点击缩略图，按需推送完整媒体
+    const key=fpToSession(fp),s=key&&sessionFor(key);
+    const m=s&&s.msgs&&s.msgs.find(item=>item.attachment&&String(item.attachment.fileId)===String(obj.fileId));
+    if(!m||!m.attachment)return; // 本机已没有该附件：不回执，由对方超时提示
+    const a=m.attachment;
+    const payload=a.kind==='video'?{t:'msg',kind:'video',id:m.mid,file:{name:a.name||'视频',size:fmtSize(a.size||0)},attachment:a,text:'',ts:Date.now()}:{t:'msg',kind:'img',id:m.mid,attachment:a,text:'',ts:Date.now()};
+    queueAttachment(key,fp,m,payload);
+    flushOutbox(fp,true).catch(()=>{});
+  }
+  else if(obj.t==='attachment-pull-miss'){ // 对端已无此附件缓存
+    const key=fpToSession(fp),s=key&&sessionFor(key);
+    const m=s&&s.msgs&&s.msgs.find(item=>item.attachment&&String(item.attachment.fileId)===String(obj.fileId));
+    if(m&&m.attachment&&String(m.attachment.transferState)==='pulling'){
+      m.attachment=Object.assign({},m.attachment,{transferState:'failed'});persistState();
+      if(current===key)renderMessages();renderFilesPage();
+      toast('对方设备上没有这个文件了','err');
+    }
   }
 }
 function netOnAttachmentError(fp,obj){

@@ -389,7 +389,10 @@ body:not(.app-ready) .chrome-tabs{visibility:hidden;pointer-events:none}
 .at-btn:hover{background:var(--accent-dim);color:var(--accent-ink)}
 .at-btn .ic{width:17px;height:17px}
 .msg .from{display:block;font-size:10.5px;color:var(--accent-ink);margin-bottom:3px;font-weight:600}
-.msg-img{max-width:210px;max-height:160px;border-radius:10px;display:block;cursor:pointer;margin:2px 0}.msg-thumb{opacity:.82;filter:saturate(.86)}
+.msg-img{max-width:210px;max-height:160px;border-radius:10px;display:block;cursor:zoom-in;margin:2px 0}.msg-thumb{opacity:.82;filter:saturate(.86)}
+.img-lightbox{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(9,20,34,.85);padding:28px;cursor:zoom-out}
+.img-lightbox.open{display:flex}
+.img-lightbox img{max-width:92vw;max-height:92vh;border-radius:8px;box-shadow:0 10px 44px rgba(0,0,0,.5)}
 .attachment-placeholder{display:inline-flex;align-items:center;min-height:42px;padding:10px 14px;border:1px dashed var(--line-active);border-radius:10px;color:var(--muted);background:var(--card2);font-size:13px}
 .attachment-placeholder.failed{border-color:var(--danger);color:var(--danger);background:var(--danger-soft)}
 .fchip{display:flex;align-items:center;gap:8px;background:rgba(14,165,233,.10);border-radius:10px;padding:8px 11px;font-size:12px;margin:2px 0}

@@ -6,6 +6,14 @@
 
 ### 2026-09-11
 
+- **建构 97 · 媒体按需拉取（attachment-pull）与图片灯箱预览双端补全**（已写代码）
+  - 思路：下载限制只应作用于普通大文件；图片/视频改为「自动收缩略图、点击才拉原图」，同时补齐图片点击后的预览能力（此前双端点击图片均无预览反应：桌面灯箱 JS 已写但漏配 CSS 导致不可见，移动端完全没有预览逻辑）。
+  - 协议：`docs/protocol-schema.md` 新增 §5.1 attachment-pull / attachment-pull-miss（只带 fileId，不经服务器存储）；附件 kind 白名单增加 `video`（双端 net.js）。
+  - 桌面端（`client/renderer/js/`）：发送方媒体消息只传元数据+缩略图（transferState='ready'）不再主动推分块；接收方点击缩略图发 attachment-pull，收到 miss 置 failed、对端静默以本地超时兜底；新增 createVideoThumbnail 抓首帧；灯箱 showImageLightbox/openImagePreview + `.img-lightbox` 样式（本轮补齐），发送方 ready 态可点击预览。
+  - 移动端（`mobile/`）：addLocalFile 媒体分支、requestMobileAttachmentPull、按 transferState 状态化渲染、createMobileVideoThumbnail；本轮新增 showMobileImageLightbox 灯箱、全图 `data-action="preview-image"` 点击预览、`.img-lightbox` 样式，补齐后双端行为一致（缩略图点击=拉原图，原图点击=灯箱预览）。
+  - 修复：发送端媒体 ready 态被误显为传输中（imgInFlight 排除 me+ready）；媒体消息预登记 5 分钟接收超时误判；视频占位符 HTML 括号嵌套错误。
+  - 证据：`node --check` 通过（client app.js/net.js、mobile app.js/net.js）；状态=已写代码，待 Win↔Android 实机联测（图片点击拉取、视频缩略图首帧、miss/超时失败路径）后升级。
+
 - **建构 94 · B20 桌面双实例联测达成 15/15 并重建发布产物**（局部验证）（119b995）
   - 阶段：G2/B20；CDP 驱动双 Electron 实例对本地 wrangler dev 联测。
   - 根因一：pushMsg 的 me 消息 mid 用本地自增序号，双端各自 mid=1 时接收端去重把新消息误判为已存在（回 delivered+read 后丢弃）——修复为「指纹去冒号:序号」全局唯一 ID（移动端本用时间戳+随机数，无需改）。

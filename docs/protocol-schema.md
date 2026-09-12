@@ -108,6 +108,16 @@ UI 映射：`blocked` = `✓×`，`delivered` = `✓`，`read` = `✓✓`。服�
 
 发送端在收到该确认前保持任务为 `sending`；确认超时或收到失败状态时，任务回到本地队列并按退避策略重试。确认本身只证明对端已完成本地接收，不代表服务器保存了附件。
 
+### 5.1 媒体按需拉取（attachment-pull）
+
+附件 `kind` 取值为 `img | video | file`。`img` 和 `video` 属于媒体：发送方只在普通消息里附带元数据（含 `thumbnail` 缩略图），不主动推送分块；接收方自动接受缩略图并展示，点击缩略图后发送拉取请求，发送方收到后才把完整媒体按分块推送：
+
+```json
+{ "t": "attachment-pull", "fileId": "f:<random-id>" }
+```
+
+发送方本机没有该 `fileId` 的缓存时回送 `{ "t": "attachment-pull-miss", "fileId": "f:<random-id>" }`，接收方据此把消息标记为传输失败；发送方静默（离线或找不到消息）时，接收方以本地超时兜底。`file`（普通大文件）不适用拉取语义，保持发送方直接分块推送。`attachment-pull` / `attachment-pull-miss` 只携带 `fileId`，不承载任何正文，也不经过服务器存储。
+
 当前实现使用约 48 KB 字符块：直连发送在 DataChannel `bufferedAmount` 超过阈值时等待 drain，Relay 请求设置 10 秒超时并对可重试错误最多重试 3 次；移动恢复发送优先从本地 `Blob.slice()` 按块读取，只有在现有加密 envelope 边界编码为 Base64，旧 Data URL 源仍兼容。Windows 接收端已将每块以独立 AES-GCM 临时文件落盘，完成后按序解密合并到本地加密缓存，再校验大小和文件级 SHA-256；移动 WebView 新写入的附件分块已在 IndexedDB 使用二进制 `ArrayBuffer`，完成时以 `Blob` 组装并只在现有 UI 边界临时转换为 Data URL，旧 `part`/`dataUrl` 记录保持兼容，数据库级加密尚待 G3。桌面与移动网络层在创建接收任务前统一校验附件类型、名称、MIME、大小、分块参数、SHA-256、序号和 Base64 编码，拒绝不合规输入并进入错误回调；证据见 `scripts/test-attachment-schema.mjs` 和 `scripts/test-mobile-attachment-binary.mjs`。接收端在 5 分钟内未收齐分块会清理任务并报告超时，同时有仅用于无持久化回退路径的资源保护阈值（不构成产品层文件大小上限），收到附件头后会回送已落盘序号，完整缓存后回送 `attachment-ack`。断点续传协商已完成源码 wiring 局部验证，但断网/重启后的双设备恢复、流式大文件和移动端数据库加密仍属于 G1/G3 未闭合项。
 
 ## 6. 控制与回执
