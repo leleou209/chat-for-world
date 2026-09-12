@@ -66,7 +66,7 @@ manifest.json   构建提交号、产物路径、SHA-256
 | G0 | 冻结 Alpha 基线和产品合同 | 无 | 局部验证 | 可回滚、可复现、环境和测试边界固定 |
 | G1 | 视觉 P0 与附件传输成品化 | G0 | 局部验证 | 附件双向预览、落盘、恢复、校验和失败恢复 |
 | G2 | 真实设备通信可靠性（Alpha 出口） | G1 | 局部验证 | Win↔Win、Win↔Android、Android↔Android 通过 |
-| G3 | Android 正式 WebView 壳 | G2 | 已写代码 | Keystore、设备槽位、通知、后台和系统文件通过 |
+| G3 | 两层身份与 Android 正式壳 | G2（身份协议）；壳独立项可提前 | 已写代码 | 身份分离、穿梭、多账户隔离、Keystore、通知、签名构建 |
 | G4 | 云端运维和安全边界 | G0；公开 Beta 前必须完成 | 局部验证 | 环境隔离、限流、告警、审计、威胁模型 |
 | G5 | 正式构建和发布链 | G2、G3、G4 | 局部验证 | 签名包、升级/回滚、自动报告和发布清单 |
 | G6 | 非核心体验增强 | G5 | 暂缓 | 不引入核心通信或发布阻塞 |
@@ -140,9 +140,9 @@ G4 可与 G1/G2 并行，但其出口必须在公开 Beta 之前完成；G3 不�
 | --- | --- | --- | --- |
 | G1-F01 | 消息只保存 `fileId`、名称、类型、大小、缩略图引用、总块数、SHA-256 等元数据 | 已写代码 | `client/renderer/js/app.js`、`mobile/app.js`、schema；旧数据迁移 |
 | G1-F02 | 附件本体进入本地加密缓存，桌面重启不再因 `persistState` 剥离本体而丢失 | 局部验证 | `client/attachments.js`、桌面重启路径、移动 IndexedDB；桌面回归见 `scripts/test-attachments.cjs`；移动端新写入附件与分块使用二进制 `Blob`/`ArrayBuffer`，旧 `dataUrl`/`part` 记录仍可读，浏览器回归见 `scripts/test-mobile-attachment-binary.mjs`、`output/verification/G1/20260902-mobile-binary-cache/result.json`；移动 Keystore 数据库保护和真实 APK 恢复仍待补 |
-| G1-F03 | 固定分块已落地；当前补有 DataChannel 背压等待、Relay 10 秒超时、最多 3 次发送重试、接收端 5 分钟超时、完成后 `attachment-ack` 和回退路径资源保护；Windows 接收端每块独立加密落盘并按序合并，移动端 IndexedDB 以二进制块暂存，恢复发送优先按 Blob slice 读取并在 envelope 边界临时编码 Base64，数据库级加密尚待 G3 | 局部验证 | `client/attachments.js`、`client/renderer/js/net.js`、`mobile/net.js`、`mobile/app.js`；`scripts/test-attachments.cjs`、`scripts/test-mobile-attachment-binary.mjs` 与 `output/verification/G1/20260902-mobile-indexeddb/result.json`、`output/verification/G1/20260902-mobile-binary-cache/result.json`、`output/verification/G1/20260902-mobile-blob-streaming/result.json` 覆盖桌面/浏览器侧乱序、重复、缺块、刷新恢复、二进制缓存、Blob 分块读取和 SHA-256/完成组装；大文件内存曲线、保护阈值负向测试、失败注入及 ACK 双设备日志仍待补 |
+| G1-F03 | 固定分块已落地；当前补有 DataChannel 背压等待、Relay 10 秒超时、最多 3 次发送重试、接收端 5 分钟超时、完成后 `attachment-ack` 和回退路径资源保护；Windows 接收端每块独立加密落盘并按序合并，移动端 IndexedDB 以二进制块暂存，恢复发送优先按 Blob slice 读取并在 envelope 边界临时编码 Base64；建构 98 已补桌面端 Blob 流式发送（readBlob → sendAttachment 接受 Blob → blob.slice() 逐块），减少大文件 Data URL 内存峰值；数据库级加密尚待 G3 | 局部验证 | `client/attachments.js`、`client/renderer/js/net.js`、`mobile/net.js`、`mobile/app.js`；`scripts/test-attachments.cjs`、`scripts/test-mobile-attachment-binary.mjs` 与 `output/verification/G1/20260902-mobile-indexeddb/result.json`、`output/verification/G1/20260902-mobile-binary-cache/result.json`、`output/verification/G1/20260902-mobile-blob-streaming/result.json` 覆盖桌面/浏览器侧乱序、重复、缺块、刷新恢复、二进制缓存、Blob 分块读取和 SHA-256/完成组装；大文件内存曲线、保护阈值负向测试、失败注入及 ACK 双设备日志仍待补 |
 | G1-F04 | 文字消息与附件元数据已进入本地 outbox，具备退避重试、消息 ID 去重、按目标串行发送和 ACK 等待；附件已支持本地暂停、继续、取消、失败重试、节流进度反馈和断点续传协商，未收到回报时兼容回退全量发送 | 局部验证 | `client/renderer/js/app.js`、`mobile/app.js`、`client/renderer/js/net.js`、`mobile/net.js`、`scripts/test-attachment-controls.mjs`、`scripts/test-attachment-resume.mjs`、`output/verification/G1/20260902-attachment-controls/result.json`、`output/verification/G1/20260902-attachment-resume/result.json`；尚无双设备附件队列/ACK、断网/重启恢复和大文件吞吐验收 |
-| G1-F05 | 缩略图与原图分离；聊天、文件管理和空间使用同一 `fileId` | 局部验证 | `scripts/test-attachment-thumbnail.mjs`、`output/verification/G1/20260902-attachment-thumbnail/result.json`；桌面/移动端生成有大小上限的 JPEG 缩略图，作为附件元数据即时预览，原图仍以同一 `fileId` 分块传输；真实双设备替换与三页面索引验收仍待补 |
+| G1-F05 | 缩略图与原图分离；聊天、文件管理和空间使用同一 `fileId` | 局部验证 | `scripts/test-attachment-thumbnail.mjs`、`output/verification/G1/20260902-attachment-thumbnail/result.json`；桌面/移动端生成有大小上限的 JPEG 缩略图，作为附件元数据即时预览，原图仍以同一 `fileId` 分块传输；建构 97 已补媒体按需拉取（attachment-pull）：图片/视频发送方只传元数据+缩略图，接收方点击后发拉取请求；双端灯箱预览已补齐；真实双设备拉取/灯箱/miss 超时路径仍待实机验收 |
 | G1-F06 | 实现上传者在线语义、“我的共享”任务、申请者队列和并发控制 | 局部验证 | `scripts/test-share-queue.mjs`、`output/verification/G1/20260902-share-queue/result.json`；桌面/移动端已接入本地全局附件槽位、可选并发人数和释放路径；远端申请者历史、队列公平性、双设备吞吐与断点续传仍待 G2/G1 后续验收 |
 | G1-F07 | 不设置产品层文件大小上限；接收端已加入仅用于资源保护的内存阈值，分块、磁盘和速率保护及超限负向测试仍需补齐 | 局部验证 | `scripts/test-attachment-resource-guards.mjs`、`output/verification/G1/20260902-attachment-resource-guards/result.json`；两端接受安全整数级文件声明与协议最大分块边界，拒绝超大分块并保留无持久化回退路径的内存保护；磁盘/速率压力、流式大文件和双设备证据仍待补 |
 | G1-F08 | 落地附件 fileId、块序号、总块数和块大小基础校验；完整类型、文件大小和 schema 负向测试仍需实现 | 局部验证 | `client/renderer/js/net.js`、`mobile/net.js`、`scripts/test-attachment-schema.mjs`、`output/verification/G1/20260902-attachment-schema/result.json`；已覆盖两端元数据字段、分块序号/总块数、Base64 字符与填充、声明块大小及桌面/移动一致性；真实加密 envelope、双设备恶意输入和压力测试仍待补 |
@@ -195,13 +195,30 @@ G4 可与 G1/G2 并行，但其出口必须在公开 Beta 之前完成；G3 不�
 
 20260911 实机进展：设备矩阵 Windows↔Android 与 Wi-Fi↔Wi-Fi 达成部分通过；功能场景 6/9 勾选（残余项已逐条注明）；四项手工验收自动化通过。设备、网络、时间、脚本与日志见 `output/verification/G5/20260911-real-device/result.md`。
 
-## 5. G3 · Android 正式 WebView 壳
+## 5. G3 · 两层身份与 Android 正式壳
 
 ### 5.1 方向
 
-v1 保留 `mobile/` 作为页面单一来源，先升级 Android 壳的安全存储、设备管理、通知、生命周期和系统文件能力；不在本阶段同时重写 React Native 或完全原生 UI。
+G3 包含两个相互关联的工作流：
 
-### 5.2 任务
+**A. 两层身份模型**（2026-09-11 appeal.md 裁决，2026-09-12 重规划正式立项）：本地身份（自称+密码+密钥对，加密根）与云端身份（云端昵称+身份码+pub，服务器登记马甲）分离；身份码升级为 12 位分组格式登录凭证；支持跨服务器昵称穿梭和「本-云-云-本」交友流程。
+
+**B. Android 正式壳**：保留 `mobile/` 作为页面单一来源，先升级 Android 壳的安全存储、设备管理、通知、生命周期和系统文件能力；不在本阶段同时重写 React Native 或完全原生 UI。
+
+**动工条件**：两层身份协议改造需 G2 真机场景矩阵基本闭环后动工；Android 壳独立项（Keystore、网络恢复、文件选择器、签名）可与 G2 并行。
+
+### 5.2 两层身份模型任务
+
+| ID | 任务 | 状态 | 验收证据 |
+| --- | --- | --- | --- |
+| G3-I01 | 本地身份与云端身份分离：本地=自称+密码+密钥对；云端=云端昵称+身份码+绑定 pub；服务器凭证=云端昵称+身份码，不知任何密码 | 未开始 | 服务端协议改造、双端注册/登录流程、`docs/protocol-schema.md` 更新 |
+| G3-I02 | 身份码升级为登录凭证：12 位以上字母数字分组格式（如 CFW7-3K9M-2QX4），应用内明文可见、可复制、自动保存 | 未开始 | 格式校验、UI 展示截图、复制/保存交互验收 |
+| G3-I03 | 跨服务器昵称穿梭：同一本地身份可在不同服务器以不同云端昵称注册；好友库基于本地 fp 通用 | 未开始 | 双服务器注册/切换/好友保留的实机验收 |
+| G3-I04 | 交友流程「本-云-云-本」：云相识→加好友→确认转 P2P→经服务器中转交换本地身份 | 未开始 | 协议字段、双端 UI 流程、服务器中转交换的端到端验收 |
+| G3-I05 | 好友档案两层展示：本地身份层（fp+自称）+ 云端绑定层（服务器+云端昵称） | 未开始 | UI 截图、数据模型文档 |
+| G3-I06 | 本地多账户隔离：一机可多本地账户，各账户好友、消息、附件和空间独立存储 | 未开始 | 分库 schema、账户切换不串数据的回归测试 |
+
+### 5.3 Android 正式壳任务
 
 | ID | 任务 | 状态 | 验收证据 |
 | --- | --- | --- | --- |
@@ -214,8 +231,17 @@ v1 保留 `mobile/` 作为页面单一来源，先升级 Android 壳的安全存
 | G3-A07 | 系统分享、相册权限、文件选择器、下载管理和本地附件目录 | 局部验证 | `scripts/test-android-file-chooser.mjs`、`scripts/test-mobile-file-share.mjs`、`output/verification/G3/20260902-android-file-chooser/result.json`、`output/verification/G3/20260902-mobile-file-share/result.json`；原生文件选择器、`content://` 读取授权、取消/替换/销毁回调和已落盘附件的 Web Share API 入口已做静态与构建检查；真实分享面板、下载管理、运行时媒体权限和本地附件目录仍待补 |
 | G3-A08 | 生成签名 release APK/AAB，Debug APK 保留为联调产物 | 未开始 | 签名校验、安装器信息和 SHA-256 |
 
-### 5.3 G3 出口检查
+### 5.4 G3 出口检查
 
+**两层身份模型：**
+- [ ] 本地身份与云端身份分离，服务器不知任何密码。
+- [ ] 身份码为 12 位以上分组格式，应用内明文可见可复制。
+- [ ] 同一本地身份可在不同服务器以不同云端昵称穿梭，好友库不丢失。
+- [ ] 「本-云-云-本」交友流程端到端通过。
+- [ ] 好友档案两层展示正确。
+- [ ] 一机多本地账户，各账户数据独立。
+
+**Android 正式壳：**
 - [ ] 私钥不再只依赖 WebView `localStorage`。
 - [ ] 每账号 2 台 Android 上限、设备撤销和自有设备 P2P 已验证。
 - [ ] 无文字离线消息；FCM 不携带消息明文。
@@ -223,7 +249,7 @@ v1 保留 `mobile/` 作为页面单一来源，先升级 Android 壳的安全存
 - [ ] 系统文件选择、下载、打开和本地附件索引闭环。
 - [ ] release APK/AAB 可以被 G5 的干净安装流程使用。
 
-**G3 出口状态：已写代码。** A01 已有原生 bridge 代码，并完成 Debug WebView 的直接读写、删除、删后重建 key 及旧 `localStorage` 迁移局部证据；A02 已完成服务端槽位规则、管理接口和设备级 RelayDO 定向/排除源的内存验收；A03 已补两端设备 ID 路由及“我的电脑/我的手机”会话同步代码；A05 已补系统 `NetworkCallback` 与 WebView 恢复通知；A07 的系统文件选择器和已落盘附件 Web Share wiring 已完成静态/构建局部验证。真实多设备槽位、P2P 自聊天、FCM、前台服务、完整 lifecycle、真实分享面板、下载管理、本地附件目录和 release 壳仍未闭合，因此不能提升为“局部验证”或“可发布”。
+**G3 出口状态：已写代码。** 两层身份模型刚立项（2026-09-12 重规划），尚未开始实现。Android 壳部分：A01 已有原生 bridge 代码并完成局部验证；A02 已完成服务端槽位规则和设备级路由的内存验收；A03 已补两端设备 ID 路由及自有设备会话同步；A05 已补系统 NetworkCallback；A07 的文件选择器和 Web Share wiring 已完成静态/构建局部验证。两层身份的协议改造、双端 UI、多账户分库、跨服务器穿梭验收，以及 Android 壳的 FCM、前台服务、完整 lifecycle、真实分享面板、下载管理和 release 壳均未闭合。
 
 ## 6. G4 · 云端运维与安全
 
@@ -239,7 +265,7 @@ v1 保留 `mobile/` 作为页面单一来源，先升级 Android 壳的安全存
 | G4-C06 | 入站请求/消息严格 schema、尺寸、频率和资源校验 | 局部验证 | `scripts/test-schema.mjs`、`output/verification/G4/20260902/schema-result.json`；缺字段、非法 JSON 和超大中继信封负向测试通过 |
 | G4-C07 | Durable Objects 数据版本、迁移、备份和回滚 | 未开始 | 迁移演练和回滚结果 |
 | G4-C08 | 半年未上线清退登记、路由和临时元数据，不触碰本地账本 | 局部验证 | `scripts/test-prune.mjs`、`output/verification/G4/20260902/prune-result.json`；内存模拟 dry-run/apply、索引清理、重登记和信令/中继临时元数据清理通过 |
-| G4-C09 | 完成威胁建模：冒用、验证码滥用、重放、中继滥用、附件耗尽、设备丢失 | 未开始 | 威胁模型文档与整改清单 |
+| G4-C09 | 完成威胁建模：冒用、验证码滥用、重放、中继滥用、附件耗尽、设备丢失、两层身份跨服务器 pub 关联 | 未开始 | 威胁模型文档与整改清单 |
 
 **G4 出口状态：局部验证。** 线上接口和错误码已有冒烟，但未完成公开 Beta 所需的运维闭环。
 
