@@ -442,6 +442,19 @@ function attachmentTransferControls(row){
 function bindAttachmentTransferControls(root){
   root.querySelectorAll('[data-attachment-action]').forEach(el=>el.addEventListener('click',event=>{event.stopPropagation();const action=el.dataset.attachmentAction,fileId=el.dataset.fileId;if(action==='pause')pauseAttachment(fileId);else if(action==='resume')resumeAttachment(fileId);else if(action==='cancel')cancelAttachment(fileId);else if(action==='retry')retryAttachment(fileId)}));
 }
+function fileProgressBar(r){
+  const st=String(r.transferState||'');
+  if(!['sending','receiving','pulling','paused','queued'].includes(st)&&!(r.kind==='upload'&&r.pending))return '';
+  let pct=0,cls='';
+  if(st==='paused'){pct=Number(r.progress||0);cls='st-paused'}
+  else if(st==='failed'){pct=Number(r.progress||0);cls='st-failed'}
+  else if(st==='pulling')pct=Number(r.progress||0);
+  else if(r.kind==='upload'&&r.pending)pct=Number(r.progress||0);
+  else if(r.pending)pct=Number(r.progress||0);
+  else pct=Number(r.progress||0);
+  pct=Math.max(0,Math.min(100,pct));
+  return `<div class="file-progress"><div class="bar ${cls}" style="width:${pct}%"></div></div>`;
+}
 function renderFilesPage(){
   const body=$('filesPageBody');if(!body||!me)return;
   filesFilter=normalizeFilesFilter(filesFilter);
@@ -451,7 +464,7 @@ function renderFilesPage(){
   const title=filesFilter==='downloads'?'下载':filesFilter==='shares'?'我的共享':filesFilter==='all'?'全部文件':(sessionEntries.find(x=>x.key===filesFilter)||{}).label||'会话文件';
   body.innerHTML=`<div class="detail-page file-detail-page"><div class="workspace-main-head"><div><div class="workspace-main-title">${title}</div><div class="workspace-main-sub">P2P 传输：文件不经过云端，上传者需保持在线；每个文件独立成为共享任务。</div></div></div>
     <div class="file-policy"><svg class="ic"><use href="#i-upload"/></svg><span>我的共享一次只上传一个文件，其余申请排队。每个文件独立成为共享任务，可查看下载历史、排队顺序和速度；并发人数 <input class="share-concurrency" type="number" min="1" step="1" inputmode="numeric" aria-label="共享并发人数" value="${shareConcurrency}" onchange="setShareConcurrency(this.value)"> 人</span></div>
-     ${visible.length?visible.map((r,i)=>{const state=r.transferState,status=state==='failed'?'传输失败':state==='cancelled'?'已取消':state==='paused'?'已暂停'+(r.progress==null?'':' · '+r.progress+'%'):state==='ready'?(r.kind==='upload'?'等待对方下载 · 点击后传输':'等待下载 · 点击获取'):state==='pulling'?'下载中 · 0%':r.kind==='upload'?(r.pending?(r.progress==null?'共享排队中':'共享中 · '+r.progress+'%'):'共享中 · '+shareConcurrency+' 人并发'):r.pending?'下载中 · 0% · 排队 1':'已下载 · 100%';return `<div class="file-row"><div class="file-icon"><svg class="ic"><use href="#i-${r.image?'img':'clip'}"/></svg></div><div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}</div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}${r.kind==='upload'?' · 排队 0':r.pending?' · 速度等待上传者':''}</div></div><span class="status ${r.pending||state==='failed'?'wait':''}">${status}</span>${r.data&&!r.pending?'<a class="file-action" href="'+r.data+'" download="'+esc(r.name)+'" title="下载"><svg class="ic"><use href="#i-download"/></svg></a>':(r.kind==='download'&&r.fileId&&(state==='ready'||state==='failed')?'<button class="file-action" type="button" title="点击下载" onclick="requestAttachmentPull(\''+esc(r.key)+'\',\''+esc(r.fileId)+'\')"><svg class="ic"><use href="#i-download"/></svg></button>':'<button class="file-action" type="button" title="等待上传者在线" onclick="toast(\'等待上传者在线后开始传输\')"><svg class="ic"><use href="#i-download"/></svg></button>')}${attachmentTransferControls(r)}<button class="file-action" type="button" title="打开会话" onclick="showPage(\'chat\');openSession(\'${esc(r.key)}\')"><svg class="ic"><use href="#i-chat"/></svg></button></div>`}).join(''):'<div class="hint mut" style="margin-top:12px">这个分类还没有文件。可以在聊天窗口底部使用回形针发送文件。</div>'}
+     ${visible.length?visible.map((r,i)=>{const state=r.transferState,status=state==='failed'?'传输失败':state==='cancelled'?'已取消':state==='paused'?'已暂停'+(r.progress==null?'':' · '+r.progress+'%'):state==='ready'?(r.kind==='upload'?'等待对方下载 · 点击后传输':'等待下载 · 点击获取'):state==='pulling'?'下载中 · 0%':r.kind==='upload'?(r.pending?(r.progress==null?'共享排队中':'共享中 · '+r.progress+'%'):'共享中 · '+shareConcurrency+' 人并发'):r.pending?'下载中 · 0% · 排队 1':'已下载 · 100%';return `<div class="file-row"><div class="file-icon"><svg class="ic"><use href="#i-${r.image?'img':'clip'}"/></svg></div><div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}</div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}${r.kind==='upload'?' · 排队 0':r.pending?' · 速度等待上传者':''}</div>${fileProgressBar(r)}</div><span class="status ${r.pending||state==='failed'?'wait':''}">${status}</span>${r.data&&!r.pending?'<a class="file-action" href="'+r.data+'" download="'+esc(r.name)+'" title="下载"><svg class="ic"><use href="#i-download"/></svg></a>':(r.kind==='download'&&r.fileId&&(state==='ready'||state==='failed')?'<button class="file-action" type="button" title="点击下载" onclick="requestAttachmentPull(\''+esc(r.key)+'\',\''+esc(r.fileId)+'\')"><svg class="ic"><use href="#i-download"/></svg></button>':'<button class="file-action" type="button" title="等待上传者在线" onclick="toast(\'等待上传者在线后开始传输\')"><svg class="ic"><use href="#i-download"/></svg></button>')}${attachmentTransferControls(r)}<button class="file-action" type="button" title="打开会话" onclick="showPage(\'chat\');openSession(\'${esc(r.key)}\')"><svg class="ic"><use href="#i-chat"/></svg></button></div>`}).join(''):'<div class="hint mut" style="margin-top:12px">这个分类还没有文件。可以在聊天窗口底部使用回形针发送文件。</div>'}
   </div>`;
    renderFilesSidebar();
    bindAttachmentTransferControls(body);
