@@ -84,6 +84,29 @@ function registryRateRule(sub) {
 
 export { clientAddress, consumeRate, rateLimited };
 
+// Durable Objects 的 storage.list 默认每页只返回 1000 个键。任何需要遍历全量的路径必须显式带游标翻页，
+// 否则会在第 1000 条之后静默少处理——管理员据此得出“已清理全部”的结论是错的。
+const LIST_PAGE_SAFE_LIMIT = 200; // 200 页 × 1000 键；超限宁可报错，不返回截断结果
+
+async function listAll(storage, prefix = '') {
+  const collected = [];
+  let cursor;
+  let pages = 0;
+  while (true) {
+    const page = await storage.list(cursor ? { prefix, cursor } : { prefix });
+    for (const [key, value] of page) collected.push([key, value]);
+    pages += 1;
+    if (page.listComplete === false) {
+      cursor = page.cursor;
+      if (!cursor) break;
+      if (pages >= LIST_PAGE_SAFE_LIMIT) throw new Error(`storage.list 超过 ${LIST_PAGE_SAFE_LIMIT} 页（前缀 "${prefix}"），拒绝在截断结果上给出结论`);
+      continue;
+    }
+    break;
+  }
+  return collected;
+}
+
 async function sha256Hex(s) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -92,6 +115,21 @@ function randomHex(bytes = 16) {
   const data = new Uint8Array(bytes);
   crypto.getRandomValues(data);
   return [...data].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 取 3 字节，对超出 16×10^6 的值拒绝重取，使 000000–999999 每个值恰好有 16 个原像（无取模偏置）。
+const CODE_UNBIASED_CEILING = 16000000; // 10^6 的最大整数倍且 < 2^24
+function randomCode() {
+  for (let guard = 0; guard < 64; guard++) {
+    const bytes = new Uint8Array(3);
+    crypto.getRandomValues(bytes);
+    const raw = (bytes[0] << 16) | (bytes[1] << 8) | bytes[2];
+    if (raw < CODE_UNBIASED_CEILING) {
+      const digits = String(raw % 1000000).padStart(6, '0');
+      return digits.slice(0, 3) + ' ' + digits.slice(3);
+    }
+  }
+  throw new Error('无法取得均匀随机身份码');
 }
 function nickKey(nick) {
   return String(nick || '').trim().normalize('NFKC').toLocaleLowerCase();
@@ -113,6 +151,21 @@ function normalizeDeviceInput(deviceId, platform, deviceLabel) {
 
 const ONLINE_MS = 65000; // 心跳窗口
 
+// /reset 与 /prune 是破坏性管理操作。它们挂在 DO 的子路由上，而 worker 的公共分发只看首段路径
+// （/registry → RegistryDO），所以外部只要 POST /registry/reset 就能清空整个注册表——
+// 令牌校验原本只存在于 worker 的 /admin/reset 支路，公共支路完全绕过了它。
+// 这里要求 DO 只认来自同一次部署内、带内部令牌的调用；该令牌是 Cloudflare Secret，客户端拿不到。
+const INTERNAL_ADMIN_SUBS = new Set(['/reset', '/prune']);
+function internalAdminGuard(request, env, sub, scope) {
+  if (!INTERNAL_ADMIN_SUBS.has(sub)) return null;
+  const expected = String(env && env.ADMIN_RESET_TOKEN || '');
+  const provided = String(request.headers.get('x-internal-admin') || '');
+  if (!expected || provided !== expected) {
+    return j({ ok: false, error: 'unauthorized internal admin route', scope: scope + sub }, 401);
+  }
+  return null;
+}
+
 /* ============================== RegistryDO ============================== */
 export class RegistryDO {
   constructor(state, env) {
@@ -124,6 +177,8 @@ export class RegistryDO {
   async fetch(request) {
     const url = new URL(request.url);
     const sub = url.pathname.replace(/^\/registry/, '') || '/';
+    const guard = internalAdminGuard(request, this.env, sub, '/registry');
+    if (guard) return guard;
     try {
       const limit = registryRateRule(sub);
       const bodyRoutes = ['/identity', '/login', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/devices/rename', '/devices/revoke'];
@@ -210,39 +265,60 @@ export class RegistryDO {
   safeDevices(user) {
     return this.normalizeDevices(user).map(({ id, platform, label, createdAt, lastSeen }) => ({ id, platform, label, createdAt, lastSeen }));
   }
-  async userByNick(nick) {
+  // 昵称索引是唯一真值源。历史上这些路径靠 `storage.list({prefix:'user:'})` 全表扫描兜底，
+  // 而 DO 的 list 默认只回 1000 键：超过 1000 用户后重名校验会静默漏判，昵称唯一性从此失效。
+  // 索引值可以是 {codes:[...]}（一个昵称历史上被多人占用过）或裸身份码字符串（旧数据）。
+  async readNickCodes(nick) {
+    const raw = await this.state.storage.get('nick:' + nickKey(nick));
+    if (!raw) return [];
+    if (typeof raw === 'string') return [raw];
+    if (raw && Array.isArray(raw.codes)) return raw.codes.filter(code => typeof code === 'string' && code);
+    return [];
+  }
+  async writeNickCodes(nick, codes) {
+    const unique = [...new Set(codes.filter(Boolean))];
     const key = 'nick:' + nickKey(nick);
-    const code = await this.state.storage.get(key);
-    if (code) {
-      const indexed = await this.userByCode(code);
-      if (indexed && indexed.listed && nickKey(indexed.nick) === nickKey(nick)) return indexed;
-      await this.state.storage.delete(key);
+    if (!unique.length) { await this.state.storage.delete(key); return; }
+    await this.state.storage.put(key, { codes: unique });
+  }
+  async addNickCode(nick, code) {
+    const codes = await this.readNickCodes(nick);
+    if (!codes.includes(code)) codes.push(code);
+    await this.writeNickCodes(nick, codes);
+  }
+  async removeNickCode(nick, code) {
+    const codes = await this.readNickCodes(nick);
+    const kept = codes.filter(item => item !== code);
+    if (kept.length !== codes.length) await this.writeNickCodes(nick, kept);
+  }
+  // resolveNick 不扫描全表：只按索引取回有限个候选。listedOnly=false 用于登录——
+  // 取消自举的账号仍然登记在索引里，否则用户无法凭「昵称 + 密码」找回身份。
+  async resolveNick(nick, { listedOnly = false } = {}) {
+    const wanted = nickKey(nick);
+    const codes = await this.readNickCodes(nick);
+    const found = [];
+    const dead = [];
+    for (const code of codes) {
+      const user = await this.userByCode(code);
+      if (!user || nickKey(user.nick) !== wanted) { dead.push(code); continue; }
+      if (listedOnly && !user.listed) continue;
+      found.push(user);
     }
-    // 兼容启用唯一昵称前已经存在的旧记录，并顺手建立索引。
-    const entries = await this.state.storage.list({ prefix: 'user:' });
-    for (const [, u] of entries) {
-      if (u.listed && nickKey(u.nick) === nickKey(nick)) {
-        await this.state.storage.put(key, u.code);
-        return u;
-      }
-    }
-    return null;
+    if (dead.length) await this.writeNickCodes(nick, codes.filter(code => !dead.includes(code)));
+    return found;
+  }
+  async userByNick(nick) {
+    const listed = await this.resolveNick(nick, { listedOnly: true });
+    return listed[0] || null;
   }
   async userByNickAny(nick) {
-    const key = 'nick:' + nickKey(nick);
-    const code = await this.state.storage.get(key);
-    if (code) {
-      const indexed = await this.userByCode(code);
-      if (indexed && nickKey(indexed.nick) === nickKey(nick)) return indexed;
-    }
-    const entries = await this.state.storage.list({ prefix: 'user:' });
-    for (const [, u] of entries) if (nickKey(u.nick) === nickKey(nick)) return u;
-    return null;
+    const any = await this.resolveNick(nick, { listedOnly: false });
+    return any[0] || null;
   }
+  // 身份码是对外可见的账号标识，随机源必须是 CSPRNG：可预测的码意味着可预先算出他人的身份码。
   async genCode() {
-    for (let i = 0; i < 50; i++) {
-      const d = String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
-      const code = d.slice(0, 3) + ' ' + d.slice(3);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const code = randomCode();
       if (!(await this.state.storage.get('user:' + code))) return code;
     }
     throw new Error('身份码空间已耗尽');
@@ -287,11 +363,17 @@ export class RegistryDO {
   async login({ nick, password, deviceId, platform, deviceLabel }) {
     const n = String(nick || '').trim();
     if (n.length < 2 || n.length > 16 || typeof password !== 'string') return j({ ok: false, error: 'nick/password required' }, 400);
-    const u = await this.userByNickAny(n);
-    if (!u) return j({ ok: false, error: 'account not found' }, 404);
-    if (!u.passwordHash || !u.passwordSalt || !u.recovery) return j({ ok: false, error: '此账号尚未设置恢复密码，请在原设备设置后再登录' }, 409);
-    const candidate = await sha256Hex(u.passwordSalt + ':' + password);
-    if (candidate !== u.passwordHash) return j({ ok: false, error: 'password incorrect' }, 403);
+    // 同一昵称索引下可能登记多个账号（其一已取消自举，或启用唯一昵称规则前的历史重名），
+    // 所以必须逐个候选比对密码，不能只取第一个命中就判定失败。
+    const candidates = await this.resolveNick(n, { listedOnly: false });
+    if (!candidates.length) return j({ ok: false, error: 'account not found' }, 404);
+    const recoverable = candidates.filter(u => u.passwordHash && u.passwordSalt && u.recovery);
+    if (!recoverable.length) return j({ ok: false, error: '此账号尚未设置恢复密码，请在原设备设置后再登录' }, 409);
+    let u = null;
+    for (const candidate of recoverable) {
+      if ((await sha256Hex(candidate.passwordSalt + ':' + password)) === candidate.passwordHash) { u = candidate; break; }
+    }
+    if (!u) return j({ ok: false, error: 'password incorrect' }, 403);
     const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
     if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
     await this.saveUser(u);
@@ -306,10 +388,7 @@ export class RegistryDO {
     const owner = await this.userByNick(n);
     if (owner && owner.code !== u.code) return j({ ok: false, error: 'nick already in use' }, 409);
     const oldNick = u.nick;
-    if (oldNick && oldNick !== n) {
-      const oldOwner = await this.state.storage.get('nick:' + nickKey(oldNick));
-      if (oldOwner === u.code) await this.state.storage.delete('nick:' + nickKey(oldNick));
-    }
+    if (oldNick && oldNick !== n) await this.removeNickCode(oldNick, u.code);
     u.nick = n;
     // 每次自举都重置验证码；新码使用随机盐，留空即明确取消旧验证码。
     u.vcHash = null;
@@ -321,7 +400,7 @@ export class RegistryDO {
     u.listed = true;
     u.lastSeen = Date.now();
     await this.saveUser(u);
-    await this.state.storage.put('nick:' + nickKey(n), u.code);
+    await this.addNickCode(n, u.code);
     return j({ ok: true, nick: u.nick, hasVc: !!u.vcHash, online: true });
   }
 
@@ -331,8 +410,8 @@ export class RegistryDO {
     u.listed = false;
     u.lastSeen = Date.now();
     await this.saveUser(u);
-    const owner = u.nick ? await this.state.storage.get('nick:' + nickKey(u.nick)) : null;
-    if (owner === u.code) await this.state.storage.delete('nick:' + nickKey(u.nick));
+    // 索引保留：取消自举只让账号从搜索中消失，但用户仍必须能凭「昵称 + 密码」登录找回身份。
+    // 旧实现在这里删除索引，导致未自举账号的登录只能靠全表扫描命中——扫描一被截断账号就永久找不回。
     return j({ ok: true, listed: false });
   }
 
@@ -393,14 +472,11 @@ export class RegistryDO {
     const nick = (url.searchParams.get('nick') || '').trim();
     if (!nick) return j({ ok: false, error: 'nick required' }, 400);
     const now = Date.now();
-    const matches = [];
-    const entries = await this.state.storage.list({ prefix: 'user:' });
-    for (const [, u] of entries) {
-      if (u.listed && nickKey(u.nick) === nickKey(nick)) {
-        matches.push({ fp: u.fp, online: now - u.lastSeen < ONLINE_MS, lastSeen: u.lastSeen });
-      }
-    }
-    matches.sort((a, b) => (b.online - a.online) || (b.lastSeen - a.lastSeen));
+    // 走昵称索引而不是 `storage.list` 全表扫描：扫描在第 1000 条之后会静默少结果，
+    // 让用户以为「未找到」而实际上对方就在那一半里。
+    const matches = (await this.resolveNick(nick, { listedOnly: true }))
+      .map(u => ({ fp: u.fp, online: now - u.lastSeen < ONLINE_MS, lastSeen: u.lastSeen }))
+      .sort((a, b) => (b.online - a.online) || (b.lastSeen - a.lastSeen));
     return j({ ok: true, nick, matches });
   }
 
@@ -410,7 +486,7 @@ export class RegistryDO {
     const cutoff = Number(before);
     if (!Number.isFinite(cutoff) || cutoff <= 0) return j({ ok: false, error: 'before must be a unix millisecond timestamp' }, 400);
     const scope = String(namespace || '').trim();
-    const entries = await this.state.storage.list({ prefix: 'user:' });
+    const entries = await listAll(this.state.storage, 'user:');
     const targets = [];
     for (const [, user] of entries) {
       if (!user || !Number.isFinite(Number(user.lastSeen)) || Number(user.lastSeen) >= cutoff) continue;
@@ -427,10 +503,8 @@ export class RegistryDO {
       if (!current || current.fp !== user.fp || Number(current.lastSeen) >= cutoff) continue;
       await this.state.storage.delete(userKey);
       await this.state.storage.delete('fp:' + user.fp);
-      if (user.nick) {
-        const nickIndex = 'nick:' + nickKey(user.nick);
-        if (await this.state.storage.get(nickIndex) === user.code) await this.state.storage.delete(nickIndex);
-      }
+      // 索引可能同时登记着同名的其他账号，只能摘掉自己这一条，不能整键删除。
+      if (user.nick) await this.removeNickCode(user.nick, user.code);
       deleted++;
     }
     return j({ ok: true, dryRun: false, cutoff, namespace: scope || null, matched: targets.length, deleted });
@@ -438,9 +512,9 @@ export class RegistryDO {
 
   // 仅由 Worker 的受保护管理路由调用；清理注册表中的所有演示身份。
   async resetAll() {
-    const entries = await this.state.storage.list();
+    const entries = await listAll(this.state.storage, '');
     let deleted = 0;
-    for (const key of entries.keys()) {
+    for (const [key] of entries) {
       await this.state.storage.delete(key);
       deleted++;
     }
@@ -452,11 +526,38 @@ export class RegistryDO {
    - GET  <base>/ws?code=XXX&deviceId=YYY  建立 WebSocket，按身份码和设备登记
    - POST <base>/send               {to, from, data, toDeviceId?} → 转发给目标在线套接字
    - 离线时由 SignalDO 暂存（RelayDO 直接丢弃——密文中转无暂存意义）    */
+
+const WS_OPEN = 1;
+const WS_PING_MS = 25 * 1000;   // 服务端主动 ping；浏览器 WebSocket 自动回 pong，无需客户端改协议
+const WS_STALE_MS = 90 * 1000;  // 连续三个 ping 周期无任何活动即视为死连接，允许同设备新连接接管
+
 class RouterDO {
   constructor(state, env, name, keepOffline) {
     this.state = state; this.env = env; this.name = name; this.keepOffline = keepOffline;
-    this.sockets = new Map(); // code|deviceId -> WebSocket（内存态；重启后由客户端重连重建）
+    // code|deviceId -> { ws, lastSeen }（内存态；重启后由客户端重连重建）
+    this.sockets = new Map();
     this.rateBuckets = new Map();
+    this.wsPingTimer = null;
+  }
+  isLive(entry) { return !!entry && !!entry.ws && entry.ws.readyState === WS_OPEN; }
+  touch(entry) { if (entry) entry.lastSeen = Date.now(); }
+  // 活性由服务端 ping/pong 维持，不能只看「有没有业务消息」：空闲但健康的连接如果被判死，
+  // 就等于把接管窗口重新交给了只知道身份码的人。
+  keepSocketsAlive() {
+    if (this.wsPingTimer) return;
+    this.wsPingTimer = setInterval(() => {
+      const now = Date.now();
+      for (const [key, entry] of [...this.sockets.entries()]) {
+        if (!this.isLive(entry)) { this.sockets.delete(key); continue; }
+        if (now - entry.lastSeen > WS_STALE_MS) {
+          try { entry.ws.close(1000, 'stale'); } catch (e) { /* 已断开 */ }
+          this.sockets.delete(key);
+          continue;
+        }
+        try { entry.ws.ping(); } catch (e) { /* close 事件负责清理 */ }
+      }
+      if (!this.sockets.size) { clearInterval(this.wsPingTimer); this.wsPingTimer = null; }
+    }, WS_PING_MS);
   }
   codeFromUrl(url) { return url.searchParams.get('code'); }
   socketKey(code, deviceId) { return String(code) + '|' + String(deviceId || 'legacy'); }
@@ -469,9 +570,9 @@ class RouterDO {
       ? [[this.socketKey(to, targetDeviceId), this.sockets.get(this.socketKey(to, targetDeviceId))]]
       : this.socketEntries(to).filter(([key]) => !sourceDeviceId || key !== this.socketKey(to, sourceDeviceId));
     let delivered = 0;
-    for (const [, ws] of targets) {
-      if (!ws) continue;
-      try { ws.send(JSON.stringify(envelope)); delivered++; } catch (e) { /* close event will remove stale socket */ }
+    for (const [, entry] of targets) {
+      if (!this.isLive(entry)) continue;
+      try { entry.ws.send(JSON.stringify(envelope)); this.touch(entry); delivered++; } catch (e) { /* close event will remove stale socket */ }
     }
     return { ok: true, delivered: delivered > 0, deliveredCount: delivered };
   }
@@ -489,17 +590,18 @@ class RouterDO {
     return arr;
   }
   async resetAll() {
-    const entries = await this.state.storage.list();
+    const entries = await listAll(this.state.storage, '');
     let deleted = 0;
-    for (const key of entries.keys()) { await this.state.storage.delete(key); deleted++; }
-    this.sockets.forEach(ws => { try { ws.close(1001, 'server reset'); } catch (e) {} });
+    for (const key of entries.map(([k]) => k)) { await this.state.storage.delete(key); deleted++; }
+    for (const entry of this.sockets.values()) { try { entry.ws.close(1001, 'server reset'); } catch (e) { /* 已断开 */ } }
     this.sockets.clear();
+    if (this.wsPingTimer) { clearInterval(this.wsPingTimer); this.wsPingTimer = null; }
     return j({ ok: true, deleted });
   }
   async prune({ before, dryRun = true } = {}) {
     const cutoff = Number(before);
     if (!Number.isFinite(cutoff) || cutoff <= 0) return j({ ok: false, error: 'before must be a unix millisecond timestamp' }, 400);
-    const entries = await this.state.storage.list({ prefix: 'pend:' });
+    const entries = await listAll(this.state.storage, 'pend:');
     let matched = 0, deleted = 0;
     for (const [key, value] of entries) {
       if (!Array.isArray(value)) continue;
@@ -517,6 +619,8 @@ class RouterDO {
   async fetch(request) {
     const url = new URL(request.url);
     const sub = url.pathname.replace(/^\/(signal|relay)/, '') || '/';
+    const guard = internalAdminGuard(request, this.env, sub, '/' + this.name);
+    if (guard) return guard;
     try {
       if (sub === '/reset' && request.method === 'POST') return await this.resetAll();
       if (sub === '/prune' && request.method === 'POST') return await this.prune(await request.json());
@@ -530,10 +634,23 @@ class RouterDO {
         const pair = new WebSocketPair();
         const key = this.socketKey(code, deviceId);
         const previous = this.sockets.get(key);
-        if (previous) { try { previous.close(1000, 'replaced'); } catch (e) {} }
-        this.sockets.set(key, pair[1]);
+        // 当前该连接只凭身份码即可建立，谁拿到码就能把受害者挤下线（close 后受害者又得重新握手）。
+        // 在真认证落地前先堵住这条路：同一 code|deviceId 已有存活连接时拒绝抢占，而不是顶替。
+        // 合法重连不受影响——旧连接关闭或超过 WS_STALE_MS 无活动后接管窗口自动打开。
+        if (this.isLive(previous)) {
+          const retryAfter = Math.ceil(WS_STALE_MS / 1000);
+          const response = j({ ok: false, error: 'a live session already holds this device slot', scope: '/ws', retryAfter }, 409);
+          response.headers.set('retry-after', String(retryAfter));
+          return response;
+        }
+        if (previous) { try { previous.ws.close(1000, 'replaced'); } catch (e) { /* 已断开 */ } }
+        const entry = { ws: pair[1], lastSeen: Date.now() };
+        this.sockets.set(key, entry);
         pair[1].accept();
-        pair[1].addEventListener('close', () => { if (this.sockets.get(key) === pair[1]) this.sockets.delete(key); });
+        pair[1].addEventListener('close', () => { if (this.sockets.get(key) === entry) this.sockets.delete(key); });
+        pair[1].addEventListener('message', () => this.touch(entry));
+        pair[1].addEventListener('pong', () => this.touch(entry));
+        this.keepSocketsAlive();
         if (this.keepOffline) {
           const pend = await this.flushPending(code);
           for (const env2 of pend) pair[1].send(JSON.stringify(env2));

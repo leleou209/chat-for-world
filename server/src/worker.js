@@ -69,10 +69,11 @@ export default {
       const reg = env.REGISTRY.get(env.REGISTRY.idFromName('global'));
       const signal = env.SIGNAL.get(env.SIGNAL.idFromName('global'));
       const relay = env.RELAY.get(env.RELAY.idFromName('global'));
+      const internal = { 'x-internal-admin': expected };
       const results = await Promise.all([
-        reg.fetch(new Request('https://internal/registry/reset', { method: 'POST' })),
-        signal.fetch(new Request('https://internal/signal/reset', { method: 'POST' })),
-        relay.fetch(new Request('https://internal/relay/reset', { method: 'POST' }))
+        reg.fetch(new Request('https://internal/registry/reset', { method: 'POST', headers: internal })),
+        signal.fetch(new Request('https://internal/signal/reset', { method: 'POST', headers: internal })),
+        relay.fetch(new Request('https://internal/relay/reset', { method: 'POST', headers: internal }))
       ]);
       const payload = await Promise.all(results.map(r => r.json()));
       const outcome = payload.map(x => ({ ok: !!x.ok, deleted: Number(x.deleted || 0), error: x.error || null }));
@@ -98,16 +99,24 @@ export default {
         return json({ ok: false, error: 'namespace required for non-production apply; use x-admin-confirm: prune-all to override' }, 400);
       }
       const payload = JSON.stringify({ before: cutoff, dryRun: body && body.dryRun !== false, namespace });
+      const headers = { 'content-type': 'application/json', 'x-internal-admin': expected };
       const reg = env.REGISTRY.get(env.REGISTRY.idFromName('global'));
       const signal = env.SIGNAL.get(env.SIGNAL.idFromName('global'));
       const relay = env.RELAY.get(env.RELAY.idFromName('global'));
       const results = await Promise.all([
-        reg.fetch(new Request('https://internal/registry/prune', { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload })),
-        signal.fetch(new Request('https://internal/signal/prune', { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload })),
-        relay.fetch(new Request('https://internal/relay/prune', { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload }))
+        reg.fetch(new Request('https://internal/registry/prune', { method: 'POST', headers, body: payload })),
+        signal.fetch(new Request('https://internal/signal/prune', { method: 'POST', headers, body: payload })),
+        relay.fetch(new Request('https://internal/relay/prune', { method: 'POST', headers, body: payload }))
       ]);
       const detail = await Promise.all(results.map(r => r.json()));
       return json({ ok: detail.every(x => x && x.ok), environment, cutoff, namespace: namespace || null, dryRun: body && body.dryRun !== false, results: detail });
+    }
+
+    // 破坏性管理子路由不走公共分发。此前 /registry、/signal、/relay 的首段分发会把任意子路径
+    // 原样转给 DO，于是 POST /registry/reset 无需令牌就能清空整个注册表（/admin/* 的校验被完全绕过）。
+    // 用 404 而不是 401，避免把管理面的存在性告诉外部探测者。
+    if (/\/(reset|prune)$/.test(path)) {
+      return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
 
     const ns = {
