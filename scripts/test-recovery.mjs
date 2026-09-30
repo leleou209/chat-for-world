@@ -21,7 +21,7 @@ class MemoryStorage {
   }
 }
 
-function state() { return { storage: new MemoryStorage() }; }
+function state(id = 'user-1') { return { id, storage: new MemoryStorage() }; }   // K04b：夹具须代表一台
 function b64(value) { return Buffer.from(value).toString('base64'); }
 function bytes(value) { return Uint8Array.from(Buffer.from(value, 'base64')); }
 

@@ -22,7 +22,7 @@ function request(pathname, method, value) {
 }
 async function json(response) { return { status: response.status, body: await response.json() }; }
 
-const registry = new RegistryDO({ storage: new MemoryStorage() }, {});
+const registry = new RegistryDO({ id: 'user-1', storage: new MemoryStorage() }, {});
 const recovery = { salt: 'salt', iv: 'iv', ct: 'encrypted-recovery' };
 const base = await json(await registry.fetch(request('/registry/identity', 'POST', {
   fp: 'device-e2e-fp', pub: { x25519: 'device-public-key' }, password: 'device-pass-123', recovery,
@@ -84,7 +84,7 @@ result = await json(await registry.fetch(request('/registry/login', 'POST', {
 assert.equal(result.status, 200);
 assert.equal(result.body.device.id, 'android:third-phone');
 
-const legacy = new RegistryDO({ storage: new MemoryStorage() }, {});
+const legacy = new RegistryDO({ id: 'user-2', storage: new MemoryStorage() }, {});
 const legacyResult = await json(await legacy.fetch(request('/registry/identity', 'POST', { fp: 'legacy-fp' })));
 assert.equal(legacyResult.status, 200);
 const legacyHeartbeat = await json(await legacy.fetch(request('/registry/heartbeat', 'POST', { code: legacyResult.body.code })));

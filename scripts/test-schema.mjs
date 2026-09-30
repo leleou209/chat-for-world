@@ -12,7 +12,8 @@ class MemoryStorage {
   }
 }
 
-function state() { return { storage: new MemoryStorage() }; }
+// G4-K04b 起夹具里的注册表必须代表一台服务器：没有台号的实例按设计不再发放路由号。
+function state(id = 'user-1') { return { id, storage: new MemoryStorage() }; }
 async function json(response) { return { status: response.status, body: await response.json() }; }
 function request(path, method = 'POST', value) {
   const init = { method, headers: { 'content-type': 'application/json' } };

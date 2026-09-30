@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { RegistryDO, nickKey } from '../server/src/dos.js';
 import { NickIndexDO } from '../server/src/nick-index-do.js';
 import worker from '../server/src/worker.js';
-import { formatRouteId, nickShardOf } from '../server/src/shard.js';
+import { formatRouteId, nickShardOf, routingInstanceFor } from '../server/src/shard.js';
 
 const TOKEN = 'nick-gate-token';
 const RANKS = [1, 2, 7];                              // §6.1b：集群夹具须覆盖 ≥3 个 rank
@@ -104,12 +104,14 @@ function buildEnv(options = {}) {
   return { env, calls };
 }
 function ipOf(tag) { return { 'cf-connecting-ip': `10.20.${tag}` }; }
-const registry = env => env.REGISTRY.instantiate('global');
+// G4-K04b 之后账号记录住在**自己那一台**：夹具必须按路由号取实例，否则把集群码的种子数据写进
+// global，路由测试会因为「查无此人」而红——那种红是实现的功劳，不是实现的病。
+const registryFor = (env, code) => env.REGISTRY.instantiate(routingInstanceFor(code) || 'global');
 const lockFor = (env, nick) => env.NICKINDEX.instantiate('nick-' + nickShardOf(nickKey(nick)));
 // DO 的 storage 一律异步。夹具里漏掉一个 await，断言就会拿 Promise 去比字段，
 // 报出「CAS 失败但仍然改了条目」这种**听起来像实现有 bug**的假警报——所以统一走这两个助手。
 const entryOf = (instance, nick) => instance.state.storage.get('nick:' + nickKey(nick));
-const userOf = (env, code) => registry(env).state.storage.get('user:' + code);
+const userOf = (env, code) => registryFor(env, code).state.storage.get('user:' + code);
 async function expireLease(instance, nick, ageMs = 1) {
   const key = 'nick:' + nickKey(nick);
   const current = await instance.state.storage.get(key);
@@ -118,7 +120,7 @@ async function expireLease(instance, nick, ageMs = 1) {
 
 /** 直接往注册表塞一个账号，形状与 /identity + /bootstrap 走完之后一致。 */
 async function seedAccount(env, { code, nick, fp, listed = true }) {
-  const store = registry(env).state.storage;
+  const store = registryFor(env, code).state.storage;
   await store.put('user:' + code, { code, fp, nick: nick || null, listed, lastSeen: Date.now(), created: Date.now(), devices: [] });
   await store.put('fp:' + fp, code);
   if (nick && listed) await store.put('nick:' + nickKey(nick), { codes: [code] });
@@ -148,7 +150,7 @@ await gate('N-00 夹具自检：能分辨问锁与不问锁，且昵称真的散
   await seedAccount(without.env, { code: CODES[1], fp: 'FP-B' });
   const blocked = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: CODES[1], nick: '深潜者' }, ipOf(2)), without.env));
   assert.equal(blocked.status, 503, '锁不可用时注册静默成功了——那等于唯一性检查被跳过');
-  assert.equal(await entryOf(registry(without.env), '深潜者'), undefined,
+  assert.equal(await entryOf(registryFor(without.env, CODES[1]), '深潜者'), undefined,
     '锁不可用却已经写了账号侧索引');
 
   const buckets = new Set(['阿鲸', '深潜者', '小鲸', '潜水员', '海牛', '水手'].map(nick => nickShardOf(nickKey(nick))));
@@ -267,14 +269,17 @@ await gate('N-05 两个注册者同时看到同一个僵尸：恰一个抢到，
 /* ── N-06/N-07 改名与取消自举：老口径必须逐字对齐 ─────────────────── */
 await gate('N-06 改名释放旧名字，旧名字随即可以被他人占住', async () => {
   const { env } = buildEnv();
-  await seedAccount(env, { code: CODES[0], nick: '旧名字', fp: 'FP-H', listed: true });
+  // 必须用**存量形状**（6 位码，账号与建构 104 那份旧索引都在 global）来验「本人重自举」：
+  // Worker 的首触迁移只问 global 的旧索引，若把账号种到分片上，这条分支根本走不到——
+  // 我第一版就是这么悄悄丢了威力，是变异检查（把误拒注回实现里却压不红任何用例）发现的。
+  await seedAccount(env, { code: LEGACY_CODE, nick: '旧名字', fp: 'FP-H', listed: true });
   await seedAccount(env, { code: CODES[1], fp: 'FP-I' });
   // 先把旧名字**经锁**走一遍：不经过锁的话这条用例测不到「改名要放掉旧名字」，
   // 因为旧名字在锁里压根没有条目，释放一个不存在的条目永远是绿的。
-  const selfAgain = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: CODES[0], nick: '旧名字' }, ipOf(24)), env));
+  const selfAgain = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: LEGACY_CODE, nick: '旧名字' }, ipOf(24)), env));
   assert.equal(selfAgain.status, 200, `给自己已经持有的名字再自举一次被拒：${JSON.stringify(selfAgain.body)}`);
   assert.equal((await entryOf(lockFor(env, '旧名字'), '旧名字')).state, 'bound');
-  const rename = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: CODES[0], nick: '新名字' }, ipOf(7)), env));
+  const rename = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: LEGACY_CODE, nick: '新名字' }, ipOf(7)), env));
   assert.equal(rename.status, 200);
   assert.equal((await entryOf(lockFor(env, '新名字'), '新名字')).state, 'bound');
   const oldEntry = await entryOf(lockFor(env, '旧名字'), '旧名字');
@@ -285,17 +290,18 @@ await gate('N-06 改名释放旧名字，旧名字随即可以被他人占住', 
 
 await gate('N-07 取消自举：名字让出来，但账号仍能凭昵称+密码找回（与建构 104 口径一致）', async () => {
   const { env } = buildEnv();
-  await seedAccount(env, { code: CODES[0], nick: '会消失的名字', fp: 'FP-J', listed: true });
+  // 同样用存量形状：取消自举的账号既要走首触迁移（本人重自举），又要验证旧索引那侧的口径。
+  await seedAccount(env, { code: LEGACY_CODE, nick: '会消失的名字', fp: 'FP-J', listed: true });
   await seedAccount(env, { code: CODES[1], fp: 'FP-K' });
-  const boot = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: CODES[0], nick: '会消失的名字' }, ipOf(9)), env));
+  const boot = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: LEGACY_CODE, nick: '会消失的名字' }, ipOf(9)), env));
   assert.equal(boot.status, 200);
-  const off = await out(await worker.fetch(api('/registry/unbootstrap', 'POST', { code: CODES[0] }, ipOf(10)), env));
+  const off = await out(await worker.fetch(api('/registry/unbootstrap', 'POST', { code: LEGACY_CODE }, ipOf(10)), env));
   assert.equal(off.status, 200);
   assert.equal(await entryOf(lockFor(env, '会消失的名字'), '会消失的名字'), undefined,
     '取消自举后锁仍占着名字，而账号侧已把名字让出来——两边口径不一致');
   const taker = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: CODES[1], nick: '会消失的名字' }, ipOf(11)), env));
   assert.equal(taker.status, 200, '账号侧说名字空闲、锁说不空闲');
-  assert.equal((await userOf(env, CODES[0])).listed, false);
+  assert.equal((await userOf(env, LEGACY_CODE)).listed, false);
 });
 
 await gate('N-08 老索引首触即迁移：锁里没有、账号侧有 → 拒重复并把条目登记成 bound', async () => {
@@ -374,7 +380,7 @@ await gate('N-12 老索引查不到但锁里有真人 → 仍然 409（锁不是
   await out(await lock.fetch(api('/nick/adopt', 'POST', { nick: '只在锁里', routeId: CODES[0] }, { 'x-internal-admin': TOKEN })));
   const clash = await out(await worker.fetch(api('/registry/bootstrap', 'POST', { code: CODES[1], nick: '只在锁里' }, ipOf(19)), env));
   assert.equal(clash.status, 409, '锁被降级成账号侧检查的装饰：老索引一瞎就重名');
-  assert.equal(await entryOf(registry(env), '只在锁里'), undefined,
+  assert.equal(await entryOf(registryFor(env, CODES[1]), '只在锁里'), undefined,
     '被拒的注册仍然写了账号侧索引——说明注册表根本没被跳过');
   assert.equal((await userOf(env, CODES[1])).nick, null,
     '被拒的注册把名字写进了账号记录');

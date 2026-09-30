@@ -23,7 +23,8 @@ const gates = {
   shard: 'scripts/test-shard.mjs',
   cluster: 'scripts/test-cluster-admin.mjs',
   routing: 'scripts/test-shard-routing.mjs',
-  lock: 'scripts/test-nick-index.mjs'
+  lock: 'scripts/test-nick-index.mjs',
+  capacity: 'scripts/test-user-sharding.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -113,8 +114,8 @@ const mutations = [
     from: '    const codes = await this.readNickCodes(nick);\n    const found = [];',
     to: "    const codes = [...(await this.state.storage.list({ prefix: 'user:' })).values()].filter(u => u && nickKey(u.nick) === nickKey(nick)).map(u => u.code);\n    const found = [];" },
   { label: 'prune 退回单页遍历', gate: 'hardening', file: 'dos', expectNamed: ['G-03'],
-    from: "    const entries = await listAll(this.state.storage, 'user:');",
-    to: "    const entries = [...(await this.state.storage.list({ prefix: 'user:' })).entries()];" },
+    from: "    const entries = await listAll(this.state.storage, 'user:');\n    const targets = [];",
+    to: "    const entries = [...(await this.state.storage.list({ prefix: 'user:' })).entries()];\n    const targets = [];" },
   { label: '连接无条件顶替', gate: 'hardening', file: 'dos', expectNamed: ['G-04'],
     from: '        if (this.isLive(previous)) {\n          const retryAfter = Math.ceil(WS_STALE_MS / 1000);',
     to: '        if (this.isLive(previous) && false) {\n          const retryAfter = Math.ceil(WS_STALE_MS / 1000);' },
@@ -152,9 +153,9 @@ const mutations = [
 
   { label: 'cluster：去掉管理面令牌守卫', gate: 'cluster', file: 'admin', expectNamed: ['A-01a'],
     from: '    const guard = requireInternalAdmin(request, this.env, sub, \'/admin\');\n    if (guard) return guard;', to: '' },
-  { label: 'cluster：allocate 不看 sealed，回头指向被封台', gate: 'cluster', file: 'admin', expectNamed: ['A-03'],
-    from: "    const open = list.find(item => item.status === 'active');",
-    to: '    const open = list[0];' },
+  { label: 'cluster：allocate 不看 sealed/full，回头指向不可用的台', gate: 'cluster', file: 'admin', expectNamed: ['A-03'],
+    from: "    const active = list.filter(item => item.status === 'active');",
+    to: '    const active = list;' },
   { label: 'cluster：允许复用被封台号', gate: 'cluster', file: 'admin', expectNamed: ['A-03b'],
     from: "      .filter(value => value && Number.isInteger(value.rank))",
     to: "      .filter(value => value && Number.isInteger(value.rank) && value.status !== 'sealed')" },
@@ -167,8 +168,8 @@ const mutations = [
     from: "    if (!Number.isInteger(daily)) return { daily: null, used: 0, remaining: null };",
     to: '    if (!Number.isInteger(daily)) return { daily: 0, used: 0, remaining: 0 };' },
   { label: 'cluster：状态响应里带上 credentialCode', gate: 'cluster', file: 'admin', expectNamed: ['A-05'],
-    from: '      servers: list.map(({ rank, status, createdAt, sealedAt }) => ({ rank, status, createdAt, sealedAt: sealedAt || null })),',
-    to: '      servers: list.map(({ rank, status, createdAt, sealedAt }) => ({ rank, status, createdAt, sealedAt: sealedAt || null, credentialCode: \'CFW7-3K9M-2QX4\' })),' },
+    from: "        rank, status, createdAt, sealedAt: sealedAt || null, fullAt: fullAt || null",
+    to: "        rank, status, createdAt, sealedAt: sealedAt || null, fullAt: fullAt || null, credentialCode: 'CFW7-3K9M-2QX4'" },
   { label: 'cluster：接受超出路由号位宽的台号', gate: 'cluster', file: 'admin', expectNamed: ['A-06'],
     from: '    if (next > MAX_SERVER_NUMBER) return j({ ok: false, error: \'rank exceeds the current route-id width\', rank: next, max: MAX_SERVER_NUMBER }, 409);', to: '' },
   { label: 'cluster：写侧管理端点从公共分发外溢', gate: 'cluster', file: 'worker', expectNamed: ['A-07b'],
@@ -190,12 +191,12 @@ const mutations = [
   },
   { label: 'routing：notify-add 按发起方码定位分片（改坏真实路由决策）', gate: 'routing', file: 'worker', expectNamed: ['R-04'],
     from: '      const targetShard = routingInstanceFor(vj.code);', to: '      const targetShard = routingInstanceFor(body.fromCode);' },
-  { label: 'routing：/admin/reset 什么都不清（空实例表却报成功）', gate: 'routing', file: 'worker', expectNamed: ['R-05b'],
-    from: "      const router = await routerTargets(env);\n      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/reset'",
-    to: "      const router = { names: [], source: 'admin' };\n      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/reset'" },
-  { label: 'routing：/admin/prune 只清在册台，漏掉老 global', gate: 'routing', file: 'worker', expectNamed: ['R-05'],
-    from: "      const router = await routerTargets(env);\n      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/prune'",
-    to: "      const router = { names: ['user-1', 'user-2', 'user-7'], source: 'admin' };\n      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/prune'" },
+  { label: 'routing：/admin/reset 不清注册表（分片上的账号留着却报成功）', gate: 'routing', file: 'worker', expectNamed: ['R-05b'],
+    from: "        targets.push({ kind: 'registry', promise: env.REGISTRY.get(env.REGISTRY.idFromName(name)).fetch(new Request('https://internal/registry/reset', { method: 'POST', headers: internal })) });",
+    to: '        // 漏掉注册表' },
+  { label: 'routing：/admin/prune 不清注册表', gate: 'routing', file: 'worker', expectNamed: ['R-05'],
+    from: "        targets.push({ kind: 'registry', promise: env.REGISTRY.get(env.REGISTRY.idFromName(name)).fetch(new Request('https://internal/registry/prune', { method: 'POST', headers, body: payload })) });",
+    to: '        // 漏掉注册表' },
   { label: 'routing：成员表不可用仍声称权威枚举（reset 回执）', gate: 'routing', file: 'worker', expectNamed: ['R-05f'],
     from: "        instances: router.names, ranksSource: router.source, authoritativeRanks: router.source === 'admin',\n        results: outcome",
     to: '        instances: router.names, ranksSource: router.source, authoritativeRanks: true,\n        results: outcome' },
@@ -265,6 +266,33 @@ const mutations = [
   { label: 'lock：回查口 /registry/nick-owner 免令牌（按昵称探测他人是否存在）', gate: 'lock', file: 'dos', expectNamed: ['N-11'],
     from: "      if (sub === '/nick-owner' && request.method === 'GET') {\n        const internal = requireInternalAdmin(request, this.env, sub, '/registry');",
     to: "      if (sub === '/nick-owner' && request.method === 'GET') {\n        const internal = null;" },
+
+  // ── 账号存储按台分片与容量（G4-K04b）──────────────────────────
+  { label: 'capacity：建号临界区退化为并发起跑（超卖）', gate: 'capacity', file: 'dos', expectNamed: ['U-02'],
+    from: '    const run = this.creationChain.then(fn, fn);', to: '    const run = Promise.resolve().then(fn, fn);' },
+  { label: 'capacity：不再判容量上限', gate: 'capacity', file: 'dos', expectNamed: ['U-01'],
+    from: '      if (used >= MAX_ACCOUNTS_PER_SERVER) {', to: '      if (false) {' },
+  { label: 'capacity：计数键丢失时当成 0（住满的机器重新开门）', gate: 'capacity', file: 'dos', expectNamed: ['U-06'],
+    from: "    const stored = await this.state.storage.get(COUNT_KEY);\n    if (Number.isInteger(stored) && stored >= 0) return stored;\n    const entries = await listAll(this.state.storage, 'user:');\n    return entries.length;",
+    to: '    const stored = await this.state.storage.get(COUNT_KEY);\n    return Number.isInteger(stored) && stored >= 0 ? stored : 0;' },
+  { label: 'capacity：清退后不重算计数（空位永远用不上）', gate: 'capacity', file: 'dos', expectNamed: ['U-07'],
+    from: "      ? (await listAll(this.state.storage, 'user:')).length", to: '      ? 0' },
+  { label: 'capacity：旧实例仍可发放新路由号', gate: 'hardening', file: 'dos', expectNamed: ['G-05'],
+    from: "    if (rank === null) throw new Error('legacy registry instance must not mint new route ids');", to: '    if (false) throw new Error();' },
+  { label: 'capacity：用户位退化成长度 100 的小范围连号', gate: 'capacity', file: 'dos', expectNamed: ['U-03'],
+    from: '      const slot = raw % USER_MODULUS;', to: '      const slot = raw % 100;' },
+  // 撤掉「铸出的号必须回指本台」这条内部自检压不红任何用例：外部断言已经覆盖同一性质
+  // （U-01/U-03/U-09 都在断 routingInstanceFor(code)）。按等价变异体登记而不删条目。
+  { label: 'capacity：去掉「铸出的号必须回指本台」的内部自检', gate: 'capacity', file: 'dos', expectNamed: [], equivalent: true,
+    from: "      if (routingInstanceFor(code) !== `user-${rank}`) throw new Error('minted route id does not route back to this server');", to: '' },
+  { label: 'capacity：候选不轮转（永远给最小 active 台）', gate: 'cluster', file: 'admin', expectNamed: ['A-03c'],
+    from: '      const index = Number.isInteger(cursor) && cursor >= 0 ? cursor % active.length : 0;', to: '      const index = 0;' },
+  { label: 'capacity：report-full 不改状态', gate: 'cluster', file: 'admin', expectNamed: ['A-03d'],
+    from: "    await this.state.storage.put(key, { ...member, status: 'full', fullAt: Date.now() });", to: '    await Promise.resolve();' },
+  { label: 'capacity：Worker 收到满台不再换台（把 507 直接交回客户端）', gate: 'capacity', file: 'worker', expectNamed: ['U-05'],
+    from: "    if (!(parsed && parsed.reason === 'server-full')) {", to: '    if (true) {' },
+  { label: 'capacity：新注册不经 AdminDO 直接投旧实例', gate: 'hardening', file: 'worker', expectNamed: ['G-01b'],
+    from: '      return identityNewAccount(request, env, raw);', to: '      return legacy();' },
 ];
 
 // 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到（一条变异有多处时逐处检查）。
@@ -312,7 +340,10 @@ let restoredByteIdentical = true;
 for (const [rel, text] of Object.entries(backups)) {
   if (fs.readFileSync(path.join(root, rel), 'utf8') !== text) restoredByteIdentical = false;
 }
-const cleanOutcome = { hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code, routing: runGate('routing').code, lock: runGate('lock').code };
+const cleanOutcome = {
+  hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code,
+  routing: runGate('routing').code, lock: runGate('lock').code, capacity: runGate('capacity').code
+};
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');
 if (Object.values(cleanOutcome).some(code => code !== 0)) problems.push('干净态未全绿：' + JSON.stringify(cleanOutcome));

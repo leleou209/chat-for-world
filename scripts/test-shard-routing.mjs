@@ -197,6 +197,11 @@ await gate('R-05 /admin/prune 扇出到全部 rank 与 global 并汇总删除数
   assert.deepEqual([...paths], ['/signal/prune']);
   // 老账号的数据全在 global 里，漏了它这条清理就是假的
   assert.ok(signal.some(call => call.id === 'SIGNAL/global'), 'prune 未覆盖分片前的 global 实例');
+  // K04b 起注册表也是多实例的：漏掉任何一台，那上面的账号就留着而回执照样报成功
+  const registry = calls.filter(call => call.id.startsWith('REGISTRY/'));
+  assert.equal(registry.length, expected, `prune 只清了 ${registry.length} 个注册表实例`);
+  assert.ok(registry.some(call => call.id === 'REGISTRY/global'), 'prune 漏掉了注册表的 global 实例');
+  assert.ok(registry.every(call => call.path === '/registry/prune'), '注册表被清了不该被碰的路径');
   assert.equal(answer.body.ranksSource, 'admin');
   assert.equal(answer.body.authoritativeRanks, true);
   assert.deepEqual(answer.body.instances, ['global', 'user-1', 'user-2', 'user-7']);
@@ -207,6 +212,10 @@ await gate('R-05b /admin/reset 同样扇出，且仍要求二次确认', async (
     new Request('https://routing.test/admin/reset', { method: 'POST', headers: { 'x-admin-token': TOKEN } }), env));
   assert.equal(answer.body.ok, true);
   assert.equal(calls.filter(call => call.id.startsWith('SIGNAL/')).length, RANKS.length + 1);
+  // 注册表分片后 reset 同样要覆盖每一台 + 旧 global（K04b）
+  const resetRegistry = calls.filter(call => call.id.startsWith('REGISTRY/'));
+  assert.equal(resetRegistry.length, RANKS.length + 1, `reset 只清了 ${resetRegistry.length} 个注册表实例`);
+  assert.ok(resetRegistry.some(call => call.id === 'REGISTRY/global'), 'reset 漏掉了注册表的 global 实例');
   // reset 的回执必须自己说清「这次覆盖是不是权威的」，口径与 prune 一致（两条变异各自守一条）。
   assert.equal(answer.body.ranksSource, 'admin');
   assert.equal(answer.body.authoritativeRanks, true);
@@ -314,13 +323,41 @@ await gate('R-05f reset 与 prune 对「覆盖是否权威」的声明必须一�
   }
 });
 
-/* ── R-06 注册表仍在 global，且这是显式事实不是遗漏 ───────────── */
-await gate('R-06 /registry 仍走 global 实例（K05 前不分片）', async () => {
-  const { env, calls } = buildEnv();
-  const answer = await out(await worker.fetch(post('/registry/heartbeat', { code: CODES[0] }), env));
-  assert.equal(answer.body.ok, true);
-  const registry = calls.filter(call => call.id.startsWith('REGISTRY/'));
-  assert.equal(registry[0].id, 'REGISTRY/global', '注册表被提前分片——登录/搜索/校验还没有目录可解析');
+/* ── R-06 注册表分片后的两条真实口径（G4-K04b）────────────────── */
+await gate('R-06 按 code 寻址的注册表路径落到那一台；旧 6 位码落回 global', async () => {
+  for (const [index, code] of CODES.entries()) {
+    const probe = buildEnv();
+    const answer = await out(await worker.fetch(post('/registry/heartbeat', { code }), probe.env));
+    assert.equal(answer.body.ok, true);
+    const hit = probe.calls.filter(call => call.id.startsWith('REGISTRY/'))[0];
+    assert.equal(hit.id, `REGISTRY/user-${RANKS[index]}`, `集群码没有落到自己那一台：${hit.id}`);
+  }
+  // 旧 6 位码仍然必须可用——K04a 的导流在注册表这条路上同样成立，否则存量账号会当场失联。
+  const legacyProbe = buildEnv();
+  const legacy = await out(await worker.fetch(post('/registry/heartbeat', { code: '588459' }), legacyProbe.env));
+  assert.equal(legacy.status, 200, `旧码 heartbeat 被拒：${JSON.stringify(legacy.body)}`);
+  assert.equal(legacyProbe.calls.filter(call => call.id.startsWith('REGISTRY/'))[0].id, 'REGISTRY/global');
+  // GET 形态（?code=）也必须同路
+  const getProbe = buildEnv();
+  await out(await worker.fetch(new Request(`https://routing.test/registry/devices?code=${encodeURIComponent(CODES[2])}`), getProbe.env));
+  assert.equal(getProbe.calls.filter(call => call.id.startsWith('REGISTRY/'))[0].id, 'REGISTRY/user-7');
+});
+await gate('R-06c 昵称或 fp 寻址的三条路仍留在 global，且这是写明的事实不是遗漏', async () => {
+  // login/search/verify 的请求里没有台号：昵称要 K06 才经目录解析，fp 按 §14.6 根本不建目录。
+  // 这条用例的存在本身就是一种防护——它让「忘了切」和「还不能切」在文档上长得一模一样。
+  for (const [path, payload] of [
+    ['/registry/login', { nick: '阿鲸', password: 'whatever-123' }],
+    ['/registry/verify', { fp: 'AA:11', vc: '1234' }]
+  ]) {
+    const { env, calls } = buildEnv();
+    await out(await worker.fetch(post(path, payload), env));
+    const registry = calls.filter(call => call.id.startsWith('REGISTRY/'));
+    assert.ok(registry.length >= 1, `${path} 没有抵达注册表`);
+    assert.equal(registry[0].id, 'REGISTRY/global', `${path} 被提前分片了，目录还没接上`);
+  }
+  const searchProbe = buildEnv();
+  await out(await worker.fetch(new Request('https://routing.test/registry/search?nick=' + encodeURIComponent('阿鲸')), searchProbe.env));
+  assert.equal(searchProbe.calls.filter(call => call.id.startsWith('REGISTRY/'))[0].id, 'REGISTRY/global');
 });
 await gate('R-06b 未知首段路径仍然 404', async () => {
   const { env, calls } = buildEnv();

@@ -116,6 +116,48 @@ await gate('A-03b 摘除一台只是封号，不删既有台号（永不复用�
   assert.ok(again.body.rank > 1, 'allocate 回头复用被封台号');
 });
 
+await gate('A-03c 轮转游标：候选不会永远给同一台（G4-K04b 新增）', async () => {
+  const admin = newAdmin();
+  for (const rank of [1, 2, 3]) await out(await admin.fetch(request('/admin/cluster/join', 'POST', { rank }, adminHeaders())));
+  const seen = [];
+  for (let i = 0; i < 7; i++) {
+    const answer = await out(await admin.fetch(request('/admin/allocate', 'POST', {}, adminHeaders())));
+    assert.equal(answer.status, 200);
+    seen.push(answer.body.rank);
+  }
+  // 固定给最小活动台号时，那台住满后每次注册都要先撞一次 507 才换台；轮转必须让三台都被选到。
+  assert.equal(new Set(seen).size, 3, `7 次候选只覆盖了 ${new Set(seen).size} 台：游标没有轮转`);
+  assert.deepEqual(seen.slice(0, 3), [1, 2, 3], `候选顺序不是从 1 号起轮转：${seen.join(',')}`);
+  const sealed = await out(await admin.fetch(request('/admin/cluster/seal', 'POST', { rank: 2 }, adminHeaders())));
+  assert.equal(sealed.body.ok, true);
+  const afterSeal = [];
+  for (let i = 0; i < 4; i++) afterSeal.push((await out(await admin.fetch(request('/admin/allocate', 'POST', {}, adminHeaders())))).body.rank);
+  assert.equal(afterSeal.includes(2), false, '被封的台仍出现在候选里');
+});
+await gate('A-03d 某台报满：跳过它、full 与 sealed 分开计、全满则追加新台', async () => {
+  const admin = newAdmin();
+  for (const rank of [1, 2]) await out(await admin.fetch(request('/admin/cluster/join', 'POST', { rank }, adminHeaders())));
+  const reported = await out(await admin.fetch(request('/admin/report-full', 'POST', { rank: 1 }, adminHeaders())));
+  assert.equal(reported.body.status, 'full', `report-full 没有把这台标成 full：${JSON.stringify(reported.body)}`);
+  const next = await out(await admin.fetch(request('/admin/allocate', 'POST', {}, adminHeaders())));
+  assert.equal(next.body.rank, 2, '满台仍然被选为候选');
+  const status = await out(await admin.fetch(request('/admin/cluster', 'GET', undefined, adminHeaders())));
+  assert.equal(status.body.counts.full, 1, 'full 没有单独计数');
+  assert.equal(status.body.counts.sealed, 0, '自然住满被并进了「人工摘除」的口径');
+  // 全满 → 追加一台新服务器，这是 §14.7 的正常路径而不是异常
+  await out(await admin.fetch(request('/admin/report-full', 'POST', { rank: 2 }, adminHeaders())));
+  const grown = await out(await admin.fetch(request('/admin/allocate', 'POST', {}, adminHeaders())));
+  assert.equal(grown.body.rank, 3, '全部报满时没有按 §14.7 追加新台');
+  assert.equal(grown.body.joinedNew, true);
+  // 已封的台不能被一次 507 改写成「满」：那是两种不同的运维事实
+  await out(await admin.fetch(request('/admin/cluster/seal', 'POST', { rank: 3 }, adminHeaders())));
+  const rewrite = await out(await admin.fetch(request('/admin/report-full', 'POST', { rank: 3 }, adminHeaders())));
+  assert.equal(rewrite.body.status, 'sealed', 'report-full 把人工摘除改写成了自然满');
+  assert.equal(rewrite.body.changed, false);
+  const unknown = await out(await admin.fetch(request('/admin/report-full', 'POST', { rank: 4242 }, adminHeaders())));
+  assert.equal(unknown.status, 404, '报满一个不存在的台号却成功了');
+});
+
 /* ── A-04 锁定与全局配额 ───────────────────────────────────────── */
 await gate('A-04a 注册锁定：锁上则 allocate 423，解开后恢复', async () => {
   const admin = newAdmin();
@@ -179,11 +221,15 @@ await gate('A-06 超过路由号可容纳的台数时明确拒绝', async () => 
 /* ── A-07 Worker 集成：可达性与不外溢 ──────────────────────────── */
 function stubNamespace(sink) {
   return {
-    idFromName: () => 'global-id',
+    idFromName: name => `id-${name}`,
     get: () => ({
       fetch: async request => {
-        sink.push({ path: new URL(request.url).pathname, internal: request.headers.get('x-internal-admin') });
-        return new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } });
+        const path = new URL(request.url).pathname;
+        sink.push({ path, internal: request.headers.get('x-internal-admin') });
+        // allocate 必须回一个真实台号，否则 Worker 会把新注册投到 `user-undefined` 上，
+        // 而那个实例名在测试里和真台号长得一样——路由错误就看不出来了。
+        const payload = path.endsWith('/admin/allocate') ? { ok: true, rank: 1 } : { ok: true };
+        return new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json' } });
       }
     })
   };
@@ -219,7 +265,10 @@ await gate('A-07b 写侧管理端点不从外部经公共分发可达', async ()
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fp: 'a07b-fp' })
   }), env));
   assert.equal(ok.body.ok, true);
-  assert.equal(calls.length, 1, '业务请求没抵达 DO');
+  // K04b 起新注册是两跳（先取候选台号，再落到那一台），所以这里断**路径序列**而不是条数：
+  // 「AdminDO 被问了一次、注册表也被问了一次」这两件事都必须看得见。
+  assert.deepEqual(calls.map(call => call.path), ['/admin/allocate', '/registry/identity'],
+    '新注册没有走「取候选台号 → 落到该台」这两跳');
 });
 await gate('A-07c 未绑定 ADMIN 时明确 503 而不是 500', async () => {
   const calls = [];

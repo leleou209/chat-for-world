@@ -9,7 +9,14 @@ import { jsonResponse as j, requireInternalAdmin, listAll } from './dos.js';
 import { MAX_SERVER_NUMBER } from './shard.js';
 
 const RANK_PREFIX = 'cluster:rank:';
-const MEMBER_STATUSES = new Set(['active', 'sealed']);   // sealed = 不再接受新注册，但现任用户不受影响
+const CURSOR_KEY = 'cluster:cursor';
+// active = 可以接受新注册；sealed = 人工摘除（不再接受，但现任用户不受影响）；
+// full = **该台自己报告**住满了（G4-K04b）。三者都不能复用台号、都不删数据。
+// 为什么要单独一个 full：容量真值住在 UserDO（§14.3），AdminDO 不可能自己知道谁满了；
+// 但如果只靠轮转游标跳过，一个满台会被反复选中、反复 507，注册就在那一台上打转。
+// 反过来也要清楚它的代价：full 是单向的——那台清退到 100 以下时 AdminDO 不会自动知道，
+// 解除只能靠人工把状态改回 active。这是刻意的保守（宁可少用一台，不可超卖一格）。
+const MEMBER_STATUSES = new Set(['active', 'sealed', 'full']);
 
 function rankKey(rank) {
   return RANK_PREFIX + String(rank);
@@ -35,6 +42,7 @@ export class AdminDO {
       if (sub === '/cluster/join' && request.method === 'POST') return await this.join(await request.json());
       if (sub === '/cluster/seal' && request.method === 'POST') return await this.seal(await request.json());
       if (sub === '/allocate' && request.method === 'POST') return await this.allocate();
+      if (sub === '/report-full' && request.method === 'POST') return await this.reportFull(await request.json());
       if (sub === '/lock' && request.method === 'POST') return await this.setLock(await request.json());
       if (sub === '/quota' && request.method === 'POST') return await this.setQuota(await request.json());
       if (sub === '/consume' && request.method === 'POST') return await this.consumeQuota();
@@ -55,17 +63,22 @@ export class AdminDO {
 
   async clusterStatus() {
     const list = await this.members();
-    const active = list.filter(item => item.status === 'active');
+    const countOf = status => list.filter(item => item.status === status).length;
     const quota = await this.quotaView();
     const blocked = (await listAll(this.state.storage, 'block:')).length;
     return j({
       ok: true,
       locked: await this.state.storage.get('cluster:locked') === true,
-      servers: list.map(({ rank, status, createdAt, sealedAt }) => ({ rank, status, createdAt, sealedAt: sealedAt || null })),
+      servers: list.map(({ rank, status, createdAt, sealedAt, fullAt }) => ({
+        rank, status, createdAt, sealedAt: sealedAt || null, fullAt: fullAt || null
+      })),
       counts: {
         total: list.length,
-        active: active.length,
-        sealed: list.length - active.length,
+        active: countOf('active'),
+        // 分开口径而不是「其余都算 sealed」：一台自然住满和一台被人工摘除是两件不同的事，
+        // 混成一个数字后管理面就看不出该加新台还是该查故障。
+        sealed: countOf('sealed'),
+        full: countOf('full'),
         maxServers: MAX_SERVER_NUMBER
       },
       quota,
@@ -98,8 +111,12 @@ export class AdminDO {
   }
 
   /**
-   * 给出一个可接受的候选台号。全部已存在的台都 sealed 时自动追加新台——
+   * 给出一个可接受的候选台号。全部已存在的台都不可用时自动追加新台——
    * 「加新服务器」是这里的正常路径，「把老服务器往上合并」在本产品里不存在（plan.md §14.7）。
+   *
+   * 候选按**轮转游标**给，不是固定给最小活动台号：注册是「Worker 拿候选 → 该台自己判容量」，
+   * 如果候选永远是同一台，那台住满之后每次注册都要先撞一次 507 才换台，等于把 §14.3 设计的
+   * 容量分片退化成一台带备用机。游标只在 active 之间回绕，所以封一台/报满一台都会自然收敛。
    */
   async allocate() {
     if (await this.state.storage.get('cluster:locked') === true) return j({ ok: false, error: 'registration locked' }, 423);
@@ -107,14 +124,37 @@ export class AdminDO {
     if (quota.remaining !== null && quota.remaining <= 0) return j({ ok: false, error: 'daily registration quota exhausted', ...quota }, 429);
 
     const list = await this.members();
-    const open = list.find(item => item.status === 'active');
-    if (open) return j({ ok: true, rank: open.rank, joinedNew: false });
+    const active = list.filter(item => item.status === 'active');
+    if (active.length) {
+      const cursor = Number(await this.state.storage.get(CURSOR_KEY));
+      const index = Number.isInteger(cursor) && cursor >= 0 ? cursor % active.length : 0;
+      await this.state.storage.put(CURSOR_KEY, (index + 1) % active.length);
+      return j({ ok: true, rank: active[index].rank, joinedNew: false, activeServers: active.length });
+    }
 
     const highest = list.length ? list[list.length - 1].rank : 0;
     if (highest >= MAX_SERVER_NUMBER) return j({ ok: false, error: 'cluster is at rank capacity', rank: highest, max: MAX_SERVER_NUMBER }, 507);
     const rank = highest + 1;
     await this.state.storage.put(rankKey(rank), { rank, status: 'active', createdAt: Date.now() });
-    return j({ ok: true, rank, joinedNew: true });
+    await this.state.storage.put(CURSOR_KEY, 0);
+    return j({ ok: true, rank, joinedNew: true, activeServers: 1 });
+  }
+
+  /**
+   * 某台报告自己住满了（由 Worker 在收到该台的 507 后转达）。
+   * 只接受从 active 变过来：已封的台不该被一次 507 改写成「满」，那是两种不同的运维事实，
+   * 混在一起会让管理面看不出这台到底是人工摘的还是自然满的。
+   */
+  async reportFull({ rank } = {}) {
+    const next = Number(rank);
+    if (!Number.isInteger(next) || next < 1) return j({ ok: false, error: 'rank must be a positive integer' }, 400);
+    const key = rankKey(next);
+    const member = await this.state.storage.get(key);
+    if (!member) return j({ ok: false, error: 'unknown rank' }, 404);
+    if (member.status !== 'active') return j({ ok: true, rank: next, status: member.status, changed: false });
+    await this.state.storage.put(key, { ...member, status: 'full', fullAt: Date.now() });
+    await this.state.storage.put(CURSOR_KEY, 0);
+    return j({ ok: true, rank: next, status: 'full', changed: true });
   }
 
   async setLock({ locked } = {}) {

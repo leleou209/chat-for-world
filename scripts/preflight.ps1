@@ -78,6 +78,8 @@ $nodeFiles = @(
   'scripts/test-cluster-admin.mjs',
   'scripts/test-shard-routing.mjs',
   'scripts/test-nick-index.mjs',
+  'scripts/test-user-sharding.mjs',
+  'scripts/lib/server-doubles.mjs',
   'scripts/mutation-check-server.mjs',
   'scripts/mutation-check-docs.mjs',
   'scripts/check-terminology.mjs',
@@ -136,6 +138,9 @@ Add-Check 'signal/relay per-server routing regression' ($routingGate.code -eq 0)
 # commit/release/adopt 只认持有者、错桶拒收、两条内部回查口与锁本身都要令牌。
 $lockGate = Invoke-Capture 'node' @('scripts/test-nick-index.mjs') $root
 Add-Check 'NickIndex uniqueness lock regression' ($lockGate.code -eq 0) ($lockGate.text | Select-Object -Last 18)
+# 账号存储按台分片与每台 100 人硬上限（G4-K04b）：并发不超卖、用户位散开、满台换台与追加。
+$capacityGate = Invoke-Capture 'node' @('scripts/test-user-sharding.mjs') $root
+Add-Check 'per-server account capacity regression' ($capacityGate.code -eq 0) ($capacityGate.text | Select-Object -Last 18)
 # 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
 $serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
 Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)

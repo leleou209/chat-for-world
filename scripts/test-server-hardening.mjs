@@ -6,6 +6,7 @@
 // 否则断言只是在通过一个空夹具，什么也没钉住。
 import assert from 'node:assert/strict';
 import { RegistryDO, SignalDO, RelayDO } from '../server/src/dos.js';
+import { parseRouteId } from '../server/src/shard.js';
 import worker from '../server/src/worker.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -38,7 +39,8 @@ class PagedStorage {
   }
 }
 
-function state() { return { storage: new PagedStorage() }; }
+// G4-K04b：注册表夹具必须代表「某一台」——没有台号的实例只服务存量账号，不再发放新路由号。
+function state(id = 'user-1') { return { id, storage: new PagedStorage() }; }
 
 async function json(response) { return { status: response.status, body: await response.json() }; }
 
@@ -93,21 +95,34 @@ function registryHeaders() { return { 'x-internal-admin': ADMIN_TOKEN }; }
 
 async function buildWorkerEnv() {
   const calls = [];
-  const makeNamespace = () => ({
-    idFromName: () => 'global-id',
+  const makeNamespace = respond => ({
+    idFromName: name => `id-${name}`,
     get: () => ({
       fetch: async req => {
-        calls.push({ path: new URL(req.url).pathname, internalAdmin: req.headers.get('x-internal-admin') });
-        return new Response(JSON.stringify({ ok: true, deleted: 1 }), { headers: { 'content-type': 'application/json' } });
+        const path = new URL(req.url).pathname;
+        calls.push({ path, internalAdmin: req.headers.get('x-internal-admin') });
+        const payload = respond ? respond(path) : { ok: true, deleted: 1 };
+        return new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json' } });
       }
     })
   });
-  return { env: { REGISTRY: makeNamespace(), SIGNAL: makeNamespace(), RELAY: makeNamespace(), ADMIN_RESET_TOKEN: ADMIN_TOKEN, CFW_ENV: 'dev' }, calls };
+  // G4-K04b 之后新注册要两跳：AdminDO 给候选台号 → 那一台建账号。成员表这里**留空**，
+  // 因为空表代表 K04b 之前的部署状态，正是 /admin/reset 扇出必须仍然覆盖 global 的那种情形。
+  const admin = () => path => (path.endsWith('/admin/allocate')
+    ? { ok: true, rank: 1, joinedNew: false }
+    : { ok: true, servers: [], deleted: 1 });
+  return {
+    env: {
+      REGISTRY: makeNamespace(), SIGNAL: makeNamespace(), RELAY: makeNamespace(),
+      ADMIN: makeNamespace(admin()), ADMIN_RESET_TOKEN: ADMIN_TOKEN, CFW_ENV: 'dev'
+    },
+    calls
+  };
 }
 
 await gate('G-01a DO 拒绝无内部令牌的 /reset 与 /prune，且数据未被删', async () => {
   const store = state();
-  const registry = new RegistryDO(store, { ADMIN_RESET_TOKEN: ADMIN_TOKEN });
+  const registry = new RegistryDO({ ...store, id: 'user-1' }, { ADMIN_RESET_TOKEN: ADMIN_TOKEN });
   const created = await json(await registry.fetch(request('/registry/identity', 'POST', { fp: 'g01-fp', pub: { x25519: 'g01-pub' } })));
   assert.equal(created.status, 200);
 
@@ -133,7 +148,10 @@ await gate('G-01b Worker 公共分发不再转发 /reset 与 /prune', async () =
   calls.length = 0;
   const ok = await json(await worker.fetch(request('/registry/identity', 'POST', { fp: 'g01b-fp' }), env));
   assert.equal(ok.body.ok, true);
-  assert.equal(calls.length, 1, '正常业务请求没有抵达 DO，公共分发被整体打断');
+  // K04b 起新注册是两跳：先向 AdminDO 取候选台号，再在那一台铸号。按**路径**断而不是只数条数，
+  // 因为「两跳」这件事本身就是这条用例要守住的东西——将来谁把 allocate 省掉，这里就会变形。
+  assert.deepEqual(calls.map(call => call.path), ['/admin/allocate', '/registry/identity'],
+    '新注册没有走「取候选台号 → 落到该台」这两跳');
 });
 
 await gate('G-01c /admin/* 仍可用，并向 DO 出示内部令牌', async () => {
@@ -141,7 +159,11 @@ await gate('G-01c /admin/* 仍可用，并向 DO 出示内部令牌', async () =
   const reset = await json(await worker.fetch(
     new Request('https://hardening.test/admin/reset', { method: 'POST', headers: { 'x-admin-token': ADMIN_TOKEN }, body: '{}' }), env));
   assert.equal(reset.body.ok, true);
-  assert.equal(calls.length, 3, '应转发到 registry/signal/relay 三个 DO');
+  // 按**路径清单**断，不按条数：K04b 之后清理要先问一次成员表，再对每个实例的三个 namespace 扇出。
+  // 只数条数的话，「多问了一次 AdminDO」和「少清了一台」都可能被当成通过。
+  assert.deepEqual(calls.map(call => call.path),
+    ['/admin/cluster', '/registry/reset', '/signal/reset', '/relay/reset'],
+    '清理扇出的调用序列不符合「先取成员表，再按实例清单打三个 namespace」');
   for (const call of calls) assert.equal(call.internalAdmin, ADMIN_TOKEN, `${call.path} 缺少内部令牌，DO 侧会把它拒掉`);
 
   calls.length = 0;
@@ -156,32 +178,24 @@ await gate('G-01c /admin/* 仍可用，并向 DO 出示内部令牌', async () =
 function digitsOf(code) { return Number(String(code).replace(/\D/g, '')); }
 
 await gate('G-02 超过 1000 账号后：搜索命中、重名被拒、取消自举仍能登录', async () => {
-  const store = state();
+  // 夹具口径（G4-K04b 改过）：**只有分片之前的旧实例**才可能住下 1000+ 账号——每台上限 100 是
+  // 产品硬规则，所以「一个实例里多到一次 storage.list 装不下」这个危险场景现在只能发生在 global 上。
+  // 因此这里用 `state('global')`；它同时也证明旧实例即使不再铸号，昵称路径也必须正确。
+  const store = state('global');
   const registry = new RegistryDO(store, {});
 
-  // 走真实流程注册目标账号。夹具要求它的码排在首页之外，码位太小就清掉重领；
-  // 每次换来源 IP，避免把 /identity 的 10 次/分限流当成夹具失败。
+  // 先灌 1200 个占位账号，**再**写入目标账号，目标因此排在末页——旧的「读第一页当全量」写法
+  // 必然找不到它。K04b 之前这里是反过来的（先经 /identity 注册目标、再补占位），换成新形状后
+  // 键序不再保证目标落在首页之外，是那条自检把这一点抓出来的。
   const fp = 'g02-target-fp';
-  let code = null;
-  for (let attempt = 0; attempt < 6 && code === null; attempt++) {
-    const created = await json(await registry.fetch(request('/registry/identity', 'POST', {
-      fp, pub: { x25519: 'g02-pub' }, password: 'gate-pass-123', recovery: { salt: 's', iv: 'i', ct: 'c' }
-    }, { 'cf-connecting-ip': `10.0.2.${attempt}` })));
-    assert.equal(created.status, 200);
-    if (digitsOf(created.body.code) >= 2000) { code = created.body.code; break; }
-    await store.storage.delete('user:' + created.body.code);
-    await store.storage.delete('fp:' + fp);
-  }
-  assert.ok(code !== null, `夹具连续 6 次领不到首页之外的路由号（目标码需 ≥2000）`);
   const nick = 'gate-target';
-  assert.equal((await json(await registry.fetch(request('/registry/bootstrap', 'POST', { code, nick, vc: '1234' })))).status, 200);
-
-  // 灌入 1200 个字典序排在目标之前/之后的占位账号，使目标落在第一页之外。
-  const targetNumber = digitsOf(code);
-  let below = 0;
+  // 目标码要**排在 1000+ 个占位键之后**，夹具才成立——`storage.list` 按字典序返回，所以这里取
+  // '999 998'（旧 6 位形状里靠后的号），占位则散布在 590000 起的一段。第一版夹具直接沿用了
+  // 旧实现随手取的 '588 459'，它比所有占位键都靠前，于是目标就落在首页上，
+  // 自检以「无法区分扫描法与索引法」的形式把这件事报了回来。
+  const code = '999 998';
   for (let i = 0; i < 1200; i++) {
-    const number = i < 1050 ? (targetNumber - 1 - i + 1000000) % 1000000 : (targetNumber + 1 + i) % 1000000;
-    if (number !== targetNumber) below += 1;
+    const number = (590000 + i * 7) % 1000000;
     const bulkCode = String(number).padStart(6, '0').replace(/(\d{3})(\d{3})/, '$1 $2');
     if (bulkCode === code) continue;
     await store.storage.put('user:' + bulkCode, {
@@ -189,6 +203,21 @@ await gate('G-02 超过 1000 账号后：搜索命中、重名被拒、取消自
       lastSeen: Date.now(), created: Date.now(), devices: []
     });
   }
+  await store.storage.put('user:' + code, {
+    code, fp, pub: { x25519: 'g02-pub' }, nick: null, listed: false,
+    lastSeen: Date.now(), created: Date.now(), devices: []
+  });
+  // 直接落库就要把 fp 索引也写上（saveUser 的真实形状是两条键）。漏掉它的话 identity 会当成
+  // 新注册走到铸号那一支——本轮夹具第一次就是这么"意外"验出了旧实例拒绝发放的新规则。
+  await store.storage.put('fp:' + fp, code);
+  // 设恢复密码走真实流程：fp 已存在时 identity 命中「已有身份」那一支，它**不铸号**，
+  // 所以在旧实例上是合法的（新注册那支才会 503）。
+  const passwd = await json(await registry.fetch(request('/registry/identity', 'POST', {
+    fp, pub: { x25519: 'g02-pub' }, password: 'gate-pass-123', recovery: { salt: 's', iv: 'i', ct: 'c' }
+  })));
+  assert.equal(passwd.status, 200, `旧实例上给已有身份设恢复密码被拒：${JSON.stringify(passwd.body)}`);
+  assert.equal(passwd.body.code, code, 'identity 没有回吐既有路由号');
+  assert.equal((await json(await registry.fetch(request('/registry/bootstrap', 'POST', { code, nick, vc: '1234' })))).status, 200);
 
   // 阳性自检：旧写法的“读第一页当全量”在这个体量下确实找不到目标——证明夹具能压红它。
   const truncated = await store.storage.firstPageOnly('user:');
@@ -208,9 +237,13 @@ await gate('G-02 超过 1000 账号后：搜索命中、重名被拒、取消自
   assert.equal(found.body.matches[0].fp, fp);
   assert.equal(store.storage.listCalls, listCallsBefore, `search 仍调用了 ${store.storage.listCalls - listCallsBefore} 次 storage.list`);
 
-  // 新写法：重名注册被拒（唯一性校验不再依赖会截断的扫描）。
-  const rival = await json(await registry.fetch(request('/registry/identity', 'POST', { fp: 'g02-rival-fp', pub: { x25519: 'rival' } })));
-  const clash = await json(await registry.fetch(request('/registry/bootstrap', 'POST', { code: rival.body.code, nick })));
+  // 新写法：重名注册被拒（唯一性校验不再依赖会截断的扫描）。对手账号直接落库——
+  // 旧实例不再铸号，而这里要测的是唯一性校验而不是发放。
+  const rivalCode = '588 460';
+  await store.storage.put('user:' + rivalCode, {
+    code: rivalCode, fp: 'g02-rival-fp', nick: null, listed: false, lastSeen: Date.now(), created: Date.now(), devices: []
+  });
+  const clash = await json(await registry.fetch(request('/registry/bootstrap', 'POST', { code: rivalCode, nick })));
   assert.equal(clash.status, 409, '超过 1000 账号后昵称唯一性静默失效');
   assert.match(clash.body.error, /nick already in use/);
   assert.equal(store.storage.listCalls, listCallsBefore, '唯一性校验路径引入了 storage.list');
@@ -309,20 +342,39 @@ await gate('G-04 存活连接期间拒绝同设备抢占，旧连接断开后允
 
 /* ------------------- G-05 路由号随机源 ------------------- */
 
-await gate('G-05 路由号使用 CSPRNG 且格式与唯一性成立', async () => {
-  const registry = new RegistryDO(state(), {});
+await gate('G-05 路由号使用 CSPRNG、形状为 n+6，连号发放要判红', async () => {
+  const registry = new RegistryDO(state('user-1'), {});
   const seen = new Set();
+  const slots = [];
   for (let i = 0; i < 40; i++) {
     const code = await registry.genCode();
-    assert.match(code, /^\d{3} \d{3}$/, `身份码格式不符：${code}`);
+    // 形状 = 台号 + 6 位用户位，**纯数字无空格**（plan.md §14.2）。旧断言写的是
+    // /^\d{3} \d{3}$/，那是分片之前 6 位码的形状——照抄过来只会把新规则判成违规。
+    assert.match(code, /^\d{7,12}$/, `路由号形状不符 n+6：${code}`);
+    const parsed = parseRouteId(code);
+    assert.ok(parsed, `路由号解析不出：${code}`);
+    assert.equal(parsed.server, 1, `1 号的实例发出了别台的路由号：${code}`);
+    assert.ok(parsed.user >= 1 && parsed.user <= 999998, `用户位落进保留区：${code}`);
+    slots.push(parsed.user);
     seen.add(code);
   }
   assert.ok(seen.size >= 38, `40 次生成只有 ${seen.size} 个不同值，随机源可疑`);
+  // 极差自检（§14.2 实现硬要求①）：连号发放会让万分之一的猜中密度当场归零——试前 100 个号
+  // 就 100% 命中。40 个均匀散布在 999,998 格里的样本极差应是十万量级；下界取 10,000，
+  // 宽松到几乎不可能误报，但任何「递增排号」的退化都跑不掉。
+  const spread = Math.max(...slots) - Math.min(...slots);
+  assert.ok(spread > 10000, `40 个用户位的极差只有 ${spread}，发放疑似连号`);
 
   // 阳性自检：拒绝“码位重复”的能力——手工占用一个码后，生成器必须绕开它。
   const taken = await registry.genCode();
   await registry.state.storage.put('user:' + taken, { code: taken, fp: 'occupied', listed: false, lastSeen: Date.now(), devices: [] });
   for (let i = 0; i < 20; i++) assert.notEqual(await registry.genCode(), taken, '生成器会返回已被占用的路由号');
+
+  // 分片之前的旧实例只读存量：它没有台号，发出来的号无法归属任何一台，容量规则也就没有执行者。
+  const legacy = new RegistryDO(state('global'), {});
+  await assert.rejects(() => legacy.genCode(), /must not mint/, '旧实例仍可发放新路由号');
+  const refused = await json(await legacy.fetch(request('/registry/identity', 'POST', { fp: 'legacy-mint' })));
+  assert.equal(refused.status, 503, `旧实例接收新注册只回了 ${refused.status}，应当显式不可用`);
 });
 
 /* ------------------- G-06 随机源不再使用 Math.random ------------------- */

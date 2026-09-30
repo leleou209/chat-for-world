@@ -31,6 +31,18 @@ function routeForRouter(kind, request) {
   return { needsBody: true, sub };
 }
 
+/**
+ * 读过 body 之后必须用**原文**重建 Request：转发出去的是已耗尽的流不会报错，
+ * 只会表现为「DO 收到空请求」（建构 112 的 R-02 专钉这条）。全仓只留这一份重建实现。
+ */
+function rebuildRequest(request, raw) {
+  return new Request(new URL(request.url).toString(), {
+    method: request.method,
+    headers: request.headers,
+    body: raw
+  });
+}
+
 async function routeForRouterBody(kind, request, sub) {
   if (sub !== '/send') return { error: 'unknown ' + kind + ' endpoint', sub };
   const raw = await request.text();
@@ -38,14 +50,7 @@ async function routeForRouterBody(kind, request, sub) {
   try { to = JSON.parse(raw).to; } catch { return { error: 'invalid json body' }; }
   const id = routingInstanceFor(to);
   if (id === null) return { error: 'invalid or unroutable to' };
-  // 上面读流是为了算分片键；转发时必须把**原文**重建成 Request，
-  // 否则 DO 拿到的是已耗尽的 body——这类错误不会报错，只会表现为「send 收到空请求」。
-  const rebuilt = new Request(new URL(request.url).toString(), {
-    method: request.method,
-    headers: request.headers,
-    body: raw
-  });
-  return { id, request: rebuilt };
+  return { id, request: rebuildRequest(request, raw) };
 }
 
 /**
@@ -93,8 +98,15 @@ function registryInstance(env) {
   return env.REGISTRY.get(env.REGISTRY.idFromName('global'));
 }
 
-async function registryAsk(env, pathWithQuery) {
-  const response = await registryInstance(env).fetch(new Request('https://internal/registry' + pathWithQuery, {
+/**
+ * 内部回查一律**按路由号选台**：`/account?code=` 问的就是某个账号住在哪儿，投错台会一律答
+ * `exists:false`，而那个回答在锁的抢占判定里等价于「这人已经没了」——把账号投错台的后果不是查不到，
+ * 而是**误删别人的锁**。没有 code 的口（`/nick-owner`）只有旧部署需要它，走 legacy。
+ */
+async function registryAsk(env, pathWithQuery, codeForRouting) {
+  const instance = codeForRouting ? registryInstanceForCode(env, codeForRouting) : registryInstance(env);
+  if (!instance) return { status: 400, body: { ok: false, error: 'invalid or unroutable code' } };
+  const response = await instance.fetch(new Request('https://internal/registry' + pathWithQuery, {
     method: 'GET', headers: internalHeaders(env)
   }));
   return { status: response.status, body: await response.json().catch(() => null) };
@@ -166,7 +178,7 @@ async function bootstrapWithLock(request, env) {
   const guarded = edgeGuard(request, 'bootstrap', [`nick:${nickKey(nick)}|bootstrap`, `id:${code}|bootstrap`]);
   if (guarded) return guarded;
 
-  const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code));
+  const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code), code);
   if (!account.body || account.body.ok !== true) return lockUnavailable(account.body && account.body.error);
   if (!account.body.exists) return json({ ok: false, error: 'unknown code' }, 404);
 
@@ -174,7 +186,7 @@ async function bootstrapWithLock(request, env) {
   if (!peek.body || peek.body.ok !== true) return lockReply(peek);
 
   if (peek.body.found && peek.body.routeId !== code) {
-    const holder = await registryAsk(env, '/account?code=' + encodeURIComponent(peek.body.routeId));
+    const holder = await registryAsk(env, '/account?code=' + encodeURIComponent(peek.body.routeId), peek.body.routeId);
     if (!holder.body || holder.body.ok !== true) return lockUnavailable(holder.body && holder.body.error);
     if (holder.body.exists) {
       // 名字确实有主。但条目可能只是「commit 丢过一次」的过期租约——账号活着而状态停在 leased，
@@ -206,9 +218,10 @@ async function bootstrapWithLock(request, env) {
     return lockReply(claimed);
   }
 
-  const upstream = await registryInstance(env).fetch(new Request(new URL(request.url).toString(), {
-    method: request.method, headers: request.headers, body: raw
-  }));
+  // 账号记录住在哪一台就投哪一台（旧 6 位码经 routingInstanceFor 自动落回 global）。
+  const target = registryInstanceForCode(env, code);
+  if (!target) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
+  const upstream = await target.fetch(rebuildRequest(request, raw));
   const text = await upstream.text();
   let parsed = null;
   try { parsed = JSON.parse(text); } catch { /* 注册表回了非 JSON：按状态码判定即可 */ }
@@ -247,26 +260,118 @@ async function unbootstrapAndRelease(request, env) {
   if (!code) return json({ ok: false, error: 'code required' }, 400);
   const guarded = edgeGuard(request, 'unbootstrap', [`id:${code}|unbootstrap`]);
   if (guarded) return guarded;
-  const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code));
-  const upstream = await registryInstance(env).fetch(new Request(new URL(request.url).toString(), {
-    method: request.method, headers: request.headers, body: raw
-  }));
+  const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code), code);
+  const target = registryInstanceForCode(env, code);
+  if (!target) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
+  const upstream = await target.fetch(rebuildRequest(request, raw));
   const text = await upstream.text();
   let parsed = null;
   try { parsed = JSON.parse(text); } catch { /* ignore */ }
   if (upstream.status === 200 && parsed && parsed.ok === true && account.body && account.body.exists && account.body.nick) {
     await releaseNickLock(env, account.body.nick, code);
   }
-  return new Response(text, {
-    status: upstream.status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type',
-      'access-control-expose-headers': 'retry-after'
+  return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
+}
+
+/** 注册表按台分片后，实例名一律由路由号解释而来（旧 6 位码自动回到分片前的 global）。 */
+function registryInstanceForCode(env, code) {
+  const name = routingInstanceFor(code);
+  if (name === null) return null;
+  return env.REGISTRY.get(env.REGISTRY.idFromName(name));
+}
+
+/** 新注册要落在哪一台：向 AdminDO 取候选台号。它给的是建议，容量由该台自己判。 */
+async function allocateRankInstance(env) {
+  if (!env.ADMIN) return { error: 'cluster admin is not bound', status: 503 };
+  const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+  const response = await admin.fetch(new Request('https://internal/admin/allocate', { method: 'POST', headers: internalHeaders(env) }));
+  const data = await response.json().catch(() => null);
+  if (!data || data.ok !== true) {
+    return { error: (data && data.error) || 'allocate failed', status: response.status === 200 ? 502 : response.status };
+  }
+  return { instance: env.REGISTRY.get(env.REGISTRY.idFromName('user-' + data.rank)), rank: data.rank };
+}
+
+/**
+ * 注册表请求的分片路由（G4-K04b）。三种情形：
+ * ① 请求自带路由号（bootstrap/heartbeat/devices/unbootstrap，以及 identity 复用已有身份）
+ *    → 按 `routingInstanceFor(code)` 走；旧 6 位码自动落回分片前的 `global`，K04a 的导流在这里同样生效。
+ * ② `identity` **不带** code = 首次铸造 → 向 AdminDO 取候选台号，落到 `user-<rank>`；
+ *    该台自己判容量（§14.3），满了就把这个候选当证据换下一台再试。
+ * ③ `login`/`search`/`verify` 按昵称或 fp 寻址，昵称目录要 K06 才接上（fp 根本没有目录，
+ *    §14.6 已裁决不建）→ 本块仍交给 `global`，并在下面如实登记为未闭合。
+ *
+ * 没有 code 的 code-寻址请求也走 ③ 那条兜底支路，为的是让 DO 报出它一贯的「unknown code」，
+ * 而不是我在这儿另造一套错误文本——同一个错误有两个出处就是第二处接缝。
+ */
+const NICK_FP_ADDRESSED = new Set(['/login', '/search', '/verify']);
+
+async function routeRegistryRequest(request, env) {
+  const url = new URL(request.url);
+  const sub = url.pathname.replace(/^\/registry/, '') || '/';
+  const legacy = () => registryInstance(env).fetch(request);
+  if (NICK_FP_ADDRESSED.has(sub)) return legacy();
+
+  let code = null;
+  let raw = null;
+  if (request.method === 'GET') {
+    code = url.searchParams.get('code');
+  } else {
+    raw = await request.text();
+    try { code = JSON.parse(raw).code; } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+  }
+  code = String(code || '').trim();
+  if (!code) {
+    // 没有键可路由。identity 是唯一「本来就没有 code」的合法请求：那就是首次铸造。
+    if (sub === '/identity') {
+      if (!env.ADMIN) return json({ ok: false, error: 'cluster admin is not bound' }, 503);
+      return identityNewAccount(request, env, raw);
     }
-  });
+    return legacy();
+  }
+  const instance = registryInstanceForCode(env, code);
+  if (instance === null) return json({ ok: false, error: 'invalid or unroutable code', sub }, 400);
+  if (request.method === 'GET') return instance.fetch(request);
+  return instance.fetch(rebuildRequest(request, raw));
+}
+
+/**
+ * `identity` 的铸造路径。候选台号只是 AdminDO 的**建议**，容量真值在该台自己那里（§14.3），
+ * 所以这里必须把「该台已满」当成一次正常的换台信号：转达给成员表（下一次候选自然跳过它），
+ * 然后重新取候选。上限取「在册台数 + 2」而不是拍一个常数——全部住满时最后一定会追加一台新服务器
+ * （§14.7 的正常路径），多给的两次就是留给那一次追加的。
+ */
+async function identityNewAccount(request, env, raw) {
+  const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+  let lastStatus = 503;
+  let lastError = 'no server has room for a new registration';
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const allocated = await allocateRankInstance(env);
+    if (allocated.error) return json({ ok: false, error: allocated.error }, allocated.status);
+    const upstream = await allocated.instance.fetch(rebuildRequest(request, raw));
+    const text = await upstream.text();
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch { /* 原样回传 */ }
+    if (!(parsed && parsed.reason === 'server-full')) {
+      return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
+    }
+    lastStatus = upstream.status;
+    lastError = parsed.error || 'server at capacity';
+    await admin.fetch(new Request('https://internal/admin/report-full', {
+      method: 'POST', headers: internalHeaders(env), body: JSON.stringify({ rank: allocated.rank })
+    }));
+  }
+  return json({ ok: false, error: lastError, detail: 'candidate rotation exhausted' }, lastStatus === 507 ? 507 : 503);
+}
+
+function responseHeaders(upstream) {
+  return {
+    'content-type': 'application/json; charset=utf-8',
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET,POST,OPTIONS',
+    'access-control-allow-headers': 'content-type',
+    'access-control-expose-headers': 'retry-after'
+  };
 }
 
 function json(obj, status = 200) {
@@ -333,13 +438,15 @@ export default {
       if (String(env.CFW_ENV || 'dev') === 'production' && String(request.headers.get('x-admin-confirm') || '') !== 'reset-production') {
         return json({ ok: false, error: 'production reset requires x-admin-confirm: reset-production' }, 403);
       }
-      const reg = env.REGISTRY.get(env.REGISTRY.idFromName('global'));
       const internal = { 'x-internal-admin': expected };
       // 清理/重置必须覆盖**全部会被写到的实例**（分片台 + 分片前的 global），
       // 否则数据原地留着而响应照样报成功。
       const router = await routerTargets(env);
-      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/reset', { method: 'POST', headers: internal })) }];
+      // K04b 之后注册表也是多实例的，所以三个 namespace 一律按同一份实例清单扇出。
+      // 只清 global 会留下每台分片上的账号原地不动，而回执照样报成功。
+      const targets = [];
       for (const name of router.names) {
+        targets.push({ kind: 'registry', promise: env.REGISTRY.get(env.REGISTRY.idFromName(name)).fetch(new Request('https://internal/registry/reset', { method: 'POST', headers: internal })) });
         targets.push({ kind: 'signal', promise: env.SIGNAL.get(env.SIGNAL.idFromName(name)).fetch(new Request('https://internal/signal/reset', { method: 'POST', headers: internal })) });
         targets.push({ kind: 'relay', promise: env.RELAY.get(env.RELAY.idFromName(name)).fetch(new Request('https://internal/relay/reset', { method: 'POST', headers: internal })) });
       }
@@ -350,7 +457,7 @@ export default {
       return json({
         ok: outcome.every(item => item.ok),
         deleted,
-        shards: { registry: 1, signal: router.names.length, relay: router.names.length },
+        shards: { registry: router.names.length, signal: router.names.length, relay: router.names.length },
         instances: router.names, ranksSource: router.source, authoritativeRanks: router.source === 'admin',
         results: outcome
       });
@@ -376,11 +483,11 @@ export default {
       }
       const payload = JSON.stringify({ before: cutoff, dryRun: body && body.dryRun !== false, namespace });
       const headers = { 'content-type': 'application/json', 'x-internal-admin': expected };
-      const reg = env.REGISTRY.get(env.REGISTRY.idFromName('global'));
-      // 同 /admin/reset：清理必须覆盖分片台与分片前的 global，否则暂存永远留着而响应报成功。
+      // 同 /admin/reset：三个 namespace 都按实例清单扇出，否则分片上的暂存永远留着而响应报成功。
       const router = await routerTargets(env);
-      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/prune', { method: 'POST', headers, body: payload })) }];
+      const targets = [];
       for (const name of router.names) {
+        targets.push({ kind: 'registry', promise: env.REGISTRY.get(env.REGISTRY.idFromName(name)).fetch(new Request('https://internal/registry/prune', { method: 'POST', headers, body: payload })) });
         targets.push({ kind: 'signal', promise: env.SIGNAL.get(env.SIGNAL.idFromName(name)).fetch(new Request('https://internal/signal/prune', { method: 'POST', headers, body: payload })) });
         targets.push({ kind: 'relay', promise: env.RELAY.get(env.RELAY.idFromName(name)).fetch(new Request('https://internal/relay/prune', { method: 'POST', headers, body: payload })) });
       }
@@ -392,7 +499,7 @@ export default {
         environment, cutoff, namespace: namespace || null,
         dryRun: body && body.dryRun !== false,
         deleted: totals,
-        shards: { registry: 1, signal: router.names.length, relay: router.names.length },
+        shards: { registry: router.names.length, signal: router.names.length, relay: router.names.length },
         instances: router.names, ranksSource: router.source, authoritativeRanks: router.source === 'admin',
         results: detail.map(item => ({ kind: item.kind, ...item.data }))
       });
@@ -441,8 +548,9 @@ export default {
     if (path === '/registry/bootstrap' && request.method === 'POST') return await bootstrapWithLock(request, env);
     if (path === '/registry/unbootstrap' && request.method === 'POST') return await unbootstrapAndRelease(request, env);
 
-    // 注册表尚未分片：登录/搜索/校验以昵称或 fp 寻址，必须先有 NickIndex 目录（K05）。
-    // 留在此处显式标注，避免下一个人以为整包已经切完了。
-    return env.REGISTRY.get(env.REGISTRY.idFromName('global')).fetch(request);
+    // 注册表按台分片（G4-K04b）：按 code 的路由在上面两条编排里已经做过，这里覆盖其余路径。
+    // login/search/verify 仍按昵称或 fp 寻址，只能先留给旧实例——它们是 K06 的内容，
+    // 现在改会把「查不到新账号」伪装成「账号不存在」。
+    return await routeRegistryRequest(request, env);
   }
 };

@@ -2,6 +2,13 @@
 // B5  RegistryDO：路由号发放/自举/取消/心跳/精确搜索/验证码校验
 // B7  SignalDO：WebSocket 信令路由 + 好友通知（离线暂存，上线投递）+ WebRTC 握手转发
 // B10 RelayDO：加密中继兜底（打洞失败时按路由号转发密文，不解读内容）
+//
+// G4-K04b 起 RegistryDO 是**台号感知**的账号存储：同一个类既服务分片之前的 `global` 实例（存量
+// 账号，不再接收新注册），也服务每一台 `user-<rank>`（≤100 账号，新注册落这里）。之所以不另写一个
+// UserDO：登录、验证码、设备槽、清退这些规则若出现第二份实现，就是建构 104 一路在防的「第二处谁能
+// 绕过的接缝」在数据层的翻版。
+// 分片键与路由号合成一律经 shard.js（plan.md §14.10 不变量③），本文件只调用不重写。
+import { USER_MODULUS, formatRouteId, routingInstanceFor } from './shard.js';
 
 function j(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -125,6 +132,11 @@ function randomHex(bytes = 16) {
 }
 
 // 取 3 字节，对超出 16×10^6 的值拒绝重取，使 000000–999999 每个值恰好有 16 个原像（无取模偏置）。
+//
+// **生产路径已不再调用它**（G4-K04b 起新账号一律拿 n+6 集群码，见 `genCode`）。留着的理由只有一个：
+// 它是**分片之前**线上全部存量账号的真实形状，`test-shard-routing` 的 R-08 拿它当夹具去证明
+// 「6 位老码仍然可路由」。所以它现在是旧部署的见证者，不是发放器——把它当生成器接回任何注册路径
+// 都会被 G-06 那条源码检查判红。
 const CODE_UNBIASED_CEILING = 16000000; // 10^6 的最大整数倍且 < 2^24
 function randomCode() {
   for (let guard = 0; guard < 64; guard++) {
@@ -138,6 +150,29 @@ function randomCode() {
   }
   throw new Error('无法取得均匀随机路由号');
 }
+
+// 分片后的发放对象换成本台的用户位空间 000001–999998（`000000`/`999999` 保留，§14.2）。
+// 同样用拒绝采样保证无取模偏置；落在保留位的概率约 2×10⁻⁶，重取即可，不必特殊处理。
+// **不得改成连号发放**：万分之一的猜中密度完全靠「散」成立，从 000001 递增排号会让攻击者
+// 试前 100 个号就 100% 命中（§14.2 实现硬要求①，G-07 的极差自检守这条）。
+const USER_SLOT_CEILING = 16000000;
+function randomUserSlot() {
+  for (let guard = 0; guard < 512; guard++) {
+    const bytes = new Uint8Array(3);
+    crypto.getRandomValues(bytes);
+    const raw = (bytes[0] << 16) | (bytes[1] << 8) | bytes[2];
+    if (raw < USER_SLOT_CEILING) {
+      const slot = raw % USER_MODULUS;
+      if (slot >= 1 && slot <= USER_MODULUS - 2) return slot;
+    }
+  }
+  throw new Error('无法取得加密安全随机用户位');
+}
+
+// 每台 100 个账号是产品规则（plan.md §14.2），真值住在**该台自己**的实例里，不在 AdminDO（§14.3）：
+// DO 单线程，所以「数一下再决定」本身就是原子的，不需要分布式计数。
+export const MAX_ACCOUNTS_PER_SERVER = 100;
+const COUNT_KEY = 'meta:accountCount';
 function nickKey(nick) {
   return String(nick || '').trim().normalize('NFKC').toLocaleLowerCase();
 }
@@ -183,6 +218,17 @@ export class RegistryDO {
     this.state = state;
     this.env = env;
     this.rateBuckets = new Map();
+    // 建号串行链。DO 是单 isolate 但**不是**单请求：一个请求在 `await` 处会让位给下一个，
+    // 所以「先数一下有没有满」和「再写进去」之间天生有窗口，10 个并发注册能一起读到 99 然后
+    // 一起写，把 100 人的硬上限冲成 105。这条链把「查容量 → 铸号 → 落库 → 计数」锁成一段临界区。
+    this.creationChain = Promise.resolve();
+  }
+
+  async withCreationLock(fn) {
+    const run = this.creationChain.then(fn, fn);
+    // 链尾必须吞掉错误，否则一次失败的注册会把整条链变成 rejected，之后所有注册都跟着报错。
+    this.creationChain = run.then(() => undefined, () => undefined);
+    return run;
   }
 
   async fetch(request) {
@@ -364,9 +410,38 @@ export class RegistryDO {
     return j({ ok: true, found: true, code: owner.code, fp: owner.fp, nick: owner.nick });
   }
   // 路由号是对外可见的账号标识，随机源必须是 CSPRNG：可预测的码意味着可预先算出他人的路由号。
+  //
+  // 台号从实例名认：`user-<rank>` 是本台，`global` 是分片之前的旧实例（只读存量，不再发放新号）。
+  // 这是唯一一处把实例名和台号对上的地方，而且它只做**解释**不做拼接——拼接仍归 shard.js。
+  serverRank() {
+    const matched = /^user-(\d+)$/.exec(String(this.state.id || ''));
+    if (!matched) return null;
+    const rank = Number(matched[1]);
+    return Number.isInteger(rank) && rank >= 1 ? rank : null;
+  }
+
+  /**
+   * 本台已住多少个账号。计数键缺失时用一次全量清点和好（本台容量上限 100，所以这次扫描很小，
+   * 而 `prune`/`reset` 本来就在做更大的扫描）——**不**用「当作 0」，因为把缺失当成 0 会让一台
+   * 已经住满的机器继续接收注册，而那正是这条检查存在的理由。
+   */
+  async accountCount() {
+    const stored = await this.state.storage.get(COUNT_KEY);
+    if (Number.isInteger(stored) && stored >= 0) return stored;
+    const entries = await listAll(this.state.storage, 'user:');
+    return entries.length;
+  }
+
   async genCode() {
+    const rank = this.serverRank();
+    // fail-closed：旧实例不再发放新路由号。走到这里说明 Worker 把新注册投错了地方，
+    // 与其悄悄发一个 6 位老码（那会让 §14.2 的容量与密度模型失效），不如把错误报出来。
+    if (rank === null) throw new Error('legacy registry instance must not mint new route ids');
     for (let attempt = 0; attempt < 50; attempt++) {
-      const code = randomCode();
+      const code = formatRouteId(rank, randomUserSlot());
+      // 合成后必须还能路由回**本台**：这条自检看着多余，但它是唯一能在发放当场发现
+      // 「台号与实例名不一致」的地方——一旦发出不属于本台的号，账号就永远取不回来了。
+      if (routingInstanceFor(code) !== `user-${rank}`) throw new Error('minted route id does not route back to this server');
       if (!(await this.state.storage.get('user:' + code))) return code;
     }
     throw new Error('路由号空间已耗尽');
@@ -395,17 +470,33 @@ export class RegistryDO {
     if (password !== undefined || recovery !== undefined) {
       if (typeof password !== 'string' || password.length < 8 || !recovery || !recovery.salt || !recovery.iv || !recovery.ct) return j({ ok: false, error: 'recovery password must be at least 8 characters' }, 400);
     }
-    const code = await this.genCode();
-    const u = { code, fp, pub: pub || null, nick: null, vcHash: null, vcSalt: null, listed: false, lastSeen: Date.now(), created: Date.now(), devices: [] };
-    const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
-    if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
-    if (password !== undefined) {
-      u.passwordSalt = String(recovery.salt);
-      u.passwordHash = await sha256Hex(u.passwordSalt + ':' + password);
-      u.recovery = { salt: String(recovery.salt), iv: String(recovery.iv), ct: String(recovery.ct) };
-    }
-    await this.saveUser(u);
-    return j({ ok: true, code, existed: false, device: deviceResult.device, devices: this.safeDevices(u) });
+    // 容量由**本台**原子判定（plan.md §14.3）：DO 单线程，所以「数一下再决定」本身就不会超卖。
+    // 旧实例（global）不再接收新注册——新账号必须落在某一台上，否则 100 人/台这条产品规则
+    // 根本没有执行者。Worker 若把请求投到这里，是路由错，如实报 503 而不是悄悄发老码。
+    const rank = this.serverRank();
+    if (rank === null) return j({ ok: false, error: 'registration requires a server rank (legacy instance is closed)' }, 503);
+    // 整段临界区：查容量 → 铸号 → 落库 → 计数 +1。放在锁外的任何一步都会让并发注册超卖。
+    return this.withCreationLock(async () => {
+      const used = await this.accountCount();
+      if (used >= MAX_ACCOUNTS_PER_SERVER) {
+        return j({ ok: false, reason: 'server-full', error: 'server at capacity', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);
+      }
+      const code = await this.genCode();
+      const u = { code, fp, pub: pub || null, nick: null, vcHash: null, vcSalt: null, listed: false, lastSeen: Date.now(), created: Date.now(), devices: [] };
+      const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
+      if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
+      if (password !== undefined) {
+        u.passwordSalt = String(recovery.salt);
+        u.passwordHash = await sha256Hex(u.passwordSalt + ':' + password);
+        u.recovery = { salt: String(recovery.salt), iv: String(recovery.iv), ct: String(recovery.ct) };
+      }
+      await this.saveUser(u);
+      // 计数写的是**绝对值** `used + 1`，不是 `count += 1`：在锁内我们已经读过 used，写绝对值
+      // 就不可能因重算时机（账号已落库）而偏大。偏大一格意味着 100 人的上限实际只有 99，
+      // 而这种偏差永远不会报错——它只会在某天被发现时解释不了一台为什么"满"得比规则早。
+      await this.state.storage.put(COUNT_KEY, used + 1);
+      return j({ ok: true, code, existed: false, rank, device: deviceResult.device, devices: this.safeDevices(u) });
+    });
   }
 
   async login({ nick, password, deviceId, platform, deviceLabel }) {
@@ -555,7 +646,14 @@ export class RegistryDO {
       if (user.nick) await this.removeNickCode(user.nick, user.code);
       deleted++;
     }
-    return j({ ok: true, dryRun: false, cutoff, namespace: scope || null, matched: targets.length, deleted });
+    // 清退真的删了账号就把计数**重算**，而不是 `count -= deleted`：这一步本来就扫过全量，
+    // 重算是免费的，而增量法一旦因为别的原因漂了（写失败、迁移、人工改动）就会永久偏差，
+    // 偏差方向若是偏大就会让一台空机器再也收不进注册。
+    const remaining = deleted && this.serverRank() !== null
+      ? (await listAll(this.state.storage, 'user:')).length
+      : await this.accountCount();
+    if (deleted && this.serverRank() !== null) await this.state.storage.put(COUNT_KEY, remaining);
+    return j({ ok: true, dryRun: false, cutoff, namespace: scope || null, matched: targets.length, deleted, accounts: remaining });
   }
 
   // 仅由 Worker 的受保护管理路由调用；清理注册表中的所有演示身份。
