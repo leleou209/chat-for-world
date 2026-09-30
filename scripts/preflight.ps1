@@ -71,6 +71,7 @@ $nodeFiles = @(
   'scripts/test-mobile-attachment-binary.mjs',
   'scripts/test-mobile-file-share.mjs',
   'scripts/test-server-hardening.mjs',
+  'scripts/test-shard.mjs',
   'scripts/mutation-check-server.mjs',
   'scripts/mutation-check-docs.mjs',
   'scripts/check-plan.mjs'
@@ -115,6 +116,9 @@ Add-Check 'mobile binary attachment cache wiring' ($mobileAttachmentBinary.code 
 # 服务端 P0 加固：管理面绕过、昵称全表扫描、分页清理、连接抢占、身份码随机源。
 $serverHardening = Invoke-Capture 'node' @('scripts/test-server-hardening.mjs') $root
 Add-Check 'server P0 hardening regression' ($serverHardening.code -eq 0) ($serverHardening.text | Select-Object -Last 16)
+# 路由号编解码（G4-K02）：多 rank 往返、拒绝/接受镜像用例、精度护栏、昵称桶分布。
+$shardGate = Invoke-Capture 'node' @('scripts/test-shard.mjs') $root
+Add-Check 'route-id shard codec regression' ($shardGate.code -eq 0) ($shardGate.text | Select-Object -Last 14)
 # 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
 $serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
 Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)
