@@ -22,11 +22,13 @@ const cases = [
     expectMentions: ['文档集中任何一处都不存在'],
   },
   {
-    label: '重现本轮真实缺陷 → §14.10 这种哪儿都不存在的编号',
+    // 本轮真实缺陷的复现：历史上那个不存在的编号是 14.10，而我随后真的补出了 §14.10，
+    // 于是该编号不再是有效的坏引用——自检用例必须用一个**保证不存在**的编号。
+    label: '重现真实缺陷 → 注入一个文档集中不存在的编号',
     file: 'plan.md',
     anchor: '与 appeal.md §3 第 8 条）',
-    inject: '见 §14.10 与 appeal.md §3 第 8 条）',
-    expect: '§14.10',
+    inject: '见 §14.97 与 appeal.md §3 第 8 条）',
+    expect: '§14.97',
     expectMentions: ['文档集中任何一处都不存在'],
   },
   {
@@ -56,10 +58,26 @@ for (const item of cases) if (!baseline.has(item.file)) baseline.set(item.file, 
 const writeBaseline = () => { for (const [file, text] of baseline) fs.writeFileSync(absolute(file), text); };
 
 const before = checkPlan();
+
+// 用例保鲜检查：注入的编号若已在文档集中真实存在，该用例就失去对抗性。必须报成「用例过期」，
+// 不能被误诊成「规则被短路成死代码」——本轮真实发生过：用例注入 14.10，而我随后真的补出了
+// §14.10，注入于是不再是断链，报出来的却是「门禁可能空转」。
+const docFiles = ['plan.md', 'stage-plan.md', 'readme.md', 'history.md', 'appeal.md', 'agent.md'];
+const headingExistsAnywhere = (number) => docFiles.some((relative) => {
+  let text = '';
+  try { text = fs.readFileSync(absolute(relative), 'utf8'); } catch { return false; }
+  return new RegExp(`^#{2,3}\\s+${number.replace(/\./g, '\\.')}(?:\\s|\\.|$)`, 'm').test(text);
+});
+
 const results = [];
 for (const item of cases) {
   // 每条用例开始前先还原全部受测文件：否则上一条注入会让本条因「残留」而非自己的注入变红。
   writeBaseline();
+  const number = item.expect.replace(/^§/, '');
+  if (headingExistsAnywhere(number)) {
+    results.push({ label: item.label, error: `用例已过期：§${number} 已在文档集中真实存在，注入不再构成断链，请改用未占用的编号` });
+    continue;
+  }
   const text = baseline.get(item.file);
   if (!text.includes(item.anchor)) { results.push({ label: item.label, error: '锚点未命中：' + item.anchor }); continue; }
   fs.writeFileSync(absolute(item.file), text.replace(item.anchor, item.inject));
@@ -83,7 +101,7 @@ const usable = results.filter(item => !item.error);
 const problems = [];
 if (before.red) problems.push('干净态本应全绿，当前已有失败：' + JSON.stringify(before.failures));
 if (!restored) problems.push('跑完还原失败：文件与基线不一致');
-if (usable.length !== cases.length) problems.push('有用例因锚点未命中被跳过，等于该用例没跑');
+if (usable.length !== cases.length) problems.push('有用例被跳过（锚点未命中或用例已过期），等于该用例没跑：' + results.filter(i => i.error).map(i => i.error).join(' | '));
 for (const item of usable) {
   if (!item.wentRed) problems.push(`注入后仍全绿（规则可能被短路成死代码）：${item.label}`);
   if (!item.attributed) problems.push(`失败未归因到本次注入的编号：${item.label}`);
