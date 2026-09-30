@@ -94,10 +94,12 @@ assert.equal(legacyHeartbeat.status, 200);
 // 但不回送发送源。这里用内存假 WebSocket 验证 RouterDO 的路由边界，不宣称真机 P2P 已通过。
 const router = new RelayDO({ storage: new MemoryStorage() }, {});
 const received = new Map();
-const socket = key => ({ send(value) { const list = received.get(key) || []; list.push(JSON.parse(value)); received.set(key, list); } });
-router.sockets.set(`${code}|win:first-device`, socket('win:first-device'));
-router.sockets.set(`${code}|android:second-phone`, socket('android:second-phone'));
-router.sockets.set(`${code}|android:third-phone`, socket('android:third-phone'));
+// RouterDO 现在保存 { ws, lastSeen } 记录并按 readyState 判活，假连接必须带上 OPEN(1)。
+const socket = key => ({ readyState: 1, send(value) { const list = received.get(key) || []; list.push(JSON.parse(value)); received.set(key, list); } });
+const live = key => ({ ws: socket(key), lastSeen: Date.now() });
+router.sockets.set(`${code}|win:first-device`, live('win:first-device'));
+router.sockets.set(`${code}|android:second-phone`, live('android:second-phone'));
+router.sockets.set(`${code}|android:third-phone`, live('android:third-phone'));
 let route = await router.deliver(code, { from: 'peer-fp', fromDeviceId: 'win:first-device', data: { t: 'relay', env: { id: 'targeted' } } }, 'android:second-phone', 'win:first-device');
 assert.equal(route.deliveredCount, 1);
 assert.equal(received.get('android:second-phone').at(-1).data.env.id, 'targeted');

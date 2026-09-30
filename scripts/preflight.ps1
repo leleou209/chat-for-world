@@ -70,6 +70,8 @@ $nodeFiles = @(
   'scripts/test-attachment-resume.mjs',
   'scripts/test-mobile-attachment-binary.mjs',
   'scripts/test-mobile-file-share.mjs',
+  'scripts/test-server-hardening.mjs',
+  'scripts/mutation-check-server.mjs',
   'scripts/check-plan.mjs'
 )
 foreach ($relative in $nodeFiles) {
@@ -108,6 +110,13 @@ $attachmentResume = Invoke-Capture 'node' @('scripts/test-attachment-resume.mjs'
 Add-Check 'attachment resume wiring' ($attachmentResume.code -eq 0) ($attachmentResume.text | Select-Object -Last 14)
 $mobileAttachmentBinary = Invoke-Capture 'node' @('scripts/test-mobile-attachment-binary.mjs') $root
 Add-Check 'mobile binary attachment cache wiring' ($mobileAttachmentBinary.code -eq 0) ($mobileAttachmentBinary.text | Select-Object -Last 14)
+
+# 服务端 P0 加固：管理面绕过、昵称全表扫描、分页清理、连接抢占、身份码随机源。
+$serverHardening = Invoke-Capture 'node' @('scripts/test-server-hardening.mjs') $root
+Add-Check 'server P0 hardening regression' ($serverHardening.code -eq 0) ($serverHardening.text | Select-Object -Last 16)
+# 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
+$serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
+Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)
 
 $brand = Invoke-Capture (Get-Command powershell.exe -ErrorAction Stop).Source @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts/check-brand-assets.ps1')) $root
 Add-Check 'brand asset transparency and sync' ($brand.code -eq 0) ($brand.text | Select-Object -Last 14)
