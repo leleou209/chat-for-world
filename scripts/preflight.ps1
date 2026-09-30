@@ -72,6 +72,7 @@ $nodeFiles = @(
   'scripts/test-mobile-file-share.mjs',
   'scripts/test-server-hardening.mjs',
   'scripts/mutation-check-server.mjs',
+  'scripts/mutation-check-docs.mjs',
   'scripts/check-plan.mjs'
 )
 foreach ($relative in $nodeFiles) {
@@ -123,6 +124,9 @@ Add-Check 'brand asset transparency and sync' ($brand.code -eq 0) ($brand.text |
 
 $planCheck = Invoke-Capture 'node' @('scripts/check-plan.mjs') $root
 Add-Check 'plan/history consistency' ($planCheck.code -eq 0) ($planCheck.text | Select-Object -Last 12)
+# check-plan 自身的章节引用规则也要能红：新加的门禁最容易失效成「永远通过」的死代码。
+$docsMutation = Invoke-Capture 'node' @('scripts/mutation-check-docs.mjs') $root
+Add-Check 'plan section-link gate is falsifiable' (($docsMutation.code -eq 0) -and ($docsMutation.text -match '"restoredByteIdentical":\s*true')) ($docsMutation.text | Select-Object -Last 10)
 
 if ($Build) {
   $build = Invoke-Capture (Get-Command powershell.exe -ErrorAction Stop).Source @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts/build-all.ps1')) $root
