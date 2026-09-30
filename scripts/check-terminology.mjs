@@ -23,7 +23,7 @@ const CURRENT_STATE = [
   'mobile/app.js', 'mobile/net.js', 'mobile/README.md',
   'demo.html',
   'scripts/test-server-hardening.mjs', 'scripts/mutation-check-server.mjs', 'scripts/test-shard.mjs',
-  'scripts/test-cluster-admin.mjs',
+  'scripts/test-cluster-admin.mjs', 'scripts/test-shard-routing.mjs',
 ];
 
 // 术语表自身是定义误称的地方，允许出现「曾同时指两个东西」这类描述。

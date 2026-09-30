@@ -1,10 +1,78 @@
 // chat for world · Worker 入口（B1 骨架：按首段路径路由到对应 DO）
 import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited } from './dos.js';
 import { AdminDO } from './admin-do.js';
+import { routingInstanceFor, LEGACY_INSTANCE } from './shard.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO };
 
 const edgeRateBuckets = new Map();
+
+/**
+ * 信令与中继按台分片（K04a）。这两个 namespace 的**每一个**对外端点都以路由号寻址
+ * （`/ws?code=`、`/send {to}`、notify-add 用解析出的 toCode），所以不需要任何目录就能分片——
+ * 这也是它能排在 K05（NickIndex）之前的原因：注册表那半边以昵称/fp 寻址，没目录切不动。
+ *
+ * 键一律由 `shard.js` 的 `routingInstanceFor` 给出（§14.10 不变量③）。它同时负责把
+ * **老 6 位码导回 `global` 实例**——只按新 n+6 规则解析会把现网每个账号的连接打成 400。
+ *
+ * 返回 { id } 表示可以路由；返回 { error } 表示拒绝。拒绝时**绝不碰 DO**，
+ * 否则无效码会变成一次无意义的冷启动 DO。
+ */
+function routeForRouter(kind, request) {
+  const url = new URL(request.url);
+  const sub = url.pathname.replace(new RegExp('^/' + kind), '') || '/';
+  if (sub === '/ws') {
+    const code = url.searchParams.get('code');
+    const id = routingInstanceFor(code);
+    if (id === null) return { error: 'invalid or unroutable code' };
+    return { id };
+  }
+  return { needsBody: true, sub };
+}
+
+async function routeForRouterBody(kind, request, sub) {
+  if (sub !== '/send') return { error: 'unknown ' + kind + ' endpoint', sub };
+  const raw = await request.text();
+  let to = null;
+  try { to = JSON.parse(raw).to; } catch { return { error: 'invalid json body' }; }
+  const id = routingInstanceFor(to);
+  if (id === null) return { error: 'invalid or unroutable to' };
+  // 上面读流是为了算分片键；转发时必须把**原文**重建成 Request，
+  // 否则 DO 拿到的是已耗尽的 body——这类错误不会报错，只会表现为「send 收到空请求」。
+  const rebuilt = new Request(new URL(request.url).toString(), {
+    method: request.method,
+    headers: request.headers,
+    body: raw
+  });
+  return { id, request: rebuilt };
+}
+
+/**
+ * 管理面清理要覆盖**全部会被写到的实例**。返回的是实例名而不是 rank，因为这里要覆盖两类：
+ * `user-<台号>`（分片后的）和 `global`（分片前的老账号，见 `shard.js` 的 LEGACY_INSTANCE）。
+ * 漏掉后者等于清空了旧数据却报成功；漏掉前者是建构 104 已经修过的那类「在截断结果上给结论」。
+ *
+ * `AdminDO` 是成员表的权威来源，但**它的写侧要到 K04b 才有人调 allocate()**，所以现网成员表
+ * 现在必然为空。空表不能当成「集群只有一台」，因此这里把口径原样带出去（source），
+ * 让响应自己说明它是不是权威枚举——不看这个字段就以为清干净了，是我最不该再犯的那类错。
+ */
+async function routerTargets(env) {
+  const legacy = [LEGACY_INSTANCE];
+  if (!env.ADMIN) return { names: legacy, source: 'admin-unbound' };
+  try {
+    const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+    const response = await admin.fetch(new Request('https://internal/admin/cluster', {
+      method: 'GET',
+      headers: { 'x-internal-admin': String(env.ADMIN_RESET_TOKEN || '') }
+    }));
+    const data = await response.json();
+    const ranks = (data.servers || []).map(item => String(item.rank));
+    if (!ranks.length) return { names: legacy, source: 'admin-empty' };
+    return { names: [...new Set([...legacy, ...ranks.map(rank => 'user-' + rank)])], source: 'admin' };
+  } catch (error) {
+    return { names: legacy, source: 'admin-error' };
+  }
+}
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -51,7 +119,10 @@ export default {
       }));
       const vj = await v.json();
       if (!vj.ok) return json({ ok: false, error: vj.error || 'verify failed' }, 403);
-      const sig = env.SIGNAL.get(env.SIGNAL.idFromName('global'));
+      // 加好友通知要投到**目标所在那台**：路由键是 verify 解析出的对方路由号，不是发起方。
+      const targetShard = routingInstanceFor(vj.code);
+      if (targetShard === null) return json({ ok: false, error: 'verified code is not routable' }, 502);
+      const sig = env.SIGNAL.get(env.SIGNAL.idFromName(targetShard));
       return sig.fetch(new Request('https://internal/signal/notify-add', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -68,17 +139,26 @@ export default {
         return json({ ok: false, error: 'production reset requires x-admin-confirm: reset-production' }, 403);
       }
       const reg = env.REGISTRY.get(env.REGISTRY.idFromName('global'));
-      const signal = env.SIGNAL.get(env.SIGNAL.idFromName('global'));
-      const relay = env.RELAY.get(env.RELAY.idFromName('global'));
       const internal = { 'x-internal-admin': expected };
-      const results = await Promise.all([
-        reg.fetch(new Request('https://internal/registry/reset', { method: 'POST', headers: internal })),
-        signal.fetch(new Request('https://internal/signal/reset', { method: 'POST', headers: internal })),
-        relay.fetch(new Request('https://internal/relay/reset', { method: 'POST', headers: internal }))
-      ]);
-      const payload = await Promise.all(results.map(r => r.json()));
-      const outcome = payload.map(x => ({ ok: !!x.ok, deleted: Number(x.deleted || 0), error: x.error || null }));
-      return json({ ok: outcome.every(x => x.ok), deleted: { registry: outcome[0].deleted, signal: outcome[1].deleted, relay: outcome[2].deleted }, results: outcome });
+      // 清理/重置必须覆盖**全部会被写到的实例**（分片台 + 分片前的 global），
+      // 否则数据原地留着而响应照样报成功。
+      const router = await routerTargets(env);
+      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/reset', { method: 'POST', headers: internal })) }];
+      for (const name of router.names) {
+        targets.push({ kind: 'signal', promise: env.SIGNAL.get(env.SIGNAL.idFromName(name)).fetch(new Request('https://internal/signal/reset', { method: 'POST', headers: internal })) });
+        targets.push({ kind: 'relay', promise: env.RELAY.get(env.RELAY.idFromName(name)).fetch(new Request('https://internal/relay/reset', { method: 'POST', headers: internal })) });
+      }
+      const payload = await Promise.all(targets.map(async target => ({ kind: target.kind, data: await (await target.promise).json() })));
+      const deleted = { registry: 0, signal: 0, relay: 0 };
+      for (const item of payload) deleted[item.kind] += Number(item.data.deleted || 0);
+      const outcome = payload.map(item => ({ kind: item.kind, ok: !!item.data.ok, deleted: Number(item.data.deleted || 0), error: item.data.error || null }));
+      return json({
+        ok: outcome.every(item => item.ok),
+        deleted,
+        shards: { registry: 1, signal: router.names.length, relay: router.names.length },
+        instances: router.names, ranksSource: router.source, authoritativeRanks: router.source === 'admin',
+        results: outcome
+      });
     }
 
     // 仅清理服务端登记、排队信令和临时路由元数据；默认 dry-run，且至少要求六个月以前。
@@ -102,15 +182,25 @@ export default {
       const payload = JSON.stringify({ before: cutoff, dryRun: body && body.dryRun !== false, namespace });
       const headers = { 'content-type': 'application/json', 'x-internal-admin': expected };
       const reg = env.REGISTRY.get(env.REGISTRY.idFromName('global'));
-      const signal = env.SIGNAL.get(env.SIGNAL.idFromName('global'));
-      const relay = env.RELAY.get(env.RELAY.idFromName('global'));
-      const results = await Promise.all([
-        reg.fetch(new Request('https://internal/registry/prune', { method: 'POST', headers, body: payload })),
-        signal.fetch(new Request('https://internal/signal/prune', { method: 'POST', headers, body: payload })),
-        relay.fetch(new Request('https://internal/relay/prune', { method: 'POST', headers, body: payload }))
-      ]);
-      const detail = await Promise.all(results.map(r => r.json()));
-      return json({ ok: detail.every(x => x && x.ok), environment, cutoff, namespace: namespace || null, dryRun: body && body.dryRun !== false, results: detail });
+      // 同 /admin/reset：清理必须覆盖分片台与分片前的 global，否则暂存永远留着而响应报成功。
+      const router = await routerTargets(env);
+      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/prune', { method: 'POST', headers, body: payload })) }];
+      for (const name of router.names) {
+        targets.push({ kind: 'signal', promise: env.SIGNAL.get(env.SIGNAL.idFromName(name)).fetch(new Request('https://internal/signal/prune', { method: 'POST', headers, body: payload })) });
+        targets.push({ kind: 'relay', promise: env.RELAY.get(env.RELAY.idFromName(name)).fetch(new Request('https://internal/relay/prune', { method: 'POST', headers, body: payload })) });
+      }
+      const detail = await Promise.all(targets.map(async target => ({ kind: target.kind, data: await (await target.promise).json() })));
+      const totals = { registry: 0, signal: 0, relay: 0 };
+      for (const item of detail) totals[item.kind] += Number(item.data.deleted || 0);
+      return json({
+        ok: detail.every(item => item.data && item.data.ok),
+        environment, cutoff, namespace: namespace || null,
+        dryRun: body && body.dryRun !== false,
+        deleted: totals,
+        shards: { registry: 1, signal: router.names.length, relay: router.names.length },
+        instances: router.names, ranksSource: router.source, authoritativeRanks: router.source === 'admin',
+        results: detail.map(item => ({ kind: item.kind, ...item.data }))
+      });
     }
 
     // 只读集群状态（G4-K03 的真实消费方）。写侧的 join/seal/lock/quota/block 仍只在部署内部可用，
@@ -134,17 +224,25 @@ export default {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
 
-    const ns = {
-      registry: env.REGISTRY,
-      signal: env.SIGNAL,
-      relay: env.RELAY
-    }[path.split('/')[1]];
+    // 信令与中继按台分片（K04a）。注册表仍以昵称/fp 寻址的入口尚未切换，见 plan.md §14.10。
+    if (path.startsWith('/signal/') || path.startsWith('/relay/')) {
+      const kind = path.split('/')[1];
+      const ns = kind === 'signal' ? env.SIGNAL : env.RELAY;
+      const route = routeForRouter(kind, request);
+      if (route.error) return json({ ok: false, error: route.error, kind }, 400);
+      if (route.needsBody) {
+        const withBody = await routeForRouterBody(kind, request, route.sub);
+        if (withBody.error) return json({ ok: false, error: withBody.error, kind }, 400);
+        return ns.get(ns.idFromName(withBody.id)).fetch(withBody.request);
+      }
+      return ns.get(ns.idFromName(route.id)).fetch(request);
+    }
 
-    if (!ns) {
+    if (path.split('/')[1] !== 'registry') {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
-    // B1：每个服务用单全局实例占位；B5/B7/B10 再按昵称/会话分片
-    const id = ns.idFromName('global');
-    return ns.get(id).fetch(request);
+    // 注册表尚未分片：登录/搜索/校验以昵称或 fp 寻址，必须先有 NickIndex 目录（K05）。
+    // 留在此处显式标注，避免下一个人以为整包已经切完了。
+    return env.REGISTRY.get(env.REGISTRY.idFromName('global')).fetch(request);
   }
 };

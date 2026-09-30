@@ -84,7 +84,10 @@ function registryRateRule(sub) {
 
 // `listAll` 与 `internalAdminGuard` 一并导出给 AdminDO 复用：另写一份分页遍历或另一套令牌判断，
 // 就是建构 104 那个「第二处谁都能绕过的接缝」的重演。
-export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin };
+// randomCode 一起导出不是为了复用发放逻辑，而是让 test-shard-routing 能拿**真实发放形状**的码
+// 去压路由：路由号规则刚从 6 位换成 n+6，只有把生成器和路由器放进同一条门禁，
+// 才能在换规则当天就发现「现网每个账号都连不上」。
+export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode };
 
 // Durable Objects 的 storage.list 默认每页只返回 1000 个键。任何需要遍历全量的路径必须显式带游标翻页，
 // 否则会在第 1000 条之后静默少处理——管理员据此得出“已清理全部”的结论是错的。

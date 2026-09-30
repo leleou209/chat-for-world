@@ -73,6 +73,7 @@ $nodeFiles = @(
   'scripts/test-server-hardening.mjs',
   'scripts/test-shard.mjs',
   'scripts/test-cluster-admin.mjs',
+  'scripts/test-shard-routing.mjs',
   'scripts/mutation-check-server.mjs',
   'scripts/mutation-check-docs.mjs',
   'scripts/check-terminology.mjs',
@@ -124,6 +125,9 @@ Add-Check 'route-id shard codec regression' ($shardGate.code -eq 0) ($shardGate.
 # 集群管理面（G4-K03）：AdminDO 认证、台号只追加不复用、锁定与全局配额、凭证字段不外泄。
 $clusterGate = Invoke-Capture 'node' @('scripts/test-cluster-admin.mjs') $root
 Add-Check 'AdminDO cluster management regression' ($clusterGate.code -eq 0) ($clusterGate.text | Select-Object -Last 16)
+# 信令/中继按台分片的入口路由（G4-K04a）：按 to 路由、body 重建、无效码零触达、管理清理扇出。
+$routingGate = Invoke-Capture 'node' @('scripts/test-shard-routing.mjs') $root
+Add-Check 'signal/relay per-server routing regression' ($routingGate.code -eq 0) ($routingGate.text | Select-Object -Last 18)
 # 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
 $serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
 Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)

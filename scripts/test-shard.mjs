@@ -8,7 +8,8 @@
 import assert from 'node:assert/strict';
 import {
   USER_DIGITS, USER_MODULUS, MAX_TOTAL_DIGITS, RESERVED_USER_SLOTS,
-  parseRouteId, formatRouteId, shardOf, shardIdFor, isValidRouteId, nickShardOf, displayRouteId
+  parseRouteId, formatRouteId, shardOf, shardIdFor, isValidRouteId, nickShardOf, displayRouteId,
+  routingInstanceFor, LEGACY_INSTANCE
 } from '../server/src/shard.js';
 
 const gates = [];
@@ -198,9 +199,42 @@ gate('S-08c 显示串粘回登录框必须解析回同一个号（可逆性）',
   assert.equal(displayRouteId('1000000'), null);                 // 保留用户位
 });
 
+/* ── S-09 实例路由：老 6 位码必须仍可投递 ────────────────────────── */
+// 这一组是建构 112 补的。K04a 初版直接用 shardIdFor，6 位码解析不出服务器号 ⇒ null ⇒ 现网
+// 每个账号的 /ws 变 400、加好友变 502。规则上说「6 位码不是路由号」没错，但**线上发的就是它**，
+// 于是「按新规则拒绝」与「把服务打死」是同一个动作。
+gate('S-09 集群码按台分片，老 6 位码回 global', () => {
+  assert.equal(routingInstanceFor('14121212'), 'user-14');
+  assert.equal(routingInstanceFor(formatRouteId(2, 111112)), 'user-2');
+  assert.equal(routingInstanceFor('588459'), LEGACY_INSTANCE);
+  assert.equal(routingInstanceFor('111 111'), LEGACY_INSTANCE);        // 带显示空格也要认
+  assert.equal(routingInstanceFor('000000'), LEGACY_INSTANCE);          // 旧生成器没有保留位概念
+  assert.equal(routingInstanceFor('999999'), LEGACY_INSTANCE);
+});
+gate('S-09b 真正畸形的输入仍然不可路由（镜像用例，防「一律放行」假绿）', () => {
+  for (const bad of ['', '  ', 'abc', '12345', '1234567890123', '0123456', '1000000', '1999999',
+    '1e5', '１２３４５６', '58 84 5x', null, undefined, {}, []]) {
+    assert.equal(routingInstanceFor(bad), null, `畸形输入被判可路由：${JSON.stringify(bad)}`);
+  }
+});
+gate('S-09c 保留用户位只约束集群码，不得波及老码', () => {
+  assert.equal(routingInstanceFor('1000000'), null);                   // 1 台 + 000000，保留
+  assert.equal(routingInstanceFor('1999999'), null);                   // 1 台 + 999999，保留
+  assert.equal(routingInstanceFor('000000'), LEGACY_INSTANCE);
+  assert.equal(routingInstanceFor('999999'), LEGACY_INSTANCE);
+  assert.equal(shardIdFor('000000'), null, 'shardIdFor 的严格语义被放宽了——它不该管老码');
+});
+gate('S-09d 同一账号的连接与投递算出同一实例，不同台不得同实例', () => {
+  for (const code of ['588459', '111 111', '000123', '14121212', '14121212']) {
+    assert.equal(routingInstanceFor(code), routingInstanceFor(String(code)), `不稳定：${code}`);
+  }
+  assert.notEqual(routingInstanceFor('14121212'), routingInstanceFor('15121212'), '不同台落到同一实例');
+});
+
 const failed = gates.filter(item => !item.ok);
 console.log(`\n汇总：${gates.length - failed.length}/${gates.length} 通过`
   + `｜夹具=9 个 rank（含 1/14/999999）｜覆盖=用户原始例子,多rank往返,随机往返,拒绝集19项,接受集7项,`
-  + `容量非编解码职责,精度安全,分片稳定性,昵称桶分布,显示分组形状/前导零/可逆往返`);
+  + `容量非编解码职责,精度安全,分片稳定性,昵称桶分布,显示分组形状/前导零/可逆往返,`
+  + `老码仍可路由,畸形仍拒绝,保留位只约束集群码,连接与投递同实例`);
 if (failed.length) { console.log('失败项：' + failed.map(i => i.name).join(' · ')); process.exitCode = 1; }
 else console.log('PASS');

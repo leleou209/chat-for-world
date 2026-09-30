@@ -20,19 +20,64 @@ const files = {
 const gates = {
   hardening: 'scripts/test-server-hardening.mjs',
   shard: 'scripts/test-shard.mjs',
-  cluster: 'scripts/test-cluster-admin.mjs'
+  cluster: 'scripts/test-cluster-admin.mjs',
+  routing: 'scripts/test-shard-routing.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
 
-function restore() {
-  for (const [rel, text] of Object.entries(backups)) fs.writeFileSync(path.join(root, rel), text);
+// Windows 上写源码可能被杀软/索引器瞬时锁住（实测 errno -4094 UNKNOWN）。这里不能只试一次：
+// 写失败一次就等于把变异体留在真实源码里，而下一轮看到的现象会被读成「实现有 bug」。
+function writeVerified(rel, text) {
+  const target = path.join(root, rel);
+  const waiter = new Int32Array(new SharedArrayBuffer(4));
+  let lastError = null;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      fs.writeFileSync(target, text);
+      if (fs.readFileSync(target, 'utf8') === text) return null;
+      lastError = new Error('写后校验不一致');
+    } catch (error) {
+      lastError = error;
+    }
+    Atomics.wait(waiter, 0, 0, 120);                        // 同步等待，退出处理器里也能用
+  }
+  return lastError;
+}
+const restoreFailures = [];
+// alreadyExiting为真时不能再调 process.exit()（exit 处理器里无效），只能把退出码改红。
+function restore(alreadyExiting = false) {
+  restoreFailures.length = 0;
+  for (const [rel, text] of Object.entries(backups)) {
+    const failure = writeVerified(rel, text);
+    if (failure) restoreFailures.push(`${rel}：${String(failure.message || failure)}`);
+  }
+  if (restoreFailures.length) {
+    // 还原失败必须吵：安静地继续跑，等于用被污染的源码去判定门禁真假。
+    const message = '变异检查无法还原源码，立即停止。请手工核对并还原这些文件：\n  '
+      + restoreFailures.join('\n  ') + '\n参考命令：git diff -- ' + Object.values(files).join(' ');
+    if (alreadyExiting) { console.error(message); process.exitCode = 1; return; }
+    console.error(message);
+    process.exit(1);
+  }
+}
+// 本检查会把突变写进真实源码。上一轮就是被 `| head` 掐断（SIGPIPE 杀掉生产者）而**没走到还原**，
+// 于是 'user-global' 这个变异体在源码里躺了一整轮，把干净态和三条用例一起污染成看起来像实现错。
+// 所以：任何退出路径都必须还原，且开工前先证明树是干净的。
+process.on('exit', () => restore(true));
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
+  process.on(signal, () => {
+    restore(true);
+    console.log(`\n收到 ${signal}，源码已还原。本检查不要接管道头的命令跑（`+ 'node x.mjs > log.json' + '）。');
+    process.exit(1);
+  });
 }
 function mutate(file, from, to) {
   const target = path.join(root, files[file]);
   const text = fs.readFileSync(target, 'utf8');
   if (!text.includes(from)) throw new Error(`变异锚点未命中：${file} :: ${from.slice(0, 60)}`);
-  fs.writeFileSync(target, text.replace(from, to));
+  const failure = writeVerified(files[file], text.replace(from, to));
+  if (failure) throw new Error(`变异写入失败：${files[file]} :: ${String(failure.message || failure)}`);
 }
 function runGate(key) {
   try {
@@ -113,11 +158,60 @@ const mutations = [
   { label: 'cluster：接受超出路由号位宽的台号', gate: 'cluster', file: 'admin', expectNamed: ['A-06'],
     from: '    if (next > MAX_SERVER_NUMBER) return j({ ok: false, error: \'rank exceeds the current route-id width\', rank: next, max: MAX_SERVER_NUMBER }, 409);', to: '' },
   { label: 'cluster：写侧管理端点从公共分发外溢', gate: 'cluster', file: 'worker', expectNamed: ['A-07b'],
-    from: "    const ns = {\n      registry: env.REGISTRY,",
-    to: "    const ns = {\n      admin: env.ADMIN,\n      registry: env.REGISTRY," },
+    from: "    if (path.split('/')[1] !== 'registry') {", to: '    if (false) {' },
   { label: 'cluster：缺绑定时崩溃而不是 503', gate: 'cluster', file: 'worker', expectNamed: ['A-07c'],
     from: "      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);", to: '' },
+  { label: 'routing：/ws 退回单一 global 实例', gate: 'routing', file: 'worker', expectNamed: ['R-01b'],
+    from: '    const id = routingInstanceFor(code);', to: "    const id = 'user-global';" },
+  { label: 'routing：/send 退回单一 global 实例', gate: 'routing', file: 'worker', expectNamed: ['R-01'],
+    from: '  const id = routingInstanceFor(to);', to: "  const id = 'user-global';" },
+  { label: 'routing：/send 按 from 而非 to 路由', gate: 'routing', file: 'worker', expectNamed: ['R-01'],
+    from: '  const id = routingInstanceFor(to);', to: '  const id = routingInstanceFor(JSON.parse(raw).from);' },
+  {
+    // 最阴险的一种：读过 body 算完分片键后，把**原始 request** 转发出去，
+    // 流已耗尽 → DO 收到空 body。线上表现为「send 全部静默失败」，却没有任何异常抛出。
+    label: 'routing：转发原始 request 而非重建体（body 已被读空）', gate: 'routing', file: 'worker', expectNamed: ['R-02'],
+    from: 'return ns.get(ns.idFromName(withBody.id)).fetch(withBody.request);',
+    to: 'return ns.get(ns.idFromName(withBody.id)).fetch(request);'
+  },
+  { label: 'routing：notify-add 按发起方码定位分片（改坏真实路由决策）', gate: 'routing', file: 'worker', expectNamed: ['R-04'],
+    from: '      const targetShard = routingInstanceFor(vj.code);', to: '      const targetShard = routingInstanceFor(body.fromCode);' },
+  { label: 'routing：/admin/reset 什么都不清（空实例表却报成功）', gate: 'routing', file: 'worker', expectNamed: ['R-05b'],
+    from: "      const router = await routerTargets(env);\n      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/reset'",
+    to: "      const router = { names: [], source: 'admin' };\n      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/reset'" },
+  { label: 'routing：/admin/prune 只清在册台，漏掉老 global', gate: 'routing', file: 'worker', expectNamed: ['R-05'],
+    from: "      const router = await routerTargets(env);\n      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/prune'",
+    to: "      const router = { names: ['user-1', 'user-2', 'user-7'], source: 'admin' };\n      const targets = [{ kind: 'registry', promise: reg.fetch(new Request('https://internal/registry/prune'" },
+  { label: 'routing：成员表不可用仍声称权威枚举（reset 回执）', gate: 'routing', file: 'worker', expectNamed: ['R-05f'],
+    from: "        instances: router.names, ranksSource: router.source, authoritativeRanks: router.source === 'admin',\n        results: outcome",
+    to: '        instances: router.names, ranksSource: router.source, authoritativeRanks: true,\n        results: outcome' },
+  { label: 'routing：prune 回执谎称权威枚举', gate: 'routing', file: 'worker', expectNamed: ['R-05c'],
+    from: "        instances: router.names, ranksSource: router.source, authoritativeRanks: router.source === 'admin',\n        results: detail.map",
+    to: "        instances: router.names, ranksSource: router.source, authoritativeRanks: true,\n        results: detail.map" },
+  { label: 'routing：成员表空时退回「一台都没有」而不是老 global', gate: 'routing', file: 'worker', expectNamed: ['R-05d'],
+    from: "  const legacy = [LEGACY_INSTANCE];", to: "  const legacy = [];" },
+  // 建构 112 的那次事故本身：老 6 位码的导流被删掉，等于把现网全部账号的连接打成 400。
+  { label: 'routing：删掉老码导流（K04a 初版的真实故障）', gate: 'routing', file: 'shard', expectNamed: ['R-08'],
+    from: '  const digits = normalize(input);\n  if (digits === null || digits.length !== USER_DIGITS) return null;\n  return LEGACY_INSTANCE;', to: '  return null;' },
+  { label: 'routing：老码导流指向一个不存在的实例名', gate: 'routing', file: 'shard', expectNamed: ['R-08'],
+    from: "export const LEGACY_INSTANCE = 'global';", to: "export const LEGACY_INSTANCE = 'legacy-global';" },
+  { label: 'routing：老码长度判定放宽成「剩下的一切都算老码」', gate: 'shard', file: 'shard', expectNamed: ['S-09b'],
+    from: '  if (digits === null || digits.length !== USER_DIGITS) return null;', to: '  if (digits === null) return null;' },
 ];
+
+// 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到。找不到只有两种可能——
+// 上一轮被中断、源码里还留着变异体（这次就是这个情况），或者源码改到了那条实现而用例过期。
+// 两种都不该继续跑：继续跑的代价是把「干净态未全绿」误读成实现有 bug。
+const anchorMisses = mutations.filter(item => !backups[files[item.file]].includes(item.from));
+if (anchorMisses.length) {
+  console.log(JSON.stringify({
+    ok: false,
+    aborted: 'anchor_preflight',
+    hint: '源码可能残留上一轮变异体，或锚点已过期。先比对 git 状态把这几个文件还原成基线，再重跑本检查。',
+    missing: anchorMisses.map(item => ({ label: item.label, file: files[item.file], anchor: item.from.slice(0, 70) })),
+  }, null, 2));
+  process.exit(1);
+}
 
 const results = [];
 for (const item of mutations) {
@@ -144,7 +238,7 @@ let restoredByteIdentical = true;
 for (const [rel, text] of Object.entries(backups)) {
   if (fs.readFileSync(path.join(root, rel), 'utf8') !== text) restoredByteIdentical = false;
 }
-const cleanOutcome = { hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code };
+const cleanOutcome = { hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code, routing: runGate('routing').code };
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');
 if (Object.values(cleanOutcome).some(code => code !== 0)) problems.push('干净态未全绿：' + JSON.stringify(cleanOutcome));

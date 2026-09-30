@@ -76,6 +76,32 @@ export function shardIdFor(input) {
   return server === null ? null : `user-${server}`;
 }
 
+/**
+ * 分片之前的老账号所在实例名。`dos.js` 的 `randomCode()` 至今发放 6 位码（`111 111` 这种
+ * 带空格的显示形式也是从它出来的），6 位码按 §14.2 的 n+6 规则**解析不出服务器号**，
+ * 但它在旧部署里是活的、正在收发暂存消息。
+ *
+ * 这不是「兼容垫片」而是**尚未完成的迁移**：K04b 之前没有一台服务器被真正分配过排号，
+ * 所以线上全部账号都还在这一份里。等 K04b 让注册发放 n+6 码、且老账号走完换号，
+ * 这个分支才可以删——删之前要能证明没有 6 位码还活着。
+ */
+export const LEGACY_INSTANCE = 'global';
+
+/**
+ * 一个码应该投到哪个 DO 实例。返回 null 表示**不可路由**（畸形、越界、保留用户位）。
+ *
+ * 关键取舍：老 6 位码不能走 `parseRouteId`，因为它的用户位允许 000000/999999
+ * （旧生成器没有保留位概念），按新规则会被判成非法而把老账号的连接打死。
+ * 所以长度恰好为 6 时直接认定 legacy 实例，不做保留位检查；其余长度一律按集群规则。
+ */
+export function routingInstanceFor(input) {
+  const cluster = shardIdFor(input);
+  if (cluster !== null) return cluster;
+  const digits = normalize(input);
+  if (digits === null || digits.length !== USER_DIGITS) return null;
+  return LEGACY_INSTANCE;
+}
+
 export function isValidRouteId(input) {
   return parseRouteId(input) !== null;
 }
