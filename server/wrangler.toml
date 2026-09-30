@@ -2,17 +2,25 @@ name = "chat-for-world-server"
 main = "src/worker.js"
 compatibility_date = "2025-01-01"
 
-# 三个 Durable Object：名字注册表 / 信令 / 加密中继（B2 起逐步实现真实逻辑）
+# 四个 Durable Object：名字注册表 / 信令 / 加密中继 / 集群管理面（AdminDO 是 G4-K03 新增）
 [durable_objects]
 bindings = [
   { name = "REGISTRY", class_name = "RegistryDO" },
   { name = "SIGNAL",   class_name = "SignalDO" },
-  { name = "RELAY",    class_name = "RelayDO" }
+  { name = "RELAY",    class_name = "RelayDO" },
+  { name = "ADMIN",    class_name = "AdminDO" }
 ]
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RegistryDO", "SignalDO", "RelayDO"]
+
+# AdminDO 是 G4-K03 新增的类。**必须另开 tag，不能加进上面的 v1**：v1 在已部署的环境里已经应用过，
+# 追加进去不会生效，而它看起来是配好的——这类「配置写了但迁移没跑」是静默失败。
+# 部署时需要 wrangler migration apply（会新建表），属于生产变更，须人工执行。
+[[migrations]]
+tag = "v2"
+new_classes = ["AdminDO"]
 
 # 本地开发端口
 [dev]
@@ -28,7 +36,8 @@ name = "chat-for-world-server-dev"
 bindings = [
   { name = "REGISTRY", class_name = "RegistryDO" },
   { name = "SIGNAL",   class_name = "SignalDO" },
-  { name = "RELAY",    class_name = "RelayDO" }
+  { name = "RELAY",    class_name = "RelayDO" },
+  { name = "ADMIN",    class_name = "AdminDO" }
 ]
 [env.dev.vars]
 CFW_ENV = "dev"
@@ -39,7 +48,8 @@ name = "chat-for-world-server-staging"
 bindings = [
   { name = "REGISTRY", class_name = "RegistryDO" },
   { name = "SIGNAL",   class_name = "SignalDO" },
-  { name = "RELAY",    class_name = "RelayDO" }
+  { name = "RELAY",    class_name = "RelayDO" },
+  { name = "ADMIN",    class_name = "AdminDO" }
 ]
 [env.staging.vars]
 CFW_ENV = "staging"
@@ -51,7 +61,8 @@ name = "chat-for-world-server"
 bindings = [
   { name = "REGISTRY", class_name = "RegistryDO" },
   { name = "SIGNAL",   class_name = "SignalDO" },
-  { name = "RELAY",    class_name = "RelayDO" }
+  { name = "RELAY",    class_name = "RelayDO" },
+  { name = "ADMIN",    class_name = "AdminDO" }
 ]
 [env.production.vars]
 CFW_ENV = "production"

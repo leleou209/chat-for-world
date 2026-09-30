@@ -82,7 +82,9 @@ function registryRateRule(sub) {
   }[sub] || 0;
 }
 
-export { clientAddress, consumeRate, rateLimited };
+// `listAll` 与 `internalAdminGuard` 一并导出给 AdminDO 复用：另写一份分页遍历或另一套令牌判断，
+// 就是建构 104 那个「第二处谁都能绕过的接缝」的重演。
+export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin };
 
 // Durable Objects 的 storage.list 默认每页只返回 1000 个键。任何需要遍历全量的路径必须显式带游标翻页，
 // 否则会在第 1000 条之后静默少处理——管理员据此得出“已清理全部”的结论是错的。
@@ -151,19 +153,23 @@ function normalizeDeviceInput(deviceId, platform, deviceLabel) {
 
 const ONLINE_MS = 65000; // 心跳窗口
 
-// /reset 与 /prune 是破坏性管理操作。它们挂在 DO 的子路由上，而 worker 的公共分发只看首段路径
-// （/registry → RegistryDO），所以外部只要 POST /registry/reset 就能清空整个注册表——
-// 令牌校验原本只存在于 worker 的 /admin/reset 支路，公共支路完全绕过了它。
-// 这里要求 DO 只认来自同一次部署内、带内部令牌的调用；该令牌是 Cloudflare Secret，客户端拿不到。
+// 令牌校验只有这一个实现（plan.md §14.10：认证判断不得出现第二处）。
+// 两种口径共用它：`internalAdminGuard` 按子路径判定（DO 上业务路由与破坏性路由混住时用），
+// `requireInternalAdmin` 无条件判定（整个 DO 都是管理面时用，如 AdminDO）。
 const INTERNAL_ADMIN_SUBS = new Set(['/reset', '/prune']);
-function internalAdminGuard(request, env, sub, scope) {
-  if (!INTERNAL_ADMIN_SUBS.has(sub)) return null;
+function adminTokenOk(request, env) {
   const expected = String(env && env.ADMIN_RESET_TOKEN || '');
   const provided = String(request.headers.get('x-internal-admin') || '');
-  if (!expected || provided !== expected) {
-    return j({ ok: false, error: 'unauthorized internal admin route', scope: scope + sub }, 401);
-  }
-  return null;
+  return !!expected && provided === expected;
+}
+function internalAdminGuard(request, env, sub, scope) {
+  if (!INTERNAL_ADMIN_SUBS.has(sub)) return null;
+  if (adminTokenOk(request, env)) return null;
+  return j({ ok: false, error: 'unauthorized internal admin route', scope: scope + sub }, 401);
+}
+function requireInternalAdmin(request, env, sub, scope) {
+  if (adminTokenOk(request, env)) return null;
+  return j({ ok: false, error: 'unauthorized internal admin route', scope: scope + sub }, 401);
 }
 
 /* ============================== RegistryDO ============================== */

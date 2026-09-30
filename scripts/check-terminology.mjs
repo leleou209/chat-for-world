@@ -17,12 +17,13 @@ const CURRENT_STATE = [
   'readme.md', 'plan.md', 'stage-plan.md', 'agent.md',
   'docs/protocol-schema.md', 'docs/product-scope.md', 'docs/issues.md',
   'docs/rate-limits.md', 'docs/verification-template.md',
-  'server/src/dos.js', 'server/src/worker.js', 'server/src/shard.js',
+  'server/src/dos.js', 'server/src/worker.js', 'server/src/shard.js', 'server/src/admin-do.js',
   'client/identity.js', 'client/renderer/js/app.js', 'client/renderer/js/net.js',
   'client/renderer/index.html', 'client/joint-test.mjs',
   'mobile/app.js', 'mobile/net.js', 'mobile/README.md',
   'demo.html',
   'scripts/test-server-hardening.mjs', 'scripts/mutation-check-server.mjs', 'scripts/test-shard.mjs',
+  'scripts/test-cluster-admin.mjs',
 ];
 
 // 术语表自身是定义误称的地方，允许出现「曾同时指两个东西」这类描述。

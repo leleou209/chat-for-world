@@ -14,11 +14,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const files = {
   dos: 'server/src/dos.js',
   worker: 'server/src/worker.js',
-  shard: 'server/src/shard.js'
+  shard: 'server/src/shard.js',
+  admin: 'server/src/admin-do.js'
 };
 const gates = {
   hardening: 'scripts/test-server-hardening.mjs',
-  shard: 'scripts/test-shard.mjs'
+  shard: 'scripts/test-shard.mjs',
+  cluster: 'scripts/test-cluster-admin.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -88,6 +90,33 @@ const mutations = [
   { label: 'shard：把 100 人上限误写进编解码', gate: 'shard', file: 'shard', expectNamed: ['S-04c'],
     from: '  if (RESERVED_USER_SLOTS.includes(user)) return null;            // 000000 / 999999 保留',
     to: '  if (RESERVED_USER_SLOTS.includes(user) || user > 100) return null;' },
+
+  { label: 'cluster：去掉管理面令牌守卫', gate: 'cluster', file: 'admin', expectNamed: ['A-01a'],
+    from: '    const guard = requireInternalAdmin(request, this.env, sub, \'/admin\');\n    if (guard) return guard;', to: '' },
+  { label: 'cluster：allocate 不看 sealed，回头指向被封台', gate: 'cluster', file: 'admin', expectNamed: ['A-03'],
+    from: "    const open = list.find(item => item.status === 'active');",
+    to: '    const open = list[0];' },
+  { label: 'cluster：允许复用被封台号', gate: 'cluster', file: 'admin', expectNamed: ['A-03b'],
+    from: "      .filter(value => value && Number.isInteger(value.rank))",
+    to: "      .filter(value => value && Number.isInteger(value.rank) && value.status !== 'sealed')" },
+  { label: 'cluster：注册锁定不生效', gate: 'cluster', file: 'admin', expectNamed: ['A-04a'],
+    from: "    if (await this.state.storage.get('cluster:locked') === true) return j({ ok: false, error: 'registration locked' }, 423);", to: '' },
+  { label: 'cluster：每日配额跨日不重置', gate: 'cluster', file: 'admin', expectNamed: ['A-04b'],
+    from: "    const used = storedDay === today ? (await this.state.storage.get('quota:used')) || 0 : 0;",
+    to: "    const used = (await this.state.storage.get('quota:used')) || 0;" },
+  { label: 'cluster：未设配额当成 0，一台都进不来', gate: 'cluster', file: 'admin', expectNamed: ['A-04c'],
+    from: "    if (!Number.isInteger(daily)) return { daily: null, used: 0, remaining: null };",
+    to: '    if (!Number.isInteger(daily)) return { daily: 0, used: 0, remaining: 0 };' },
+  { label: 'cluster：状态响应里带上 credentialCode', gate: 'cluster', file: 'admin', expectNamed: ['A-05'],
+    from: '      servers: list.map(({ rank, status, createdAt, sealedAt }) => ({ rank, status, createdAt, sealedAt: sealedAt || null })),',
+    to: '      servers: list.map(({ rank, status, createdAt, sealedAt }) => ({ rank, status, createdAt, sealedAt: sealedAt || null, credentialCode: \'CFW7-3K9M-2QX4\' })),' },
+  { label: 'cluster：接受超出路由号位宽的台号', gate: 'cluster', file: 'admin', expectNamed: ['A-06'],
+    from: '    if (next > MAX_SERVER_NUMBER) return j({ ok: false, error: \'rank exceeds the current route-id width\', rank: next, max: MAX_SERVER_NUMBER }, 409);', to: '' },
+  { label: 'cluster：写侧管理端点从公共分发外溢', gate: 'cluster', file: 'worker', expectNamed: ['A-07b'],
+    from: "    const ns = {\n      registry: env.REGISTRY,",
+    to: "    const ns = {\n      admin: env.ADMIN,\n      registry: env.REGISTRY," },
+  { label: 'cluster：缺绑定时崩溃而不是 503', gate: 'cluster', file: 'worker', expectNamed: ['A-07c'],
+    from: "      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);", to: '' },
 ];
 
 const results = [];
@@ -115,10 +144,10 @@ let restoredByteIdentical = true;
 for (const [rel, text] of Object.entries(backups)) {
   if (fs.readFileSync(path.join(root, rel), 'utf8') !== text) restoredByteIdentical = false;
 }
-const cleanOutcome = { hardening: runGate('hardening').code, shard: runGate('shard').code };
+const cleanOutcome = { hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code };
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');
-if (cleanOutcome.hardening !== 0 || cleanOutcome.shard !== 0) problems.push('干净态未全绿，说明文档/代码里已有失败');
+if (Object.values(cleanOutcome).some(code => code !== 0)) problems.push('干净态未全绿：' + JSON.stringify(cleanOutcome));
 for (const item of results) {
   if (item.error) { problems.push(`变异锚点未命中，该用例等于没跑：${item.label}`); continue; }
   if (item.equivalent) {

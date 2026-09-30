@@ -16,6 +16,11 @@ export const MIN_TOTAL_DIGITS = USER_DIGITS + 1;        // 服务器号至少 1 
 // 不是容量规划：6 位服务器号已经是 100 万台，远超任何真实需求。
 export const MAX_TOTAL_DIGITS = 12;
 
+// 由上面两个数**推导**，不另写一份常数：否则将来放宽总长时，护栏放行了但容量规划还说只能到
+// 999999，两边会静默不一致。
+export const MAX_SERVER_DIGITS = MAX_TOTAL_DIGITS - USER_DIGITS;      // 6
+export const MAX_SERVER_NUMBER = 10 ** MAX_SERVER_DIGITS - 1;         // 999_999
+
 // 用户位保留值：000000 与 999999 不发放用户（plan.md §14.2）。
 export const RESERVED_USER_SLOTS = Object.freeze([0, USER_MODULUS - 1]);
 

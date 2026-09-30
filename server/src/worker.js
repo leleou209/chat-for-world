@@ -1,7 +1,8 @@
 // chat for world · Worker 入口（B1 骨架：按首段路径路由到对应 DO）
 import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited } from './dos.js';
+import { AdminDO } from './admin-do.js';
 
-export { RegistryDO, SignalDO, RelayDO };
+export { RegistryDO, SignalDO, RelayDO, AdminDO };
 
 const edgeRateBuckets = new Map();
 
@@ -110,6 +111,20 @@ export default {
       ]);
       const detail = await Promise.all(results.map(r => r.json()));
       return json({ ok: detail.every(x => x && x.ok), environment, cutoff, namespace: namespace || null, dryRun: body && body.dryRun !== false, results: detail });
+    }
+
+    // 只读集群状态（G4-K03 的真实消费方）。写侧的 join/seal/lock/quota/block 仍只在部署内部可用，
+    // 等 K07 补齐管理面时再一起开外部路由——现在开出去就是一个没有审计、没有 UI 的裸写接口。
+    if (path === '/admin/cluster' && request.method === 'GET') {
+      const expected = String(env.ADMIN_RESET_TOKEN || '');
+      const provided = String(request.headers.get('x-admin-token') || '');
+      if (!expected || !provided || provided !== expected) return json({ ok: false, error: 'unauthorized' }, 401);
+      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      return admin.fetch(new Request('https://internal/admin/cluster', {
+        method: 'GET',
+        headers: { 'x-internal-admin': expected }
+      }));
     }
 
     // 破坏性管理子路由不走公共分发。此前 /registry、/signal、/relay 的首段分发会把任意子路径
