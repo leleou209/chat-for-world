@@ -218,7 +218,7 @@ async function wzFinish(skipped){
   const step=t=>{seq.innerHTML+='<div>▸ '+t+'</div>'};
   if(skipped){
     $('wz4Title').textContent='已跳过服务器连接';
-    step('未连接任何服务器——身份码将在首次连接时发放');
+    step('未连接任何服务器——路由号将在首次连接时发放');
     step('进入后可在「设置」中随时添加并连接服务器');
     $('wzEnter').classList.remove('hidden');
   }else{
@@ -233,15 +233,15 @@ async function wzFinish(skipped){
       target.code=d.code;
       if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick});
       step('已连接 '+target.url+'（本机指纹 '+me.fp+'）');
-      step('服务器发放身份码 ✓');
+      step('服务器发放路由号 ✓');
     }catch(err){
       step('✕ 连接失败：'+err.message);
-      step('未领取到身份码——可重试连接，或暂不连接仅本地使用');
-      toast('领取身份码失败：'+err.message,'err');
+      step('未领取到路由号——可重试连接，或暂不连接仅本地使用');
+      toast('领取路由号失败：'+err.message,'err');
     }
     $('wzCode').textContent=me.code||'——';
     $('wzCodeBox').classList.remove('hidden');
-    // 失败语义（2026-09-11 裁决）：未领到身份码不得直接进入聊天，只给重试或仅本地使用
+    // 失败语义（2026-09-11 裁决）：未领到路由号不得直接进入聊天，只给重试或仅本地使用
     if(me.code)$('wzEnter').classList.remove('hidden');
     else{$('wzRetry').classList.remove('hidden');$('wzLocalOnly').classList.remove('hidden');}
   }
@@ -273,7 +273,7 @@ function enterApp(){
     setTimeout(flushAllOutbox,500);
     syncOwnDeviceSessions().catch(()=>{});
   }
-  toast(me.code?'身份码已领取并本地持久化（仅面向服务器）':'未连接服务器，可稍后在设置中连接', me.code?'ok':'');
+  toast(me.code?'路由号已领取并本地持久化（仅面向服务器）':'未连接服务器，可稍后在设置中连接', me.code?'ok':'');
 }
 
 /* ================= 侧栏渲染 ================= */
@@ -575,7 +575,7 @@ async function cancelBootstrap(){
 async function onBootClick(){
   const s=curSrv();
   if(!s){toast('未连接服务器——请先在「设置」中连接','err');return}
-  if(!me.code){toast('尚未领取身份码——请重启应用完成向导','err');return}
+  if(!me.code){toast('尚未领取路由号——请重启应用完成向导','err');return}
   openBootstrapDialog();
 }
 async function doBootstrap(){
@@ -1230,7 +1230,7 @@ async function directConnect(){
   if($('pfIpChanged')&&$('pfIpChanged').checked){
     step('直连 '+f.ip+' … 超时（IP 已失效）');
     await sleep(800);
-    step('回退：向服务器按昵称「'+f.name+'」+身份码查询…');
+    step('回退：向服务器按昵称「'+f.name+'」+路由号查询…');
     await sleep(800);
     f.ip='203.0.113.99';
     step('服务器返回新地址 '+f.ip+'，标记 key 校验一致 ✓');
@@ -1428,7 +1428,7 @@ async function saveSpace(){
   toast(nick!==oldNick?'空间已保存，昵称身份已同步':'空间已保存到本机','ok');
 }
 
-/* ================= 设置（多服务器 / 验证码 / 身份码） ================= */
+/* ================= 设置（多服务器 / 验证码 / 路由号） ================= */
 async function refreshPresence(){
   const s=curSrv();
   const code=s&&s.code||me&&me.code;
@@ -1440,7 +1440,7 @@ async function refreshPresence(){
     if(d.nick)me.nick=d.nick;
     renderIdentity();renderServers();persistState();
   }catch(e){
-    // 云端注册表被清理或账号迁移后，本地旧身份码会变成 unknown code。
+    // 云端注册表被清理或账号迁移后，本地旧路由号会变成 unknown code。
     // 用同一台设备的密钥重新领取身份，保留本地聊天记录，再由用户重新自举。
     if(e&&e.message==='unknown code'&&Number.isInteger(me.cur)&&me.cur>=0){
       await connectServer(me.cur);
@@ -1610,7 +1610,7 @@ function seed(){
     const el = document.getElementById('devIdentity');
     if (el) el.innerHTML =
       '<div class="fn">本机身份 <span style="font-family:var(--mono);color:var(--accent-ink)">' + info.fp + '</span></div>' +
-      '<div class="fm">身份码：' + (info.code || '未领取（B6 对接服务器）') +
+      '<div class="fm">路由号：' + (info.code || '未领取（B6 对接服务器）') +
       ' · 加密存储：' + (info.encrypted ? 'safeStorage ✓' : '明文回退（无 DPAPI）') + '</div>';
     // B12：恢复应用数据（好友/会话/收藏/空间）——有存档则跳过向导直接进主界面
     if (window.cfw.appstore && info.code) {

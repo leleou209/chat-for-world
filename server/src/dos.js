@@ -1,7 +1,7 @@
 // chat for world · 三个 Durable Object
-// B5  RegistryDO：身份码发放/自举/取消/心跳/精确搜索/验证码校验
+// B5  RegistryDO：路由号发放/自举/取消/心跳/精确搜索/验证码校验
 // B7  SignalDO：WebSocket 信令路由 + 好友通知（离线暂存，上线投递）+ WebRTC 握手转发
-// B10 RelayDO：加密中继兜底（打洞失败时按身份码转发密文，不解读内容）
+// B10 RelayDO：加密中继兜底（打洞失败时按路由号转发密文，不解读内容）
 
 function j(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -129,7 +129,7 @@ function randomCode() {
       return digits.slice(0, 3) + ' ' + digits.slice(3);
     }
   }
-  throw new Error('无法取得均匀随机身份码');
+  throw new Error('无法取得均匀随机路由号');
 }
 function nickKey(nick) {
   return String(nick || '').trim().normalize('NFKC').toLocaleLowerCase();
@@ -267,7 +267,7 @@ export class RegistryDO {
   }
   // 昵称索引是唯一真值源。历史上这些路径靠 `storage.list({prefix:'user:'})` 全表扫描兜底，
   // 而 DO 的 list 默认只回 1000 键：超过 1000 用户后重名校验会静默漏判，昵称唯一性从此失效。
-  // 索引值可以是 {codes:[...]}（一个昵称历史上被多人占用过）或裸身份码字符串（旧数据）。
+  // 索引值可以是 {codes:[...]}（一个昵称历史上被多人占用过）或裸路由号字符串（旧数据）。
   async readNickCodes(nick) {
     const raw = await this.state.storage.get('nick:' + nickKey(nick));
     if (!raw) return [];
@@ -315,13 +315,13 @@ export class RegistryDO {
     const any = await this.resolveNick(nick, { listedOnly: false });
     return any[0] || null;
   }
-  // 身份码是对外可见的账号标识，随机源必须是 CSPRNG：可预测的码意味着可预先算出他人的身份码。
+  // 路由号是对外可见的账号标识，随机源必须是 CSPRNG：可预测的码意味着可预先算出他人的路由号。
   async genCode() {
     for (let attempt = 0; attempt < 50; attempt++) {
       const code = randomCode();
       if (!(await this.state.storage.get('user:' + code))) return code;
     }
-    throw new Error('身份码空间已耗尽');
+    throw new Error('路由号空间已耗尽');
   }
 
   async identity({ fp, pub, password, recovery, deviceId, platform, deviceLabel }) {
@@ -523,7 +523,7 @@ export class RegistryDO {
 }
 
 /* ============ 通用 WS 路由（SignalDO 与 RelayDO 共用机制） ============
-   - GET  <base>/ws?code=XXX&deviceId=YYY  建立 WebSocket，按身份码和设备登记
+   - GET  <base>/ws?code=XXX&deviceId=YYY  建立 WebSocket，按路由号和设备登记
    - POST <base>/send               {to, from, data, toDeviceId?} → 转发给目标在线套接字
    - 离线时由 SignalDO 暂存（RelayDO 直接丢弃——密文中转无暂存意义）    */
 
@@ -542,7 +542,7 @@ class RouterDO {
   isLive(entry) { return !!entry && !!entry.ws && entry.ws.readyState === WS_OPEN; }
   touch(entry) { if (entry) entry.lastSeen = Date.now(); }
   // 活性由服务端 ping/pong 维持，不能只看「有没有业务消息」：空闲但健康的连接如果被判死，
-  // 就等于把接管窗口重新交给了只知道身份码的人。
+  // 就等于把接管窗口重新交给了只知道路由号的人。
   keepSocketsAlive() {
     if (this.wsPingTimer) return;
     this.wsPingTimer = setInterval(() => {
@@ -634,7 +634,7 @@ class RouterDO {
         const pair = new WebSocketPair();
         const key = this.socketKey(code, deviceId);
         const previous = this.sockets.get(key);
-        // 当前该连接只凭身份码即可建立，谁拿到码就能把受害者挤下线（close 后受害者又得重新握手）。
+        // 当前该连接只凭路由号即可建立，谁拿到码就能把受害者挤下线（close 后受害者又得重新握手）。
         // 在真认证落地前先堵住这条路：同一 code|deviceId 已有存活连接时拒绝抢占，而不是顶替。
         // 合法重连不受影响——旧连接关闭或超过 WS_STALE_MS 无活动后接管窗口自动打开。
         if (this.isLive(previous)) {
@@ -685,7 +685,7 @@ class RouterDO {
 export class SignalDO extends RouterDO {
   constructor(state, env) { super(state, env, 'signal', true); }
 
-  // 加好友通知（验证码已由 worker 层经 RegistryDO 校验通过，并解析出目标身份码 toCode）
+  // 加好友通知（验证码已由 worker 层经 RegistryDO 校验通过，并解析出目标路由号 toCode）
   async fetch(request) {
     const url = new URL(request.url);
     const sub = url.pathname.replace(/^\/signal/, '') || '/';

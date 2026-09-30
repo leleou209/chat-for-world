@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- chat for world · 纯前端功能演示（建构9 · 验证码/身份码分离 · SVG图标 · 泡泡鲸 · 晒晒 · 已读回执）——数据为本地预填 -->
+<!-- chat for world · 纯前端功能演示（建构9 · 验证码/路由号分离 · SVG图标 · 泡泡鲸 · 晒晒 · 已读回执）——数据为本地预填 -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -402,7 +402,7 @@ body.dev .dev-tag{display:block}
       <div class="wz-sub">进入主界面后有两个动作：<b style="color:var(--ink)">自举</b>＝填验证码把自己公布到服务器；<b style="color:var(--ink)">搜索</b>＝找到别的自举用户。</div>
       <div class="tut">
         <div><span class="no">壹</span><b>自举</b>：选填一个<b>加好友验证码</b>，随昵称一起发布；再次点击「已自举」即可取消，重新自举＝再次填入</div>
-        <div><span class="no">贰</span><b>互加</b>：把验证码发给朋友（它只出现在自举弹窗，不公示在界面）；加别人时搜其完整昵称并填入对方告诉你的验证码。<b>身份码只面向服务器，无需外发</b></div>
+        <div><span class="no">贰</span><b>互加</b>：把验证码发给朋友（它只出现在自举弹窗，不公示在界面）；加别人时搜其完整昵称并填入对方告诉你的验证码。<b>路由号只面向服务器，无需外发</b></div>
         <div><span class="no">叁</span>校验通过交换公钥、建立加密通道，即可聊天；之后凭 IP+标记 key 直连</div>
       </div>
       <div class="wz-btns">
@@ -416,7 +416,7 @@ body.dev .dev-tag{display:block}
       <div class="seq" id="wzSeq"></div>
       <div id="wzCodeBox" class="hidden">
         <div class="code-big" id="wzCode"></div>
-        <div class="wz-sub" style="text-align:center">这是服务器交付给你的<b style="color:var(--ink)">身份码</b>，与聊天记录一起本地持久化。<br><b style="color:var(--ink)">它仅面向服务器</b>——加好友用的是自举时设置的「验证码」，别把两者弄混。</div>
+        <div class="wz-sub" style="text-align:center">这是服务器交付给你的<b style="color:var(--ink)">路由号</b>，与聊天记录一起本地持久化。<br><b style="color:var(--ink)">它仅面向服务器</b>——加好友用的是自举时设置的「验证码」，别把两者弄混。</div>
       </div>
       <div class="wz-btns"><button class="btn-primary hidden" id="wzEnter" onclick="enterApp()">进入聊天</button></div>
     </div>
@@ -452,7 +452,7 @@ body.dev .dev-tag{display:block}
         <div class="mp-row" onclick="openSpace('me');closeMePop()"><svg class="ic"><use href="#i-card"/></svg>我的空间</div>
         <div class="mp-row" onclick="openFav();closeMePop()"><svg class="ic"><use href="#i-star"/></svg>收藏<span class="cnt" id="favCount"></span></div>
         <div class="mp-sep"></div>
-        <div class="mp-kv"><span>身份码（仅面向服务器）</span><span class="v" id="myCode" title="点击复制">—</span></div>
+        <div class="mp-kv"><span>路由号（仅面向服务器）</span><span class="v" id="myCode" title="点击复制">—</span></div>
         <div class="mp-kv"><span>标记 key</span><span class="v" id="myFp" title="点击复制">—</span></div>
       </div>
     </div>
@@ -505,7 +505,7 @@ body.dev .dev-tag{display:block}
         <button class="btn-mini" onclick="$('bootVc').value=genCode()">换一个</button>
         <button class="btn-mini" onclick="$('bootVc').value=''">清空</button>
       </div>
-      <div class="hint mut">只把它发给想加你的朋友；泄露了就换一个。验证码与身份码相互独立——身份码只面向服务器。</div>
+      <div class="hint mut">只把它发给想加你的朋友；泄露了就换一个。验证码与路由号相互独立——路由号只面向服务器。</div>
     </div>
     <button class="btn-primary" style="width:100%" onclick="doBootstrap()"><svg class="ic"><use href="#i-radio"/></svg>发布到服务器</button>
   </div>
@@ -591,7 +591,7 @@ body.dev .dev-tag{display:block}
           <div class="hint err hidden" id="srvErr">地址需以 wss:// 或 ws:// 开头</div>
         </div>
         <div class="set-pane hidden" id="sp-id">
-          <label>身份码</label>
+          <label>路由号</label>
           <div class="row">
             <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
             <button class="btn-mini" onclick="copyText(me.code||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
@@ -614,7 +614,7 @@ body.dev .dev-tag{display:block}
   <h4>MVP 功能清单（引导开发）</h4>
   <div class="ps">每项均已在演示中可点击验证；后缀为对应拓扑层（见 readme.md）。</div>
   <div class="feat"><div class="fn">✓ 首启向导：昵称（必填）→ 服务器（官方/自建/可跳过）→ 加好友教程</div><div class="fm">L4 · 无注册无登录</div></div>
-  <div class="feat"><div class="fn">✓ 身份码：服务器发放、本地持久化、仅面向服务器识别</div><div class="fm">服务端发放 · L3 身份</div></div>
+  <div class="feat"><div class="fn">✓ 路由号：服务器发放、本地持久化、仅面向服务器识别</div><div class="fm">服务端发放 · L3 身份</div></div>
   <div class="feat"><div class="fn">✓ 验证码：仅存在于自举弹窗（单次自举使用），不公示在界面；换码重发即作废旧码</div><div class="fm">L3 身份 · 加好友门槛</div></div>
   <div class="feat"><div class="fn">✓ 自举：昵称+验证码（选填）发布；再次点击＝取消自举，重新自举＝再次填入</div><div class="fm">服务端 · 注册表 DO / L3</div></div>
   <div class="feat"><div class="fn">✓ 搜索：完整昵称精确匹配，同名选中后靠验证码消歧</div><div class="fm">服务端 · 注册表 DO / L4</div></div>
@@ -725,13 +725,13 @@ async function wzFinish(skipped){
   const step=t=>{seq.innerHTML+='<div>▸ '+t+'</div>'};
   if(skipped){
     $('wz4Title').textContent='已跳过服务器连接';
-    step('未连接任何服务器——身份码将在首次连接时发放');
+    step('未连接任何服务器——路由号将在首次连接时发放');
     step('进入后可在「设置」中随时添加并连接服务器');
   }else{
     $('wz4Title').textContent='连接 '+target.name+'…';
     me.cur=0;
     await sleep(600);step('已连接 '+target.url);
-    await sleep(600);step('服务器握手完成，领取身份码…');
+    await sleep(600);step('服务器握手完成，领取路由号…');
     await sleep(500);
     me.code=genCode();
     step('完成 ✓');
@@ -744,7 +744,7 @@ function enterApp(){
   $('wizard').classList.add('hidden');
   $('screen-app').classList.remove('hidden');
   renderIdentity();renderServers();seed();
-  toast(me.code?'身份码已领取并本地持久化（仅面向服务器）':'未连接服务器，可稍后在设置中连接', me.code?'ok':'');
+  toast(me.code?'路由号已领取并本地持久化（仅面向服务器）':'未连接服务器，可稍后在设置中连接', me.code?'ok':'');
 }
 
 /* ================= 侧栏渲染 ================= */
@@ -1019,7 +1019,7 @@ async function directConnect(){
   if($('pfIpChanged')&&$('pfIpChanged').checked){
     step('直连 '+f.ip+' … 超时（IP 已失效）');
     await sleep(800);
-    step('回退：向服务器按昵称「'+f.name+'」+身份码查询…');
+    step('回退：向服务器按昵称「'+f.name+'」+路由号查询…');
     await sleep(800);
     f.ip='203.0.113.99';
     step('服务器返回新地址 '+f.ip+'，标记 key 校验一致 ✓');
@@ -1151,7 +1151,7 @@ function saveSpace(){
   toast('空间已保存到本机','ok');
 }
 
-/* ================= 设置（多服务器 / 验证码 / 身份码） ================= */
+/* ================= 设置（多服务器 / 验证码 / 路由号） ================= */
 function openSettings(){renderServers();renderLook();openModal('m-settings')}
 function setTab(t){
   document.querySelectorAll('.set-tab').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
@@ -1180,7 +1180,7 @@ async function connectServer(i){
   await sleep(700);
   me.cur=i;s.bootstrapped=false;
   let msg='已连接 '+s.name;
-  if(!me.code){me.code=genCode();msg+='，身份码已发放'}
+  if(!me.code){me.code=genCode();msg+='，路由号已发放'}
   closeModal('m-settings');renderIdentity();renderServers();
   toast(msg+'（在该服务器需重新自举）','ok');
 }

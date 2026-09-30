@@ -1,5 +1,5 @@
 // chat for world · 身份模块（B4）：本地密钥对 + 标记 key 指纹 + safeStorage 加密持久化
-// 身份码（code）在 B6 由 RegistryDO 发放后写入；验证码（vc）在自举时写入。
+// 路由号（code）在 B6 由 RegistryDO 发放后写入；验证码（vc）在自举时写入。
 const { app, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -96,7 +96,7 @@ function publicInfo() {
   };
 }
 
-// 渲染层回写字段（B6：身份码/昵称/验证码 由向导与自举流程写入）
+// 渲染层回写字段（B6：路由号/昵称/验证码 由向导与自举流程写入）
 function setFields(patch) {
   const id = get();
   ['code', 'nick', 'vc', 'deviceLabel'].forEach(k => { if (patch && k in patch) id[k] = patch[k]; });

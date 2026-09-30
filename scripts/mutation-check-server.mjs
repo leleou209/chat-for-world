@@ -57,7 +57,7 @@ const mutations = [
   { label: '连接无条件顶替', gate: 'hardening', file: 'dos', expectNamed: ['G-04'],
     from: '        if (this.isLive(previous)) {\n          const retryAfter = Math.ceil(WS_STALE_MS / 1000);',
     to: '        if (this.isLive(previous) && false) {\n          const retryAfter = Math.ceil(WS_STALE_MS / 1000);' },
-  { label: '身份码退回非 CSPRNG', gate: 'hardening', file: 'dos', expectNamed: ['G-06'],
+  { label: '路由号退回非 CSPRNG', gate: 'hardening', file: 'dos', expectNamed: ['G-06'],
     from: '    crypto.getRandomValues(bytes);',
     to: '  bytes[0] = (Math.random() * 256) | 0; bytes[1] = (Math.random() * 256) | 0; bytes[2] = (Math.random() * 256) | 0; // eslint-disable-line' },
 

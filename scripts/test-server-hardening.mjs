@@ -1,6 +1,6 @@
 // chat for world · 服务端加固回归门禁
 // 覆盖本轮 P0 修复：管理面公共分发绕过、昵称路径全表扫描（>1000 记录正确性悬崖）、
-// prune/reset 游标分页、WebSocket 抢占型 DoS、身份码随机源。
+// prune/reset 游标分页、WebSocket 抢占型 DoS、路由号随机源。
 //
 // 门禁纪律：每条断言都先做阳性自检——先证明夹具确实能把“被替代的旧写法”压红，
 // 否则断言只是在通过一个空夹具，什么也没钉住。
@@ -172,7 +172,7 @@ await gate('G-02 超过 1000 账号后：搜索命中、重名被拒、取消自
     await store.storage.delete('user:' + created.body.code);
     await store.storage.delete('fp:' + fp);
   }
-  assert.ok(code !== null, `夹具连续 6 次领不到首页之外的身份码（目标码需 ≥2000）`);
+  assert.ok(code !== null, `夹具连续 6 次领不到首页之外的路由号（目标码需 ≥2000）`);
   const nick = 'gate-target';
   assert.equal((await json(await registry.fetch(request('/registry/bootstrap', 'POST', { code, nick, vc: '1234' })))).status, 200);
 
@@ -275,7 +275,7 @@ await gate('G-04 存活连接期间拒绝同设备抢占，旧连接断开后允
   const entry = router.sockets.get(`g04-code|${primary}`);
   assert.ok(entry && entry.ws, '连接未登记为 {ws,lastSeen} 记录');
 
-  // 攻击者持有同一身份码尝试顶替：必须被拒，且受害者连接不能被关闭。
+  // 攻击者持有同一路由号尝试顶替：必须被拒，且受害者连接不能被关闭。
   const hijack = await json(await open(primary));
   assert.equal(hijack.status, 409, '同一 code|deviceId 的存活连接被抢占，定向 DoS 仍然成立');
   assert.equal(entry.ws.closedWith, null, '受害者连接在抢占尝试中被关闭');
@@ -307,9 +307,9 @@ await gate('G-04 存活连接期间拒绝同设备抢占，旧连接断开后允
   if (router.wsPingTimer) clearInterval(router.wsPingTimer);
 });
 
-/* ------------------- G-05 身份码随机源 ------------------- */
+/* ------------------- G-05 路由号随机源 ------------------- */
 
-await gate('G-05 身份码使用 CSPRNG 且格式与唯一性成立', async () => {
+await gate('G-05 路由号使用 CSPRNG 且格式与唯一性成立', async () => {
   const registry = new RegistryDO(state(), {});
   const seen = new Set();
   for (let i = 0; i < 40; i++) {
@@ -322,16 +322,16 @@ await gate('G-05 身份码使用 CSPRNG 且格式与唯一性成立', async () =
   // 阳性自检：拒绝“码位重复”的能力——手工占用一个码后，生成器必须绕开它。
   const taken = await registry.genCode();
   await registry.state.storage.put('user:' + taken, { code: taken, fp: 'occupied', listed: false, lastSeen: Date.now(), devices: [] });
-  for (let i = 0; i < 20; i++) assert.notEqual(await registry.genCode(), taken, '生成器会返回已被占用的身份码');
+  for (let i = 0; i < 20; i++) assert.notEqual(await registry.genCode(), taken, '生成器会返回已被占用的路由号');
 });
 
 /* ------------------- G-06 随机源不再使用 Math.random ------------------- */
 
-await gate('G-06 dos.js 不再用 Math.random 发放身份码', async () => {
+await gate('G-06 dos.js 不再用 Math.random 发放路由号', async () => {
   const fs = await import('node:fs');
   const source = fs.readFileSync(new URL('../server/src/dos.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /Math\.random/, '源码中仍存在 Math.random');
-  assert.match(source, /crypto\.getRandomValues/, '身份码生成未接入 CSPRNG');
+  assert.match(source, /crypto\.getRandomValues/, '路由号生成未接入 CSPRNG');
   assert.doesNotMatch(source, /storage\.list\(\{ prefix: 'user:' \}\)/, "仍存在 `list({prefix:'user:'})` 全表扫描");
   assert.doesNotMatch(source, /await this\.state\.storage\.list\(\)/, '仍存在不分页的裸 storage.list()');
 });

@@ -318,7 +318,7 @@
   };
   async function signalSend(fp, data) {
     const to = NET.peerCodes[fp];
-    if (!to) throw new Error('缺少对方身份码');
+    if (!to) throw new Error('缺少对方路由号');
     const response = await fetch(NET.api + '/signal/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data }) });
     if (!response.ok) throw new Error('信令发送失败（HTTP ' + response.status + '）');
   }

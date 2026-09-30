@@ -74,6 +74,7 @@ $nodeFiles = @(
   'scripts/test-shard.mjs',
   'scripts/mutation-check-server.mjs',
   'scripts/mutation-check-docs.mjs',
+  'scripts/check-terminology.mjs',
   'scripts/check-plan.mjs'
 )
 foreach ($relative in $nodeFiles) {
@@ -128,6 +129,9 @@ Add-Check 'brand asset transparency and sync' ($brand.code -eq 0) ($brand.text |
 
 $planCheck = Invoke-Capture 'node' @('scripts/check-plan.mjs') $root
 Add-Check 'plan/history consistency' ($planCheck.code -eq 0) ($planCheck.text | Select-Object -Last 12)
+# 术语门禁：「身份码」曾同时指路由号与登录凭证，是集群/认证设计反复出错的根源。
+$terminology = Invoke-Capture 'node' @('scripts/check-terminology.mjs') $root
+Add-Check 'terminology: route-id vs credential-code' ($terminology.code -eq 0) ($terminology.text | Select-Object -Last 16)
 # check-plan 自身的章节引用规则也要能红：新加的门禁最容易失效成「永远通过」的死代码。
 $docsMutation = Invoke-Capture 'node' @('scripts/mutation-check-docs.mjs') $root
 Add-Check 'plan section-link gate is falsifiable' (($docsMutation.code -eq 0) -and ($docsMutation.text -match '"restoredByteIdentical":\s*true')) ($docsMutation.text | Select-Object -Last 10)

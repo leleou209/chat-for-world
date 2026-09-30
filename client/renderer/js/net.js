@@ -8,7 +8,7 @@
     me: { code: null, fp: null, deviceId: null },
     signalWs: null, relayWs: null,
     peers: {},      // fp -> {pc, dc, status}
-    peerCodes: {},  // fp -> 对方身份码（路由用）
+    peerCodes: {},  // fp -> 对方路由号（路由用）
     peerDeviceIds: {}, // fp -> 设备级路由目标（自有设备会话使用）
     peerPubs: {},   // fp -> 对方 X25519 公钥（ECDH 用）
     peerNames: {},  // fp -> 昵称
@@ -82,7 +82,7 @@
 
   async function signalSend(toFp, data) {
     const to = NET.peerCodes[toFp];
-    if (!to) throw new Error('缺少对方身份码（路由不可达）');
+    if (!to) throw new Error('缺少对方路由号（路由不可达）');
     const r = await fetch(API + '/signal/send', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[toFp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data })

@@ -62,7 +62,7 @@ async function main() {
   // ── 1. 首启领码 ──
   const codeA = await waitFor(A, `me&&me.code`, 'A 领码');
   const codeB = await waitFor(B, `me&&me.code`, 'B 领码');
-  report('双实例各自领取身份码', !!codeA && !!codeB && codeA !== codeB, `A=${codeA} B=${codeB}`);
+  report('双实例各自领取路由号', !!codeA && !!codeB && codeA !== codeB, `A=${codeA} B=${codeB}`);
   const fpA = (await A.evalJS(`me.fp`)).value, fpB = (await B.evalJS(`me.fp`)).value;
   report('双实例指纹独立', !!fpA && !!fpB && fpA !== fpB);
 

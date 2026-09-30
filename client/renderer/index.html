@@ -139,7 +139,7 @@
       <div class="wz-sub">进入主界面后有两个动作：<b style="color:var(--ink)">自举</b>＝填验证码把自己公布到服务器；<b style="color:var(--ink)">搜索</b>＝找到别的自举用户。</div>
       <div class="tut">
         <div><span class="no">壹</span><b>自举</b>：选填一个<b>加好友验证码</b>，随昵称一起发布；已公开时可在“添加联系人 → 管理自举”中取消或更新</div>
-        <div><span class="no">贰</span><b>互加</b>：把验证码发给朋友（它只出现在自举弹窗，不公示在界面）；加别人时搜其唯一昵称并填入对方告诉你的验证码。<b>身份码只面向服务器，无需外发</b></div>
+        <div><span class="no">贰</span><b>互加</b>：把验证码发给朋友（它只出现在自举弹窗，不公示在界面）；加别人时搜其唯一昵称并填入对方告诉你的验证码。<b>路由号只面向服务器，无需外发</b></div>
         <div><span class="no">叁</span>校验通过交换公钥、建立加密通道，即可聊天；之后凭 IP+标记 key 直连</div>
       </div>
       <div class="wz-btns">
@@ -153,7 +153,7 @@
       <div class="seq" id="wzSeq"></div>
       <div id="wzCodeBox" class="hidden">
         <div class="code-big" id="wzCode"></div>
-        <div class="wz-sub" style="text-align:center">这是服务器交付给你的<b style="color:var(--ink)">身份码</b>，与聊天记录一起本地持久化。<br><b style="color:var(--ink)">它仅面向服务器</b>——加好友用的是自举时设置的「验证码」，别把两者弄混。</div>
+        <div class="wz-sub" style="text-align:center">这是服务器交付给你的<b style="color:var(--ink)">路由号</b>，与聊天记录一起本地持久化。<br><b style="color:var(--ink)">它仅面向服务器</b>——加好友用的是自举时设置的「验证码」，别把两者弄混。</div>
       </div>
       <div class="wz-btns">
         <button class="btn-primary hidden" id="wzEnter" onclick="enterApp()">进入聊天</button>
@@ -304,7 +304,7 @@
         <button class="btn-mini" onclick="$('bootVc').value=genCode()">换一个</button>
         <button class="btn-mini" onclick="$('bootVc').value=''">清空</button>
       </div>
-      <div class="hint mut">只把它发给想加你的朋友；泄露了就换一个。验证码与身份码相互独立——身份码只面向服务器。</div>
+      <div class="hint mut">只把它发给想加你的朋友；泄露了就换一个。验证码与路由号相互独立——路由号只面向服务器。</div>
     </div>
     <div class="dialog-actions"><button class="btn-ghost hidden" id="bootCancel" type="button" onclick="cancelBootstrap()">取消自举</button><button class="btn-primary" style="width:100%" id="bootPublish" onclick="doBootstrap()"><svg class="ic"><use href="#i-radio"/></svg>发布到服务器</button></div>
   </div>
@@ -316,7 +316,7 @@
     <span class="dev-tag">服务端 · 精确昵称搜索（无列表浏览）</span>
     <button class="close" onclick="closeModal('m-find')"><svg class="ic"><use href="#i-x"/></svg></button>
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-search"/></svg>搜索好友</h3>
-    <div class="sub">名单不公开浏览。输入对方的完整昵称精确搜索；昵称已经绑定服务器身份，不需要对方再提供身份码。添加时只需验证码确认。</div>
+    <div class="sub">名单不公开浏览。输入对方的完整昵称精确搜索；昵称已经绑定服务器身份，不需要对方再提供路由号。添加时只需验证码确认。</div>
     <div class="row">
       <input id="findName" placeholder="对方的完整昵称" onkeydown="if(event.key==='Enter')doSearch()">
       <button class="btn-mini acc" onclick="doSearch()">搜索</button>
@@ -373,7 +373,7 @@
       <label>新账号备注（仅用于本机识别，可稍后设置昵称）</label>
       <div class="row"><input id="newProfileLabel" maxlength="24" placeholder="例如：工作号、家人号"><button class="btn-mini acc" onclick="createProfile()">新建并切换</button></div>
     </div>
-    <div class="hint mut">昵称在“我的空间”里修改；发布到服务器时会自动同步，身份码不需要手动管理。</div>
+    <div class="hint mut">昵称在“我的空间”里修改；发布到服务器时会自动同步，路由号不需要手动管理。</div>
   </div>
 </div>
 
@@ -421,7 +421,7 @@
           <div class="hint err hidden" id="srvErr">地址需以 wss:// 或 ws:// 开头</div>
         </div>
         <div class="set-pane hidden" id="sp-id">
-          <label>身份码</label>
+          <label>路由号</label>
           <div class="row">
             <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
             <button class="btn-mini" onclick="copyText(me.code||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
@@ -452,7 +452,7 @@
   <h4>MVP 功能清单（引导开发）</h4>
     <div class="ps">每项显示当前实现状态；后缀为对应拓扑层（见 readme.md）。</div>
   <div class="feat"><div class="fn">✓ 首启向导：昵称（必填）→ 服务器（官方/自建/可跳过）→ 加好友教程</div><div class="fm">L4 · 本地账号入口</div></div>
-  <div class="feat"><div class="fn">✓ 身份码：服务器发放、本地持久化、仅面向服务器识别</div><div class="fm">服务端发放 · L3 身份</div></div>
+  <div class="feat"><div class="fn">✓ 路由号：服务器发放、本地持久化、仅面向服务器识别</div><div class="fm">服务端发放 · L3 身份</div></div>
   <div class="feat"><div class="fn">✓ 验证码：仅存在于自举弹窗（单次自举使用），不公示在界面；换码重发即作废旧码</div><div class="fm">L3 身份 · 加好友门槛</div></div>
   <div class="feat"><div class="fn">✓ 添加联系人：自举与搜索统一收进添加联系人飞页；已自举可在管理窗口取消或更新</div><div class="fm">服务端 · 注册表 DO / L3</div></div>
   <div class="feat"><div class="fn">✓ 搜索：完整昵称精确匹配，昵称绑定服务器身份，验证码只用于确认好友</div><div class="fm">服务端 · 注册表 DO / L4</div></div>
