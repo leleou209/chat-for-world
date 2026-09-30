@@ -50,7 +50,12 @@ button{border:0;cursor:pointer;color:inherit;background:transparent}
 .message-attachment-placeholder{display:inline-flex;align-items:center;min-height:40px;padding:9px 12px;border:1px dashed var(--line-active);border-radius:10px;color:var(--muted);background:var(--card-soft);font-size:12px}
 .message-attachment-placeholder.failed{border-color:var(--danger);color:var(--danger);background:var(--danger-soft)}
 .message-thumb{opacity:.82;filter:saturate(.86)}
-.img-lightbox{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(9,20,34,.88);padding:20px;cursor:zoom-out}
+.img-lightbox{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(9,20,34,.88);padding:20px;cursor:zoom-out;touch-action:none}
 .img-lightbox.open{display:flex}
-.img-lightbox img{max-width:94vw;max-height:90vh;border-radius:10px;box-shadow:0 10px 44px rgba(0,0,0,.45)}
+.img-lightbox-stage{width:100%;height:100%;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.img-lightbox-stage img{max-width:94vw;max-height:86vh;border-radius:10px;box-shadow:0 10px 44px rgba(0,0,0,.45);pointer-events:none;transform-origin:center center;will-change:transform}
+.img-lightbox-close{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);right:14px;width:40px;height:40px;border:none;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:26px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.img-lightbox-close:active{background:rgba(255,255,255,.3)}
+.img-lightbox-save{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 24px);left:50%;transform:translateX(-50%);border:none;border-radius:22px;padding:10px 26px;background:rgba(255,255,255,.16);color:#fff;font-size:15px;cursor:pointer}
+.img-lightbox-save:active{background:rgba(255,255,255,.3)}
 .share-concurrency{width:52px;margin:0 3px;padding:2px 5px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:inherit}

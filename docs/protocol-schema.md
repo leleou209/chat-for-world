@@ -11,6 +11,9 @@
 - `id` 在发送方本地唯一且幂等；重复收到同一 `id` 不得重复落库或重复通知。
 - 时间字段使用 Unix 毫秒；服务器时间只用于在线 TTL 和审计，不作为消息正文时间的唯一来源。
 - 入站数据必须校验类型、长度、序号、总数、来源指纹和目标设备。
+- 破坏性管理子路由（`/reset`、`/prune`）**不属于对外协议面**：Worker 的公共分发对 `/(reset|prune)$` 返回 404，DO 侧只接受带内部令牌的调用。对外只有 `/admin/reset`、`/admin/prune` 两条受 Secret 保护的路径。详见 `docs/rate-limits.md`。
+- 同一 `code|deviceId` 的信令/中继 WebSocket 槽位**先到先得**：已有存活连接时新的 Upgrade 请求返回 `409` 并带 `Retry-After`，不再顶替旧连接。存活由服务端 ping/pong 维持，90 秒无任何活动才判死并开放接管。客户端遇到 `409` 应视为「本设备已有连接存活」，按 `Retry-After` 退避重连，不要当作服务端故障循环重试。
+- **尚未定义认证**：`/ws`、`/send` 与 `/registry/identity` 目前都只凭身份码或指纹，不要求密钥持有证明。这是 G4-C10 的未闭合项，形状取决于 `plan.md` §14.1 的裁决；本协议基线不把它当作已解决。
 
 ## 2. 身份、设备与会话
 
@@ -116,7 +119,7 @@ UI 映射：`blocked` = `✓×`，`delivered` = `✓`，`read` = `✓✓`。服�
 { "t": "attachment-pull", "fileId": "f:<random-id>" }
 ```
 
-发送方本机没有该 `fileId` 的缓存时回送 `{ "t": "attachment-pull-miss", "fileId": "f:<random-id>" }`，接收方据此把消息标记为传输失败；发送方静默（离线或找不到消息）时，接收方以本地超时兜底。`file`（普通大文件）不适用拉取语义，保持发送方直接分块推送。`attachment-pull` / `attachment-pull-miss` 只携带 `fileId`，不承载任何正文，也不经过服务器存储。
+发送方本机没有该 `fileId` 的缓存时回送 `{ "t": "attachment-pull-miss", "fileId": "f:<random-id>" }`，接收方据此把消息标记为传输失败；发送方静默（离线或找不到消息）时，接收方以本地超时兜底并进入「等待态」：任务标记 `transferState: 'waiting'`，按 30s/60s/120s/300s 退避周期重发 `attachment-pull`，发送方上线（direct/relay 建立）后接收方立即重试，发送方应答即完成拉取。等待态在 UI 显示「等待对方上线后自动下载」，可手动取消（取消后回 `failed`，可再次点击重试）。`file`（普通大文件）不适用拉取语义，保持发送方直接分块推送。`attachment-pull` / `attachment-pull-miss` 只携带 `fileId`，不承载任何正文，也不经过服务器存储。
 
 当前实现使用约 48 KB 字符块：直连发送在 DataChannel `bufferedAmount` 超过阈值时等待 drain，Relay 请求设置 10 秒超时并对可重试错误最多重试 3 次；移动恢复发送优先从本地 `Blob.slice()` 按块读取，只有在现有加密 envelope 边界编码为 Base64，旧 Data URL 源仍兼容。Windows 接收端已将每块以独立 AES-GCM 临时文件落盘，完成后按序解密合并到本地加密缓存，再校验大小和文件级 SHA-256；移动 WebView 新写入的附件分块已在 IndexedDB 使用二进制 `ArrayBuffer`，完成时以 `Blob` 组装并只在现有 UI 边界临时转换为 Data URL，旧 `part`/`dataUrl` 记录保持兼容，数据库级加密尚待 G3。桌面与移动网络层在创建接收任务前统一校验附件类型、名称、MIME、大小、分块参数、SHA-256、序号和 Base64 编码，拒绝不合规输入并进入错误回调；证据见 `scripts/test-attachment-schema.mjs` 和 `scripts/test-mobile-attachment-binary.mjs`。接收端在 5 分钟内未收齐分块会清理任务并报告超时，同时有仅用于无持久化回退路径的资源保护阈值（不构成产品层文件大小上限），收到附件头后会回送已落盘序号，完整缓存后回送 `attachment-ack`。断点续传协商已完成源码 wiring 局部验证，但断网/重启后的双设备恢复、流式大文件和移动端数据库加密仍属于 G1/G3 未闭合项。
 

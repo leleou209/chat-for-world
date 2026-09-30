@@ -248,12 +248,43 @@ function retryMobileAttachment(fileId){
   refreshMobileAttachmentViews(task);flushMobileOutbox(task.fp,true).catch(()=>{});
 }
 const mobilePullTimers={};
+const mobilePullRetryTimers={};
+const MOBILE_PULL_RETRY_DELAYS=[30000,60000,120000,300000];
 function mobileAttachmentMessageByFileId(fileId){
   const fid=String(fileId||'');let hit=null;
   Object.keys(state.sessions||{}).forEach(id=>{if(hit)return;(state.sessions[id].messages||[]).forEach(item=>{if(!hit&&item.attachment&&String(item.attachment.fileId)===fid)hit=item})});
   return hit;
 }
-async function requestMobileAttachmentPull(fileId){
+function mobileWaitingPullsFor(fp){
+  const out=[];
+  Object.keys(state.sessions||{}).forEach(id=>{
+    const f=friend(id);if(!f||f.fp!==fp)return;
+    (state.sessions[id].messages||[]).forEach(item=>{if(item&&item.attachment&&item.who==='them'&&String(item.attachment.transferState)==='waiting')out.push({sessionId:id,fileId:String(item.attachment.fileId)})});
+  });
+  return out;
+}
+function scheduleMobileWaitingPull(fileId,attempt){
+  const fid=String(fileId||'');clearTimeout(mobilePullRetryTimers[fid]);
+  const message=mobileAttachmentMessageByFileId(fid);
+  if(!message||!message.attachment)return;
+  message.attachment={...message.attachment,transferState:'waiting'};
+  const file=state.files.find(item=>String(item.fileId)===fid);if(file)file.status='等待对方上线…';
+  persist();renderChat();renderFiles();
+  mobilePullRetryTimers[fid]=setTimeout(()=>{delete mobilePullRetryTimers[fid];requestMobileAttachmentPull(fid,Number(attempt)||0).catch(()=>{})},MOBILE_PULL_RETRY_DELAYS[Math.min(Math.max(Number(attempt)||0,0),MOBILE_PULL_RETRY_DELAYS.length-1)]);
+}
+async function retryMobileWaitingPullsFor(fp){
+  if(!window.MobileNet)return;
+  mobileWaitingPullsFor(fp).forEach(item=>{clearTimeout(mobilePullRetryTimers[item.fileId]);delete mobilePullRetryTimers[item.fileId];requestMobileAttachmentPull(item.fileId,0).catch(()=>{})});
+}
+function cancelMobileAttachmentPull(fileId){
+  const fid=String(fileId||'');clearTimeout(mobilePullTimers[fid]);clearTimeout(mobilePullRetryTimers[fid]);delete mobilePullTimers[fid];delete mobilePullRetryTimers[fid];
+  const message=mobileAttachmentMessageByFileId(fid);
+  if(!message||!message.attachment)return;
+  message.attachment={...message.attachment,transferState:'failed'};
+  const file=state.files.find(item=>String(item.fileId)===fid);if(file)file.status='传输失败';
+  persist();renderChat();renderFiles();
+}
+async function requestMobileAttachmentPull(fileId,attempt){
   const fid=String(fileId||'');if(!fid)return;
   const message=mobileAttachmentMessageByFileId(fid);
   if(!message||!message.attachment||message.who!=='them')return;
@@ -267,19 +298,15 @@ async function requestMobileAttachmentPull(fileId){
   persist();renderChat();renderFiles();
   try{await MobileNet.sendTo(f.fp,{t:'attachment-pull',fileId:fid})}
   catch(error){
-    if(String(message.attachment.transferState)==='pulling'){message.attachment={...message.attachment,transferState:'failed'};if(file)file.status='传输失败';persist();renderChat();renderFiles()}
-    return showToast('下载请求发送失败：'+(error&&error.message||'通道未就绪'),true);
+    // 发送方离线/通道未就绪：不判失败，进入等待态按退避重试，对端上线后自动完成
+    if(String(message.attachment.transferState)==='pulling')scheduleMobileWaitingPull(fid,Number(attempt)||0);
+    return;
   }
   clearTimeout(mobilePullTimers[fid]);
   mobilePullTimers[fid]=setTimeout(()=>{
     delete mobilePullTimers[fid];
     const m2=mobileAttachmentMessageByFileId(fid);
-    if(m2&&m2.attachment&&String(m2.attachment.transferState)==='pulling'){
-      m2.attachment={...m2.attachment,transferState:'failed'};
-      const f2=state.files.find(item=>String(item.fileId)===fid);if(f2)f2.status='传输失败';
-      persist();renderChat();renderFiles();
-      showToast('对方未响应下载请求，点击重试',true);
-    }
+    if(m2&&m2.attachment&&String(m2.attachment.transferState)==='pulling')scheduleMobileWaitingPull(fid,(Number(attempt)||0)+1);
   },20000);
 }
 async function flushMobileOutbox(fp,notify){
@@ -402,7 +429,7 @@ function onMobileStatus(fp,status){
   else if(status==='relay'){f.online=true;f.mode='服务器中转（加密）'}
   else if(status==='offline'){f.online=false;f.mode='离线'}
   else if(status==='connecting'){f.mode='连接中…'}
-  if(status==='direct'||status==='relay')flushMobileOutbox(fp,false);
+  if(status==='direct'||status==='relay'){flushMobileOutbox(fp,false);retryMobileWaitingPullsFor(fp);}
   persist();
   if(state.page==='chat')renderChat();
 }
@@ -559,32 +586,101 @@ function renderMessageContent(message){
   const imgPct=imgTx==='sending'||imgTx==='receiving'||imgTx==='pulling'||imgTx==='paused'?(mediaAttachment.progress==null?'':' '+mediaAttachment.progress+'%'):'';
   const imgInFlight=!!imgTx&&imgTx!=='complete'&&imgTx!=='failed'&&imgTx!=='cancelled'&&!(message.who==='me'&&imgTx==='ready');
   const thumbData=mediaAttachment?mobileAttachmentThumbnailData(mediaAttachment):null;
-  const canPull=message.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed');
+  const canPull=message.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed'||imgTx==='waiting');
   const pullAttrs=canPull?` data-action="pull-attachment" data-file-id="${esc(mediaAttachment.fileId)}" style="cursor:pointer"`:'';
-  const mediaTip=imgTx==='ready'?(message.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:(message.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
+  const waitCancel=imgTx==='waiting'&&mediaAttachment&&mediaAttachment.fileId?`<a class="message-wait-cancel" data-action="cancel-pull-attachment" data-file-id="${esc(mediaAttachment.fileId)}" style="display:inline-block;font-size:11px;color:var(--muted,#8a8f98);cursor:pointer;margin-top:4px">取消等待</a>`:'';
+  const mediaTip=imgTx==='ready'?(message.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:imgTx==='waiting'?'等待对方上线后自动下载 · 点击立即重试':(message.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
   if(videoAttachment){
     if(message.fileData)html+=`<video class="message-image" src="${esc(message.fileData)}" controls preload="metadata"></video>`;
-    else if(thumbData)html+=`<img class="message-image message-thumb" src="${esc(thumbData)}" alt="视频预览" title="${mediaTip}"${pullAttrs}>`;
-    else html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${pullAttrs}>${imgTx==='failed'?'视频传输失败 · 点击重试':(message.who==='me'?'视频发送中'+imgPct+'…':(imgTx==='pulling'?'视频下载中'+imgPct+'…':'视频 · 点击加载'))}</span>`;
+    else if(thumbData)html+=`<img class="message-image message-thumb" src="${esc(thumbData)}" alt="视频预览" title="${mediaTip}"${pullAttrs}>${imgTx==='waiting'?waitCancel:''}`;
+    else html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${pullAttrs}>${imgTx==='failed'?'视频传输失败 · 点击重试':(imgTx==='waiting'?'视频 · 等待对方上线后自动下载 · 点击立即重试':(message.who==='me'?'视频发送中'+imgPct+'…':(imgTx==='pulling'?'视频下载中'+imgPct+'…':'视频 · 点击加载')))}</span>${imgTx==='waiting'?waitCancel:''}`;
   }
   else if(message.img&&!imgInFlight){html+=`<img class="message-image" src="${esc(message.img)}" alt="图片" title="点击预览" data-action="preview-image" style="cursor:zoom-in">`;}
-  else if(imageAttachment&&imgInFlight&&(message.img||thumbData)){html+=`<img class="message-image message-thumb" src="${esc(message.img||thumbData)}" alt="图片预览" title="${mediaTip}"${pullAttrs}>`;}
-  else if(imageAttachment){html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${canPull?pullAttrs:''}>${imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='paused'?'图片传输已暂停'+imgPct:(message.who==='me'?'图片发送中'+imgPct+'…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中'+imgPct+'…')))}</span>`;}
+  else if(imageAttachment&&imgInFlight&&(message.img||thumbData)){html+=`<img class="message-image message-thumb" src="${esc(message.img||thumbData)}" alt="图片预览" title="${mediaTip}"${pullAttrs}>${imgTx==='waiting'?waitCancel:''}`;}
+  else if(imageAttachment){html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${canPull?pullAttrs:''}>${imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='waiting'?'图片 · 等待对方上线后自动下载 · 点击立即重试':(imgTx==='paused'?'图片传输已暂停'+imgPct:(message.who==='me'?'图片发送中'+imgPct+'…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中'+imgPct+'…'))))}</span>${imgTx==='waiting'?waitCancel:''}`;}
   if(message.file){
     const label=esc(message.file.name||'未命名文件'),size=esc(message.file.size||'未知大小');
-    const fileState=message.fileData?'':(message.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
+    const fileState=message.fileData?'':(message.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='waiting'?' · 等待对方上线后自动下载':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
     html+=message.fileData?`<a class="message-file" href="${esc(message.fileData)}" download="${label}"><span>⌁</span><span>${label}</span><small>${size}</small></a>`:`<span class="message-file"><span>⌁</span><span>${label}</span><small>${size}${fileState}</small></span>`;
   }
   const text=String(message.text||'');
   if(text&&!(imageAttachment&&text==='[图片]')&&!(videoAttachment&&text.startsWith('[视频]'))&&!(message.file&&text.startsWith('[文件]'))){html+=esc(text);}
   return html||'<span class="message-placeholder">[空消息]</span>';
 }
+function closeMobileImageLightbox(){
+  const box=document.getElementById('imgLightbox');
+  if(box){
+    box.classList.remove('open');
+    const img=box.querySelector('.img-lightbox-stage img');
+    if(img)img.style.transform='';
+    if(box._lbGesture){box._lbGesture={...box._lbGesture,scale:1,panX:0,panY:0}}
+  }
+  document.body.style.overflow='';
+}
+async function saveMobileLightboxImage(){
+  const img=document.querySelector('#imgLightbox .img-lightbox-stage img');
+  if(!img||!img.src||!/^data:image\//i.test(String(img.src)))return showToast('图片尚未就绪，无法保存',true);
+  if(!(window.CfwNative&&typeof window.CfwNative.saveImage==='function'))return showToast('当前环境不支持保存图片',true);
+  const name='cfw-'+Date.now()+'.'+(String(img.src).startsWith('data:image/png')?'png':'jpg');
+  const ok=window.CfwNative.saveImage(String(img.src),name);
+  showToast(ok?'已保存到系统相册':'保存失败',!ok);
+}
 function showMobileImageLightbox(src){
   if(!src)return showToast('图片尚未就绪，无法预览',true);
   let box=document.getElementById('imgLightbox');
-  if(!box){box=document.createElement('div');box.id='imgLightbox';box.className='img-lightbox';box.addEventListener('click',()=>box.classList.remove('open'));document.body.appendChild(box)}
-  box.innerHTML='<img src="'+esc(src)+'" alt="图片预览">';
+  if(!box){
+    box=document.createElement('div');box.id='imgLightbox';box.className='img-lightbox';
+    box._lbGesture={scale:1,panX:0,panY:0,gestured:false};
+    box.addEventListener('click',event=>{
+      if(event.target.closest('.img-lightbox-close')){closeMobileImageLightbox();return}
+      if(event.target.closest('.img-lightbox-save'))return;
+      const gesture=box._lbGesture;
+      if(gesture&&gesture.gestured){gesture.gestured=false;return}
+      closeMobileImageLightbox();
+    });
+    box.addEventListener('touchstart',event=>{
+      if(event.target.closest('.img-lightbox-close,.img-lightbox-save'))return;
+      const gesture=box._lbGesture,img=box.querySelector('.img-lightbox-stage img');
+      if(!gesture||!img)return;
+      if(event.touches.length===1){
+        if(gesture.scale>1){gesture.panStartX=event.touches[0].clientX-gesture.panX;gesture.panStartY=event.touches[0].clientY-gesture.panY;gesture.panning=true}
+        const now=Date.now();
+        if(now-(gesture.lastTap||0)<300){gesture.scale=gesture.scale>1?1:2.5;if(gesture.scale===1){gesture.panX=0;gesture.panY=0}applyLightboxTransform(box)}
+        gesture.lastTap=now;
+      }else if(event.touches.length===2){
+        const dx=event.touches[0].clientX-event.touches[1].clientX,dy=event.touches[0].clientY-event.touches[1].clientY;
+        gesture.startDist=Math.hypot(dx,dy)||1;gesture.startScale=gesture.scale;gesture.panning=false;
+      }
+    },{passive:true});
+    box.addEventListener('touchmove',event=>{
+      if(event.target.closest('.img-lightbox-close,.img-lightbox-save'))return;
+      const gesture=box._lbGesture;
+      if(!gesture)return;
+      if(event.touches.length===2){
+        event.preventDefault();gesture.gestured=true;
+        const dx=event.touches[0].clientX-event.touches[1].clientX,dy=event.touches[0].clientY-event.touches[1].clientY;
+        gesture.scale=Math.max(1,Math.min(5,(gesture.startScale||1)*Math.hypot(dx,dy)/(gesture.startDist||1)));
+        if(gesture.scale===1){gesture.panX=0;gesture.panY=0}
+        applyLightboxTransform(box);
+      }else if(gesture.panning&&gesture.scale>1&&event.touches.length===1){
+        event.preventDefault();gesture.gestured=true;
+        gesture.panX=event.touches[0].clientX-gesture.panStartX;gesture.panY=event.touches[0].clientY-gesture.panStartY;
+        applyLightboxTransform(box);
+      }else if(gesture.scale<=1){
+        event.preventDefault();
+      }
+    },{passive:false});
+    box.addEventListener('touchend',event=>{const gesture=box._lbGesture;if(gesture&&event.touches.length===0){gesture.panning=false;gesture.lastTap=0}},{passive:true});
+    document.body.appendChild(box);
+  }
+  box.innerHTML='<button class="img-lightbox-close" type="button" aria-label="关闭预览">×</button><button class="img-lightbox-save" type="button" data-action="save-lightbox-image" aria-label="保存图片">保存图片</button><div class="img-lightbox-stage"><img src="'+esc(src)+'" alt="图片预览"></div>';
+  box._lbGesture={scale:1,panX:0,panY:0,gestured:false};
   box.classList.add('open');
+  document.body.style.overflow='hidden';
+}
+function applyLightboxTransform(box){
+  const img=box.querySelector('.img-lightbox-stage img'),gesture=box._lbGesture;
+  if(img&&gesture)img.style.transform='translate('+gesture.panX+'px,'+gesture.panY+'px) scale('+gesture.scale+')';
 }
 function renderContacts(){
   const root=document.getElementById('view-contacts'),people=state.friends.filter(f=>!f.group),groups=state.friends.filter(f=>f.group);
@@ -631,15 +727,16 @@ function renderFiles(){
   root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>文件管理</h1><p>按会话查看传输记录，文件本体只保存在本机</p></div></div><div class="file-help"><b>P2P 共享：</b>上传者需要保持在线；我的共享一次处理一个文件，其余申请排队。当前并发人数 <input class="share-concurrency" type="number" min="1" step="1" inputmode="numeric" aria-label="共享并发人数" value="${shareConcurrency}" onchange="setMobileShareConcurrency(this.value)"> 人。</div><div class="filter-row">${[['all','全部'],['downloads','下载'],['shares','我的共享']].map(([k,t])=>`<button class="filter ${state.fileFilter===k?'active':''}" type="button" data-file-filter="${k}">${t}</button>`).join('')}</div><div class="section-label">会话文件</div><div class="filter-row">${sessionNames.map(f=>`<button class="filter ${state.fileFilter===f.id?'active':''}" type="button" data-file-filter="${f.id}">${esc(f.name)}</button>`).join('')}</div><div class="file-list">${visible.map(f=>{const p=friend(f.session),name=esc(f.name),download=f.data?`<a class="file-action" href="${esc(f.data)}" download="${name}" aria-label="下载">↓</a>`:'',pull=!f.data&&f.fileId&&(String(f.status||'').includes('等待下载')||String(f.status||'').includes('失败'))?`<button class="file-action" type="button" data-action="pull-attachment" data-file-id="${esc(f.fileId)}" aria-label="点击下载">↓</button>`:'',share=f.data?`<button class="file-action" type="button" data-action="share-file" data-file-id="${esc(f.fileId)}" aria-label="分享">↗</button>`:'';return `<article class="file-card"><div class="file-icon">⌁</div><div class="item-main"><div class="item-title">${name}</div><div class="item-sub">${esc(f.meta||p?.name||'会话')} · ${esc(f.size)}</div>${mobileFileProgressBar(f)}</div><div class="file-status ${String(f.status||'').includes('下载中')||String(f.status||'').includes('暂停')||String(f.status||'').includes('等待下载')?'wait':''}">${esc(f.status||'')}</div>${download}${pull}${share}${mobileAttachmentTransferControls(f)}</article>`}).join('')||'<div class="card empty">这个分类还没有文件</div>'}</div>`;
 }
 
-function openModal(content){const root=document.getElementById('modalRoot');root.classList.remove('drawer-root');root.innerHTML=`<div class="modal" role="dialog" aria-modal="true">${content}</div>`;root.classList.remove('hidden');root.setAttribute('aria-hidden','false')}
-function closeModal(){const root=document.getElementById('modalRoot');root.classList.add('hidden');root.classList.remove('drawer-root');root.innerHTML='';root.setAttribute('aria-hidden','true')}
+function setModalScrollLock(on){document.body.style.overflow=on?'hidden':''}
+function openModal(content){const root=document.getElementById('modalRoot');root.classList.remove('drawer-root');root.innerHTML=`<div class="modal" role="dialog" aria-modal="true">${content}</div>`;root.classList.remove('hidden');root.setAttribute('aria-hidden','false');setModalScrollLock(true)}
+function closeModal(){const root=document.getElementById('modalRoot');root.classList.add('hidden');root.classList.remove('drawer-root');root.innerHTML='';root.setAttribute('aria-hidden','true');setModalScrollLock(false)}
 function openAddContact(){openModal(`<div class="modal-top"><h2>添加联系人</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>可以公开自己，也可以搜索当前服务器中已经自举的成员。</p><div class="mode-grid"><button class="mode-card" type="button" data-action="open-bootstrap"><b>自举</b><span>公开自我，让更多人找到你</span></button><button class="mode-card" type="button" data-action="open-search"><b>搜索</b><span>搜索当前服务器中的自举成员</span></button></div>`)}
 function openBootstrap(){openModal(`<div class="modal-top"><h2>${state.me.bootstrapped?'管理自举':'自举'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>公开身份会同步到当前服务器。昵称必须唯一，验证码留空表示允许好友直接添加。</p><form class="modal-form" id="bootstrapForm"><div><label>公开昵称</label><input id="bootstrapNick" value="${esc(state.me.name)}" maxlength="16"></div><div><label>加好友验证码（选填）</label><input id="bootstrapVc" placeholder="只发给想加你的朋友" value="${esc(state.me.vc||'')}"></div><button class="modal-primary" type="submit">${state.me.bootstrapped?'更新公开资料':'保存自举状态'}</button>${state.me.bootstrapped?'<button class="modal-secondary" type="button" data-action="cancel-bootstrap">取消自举</button>':''}</form>`)}
 function openSearch(){state.searchMatches=[];openModal(`<div class="modal-top"><h2>搜索成员</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>输入完整昵称，查询当前 Cloudflare 服务中已自举的成员。</p><form class="modal-form" id="searchForm"><input id="searchNick" placeholder="完整昵称" required><button class="modal-primary" type="submit">搜索当前服务器</button></form><div id="searchResults" class="search-results"></div>`)}
 function openSettings(){openModal(`<div class="modal-top"><h2>服务器设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>当前移动试用版支持切换到自建 Worker 地址。</p><form class="modal-form" id="settingsForm"><input id="apiInput" value="${esc(API)}" inputmode="url"><button class="modal-primary" type="submit">保存服务地址</button></form><button class="modal-secondary" type="button" data-action="reset-api">恢复官方服务</button>`)}
 function openAccountDrawer(){
   const root=document.getElementById('modalRoot');
-  root.classList.add('drawer-root');root.classList.remove('hidden');root.setAttribute('aria-hidden','false');
+  root.classList.add('drawer-root');root.classList.remove('hidden');root.setAttribute('aria-hidden','false');setModalScrollLock(true);
   root.innerHTML=`<aside class="drawer" role="dialog" aria-modal="true"><div class="drawer-head">${avatar(state.me,'drawer-avatar')}<div><strong>${esc(state.me.name||'未登录')}</strong><span>${state.me.code?'身份码已保存':'尚未注册'}</span></div><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="drawer-list">${state.authenticated?`<button type="button" data-action="open-bootstrap"><span class="drawer-icon">✎</span><span><b>修改昵称与自举</b><small>管理服务器上的公开身份</small></span><i>›</i></button><button type="button" data-action="open-recovery"><span class="drawer-icon">🔐</span><span><b>设置登录密码</b><small>在新设备恢复此账号</small></span><i>›</i></button><button type="button" data-action="open-devices"><span class="drawer-icon">▣</span><span><b>设备管理</b><small>查看、重命名或撤销登录设备</small></span><i>›</i></button><button type="button" data-action="open-diagnostics"><span class="drawer-icon">⌁</span><span><b>连接诊断</b><small>查看信令、P2P 和中转状态</small></span><i>›</i></button>`:''}<button type="button" data-action="open-settings"><span class="drawer-icon">⚙</span><span><b>服务器设置</b><small>切换官方或自建服务</small></span><i>›</i></button><button type="button" data-action="account-switch"><span class="drawer-icon">⇄</span><span><b>切换账号</b><small>清除本机后重新注册其他身份</small></span><i>›</i></button></div><div class="drawer-foot"><button class="drawer-danger" type="button" data-action="reset-local">清除本机数据并重新注册</button><p>只会清理此设备的本地记录，不会删除服务器账号。</p></div></aside>`;
 }
 function deviceSeenText(value){const stamp=Number(value||0);if(!stamp)return '未上报';const age=Math.max(0,Date.now()-stamp);if(age<65000)return '现在在线';if(age<3600000)return Math.floor(age/60000)+' 分钟前';if(age<86400000)return Math.floor(age/3600000)+' 小时前';return Math.floor(age/86400000)+' 天前'}
@@ -828,6 +925,8 @@ function handleAction(target){
   if(action==='cancel-attachment')return cancelMobileAttachment(target.dataset.fileId);
   if(action==='retry-attachment')return retryMobileAttachment(target.dataset.fileId);
   if(action==='pull-attachment')return requestMobileAttachmentPull(target.dataset.fileId);
+  if(action==='cancel-pull-attachment')return cancelMobileAttachmentPull(target.dataset.fileId);
+  if(action==='save-lightbox-image')return saveMobileLightboxImage();
   if(action==='preview-image')return showMobileImageLightbox(target.getAttribute('src'));
   if(action==='share-file')return shareMobileAttachment(target.dataset.fileId);
   if(action==='account-switch')return openAccountSwitch();

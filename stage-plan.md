@@ -146,6 +146,7 @@ G4 可与 G1/G2 并行，但其出口必须在公开 Beta 之前完成；G3 不�
 | G1-F06 | 实现上传者在线语义、“我的共享”任务、申请者队列和并发控制 | 局部验证 | `scripts/test-share-queue.mjs`、`output/verification/G1/20260902-share-queue/result.json`；桌面/移动端已接入本地全局附件槽位、可选并发人数和释放路径；远端申请者历史、队列公平性、双设备吞吐与断点续传仍待 G2/G1 后续验收 |
 | G1-F07 | 不设置产品层文件大小上限；接收端已加入仅用于资源保护的内存阈值，分块、磁盘和速率保护及超限负向测试仍需补齐 | 局部验证 | `scripts/test-attachment-resource-guards.mjs`、`output/verification/G1/20260902-attachment-resource-guards/result.json`；两端接受安全整数级文件声明与协议最大分块边界，拒绝超大分块并保留无持久化回退路径的内存保护；磁盘/速率压力、流式大文件和双设备证据仍待补 |
 | G1-F08 | 落地附件 fileId、块序号、总块数和块大小基础校验；完整类型、文件大小和 schema 负向测试仍需实现 | 局部验证 | `client/renderer/js/net.js`、`mobile/net.js`、`scripts/test-attachment-schema.mjs`、`output/verification/G1/20260902-attachment-schema/result.json`；已覆盖两端元数据字段、分块序号/总块数、Base64 字符与填充、声明块大小及桌面/移动一致性；真实加密 envelope、双设备恶意输入和压力测试仍待补 |
+| G1-F09 | 发送方等待队列（2026-09-12 裁决）：接收方拉取请求在发送方离线时不置 `failed`，保持等待态按退避周期重发 `attachment-pull`，发送方上线后自动应答完成拉取；UI 显示「等待对方上线」并可手动取消，语义对齐阻塞消息 `✓×` | 已写代码 | 建构 103：`client/renderer/js/app.js`、`mobile/app.js`（waiting 态 + 退避重试 + 上线即重试 + 取消等待）、`docs/protocol-schema.md` §5.1；`node --check` 双端 0 错误、`scripts/test-attachment-controls.mjs` 回归通过；双设备验收「发送方离线→上线→拉取自动完成」与取消路径待补 |
 
 ### 3.3 G1 出口检查
 
@@ -261,13 +262,16 @@ G3 包含两个相互关联的工作流：
 | G4-C02 | 按 IP、昵称、身份、接口、WebSocket Upgrade 配置限流 | 局部验证 | `docs/rate-limits.md`、`output/verification/G4/20260902/` 本地 429/Retry-After 报告；生产压测与告警待补 |
 | G4-C03 | 统计身份领取、搜索、验证、信令、WebSocket、Relay 和管理操作 | 未开始 | Analytics 指标截图/导出 |
 | G4-C04 | 50%、75%、90% 配额告警，区分重连放大与外部访问 | 未开始 | 告警演练记录 |
-| G4-C05 | 管理入口强认证、审计日志和令牌隔离 | 已写代码 | `server/src/worker.js` Secret 校验、生产二次确认和客户端不携带令牌；审计事件落库/导出与密钥扫描证据待补 |
+| G4-C05 | 管理入口强认证、审计日志和令牌隔离 | 局部验证 | **本项原结论为虚（建构 104 纠正）**：此前 `/admin/*` 有 Secret 校验，但 `worker.js` 的公共分发按首段路径原样转发，而 RegistryDO/RouterDO 自带 `/reset`、`/prune` 子路由，所以外部 `POST /registry/reset` 无需凭据即可清空注册表。现由双层封堵：公共分发对 `/(reset\|prune)$` 返回 404，DO 侧 `internalAdminGuard` 只认 `x-internal-admin` 等于 `ADMIN_RESET_TOKEN` 的内部调用。证据见 `scripts/test-server-hardening.mjs` G-01a/b/c、`output/verification/G4/20260930-server-p0-hardening/`。审计事件落库/导出与密钥扫描证据待补 |
 | G4-C06 | 入站请求/消息严格 schema、尺寸、频率和资源校验 | 局部验证 | `scripts/test-schema.mjs`、`output/verification/G4/20260902/schema-result.json`；缺字段、非法 JSON 和超大中继信封负向测试通过 |
 | G4-C07 | Durable Objects 数据版本、迁移、备份和回滚 | 未开始 | 迁移演练和回滚结果 |
-| G4-C08 | 半年未上线清退登记、路由和临时元数据，不触碰本地账本 | 局部验证 | `scripts/test-prune.mjs`、`output/verification/G4/20260902/prune-result.json`；内存模拟 dry-run/apply、索引清理、重登记和信令/中继临时元数据清理通过 |
-| G4-C09 | 完成威胁建模：冒用、验证码滥用、重放、中继滥用、附件耗尽、设备丢失、两层身份跨服务器 pub 关联 | 未开始 | 威胁模型文档与整改清单 |
+| G4-C08 | 半年未上线清退登记、路由和临时元数据，不触碰本地账本 | 局部验证 | `scripts/test-prune.mjs`、`output/verification/G4/20260902/prune-result.json`；**建构 104 修正**：原 `prune`/`resetAll` 单次 `storage.list` 遍历，DO 默认只回 1000 键，超千账号会在截断结果上报告「已清理全部」；现改游标分页且超 200 页明确抛错。门禁 G-03 用 1200 账号验证 matched/deleted 均为 1200 |
+| G4-C09 | 完成威胁建模：冒用、验证码滥用、重放、中继滥用、附件耗尽、设备丢失、两层身份跨服务器 pub 关联、身份码公开与私密性质矛盾 | 未开始 | 威胁模型文档与整改清单 |
+| G4-C10 | 连接与发送的密钥持有证明：`/ws`、`/send`、`/registry/identity`、`/verify` 均无任何认证，身份码即通行凭证且可由 `search→fp→verify` 公开取得 | 未开始 | **建构 104 新增（未闭合）**。本轮已单独封堵其中最可即时利用的一条：同 `code\|deviceId` 存活连接期间拒绝顶替（门禁 G-04），消除「拿到他人身份码就能反复踢其下线」。真认证阻塞于 plan.md §14.1 与桌面端缺 `/login` 路径（`client/renderer/js/app.js:1521` 依赖 `/identity{fp}` 回码）、移动端只有 X25519 无 Ed25519（`mobile/net.js:164-194`） |
+| G4-C11 | 昵称路径去全表扫描与历史索引重建 | 局部验证 | **建构 104 新增**。`search`/`userByNick`/`userByNickAny`/`login` 已全部改为索引查找，门禁 G-02 断言这些路径 `storage.list` 调用数为 0，并在 1200+ 记录下验证搜索命中、重名被 409 拒绝、取消自举后仍能凭昵称+密码登录（`unbootstrap` 不再删除索引）。遗留：启用索引前创建且无索引条目的历史账号索引法找不到，需 `rebuildNickIndex` 维护路径（分页扫描、管理面触发），当前真实账号约 0 且集群会重排存储，故未做 |
+| G4-C12 | 身份码随机源改为 CSPRNG | 局部验证 | **建构 104 新增**。`genCode` 由 `Math.random()` 改为 `crypto.getRandomValues` + 拒绝采样（3 字节、超 16×10^6 重取，每码位等概率无取模偏置）。门禁 G-05（格式、唯一性、手工占位后必须绕开）与 G-06（源码不再出现 `Math.random`）。码位分段与排号编码属 plan.md §14.2 待裁决项，本轮未动格式 |
 
-**G4 出口状态：局部验证。** 线上接口和错误码已有冒烟，但未完成公开 Beta 所需的运维闭环。
+**G4 出口状态：局部验证。** 线上接口和错误码已有冒烟；管理面绕过、昵称全表扫描、分页截断、连接抢占与身份码随机源五项 P0 已封堵并配有可失败门禁（`scripts/test-server-hardening.mjs`，6/6 变异检查全部能把对应门禁压红）。真认证（C10）、限流跨分片一致性、配额观测、审计、迁移和威胁模型尚未闭合。按 2026-09-30 裁决，本阶段**先于 G2 收口**推进。
 
 ## 7. G5 · 正式构建与发布
 

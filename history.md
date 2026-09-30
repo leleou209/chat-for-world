@@ -4,7 +4,29 @@
 >
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 
+### 2026-09-30
+
+- **建构 104 · 服务端 P0 加固：管理面绕过封堵 + 昵称路径去扫描 + 连接抢占修复**（局部验证）
+  - 依据：用户裁决「先修 p0 问题，然后我们商议升级」，且服务端强化立刻插入、先于 G2 收口（见 appeal.md 2026-09-30 条目）。本轮只动服务端，协议与双端客户端零改动。
+  - 实施前新发现的 P0（比原清单更严重）：`worker.js` 的公共分发只看首段路径（`path.split('/')[1]`），而 `RegistryDO.fetch` 自带 `/reset`、`/prune` 子路由，令牌校验只写在 worker 的 `/admin/reset`、`/admin/prune` 支路上。于是任何人 `POST /registry/reset` 即可清空整个注册表，`/registry/prune {before: now, dryRun:false}` 可删掉全部账号，`/signal/reset`、`/relay/reset` 同理。这条不在原文档任何清单里，是读代码时发现的。
+  - 改动：①`server/src/dos.js` 新增 `internalAdminGuard`，`/reset`、`/prune` 只认 `x-internal-admin` 等于 `ADMIN_RESET_TOKEN`（Cloudflare Secret，客户端拿不到）的内部调用，RegistryDO 与 RouterDO 两条 fetch 入口都挂；`server/src/worker.js` 公共分发对 `/(reset|prune)$` 直接返回 404（用 404 而非 401，不向外部探测者暴露管理面存在性），两条 admin 支路转发时补上内部令牌。②`RegistryDO` 昵称索引改为唯一真值源并支持多码列表形态（同时兼容旧的裸标量索引，不改库）：`search`、`userByNick`、`userByNickAny`、`login` 全部不再 `storage.list({prefix:'user:'})` 全表扫描；`unbootstrap` 不再删除索引（只置 `listed=false`），因为 DO 的 `list` 默认只回 1000 键，旧写法一旦表超千条就会让取消自举的账号**永远无法凭昵称+密码找回**。`login` 改为在同名候选中逐个比对密码，保住 404/409/403 三种既有失败语义。③新增 `listAll(storage, prefix)` 游标分页助手，替换 `prune`/`resetAll` 四处不分页遍历；超过 200 页明确抛错，绝不在截断结果上给出「已清理全部」的结论。④`RouterDO.sockets` 值改为 `{ws, lastSeen}`，同 `code|deviceId` 在存活连接期间返回 409 而非无条件 `close(1000,'replaced')`——此前只要知道他人身份码就能反复把其踢下线；配合服务端 `ping()`/`pong` 活性维持 90 秒 stale 判定，空闲但健康的连接不会被误判，崩溃后的合法重连窗口照旧打开。⑤`genCode` 的 `Math.random()` 换成 `crypto.getRandomValues` + 拒绝采样（3 字节、超出 16×10^6 重取，保证每个码位等概率无取模偏置）。
+  - 过程中被门禁抓到的自引入缺陷：`resetAll` 把 `entries` 从 Map 换成数组后循环仍写 `entries.keys()`，于是删除的是数组下标而非键名——清理变成空转。`scripts/test-server-hardening.mjs` 的 G-01a「带令牌的放行路径必须真的删掉」断言把它压红后才修好。
+  - 验证：`scripts/test-server-hardening.mjs` 8/8 通过；全量 16 个 node 测试 + `scripts/check-plan.mjs` 通过；`wrangler deploy --dry-run` 打包通过（20.69 KiB）。**变异检查 6/6**（`node scripts/mutation-check-server.mjs`，可重复执行、跑完自动还原并逐字节校验）：逐条撤掉本轮修复，对应门禁全部转红（RegistryDO 守卫→G-01a、Worker 分发→G-01b、昵称改回扫描→G-02、prune 退回单页→G-03、无条件顶替→G-04、非 CSPRNG→G-06），且跑完源码逐字节还原一致。证据见 `output/verification/G4/20260930-server-p0-hardening/`（result.md、gate-output.txt、mutation-report.json）。新门禁与变异检查均已接入 `scripts/preflight.ps1`。
+  - 边界与未闭合：本轮全部为内存级/夹具级证据，按铁律只记**局部验证**；未上真机、未连线上 Worker。仍未修的 P0：`/ws` 与 `/send` 没有任何**密钥持有证明**（`from` 由调用方自称、身份码即通行凭证），以及 `/registry/identity{fp}` 对只知 fp 者回吐身份码（fp 由 X25519 公钥公开推导，故不是秘密）。这两条不能在本轮单独修：桌面端 `connectServer()`（`client/renderer/js/app.js:1521`）完全依赖 `/identity{fp}` 回吐已有码，且**桌面端没有 `/login` 路径**（只有移动端有，`mobile/app.js:822`），appeal.md 2026-09-11 裁决的「双端统一昵称+密码登录」在桌面端尚未落地。真认证需要双端签名握手，而它必须等身份模型定稿——见下条矛盾。
+  - 发现的架构矛盾（须在升级商议中裁决）：appeal.md 已裁决「身份码升级为服务器登录凭证」，但现有实现里身份码**必须**公开可取得（加好友流程 `client/renderer/js/app.js:1069` 要拿到对方 code 才能路由信令，SignalDO 的 socket 键就是 code）。一个标识不能同时是「公开路由地址」和「私密登录凭证」。要么改信令路由为按 fp，要么推翻身份码即凭证的设定——这决定 G3-I 两层身份的协议形状。
+
 ### 2026-09-12
+
+- **建构 103 · 发送方等待队列（媒体拉取等待态）双端补全**（已写代码）
+  - 依据：createrlog 2026-09-12 裁决——发送方离线时拉取请求不判失败，保持等待态等对端上线自动完成；已登记 plan.md §1.4/§4.2、stage-plan G1-F09、§11 执行顺序第 3 项。
+  - 改动：`transferState` 新增 `waiting` 态；接收方发送 `attachment-pull` 失败或 20s 静默时进入等待态，按 30s/60s/120s/300s 退避重发，好友上线（direct/relay 事件）立即重试；UI 显示「等待对方上线后自动下载 · 点击立即重试」，附「取消等待」链接（取消回 `failed` 可再拉取）；`attachment-pull-miss`（对端明确无缓存）仍直接判失败。桌面 `client/renderer/js/app.js`（requestAttachmentPull 增 attempt 参数、retryWaitingPullsFor 挂 netOnStatus、waitCancel 渲染）；移动 `mobile/app.js`（同名镜像 + cancel-pull-attachment 动作分发）；协议 §5.1 补等待态语义。
+  - 验证：`node --check` 双端 0 错误（修复移动端图片占位符一处多余括号）；`scripts/test-attachment-controls.mjs` 回归通过。待双设备实机验收「发送方离线→上线→拉取自动完成」与取消路径后升级状态；当前部署的便携版不含本改动，随下次重建一并发布。
+
+- **建构 102 · 实机部署排查：旧档案官方服务器迁移到 Pages 网关**（局部验证）
+  - 现象：桌面便携版「自举失败」且搜索不到手机端账号；同网络手机端自举正常（均应走官方服务器）。
+  - 排查：dev 源码 + 干净 QA 档案向导冒烟 9/9 通过、便携包 + 干净档案领码 2/2 通过（排除代码与打包问题）→ 定位到默认档案恢复路径：存档 `me.servers` 仍是旧官方地址 `chat-for-world-server.leleou209.workers.dev`（本网络 DNS 污染不可达，registry fetch 全部 Failed to fetch；WS 却可能显示 open，具迷惑性）。桌面默认档案为 2026-09-01 旧身份，跨过了 09-11 的网关切换，故新装包也复现。
+  - 修复：app.js 恢复存档迁移扩展 B19 规则——「官方服务」名下 `*.workers.dev`（及旧 localhost:8787）地址一律改写为 `https://cfw-mobile-gateway.pages.dev` 并重置该条目 code/bootstrapped；对运行实例现场执行 connectServer(0)：niki 身份与身份码 588 459 保留，/registry/devices 200，signal/relay 双 WS OPEN。
+  - 证据：`output/verification/G5/20260912-desktop-diag/`（diag-desktop-bootstrap / diag-portable-wizard / diag-attach-state / fix-archive-server 四脚本及输出）；便携包重建含迁移。
 
 - **建构 101 · 产品化计划重规划：两层身份模型正式立项**（文档建构）
   - 思路：对照 appeal.md 最新诉求审计，发现 2026-09-11 裁决的两层身份模型只存在于 appeal.md，从未落入 plan.md/stage-plan.md（违反 appeal.md 自己的规则"诉求要进入执行，必须先落入 plan.md"）；加上建构 97–100 的新代码也不在 G1 任务列表中，plan.md 已与 appeal.md 脱节。

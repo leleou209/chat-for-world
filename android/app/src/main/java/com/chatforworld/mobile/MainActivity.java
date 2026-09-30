@@ -1,6 +1,8 @@
 package com.chatforworld.mobile;
 
 import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +14,8 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -29,6 +33,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 
@@ -164,6 +169,43 @@ public final class MainActivity extends Activity {
                         .edit().putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)).commit();
             } catch (Exception error) {
                 Log.w("CfwNative", "native secret could not be saved");
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean saveImage(String dataUrl, String fileName) {
+            try {
+                if (dataUrl == null || !dataUrl.startsWith("data:image/")) return false;
+                int comma = dataUrl.indexOf(',');
+                if (comma <= 0) return false;
+                byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.NO_WRAP);
+                if (bytes.length == 0 || bytes.length > 64 * 1024 * 1024) return false;
+                String mime = dataUrl.substring(5, comma);
+                int semi = mime.indexOf(';');
+                if (semi > 0) mime = mime.substring(0, semi);
+                if (!mime.contains("/")) mime = "image/jpeg";
+                String safeName = (fileName == null || fileName.trim().isEmpty())
+                        ? "cfw-image." + (mime.endsWith("png") ? "png" : "jpg")
+                        : fileName.trim().replaceAll("[\\\\/:*?\"<>|]", "_");
+                ContentResolver resolver = context.getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Images.Media.MIME_TYPE, mime);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                            Environment.DIRECTORY_PICTURES + "/chat for world");
+                }
+                Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return false;
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) return false;
+                    out.write(bytes);
+                    out.flush();
+                }
+                return true;
+            } catch (Exception error) {
+                Log.w("CfwNative", "image could not be saved");
                 return false;
             }
         }
@@ -334,6 +376,11 @@ public final class MainActivity extends Activity {
             return;
         }
         String script = "(() => {"
+                + "const lb=document.getElementById('imgLightbox');"
+                + "if(lb && lb.classList.contains('open')) {"
+                + "if (typeof closeMobileImageLightbox === 'function') { closeMobileImageLightbox(); }"
+                + "else { lb.classList.remove('open'); document.body.style.overflow=''; }"
+                + "return true; }"
                 + "const root=document.getElementById('modalRoot');"
                 + "if(root && !root.classList.contains('hidden')) {"
                 + "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return true; }"

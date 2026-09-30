@@ -640,19 +640,20 @@ function renderMessages(){
       const imgPct=imgTx==='sending'||imgTx==='receiving'||imgTx==='pulling'||imgTx==='paused'?(mediaAttachment.progress==null?'':' '+mediaAttachment.progress+'%'):'';
       const imgInFlight=!!imgTx&&imgTx!=='complete'&&imgTx!=='failed'&&imgTx!=='cancelled'&&!(m.who==='me'&&imgTx==='ready');
       const thumbData=mediaAttachment?attachmentThumbnailData(mediaAttachment):null;
-      const canPull=m.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed');
+      const canPull=m.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed'||imgTx==='waiting');
       const pullClick=canPull?' onclick="requestAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="cursor:pointer"':'';
-      const mediaTip=imgTx==='ready'?(m.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:(m.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
+      const waitCancel=imgTx==='waiting'&&mediaAttachment&&mediaAttachment.fileId?'<a class="pull-wait-cancel" title="停止等待" onclick="event.stopPropagation();cancelAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="display:inline-block;font-size:11px;color:var(--muted,#8a8f98);cursor:pointer;margin-top:4px">取消等待</a>':'';
+      const mediaTip=imgTx==='ready'?(m.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:imgTx==='waiting'?(videoAttachment?'等待对方上线后自动下载 · 点击立即重试':'等待对方上线后自动下载 · 点击立即重试'):(m.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
       if(videoAttachment){
         if(m.fileData)inner+='<video class="msg-img" src="'+esc(m.fileData)+'" controls preload="metadata"></video>';
-        else if(thumbData)inner+='<img class="msg-img msg-thumb" src="'+esc(thumbData)+'" alt="视频预览" title="'+mediaTip+'"'+pullClick+'>';
-        else inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+pullClick+'>'+(imgTx==='failed'?'视频传输失败 · 点击重试':(m.who==='me'?'视频发送中'+imgPct+'…':(imgTx==='pulling'?'视频下载中'+imgPct+'…':'视频 · 点击加载')))+'</span>';
+        else if(thumbData)inner+='<img class="msg-img msg-thumb" src="'+esc(thumbData)+'" alt="视频预览" title="'+mediaTip+'"'+pullClick+'>'+(imgTx==='waiting'?waitCancel:'');
+        else inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+pullClick+'>'+(imgTx==='failed'?'视频传输失败 · 点击重试':(imgTx==='waiting'?'视频 · 等待对方上线后自动下载 · 点击立即重试':(m.who==='me'?'视频发送中'+imgPct+'…':(imgTx==='pulling'?'视频下载中'+imgPct+'…':'视频 · 点击加载'))))+'</span>'+(imgTx==='waiting'?waitCancel:'');
       }
       else if(m.img&&!imgInFlight)inner+='<img class="msg-img" src="'+esc(m.img)+'" alt="图片" title="点击预览" onclick="openImagePreview('+i+')">';
-      else if(imageAttachment&&imgInFlight&&(m.img||thumbData))inner+='<img class="msg-img msg-thumb" src="'+esc(m.img||thumbData)+'" alt="图片预览" title="'+mediaTip+'"'+pullClick+'>';
-      else if(imageAttachment)inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+(canPull?pullClick:'')+'>'+(imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='paused'?'图片传输已暂停'+imgPct:(m.who==='me'?'图片发送中'+imgPct+'…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中'+imgPct+'…'))))+'</span>';
+      else if(imageAttachment&&imgInFlight&&(m.img||thumbData))inner+='<img class="msg-img msg-thumb" src="'+esc(m.img||thumbData)+'" alt="图片预览" title="'+mediaTip+'"'+pullClick+'>'+(imgTx==='waiting'?waitCancel:'');
+      else if(imageAttachment)inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+(canPull?pullClick:'')+'>'+(imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='waiting'?'图片 · 等待对方上线后自动下载 · 点击立即重试':(imgTx==='paused'?'图片传输已暂停'+imgPct:(m.who==='me'?'图片发送中'+imgPct+'…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中'+imgPct+'…')))))+'</span>'+(imgTx==='waiting'?waitCancel:'');
       if(m.file){
-        const fileState=m.fileData?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
+        const fileState=m.fileData?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='waiting'?' · 等待对方上线后自动下载':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
         inner+=(m.fileData?'<a class="fchip" href="'+m.fileData+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+fileState+'</i>'+(m.fileData?'</a>':'</span>');
       }
       if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]'))inner+=esc(m.text);
@@ -813,9 +814,15 @@ const pullTimers={};
 function showImageLightbox(src){
   if(!src)return;
   let box=document.getElementById('imgLightbox');
-  if(!box){box=document.createElement('div');box.id='imgLightbox';box.className='img-lightbox';box.addEventListener('click',()=>box.classList.remove('open'));document.body.appendChild(box)}
+  if(!box){box=document.createElement('div');box.id='imgLightbox';box.className='img-lightbox';box.addEventListener('click',()=>closeImageLightbox());document.body.appendChild(box)}
   box.innerHTML='<img src="'+esc(src)+'" alt="图片预览">';
   box.classList.add('open');
+  document.body.style.overflow='hidden';
+}
+function closeImageLightbox(){
+  const box=document.getElementById('imgLightbox');
+  if(box)box.classList.remove('open');
+  document.body.style.overflow='';
 }
 function openImagePreview(index){
   const s=sessionFor(current),m=s&&s.msgs&&s.msgs[Number(index)];
@@ -823,8 +830,36 @@ function openImagePreview(index){
   if(!src)return toast('图片尚未就绪，无法预览','err');
   showImageLightbox(src);
 }
-function attachmentPullTipText(kind){return kind==='video'?'对方未响应下载请求，点击重试':'对方未响应下载请求，点击原图重试'}
-async function requestAttachmentPull(key,fileId){
+const pullRetryTimers={};
+const PULL_RETRY_DELAYS=[30000,60000,120000,300000];
+function waitingPullsFor(fp){
+  const out=[];
+  Object.keys(sessions).forEach(sid=>{
+    const f=friend(sid);if(!f||f.fp!==fp)return;
+    (sessions[sid].msgs||[]).forEach(m=>{if(m&&m.attachment&&m.who==='them'&&String(m.attachment.transferState)==='waiting')out.push({key:sid,fileId:String(m.attachment.fileId)})});
+  });
+  return out;
+}
+function scheduleWaitingPull(key,fileId,attempt){
+  const fid=String(fileId||'');clearTimeout(pullRetryTimers[fid]);
+  const s=sessionFor(key),m=s&&s.msgs&&s.msgs.find(item=>item.attachment&&String(item.attachment.fileId)===fid);
+  if(!m||!m.attachment)return;
+  m.attachment=Object.assign({},m.attachment,{transferState:'waiting'});
+  persistState();if(current===key)renderMessages();renderFilesPage();
+  pullRetryTimers[fid]=setTimeout(()=>{delete pullRetryTimers[fid];requestAttachmentPull(key,fid,Number(attempt)||0).catch(()=>{})},PULL_RETRY_DELAYS[Math.min(Math.max(Number(attempt)||0,0),PULL_RETRY_DELAYS.length-1)]);
+}
+async function retryWaitingPullsFor(fp){
+  if(!window.NET)return;
+  waitingPullsFor(fp).forEach(item=>{clearTimeout(pullRetryTimers[item.fileId]);delete pullRetryTimers[item.fileId];requestAttachmentPull(item.key,item.fileId,0).catch(()=>{})});
+}
+function cancelAttachmentPull(key,fileId){
+  const fid=String(fileId||'');clearTimeout(pullTimers[fid]);clearTimeout(pullRetryTimers[fid]);delete pullTimers[fid];delete pullRetryTimers[fid];
+  const s=sessionFor(key),m=s&&s.msgs&&s.msgs.find(item=>item.attachment&&String(item.attachment.fileId)===fid);
+  if(!m||!m.attachment)return;
+  m.attachment=Object.assign({},m.attachment,{transferState:'failed'});
+  persistState();if(current===key)renderMessages();renderFilesPage();
+}
+async function requestAttachmentPull(key,fileId,attempt){
   const s=sessionFor(key),fid=String(fileId||'');if(!s||!fid)return;
   const m=s.msgs.find(item=>item.attachment&&String(item.attachment.fileId)===fid);
   if(!m||!m.attachment||m.who!=='them')return;
@@ -836,18 +871,15 @@ async function requestAttachmentPull(key,fileId){
   persistState();renderMessages();renderFilesPage();
   try{await NET.sendTo(f.fp,{t:'attachment-pull',fileId:fid})}
   catch(error){
-    if(String(m.attachment.transferState)==='pulling'){m.attachment=Object.assign({},m.attachment,{transferState:'failed'});persistState();renderMessages();renderFilesPage()}
-    return toast('下载请求发送失败：'+(error&&error.message||'通道未就绪'),'err');
+    // 发送方离线/通道未就绪：不判失败，进入等待态按退避重试，对端上线后自动完成
+    if(String(m.attachment.transferState)==='pulling')scheduleWaitingPull(key,fid,Number(attempt)||0);
+    return;
   }
   clearTimeout(pullTimers[fid]);
   pullTimers[fid]=setTimeout(()=>{
     delete pullTimers[fid];
     const s2=sessionFor(key),m2=s2&&s2.msgs.find(item=>item.attachment&&String(item.attachment.fileId)===fid);
-    if(m2&&m2.attachment&&String(m2.attachment.transferState)==='pulling'){
-      m2.attachment=Object.assign({},m2.attachment,{transferState:'failed'});persistState();
-      if(current===key)renderMessages();renderFilesPage();
-      toast(attachmentPullTipText(m2.attachment.kind),'err');
-    }
+    if(m2&&m2.attachment&&String(m2.attachment.transferState)==='pulling')scheduleWaitingPull(key,fid,(Number(attempt)||0)+1);
   },20000);
 }
 async function flushOutbox(fp,notify){
@@ -1593,8 +1625,10 @@ function seed(){
         me.deviceLabel = me.deviceLabel || info.deviceLabel || '我的电脑';
         me.servers = Array.isArray(me.servers) && me.servers.length ? me.servers : [{ name: OFFICIAL.name, url: OFFICIAL.url, bootstrapped: false }];
         // B19：旧版本把官方服务写成 localhost；升级后迁移到已部署的官方 Worker，避免继续打到开发端口。
+        // 2026-09-12：官方服务旧地址为 *.workers.dev，在部分网络被 DNS 污染不可达——迁移到 Pages 边缘网关。
         me.servers.forEach(s => {
-          if (s.name === OFFICIAL.name && /^(https?:\/\/)?(localhost|127\.0\.0\.1):8787\/?$/i.test(String(s.url || ''))) {
+          const u = String(s.url || '');
+          if (s.name === OFFICIAL.name && (/^(https?:\/\/)?(localhost|127\.0\.0\.1):8787\/?$/i.test(u) || /\.workers\.dev(\/)?$/i.test(u))) {
             s.url = OFFICIAL.url;
             s.code = null;
             s.bootstrapped = false;
@@ -1862,7 +1896,7 @@ function netOnStatus(fp,st){
   else if(st==='relay'){f.online=true;f.mode='relay';f.lastSeen='现在在线';}
   else if(st==='offline'){f.online=false;f.lastSeen='刚才';}
   else if(st==='connecting'){f.lastSeen='连接中…';}
-  if(st==='direct'||st==='relay')flushOutbox(fp,false);
+  if(st==='direct'||st==='relay'){flushOutbox(fp,false);retryWaitingPullsFor(fp);}
   if(current===friendId(f)){renderBadge();if(f.online)openSessionState();}
   renderSessions();
 }
