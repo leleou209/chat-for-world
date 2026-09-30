@@ -56,6 +56,9 @@ $nodeFiles = @(
   'mobile/net.js',
   'server/src/worker.js',
   'server/src/dos.js',
+  'server/src/shard.js',
+  'server/src/admin-do.js',
+  'server/src/nick-index-do.js',
   'scripts/test-prune.mjs',
   'scripts/test-schema.mjs',
   'scripts/test-recovery.mjs',
@@ -74,6 +77,7 @@ $nodeFiles = @(
   'scripts/test-shard.mjs',
   'scripts/test-cluster-admin.mjs',
   'scripts/test-shard-routing.mjs',
+  'scripts/test-nick-index.mjs',
   'scripts/mutation-check-server.mjs',
   'scripts/mutation-check-docs.mjs',
   'scripts/check-terminology.mjs',
@@ -128,6 +132,10 @@ Add-Check 'AdminDO cluster management regression' ($clusterGate.code -eq 0) ($cl
 # 信令/中继按台分片的入口路由（G4-K04a）：按 to 路由、body 重建、无效码零触达、管理清理扇出。
 $routingGate = Invoke-Capture 'node' @('scripts/test-shard-routing.mjs') $root
 Add-Check 'signal/relay per-server routing regression' ($routingGate.code -eq 0) ($routingGate.text | Select-Object -Last 18)
+# 昵称唯一性锁（G4-K05）：租约三步协议、不 commit 可被第二次注册接管、过期不等于无主、
+# commit/release/adopt 只认持有者、错桶拒收、两条内部回查口与锁本身都要令牌。
+$lockGate = Invoke-Capture 'node' @('scripts/test-nick-index.mjs') $root
+Add-Check 'NickIndex uniqueness lock regression' ($lockGate.code -eq 0) ($lockGate.text | Select-Object -Last 18)
 # 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
 $serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
 Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)
@@ -142,11 +150,11 @@ $bundleOut = Join-Path $root 'output/wd-preflight'
 $serverBundle = Invoke-Capture 'npx.cmd' @('--no-install', 'wrangler', 'deploy', '-c', 'server/wrangler.toml', '--dry-run', '--outdir', 'output/wd-preflight') $root
 $bundleMissing = @()
 if ($serverBundle.code -ne 0) { $bundleMissing += 'wrangler 退出码非 0' }
-foreach ($doClass in @('RegistryDO', 'SignalDO', 'RelayDO', 'AdminDO')) {
+foreach ($doClass in @('RegistryDO', 'SignalDO', 'RelayDO', 'AdminDO', 'NickIndexDO')) {
   $pattern = 'env\.[A-Z_]+ \(' + $doClass + '\)'
   if ($serverBundle.text -notmatch $pattern) { $bundleMissing += ("绑定缺失 " + $doClass) }
 }
-Add-Check 'server worker bundles all four DO bindings' ($bundleMissing.Count -eq 0) (($bundleMissing -join '; ') + ' | ' + ($serverBundle.text | Select-Object -Last 10))
+Add-Check 'server worker bundles all five DO bindings' ($bundleMissing.Count -eq 0) (($bundleMissing -join '; ') + ' | ' + ($serverBundle.text | Select-Object -Last 10))
 if (Test-Path -LiteralPath $bundleOut) { Remove-Item -LiteralPath $bundleOut -Recurse -Force }
 
 $planCheck = Invoke-Capture 'node' @('scripts/check-plan.mjs') $root

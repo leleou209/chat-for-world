@@ -15,13 +15,15 @@ const files = {
   dos: 'server/src/dos.js',
   worker: 'server/src/worker.js',
   shard: 'server/src/shard.js',
-  admin: 'server/src/admin-do.js'
+  admin: 'server/src/admin-do.js',
+  nick: 'server/src/nick-index-do.js'
 };
 const gates = {
   hardening: 'scripts/test-server-hardening.mjs',
   shard: 'scripts/test-shard.mjs',
   cluster: 'scripts/test-cluster-admin.mjs',
-  routing: 'scripts/test-shard-routing.mjs'
+  routing: 'scripts/test-shard-routing.mjs',
+  lock: 'scripts/test-nick-index.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -45,7 +47,7 @@ function writeVerified(rel, text) {
   return lastError;
 }
 const restoreFailures = [];
-// alreadyExiting为真时不能再调 process.exit()（exit 处理器里无效），只能把退出码改红。
+// alreadyExiting 为真时不能再调 process.exit()（exit 处理器里无效），只能把退出码改红。
 function restore(alreadyExiting = false) {
   restoreFailures.length = 0;
   for (const [rel, text] of Object.entries(backups)) {
@@ -72,11 +74,23 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
     process.exit(1);
   });
 }
+// 工作树在这台机器上是 CRLF（core.autocrlf=true；一次 rebase/checkout 就会把文件重写成 CRLF），
+// 而锚点是用 LF 写的。只按一种行尾匹配的话，**所有跨行锚点会集体落空**，现象与
+// 「上一轮残留了变异体」完全一样（本轮就差点又把它误读成实现有 bug）。所以两种行尾都认。
+function needleIn(text, needle) {
+  if (text.includes(needle)) return needle;
+  const other = needle.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
+  return text.includes(other) ? other : null;
+}
+function alignEndings(needle, replacement) {
+  return needle.includes('\r\n') ? replacement.replace(/\r?\n/g, '\r\n') : replacement;
+}
 function mutate(file, from, to) {
   const target = path.join(root, files[file]);
   const text = fs.readFileSync(target, 'utf8');
-  if (!text.includes(from)) throw new Error(`变异锚点未命中：${file} :: ${from.slice(0, 60)}`);
-  const failure = writeVerified(files[file], text.replace(from, to));
+  const needle = needleIn(text, from);
+  if (needle === null) throw new Error(`变异锚点未命中：${file} :: ${from.slice(0, 60)}`);
+  const failure = writeVerified(files[file], text.replace(needle, alignEndings(needle, to)));
   if (failure) throw new Error(`变异写入失败：${files[file]} :: ${String(failure.message || failure)}`);
 }
 function runGate(key) {
@@ -197,18 +211,75 @@ const mutations = [
     from: "export const LEGACY_INSTANCE = 'global';", to: "export const LEGACY_INSTANCE = 'legacy-global';" },
   { label: 'routing：老码长度判定放宽成「剩下的一切都算老码」', gate: 'shard', file: 'shard', expectNamed: ['S-09b'],
     from: '  if (digits === null || digits.length !== USER_DIGITS) return null;', to: '  if (digits === null) return null;' },
+
+  // ── 昵称唯一性锁（G4-K05）────────────────────────────────────────
+  { label: 'lock：claim 把别人的条目也当成可以占（幂等分支吞掉所有持有者）', gate: 'lock', file: 'nick', expectNamed: ['N-04'],
+    from: '    if (existing.routeId === checked.routeId) {', to: '    if (true) {' },
+  { label: 'lock：commit 不校验是不是持有者', gate: 'lock', file: 'nick', expectNamed: ['N-04'],
+    from: "    if (existing.routeId !== checked.routeId) return j({ ok: false, error: 'not the lease holder', state: existing.state }, 409);", to: '' },
+  { label: 'lock：release 允许别人解掉正在持有的租约', gate: 'lock', file: 'nick', expectNamed: ['N-04'],
+    from: "    if (existing.routeId !== checked.routeId) {\n      return j({ ok: false, error: 'not the lease holder', holderState: existing.state }, 409);",
+    to: "    if (false) {\n      return j({ ok: false, error: 'not the lease holder', holderState: existing.state }, 409);" },
+  { label: 'lock：adopt 可以覆盖别人的条目（绕过回查与 CAS）', gate: 'lock', file: 'nick', expectNamed: ['N-04'],
+    from: "    if (existing && existing.routeId !== checked.routeId) {\n      return j({ ok: false, error: 'entry belongs to another holder, use preempt', state: existing.state }, 409);",
+    to: "    if (false) {\n      return j({ ok: false, error: 'entry belongs to another holder, use preempt', state: existing.state }, 409);" },
+  { label: 'lock：preempt 丢掉 CAS（观察值不再比对）', gate: 'lock', file: 'nick', expectNamed: ['N-05'],
+    from: '    if (existing.routeId !== observedId || existing.state !== observedState) {', to: '    if (false) {' },
+  { label: 'lock：租约一律算「还活着」（commit 丢失后无法自愈，原主被自己的僵尸租约绊住）', gate: 'lock', file: 'nick', expectNamed: ['N-03'],
+    from: '    return entry.state === \'leased\' && Number(entry.leaseExpiresAt) > now;', to: '    return entry.state === \'leased\';' },
+  { label: 'lock：分片守卫取消（条目可以写进任意桶）', gate: 'lock', file: 'nick', expectNamed: ['N-09'],
+    from: '    if (expected === null || String(expected) !== String(bucket)) {', to: '    if (expected === null) {' },
+  { label: 'lock：整个 DO 免内部令牌', gate: 'lock', file: 'nick', expectNamed: ['N-10'],
+    from: "    const guard = requireInternalAdmin(request, this.env, sub, '/nick');", to: '    const guard = null;' },
+  { label: 'lock：搜索能看见未提交的 leased 名字', gate: 'lock', file: 'nick', expectNamed: ['N-01'],
+    from: "    if (!existing || existing.state !== 'bound') return j({ ok: true, found: false, routeId: null, fp: null });",
+    to: "    if (!existing) return j({ ok: true, found: false, routeId: null, fp: null });" },
+  { label: 'lock：绑定缺失时编排静默放行（只撤 nickShardCall 那层）', gate: 'lock', file: 'worker', expectNamed: [], equivalent: true,
+    from: "  if (!env.NICKINDEX) return { status: 503, body: { ok: false, error: 'nick index is not bound' }, id: null };",
+    to: "  if (!env.NICKINDEX) return { status: 200, body: { ok: true, found: false }, id: null };" },
+  // 上面那条撤掉的是**第二层**守卫，bootstrapWithLock 开头还有一层同条件的 fail-closed，
+  // 所以撤一层照样 503——这是分层防御的等价变异，登记而不删。真正要证明的是：两层全撤时门禁会红。
+  { label: 'lock：两层 fail-closed 全撤（唯一性检查被整体跳过）', gate: 'lock', file: 'worker', expectNamed: ['N-00'],
+    changes: [
+      { file: 'worker', from: "  if (!env.NICKINDEX) return { status: 503, body: { ok: false, error: 'nick index is not bound' }, id: null };",
+        to: "  if (!env.NICKINDEX) return { status: 200, body: { ok: true, found: false }, id: null };" },
+      { file: 'worker', from: "  if (!env.NICKINDEX) return json({ ok: false, error: 'nickname lock is not bound' }, 503);", to: '' }
+    ] },
+  { label: 'lock：老索引不再首触迁移（K05 之前注册的名字脱离锁保护）', gate: 'lock', file: 'worker', expectNamed: ['N-08'],
+    from: '    if (owner.body.found) {', to: '    if (false && owner.body.found) {' },
+  { label: 'lock：本人给自己已持有的名字重自举被误拒', gate: 'lock', file: 'worker', expectNamed: ['N-06', 'N-07'],
+    from: "      if (owner.body.code !== code) return json({ ok: false, error: 'nick already in use' }, 409);",
+    to: "      return json({ ok: false, error: 'nick already in use' }, 409);" },
+  { label: 'lock：注册表失败后不释放租约（留下占住名字的僵尸锁）', gate: 'lock', file: 'worker', expectNamed: ['N-13'],
+    from: "    await nickShardCall(env, nick, '/release', { nick, routeId: code });", to: '    await Promise.resolve();' },
+  { label: 'lock：改名后不释放旧名字', gate: 'lock', file: 'worker', expectNamed: ['N-06'],
+    from: '    if (priorNick && nickKey(priorNick) !== nickKey(nick)) await releaseNickLock(env, priorNick, code);',
+    to: '    if (false) await releaseNickLock(env, priorNick, code);' },
+  { label: 'lock：取消自举后不释放锁名（与账号侧口径分叉）', gate: 'lock', file: 'worker', expectNamed: ['N-07'],
+    from: '    await releaseNickLock(env, account.body.nick, code);', to: '    await Promise.resolve();' },
+  { label: 'lock：编排前不设边缘限流（一个请求换来数次内部调用）', gate: 'lock', file: 'worker', expectNamed: ['N-14'],
+    from: "  const guarded = edgeGuard(request, 'bootstrap', [`nick:${nickKey(nick)}|bootstrap`, `id:${code}|bootstrap`]);\n  if (guarded) return guarded;", to: '' },
+  { label: 'lock：回查口 /registry/account 免令牌（按号码批量扒他人昵称与 fp）', gate: 'lock', file: 'dos', expectNamed: ['N-11'],
+    from: "      if (sub === '/account' && request.method === 'GET') {\n        const internal = requireInternalAdmin(request, this.env, sub, '/registry');",
+    to: "      if (sub === '/account' && request.method === 'GET') {\n        const internal = null;" },
+  { label: 'lock：回查口 /registry/nick-owner 免令牌（按昵称探测他人是否存在）', gate: 'lock', file: 'dos', expectNamed: ['N-11'],
+    from: "      if (sub === '/nick-owner' && request.method === 'GET') {\n        const internal = requireInternalAdmin(request, this.env, sub, '/registry');",
+    to: "      if (sub === '/nick-owner' && request.method === 'GET') {\n        const internal = null;" },
 ];
 
-// 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到。找不到只有两种可能——
-// 上一轮被中断、源码里还留着变异体（这次就是这个情况），或者源码改到了那条实现而用例过期。
+// 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到（一条变异有多处时逐处检查）。
+// 找不到只有两种可能——上一轮被中断、源码里还留着变异体，或者源码改到了那条实现而用例过期。
 // 两种都不该继续跑：继续跑的代价是把「干净态未全绿」误读成实现有 bug。
-const anchorMisses = mutations.filter(item => !backups[files[item.file]].includes(item.from));
+const editsOf = item => item.changes || [{ file: item.file, from: item.from, to: item.to }];
+const anchorMisses = mutations.flatMap(item =>
+  editsOf(item).filter(edit => needleIn(backups[files[edit.file]], edit.from) === null)
+    .map(edit => ({ label: item.label, file: files[edit.file], anchor: edit.from.slice(0, 70) })));
 if (anchorMisses.length) {
   console.log(JSON.stringify({
     ok: false,
     aborted: 'anchor_preflight',
     hint: '源码可能残留上一轮变异体，或锚点已过期。先比对 git 状态把这几个文件还原成基线，再重跑本检查。',
-    missing: anchorMisses.map(item => ({ label: item.label, file: files[item.file], anchor: item.from.slice(0, 70) })),
+    missing: anchorMisses,
   }, null, 2));
   process.exit(1);
 }
@@ -217,7 +288,10 @@ const results = [];
 for (const item of mutations) {
   restore();
   try {
-    mutate(item.file, item.from, item.to);
+    // 一条变异可以改多处（changes 数组）。防御常常是分层的：只撤其中一层时另一层仍然兜得住，
+    // 那不是门禁空转而是等价变异；要证明这组防御整体可失败，必须有一条把它们**全部**撤掉的变异。
+    const edits = item.changes || [{ file: item.file, from: item.from, to: item.to }];
+    for (const edit of edits) mutate(edit.file, edit.from, edit.to);
     const outcome = runGate(item.gate);
     const red = outcome.code !== 0;
     results.push({
@@ -238,7 +312,7 @@ let restoredByteIdentical = true;
 for (const [rel, text] of Object.entries(backups)) {
   if (fs.readFileSync(path.join(root, rel), 'utf8') !== text) restoredByteIdentical = false;
 }
-const cleanOutcome = { hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code, routing: runGate('routing').code };
+const cleanOutcome = { hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code, routing: runGate('routing').code, lock: runGate('lock').code };
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');
 if (Object.values(cleanOutcome).some(code => code !== 0)) problems.push('干净态未全绿：' + JSON.stringify(cleanOutcome));

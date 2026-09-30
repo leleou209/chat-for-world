@@ -87,7 +87,9 @@ function registryRateRule(sub) {
 // randomCode 一起导出不是为了复用发放逻辑，而是让 test-shard-routing 能拿**真实发放形状**的码
 // 去压路由：路由号规则刚从 6 位换成 n+6，只有把生成器和路由器放进同一条门禁，
 // 才能在换规则当天就发现「现网每个账号都连不上」。
-export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode };
+// nickKey 导出给 NickIndexDO 复用：昵称归一形必须有且只有一份定义，否则「账号侧认为同名的两个昵称」
+// 与「锁侧认为不同的两个昵称」就成了两套真值——建构 104 那类第二接缝的数据层翻版。
+export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey };
 
 // Durable Objects 的 storage.list 默认每页只返回 1000 个键。任何需要遍历全量的路径必须显式带游标翻页，
 // 否则会在第 1000 条之后静默少处理——管理员据此得出“已清理全部”的结论是错的。
@@ -215,6 +217,20 @@ export class RegistryDO {
       if (sub === '/verify' && request.method === 'POST') return await this.verify(body);
       if (sub === '/prune' && request.method === 'POST') return await this.prune(await request.json());
       if (sub === '/reset' && request.method === 'POST') return await this.resetAll();
+      // 内部专用两条（G4-K05）：NickIndex 锁判定「条目在但人没了」要回查账号是否真实存在，
+      // 以及老索引首次触碰时把已占用的昵称迁移进锁。两个口都能按 code 或昵称拿到 nick/fp，
+      // 比公开面更宽，所以在这里**单独**再要一次内部令牌——不能指望 internalAdminGuard，
+      // 它只认 /reset 与 /prune，覆盖不到新子路径（建构 111 就是这么差点把整个 AdminDO 写成免认证）。
+      if (sub === '/account' && request.method === 'GET') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.account(url.searchParams.get('code'));
+      }
+      if (sub === '/nick-owner' && request.method === 'GET') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.nickOwner(url.searchParams.get('nick'));
+      }
       return j({ ok: false, error: 'unknown registry endpoint', sub }, 404);
     } catch (e) {
       return j({ ok: false, error: String(e && e.message || e) }, 400);
@@ -323,6 +339,29 @@ export class RegistryDO {
   async userByNickAny(nick) {
     const any = await this.resolveNick(nick, { listedOnly: false });
     return any[0] || null;
+  }
+
+  /**
+   * 内部回查：这个路由号在**这一台**上是否真实存在。NickIndex 自己答不了这个问题
+   * （跨 DO 没有查询接缝），而「条目在、人没了」正是租约协议要自愈的那种失败（plan.md §14.4）。
+   */
+  async account(code) {
+    const wanted = String(code || '').trim();
+    const u = wanted ? await this.userByCode(wanted) : null;
+    if (!u) return j({ ok: true, exists: false, code: wanted });
+    return j({ ok: true, exists: true, code: u.code, fp: u.fp, nick: u.nick || null, listed: !!u.listed });
+  }
+
+  /**
+   * 内部查询：按建构 104 那份本机索引，这个昵称当前归谁。
+   * 口径与 `bootstrap` 自己的重名检查**逐字一致**（只看 listed 的账号）——取消自举的账号保留索引
+   * 用于「昵称+密码」找回身份，但不再占住显示名。两份口径若不一致，就会出现「锁说有主、账号说没主」
+   * 的对不上账，而那种不一致只会表现为随机注册失败。
+   */
+  async nickOwner(nick) {
+    const owner = await this.userByNick(String(nick || '').trim());
+    if (!owner) return j({ ok: true, found: false, code: null, fp: null });
+    return j({ ok: true, found: true, code: owner.code, fp: owner.fp, nick: owner.nick });
   }
   // 路由号是对外可见的账号标识，随机源必须是 CSPRNG：可预测的码意味着可预先算出他人的路由号。
   async genCode() {
