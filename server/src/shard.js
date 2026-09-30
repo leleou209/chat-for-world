@@ -90,6 +90,24 @@ export function formatRouteId(server, user) {
 }
 
 /**
+ * 显示用分组：服务器号与用户位之间空一格，用户位再按 3+3 断两组。
+ *   1 + 111111 → `1 111 111`　　14 + 121212 → `14 121 212`
+ *
+ * 两个刻意的设计：
+ * ① **可逆**。`parseRouteId` 会去掉 ASCII 空格，所以从界面上连着空格一起复制、粘回登录框，
+ *    解析出来的还是同一个号。分组不该要求用户自己去掉空格。
+ * ② **第一个空格就是 n+6 的分界**。读的人不必数位数就知道服务器号到哪为止——这正是
+ *    §14.2 说的「排号对用户有意义」在显示层的兑现。
+ * 用户位必须重新补齐到 6 位：走数值会丢掉前导零，`1 000 001` 变成 `1 1` 是这类代码最经典的错。
+ */
+export function displayRouteId(input) {
+  const parsed = parseRouteId(input);
+  if (parsed === null) return null;
+  const tail = String(parsed.user).padStart(USER_DIGITS, '0');
+  return `${parsed.server} ${tail.slice(0, 3)} ${tail.slice(3)}`;
+}
+
+/**
  * 一个昵称在集群内应落在哪个 NickIndex 分片。与路由号无关，所以放这里而不是各算各的。
  *
  * 先转 UTF-8 再哈希：昵称是用户可控的中文，按 UTF-16 码元只取低字节会让低字节相同的字符

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import {
   USER_DIGITS, USER_MODULUS, MAX_TOTAL_DIGITS, RESERVED_USER_SLOTS,
-  parseRouteId, formatRouteId, shardOf, shardIdFor, isValidRouteId, nickShardOf
+  parseRouteId, formatRouteId, shardOf, shardIdFor, isValidRouteId, nickShardOf, displayRouteId
 } from '../server/src/shard.js';
 
 const gates = [];
@@ -166,9 +166,41 @@ gate('S-07 nickShardOf 对中文昵称稳定且分布不塌', () => {
     `170 个仅高位字节不同的昵称只落在 ${highOnly.size} 个桶：哈希很可能在按 UTF-16 码元截断低字节`);
 });
 
+/* ── S-08 显示分组：形状、可逆、前导零 ───────────────────────────── */
+gate('S-08 displayRouteId 形状正确且可逆', () => {
+  assert.equal(displayRouteId('1111111'), '1 111 111');
+  assert.equal(displayRouteId('14121212'), '14 121 212');
+  assert.equal(displayRouteId(1111111), '1 111 111');            // 数字入参同样工作
+  assert.equal(displayRouteId('14 121 212'), '14 121 212');      // 已分组的再分组要幂等
+});
+gate('S-08b 前导零必须保住（走数值最容易丢的东西）', () => {
+  assert.equal(displayRouteId(formatRouteId(1, 1)), '1 000 001');
+  assert.equal(displayRouteId(formatRouteId(42, 7)), '42 000 007');
+  assert.equal(displayRouteId(formatRouteId(999999, 123456)), '999999 123 456');
+  // 用户位永远占 6 位数字 + 一个内部空格 ⇒ 显示串固定 2 个空格，第一个空格即 n+6 分界
+  for (const user of [1, 99, 999, 12345, 999998]) {
+    const shown = displayRouteId(formatRouteId(7, user));
+    assert.equal((shown.match(/ /g) || []).length, 2, `分组空格数不对：${shown}`);
+    assert.equal(shown.split(' ')[1].length + shown.split(' ')[2].length, USER_DIGITS,
+      `用户位没补齐到 ${USER_DIGITS} 位：${shown}`);
+  }
+});
+gate('S-08c 显示串粘回登录框必须解析回同一个号（可逆性）', () => {
+  for (const server of [1, 7, 14, 99, 999999]) {
+    for (const user of [1, 42, 111111, 500000, 999998]) {
+      const code = formatRouteId(server, user);
+      const shown = displayRouteId(code);
+      const back = parseRouteId(shown);
+      assert.deepEqual(back, { server, user, digits: code }, `往返断了：${code} → "${shown}" → ${JSON.stringify(back)}`);
+    }
+  }
+  assert.equal(displayRouteId('588459'), null);                  // 旧 6 位码不可显示，也不该被显示成合法的
+  assert.equal(displayRouteId('1000000'), null);                 // 保留用户位
+});
+
 const failed = gates.filter(item => !item.ok);
 console.log(`\n汇总：${gates.length - failed.length}/${gates.length} 通过`
   + `｜夹具=9 个 rank（含 1/14/999999）｜覆盖=用户原始例子,多rank往返,随机往返,拒绝集19项,接受集7项,`
-  + `容量非编解码职责,精度安全,分片稳定性,昵称桶分布`);
+  + `容量非编解码职责,精度安全,分片稳定性,昵称桶分布,显示分组形状/前导零/可逆往返`);
 if (failed.length) { console.log('失败项：' + failed.map(i => i.name).join(' · ')); process.exitCode = 1; }
 else console.log('PASS');
