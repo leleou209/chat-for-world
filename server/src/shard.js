@@ -138,6 +138,16 @@ export function displayRouteId(input) {
   return `${parsed.server} ${tail.slice(0, 3)} ${tail.slice(3)}`;
 }
 
+function fnv1a32(text) {
+  const bytes = new TextEncoder().encode(text);
+  let hash = 0x811c9dc5;
+  for (const byte of bytes) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash;
+}
+
 /**
  * 一个昵称在集群内应落在哪个 NickIndex 分片。与路由号无关，所以放这里而不是各算各的。
  *
@@ -148,11 +158,28 @@ export function displayRouteId(input) {
 export function nickShardOf(nickKey) {
   const text = String(nickKey || '');
   if (!text) return null;
-  const bytes = new TextEncoder().encode(text);
-  let hash = 0x811c9dc5;
-  for (const byte of bytes) {
-    hash ^= byte;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return String(hash % 256);
+  return String(fnv1a32(text) % 256);
+}
+
+/**
+ * 老 6 位码的规范形：去掉 ASCII 空格后必须恰好 6 位数字。
+ *
+ * 这里**不能**复用 `parseRouteId`：老生成器没有保留位概念，`000000`/`999999` 也可能是真实账号；
+ * 而 `n+6` 规则会把 6 位码整段当成用户位、服务器号为空而判非法。别名目录要服务的是这些
+ * 真实存在过的地址，所以它只认「6 位数字」这一件事，不做任何新格式的合法性判断。
+ */
+export function legacyCodeKey(input) {
+  if (typeof input !== 'string' && typeof input !== 'number') return null;
+  const text = String(input).replace(SPACES, '');
+  if (text.length !== USER_DIGITS || !ASCII_DIGITS_ONLY.test(text)) return null;
+  return text;
+}
+
+/**
+ * 老 6 位码 → 新路由号的别名目录分片。键必须用规范形算，否则 `588 459` 与 `588459`
+ * 会落进两个桶，同一份别名被写成两份。
+ */
+export function aliasShardOf(input) {
+  const key = legacyCodeKey(input);
+  return key === null ? null : String(fnv1a32(key) % 256);
 }

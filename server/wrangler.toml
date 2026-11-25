@@ -10,7 +10,8 @@ bindings = [
   { name = "SIGNAL",   class_name = "SignalDO" },
   { name = "RELAY",    class_name = "RelayDO" },
   { name = "ADMIN",    class_name = "AdminDO" },
-  { name = "NICKINDEX", class_name = "NickIndexDO" }
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS", class_name = "AliasDO" }
 ]
 
 [[migrations]]
@@ -31,6 +32,11 @@ new_classes = ["AdminDO"]
 tag = "v3"
 new_classes = ["NickIndexDO"]
 
+# AliasDO 是 G4-K04c 新增的换号别名目录。同样必须另开 tag；未跑迁移前换号会 fail-closed。
+[[migrations]]
+tag = "v4"
+new_classes = ["AliasDO"]
+
 # 本地开发端口
 [dev]
 port = 8787
@@ -47,7 +53,8 @@ bindings = [
   { name = "SIGNAL",   class_name = "SignalDO" },
   { name = "RELAY",    class_name = "RelayDO" },
   { name = "ADMIN",    class_name = "AdminDO" },
-  { name = "NICKINDEX", class_name = "NickIndexDO" }
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS", class_name = "AliasDO" }
 ]
 [env.dev.vars]
 CFW_ENV = "dev"
@@ -60,7 +67,8 @@ bindings = [
   { name = "SIGNAL",   class_name = "SignalDO" },
   { name = "RELAY",    class_name = "RelayDO" },
   { name = "ADMIN",    class_name = "AdminDO" },
-  { name = "NICKINDEX", class_name = "NickIndexDO" }
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS", class_name = "AliasDO" }
 ]
 [env.staging.vars]
 CFW_ENV = "staging"
@@ -74,7 +82,8 @@ bindings = [
   { name = "SIGNAL",   class_name = "SignalDO" },
   { name = "RELAY",    class_name = "RelayDO" },
   { name = "ADMIN",    class_name = "AdminDO" },
-  { name = "NICKINDEX", class_name = "NickIndexDO" }
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS", class_name = "AliasDO" }
 ]
 [env.production.vars]
 CFW_ENV = "production"

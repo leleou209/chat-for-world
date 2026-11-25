@@ -4,11 +4,11 @@
 >
 > **状态以 `plan.md` 最新审计为准。** 历史里的“完成”表示当时的代码建构或局部验收，不等于双设备通过，更不等于可发布。
 
-## 1. 当前真实状态（2026-09-11）
+## 1. 当前真实状态（2026-10-21）
 
 | 能力层 | 已写代码 | 已验证证据 | 当前状态 | 尚缺证据/工作 |
 | --- | --- | --- | --- | --- |
-| Cloudflare Worker / RegistryDO / SignalDO / RelayDO / 移动网关 | 有 | 线上接口、错误码、心跳、网关冒烟；本地限流 429/Retry-After、schema 负向和半年清退模拟；2026-09-30 建构 104 封堵五项 P0（管理面绕过、昵称全表扫描、分页截断、连接抢占 DoS、路由号随机源）并有 6/6 变异检查的可失败门禁 | **局部验证** | 真认证（连接与发送无密钥持有证明）、生产压测、配额观测、生产运维审计 |
+| Cloudflare Worker / RegistryDO / SignalDO / RelayDO / AliasDO / 移动网关 | 有 | 线上接口、错误码、心跳、网关冒烟；本地限流 429/Retry-After、schema 负向和半年清退模拟；2026-09-30 建构 104 封堵五项 P0（管理面绕过、昵称全表扫描、分页截断、连接抢占 DoS、路由号随机源）并有 6/6 变异检查的可失败门禁；建构 117 落地存量老号被动换号与旧码别名投递（`AliasDO` 256 桶、180 天 TTL、`test-renumber` 9/9、变异检查 70/70） | **局部验证** | 真认证（连接与发送无密钥持有证明）、生产压测、配额观测、生产运维审计；migration `v4` 与存量换号尚未上真机验收 |
 | Windows 身份、账号、聊天、通讯录、空间、文件页、托盘 | 有 | 浏览器走查、语法检查、统一构建、单台 ADB 预检；最新桌面 token 已写入 | **局部验证** | 最新双主题/禁用态截图、头像与 Logo 多尺寸、干净安装回归 |
 | E2E 文字消息、回执、P2P/Relay | 有 | CDP 驱动真实 Electron 双实例联测 15/15（`output/verification/G5/20260910-desktop-joint/`，含持久化回归）；桌面 Electron↔Android 模拟器 APK 实链路配对 13/13（双向加密消息、验证码加好友、已读回执、空间同步，`output/verification/G5/20260911-emulator-mobile/`） | **局部验证** | 两台真实设备/不同网络最终回归 |
 | 图片与文件消息 | 有 | 新消息使用 `fileId` 元数据、桌面加密缓存、Windows 接收分块独立加密落盘、移动 IndexedDB 二进制 `Blob`/`ArrayBuffer` 缓存与分块暂存；恢复发送优先按 Blob slice 读取，网络 envelope 仍在边界编码；图片增加受限缩略图即时预览；桌面/移动端接入本地“我的共享”并发槽位和无产品文件大小上限的资源保护；移动已落盘附件增加 Web Share API 入口并保留下载回退；附件断点续传协商已接线；桌面→模拟器移动端 200KB（5×48000B 分块）中转传输逐字节一致并标记已下载（`output/verification/G5/20260911-emulator-mobile/`）；`scripts/test-attachments.cjs`、`test-attachment-schema.mjs`、`test-attachment-thumbnail.mjs`、`test-attachment-controls.mjs`、`test-share-queue.mjs`、`test-attachment-resource-guards.mjs`、`test-attachment-resume.mjs`、`test-mobile-attachment-binary.mjs`、`test-mobile-file-share.mjs` 覆盖缓存恢复、乱序/重复/缺块、SHA-256、字段拒绝、缩略图边界、本地暂停/继续/取消、并发调度 wiring、资源保护负向路径、续传 wiring、二进制本地缓存、Blob 分块读取和分享 wiring | **局部验证** | 旧消息迁移、10 MB 级双向传输、原图替换、UI 边界仍临时生成 Data URL、断网/重启双设备恢复、远端申请者历史/队列公平性、流式大文件压力和双设备证据；移动缓存 Keystore 加密、真实 Android 分享面板和下载管理仍待 G3 |
@@ -41,6 +41,7 @@ chat for world 是个人/小圈子的隐私聊天软件：Windows 使用 Electro
 - **附件边界**：新发送的图片/文件以 `fileId` 元数据消息关联独立的本地缓存，再经加密 envelope 按约 48 KB 字符分块传输；桌面缓存使用 `safeStorage` 包装文件密钥，Windows 接收端已经按块独立加密落盘并在完成时按序合并，移动试用壳新增 IndexedDB 分块暂存，仅在完成阶段组装 Data URL。当前已有直连背压、Relay 超时/有限重试、接收超时、SHA-256 校验、本地传输队列、接收端 `attachment-ack`、本地暂停/继续/取消和回退路径资源保护；附件正文不进入消息存档，任务按目标串行重试。旧历史和兼容输入仍可能包含 Data URL，移动数据库级加密、断点续传、完整失败恢复和双设备验收尚未闭合，因此不能标为产品完成。
 - **本地化与多账号**：聊天、好友、空间和文件元数据优先本地保存；Windows 已有 DPAPI 加密存档和账号目录，移动身份 JSON 已有 Android Keystore bridge，原生多账号隔离仍未实现。
 - **服务器保留**：用户通常不主动注销或清除本地账本；管理员可定期清退超过 6 个月未上线的服务器登记、路由和临时元数据，不删除设备本地聊天、空间或附件。
+- **旧路由号与换号**：存量 6 位码账号下次登录时由服务端被动换成集群码，旧号在 180 天内仍是有效投递地址（`AliasDO` 解析后改写路由）。双端会同步本机存档并提示新号、自动复制；旧号到期后投递明确返回「对方已更换路由号」，不静默丢弃。
 - **FCM 边界**：仅用于未来视频电话等紧急控制请求和安全提醒，不用于文字离线消息，也不承载消息明文。
 - **桌面导航**：顶栏为聊天、通讯录、空间、文件管理；左侧是对应二级列表，右侧是选中项三级详情；飞页用于添加联系人、资料卡、设置和账号切换。
 

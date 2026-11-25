@@ -59,6 +59,7 @@ $nodeFiles = @(
   'server/src/shard.js',
   'server/src/admin-do.js',
   'server/src/nick-index-do.js',
+  'server/src/alias-do.js',
   'scripts/test-prune.mjs',
   'scripts/test-schema.mjs',
   'scripts/test-recovery.mjs',
@@ -79,6 +80,7 @@ $nodeFiles = @(
   'scripts/test-shard-routing.mjs',
   'scripts/test-nick-index.mjs',
   'scripts/test-user-sharding.mjs',
+  'scripts/test-renumber.mjs',
   'scripts/lib/server-doubles.mjs',
   'scripts/mutation-check-server.mjs',
   'scripts/mutation-check-docs.mjs',
@@ -141,6 +143,9 @@ Add-Check 'NickIndex uniqueness lock regression' ($lockGate.code -eq 0) ($lockGa
 # 账号存储按台分片与每台 100 人硬上限（G4-K04b）：并发不超卖、用户位散开、满台换台与追加。
 $capacityGate = Invoke-Capture 'node' @('scripts/test-user-sharding.mjs') $root
 Add-Check 'per-server account capacity regression' ($capacityGate.code -eq 0) ($capacityGate.text | Select-Object -Last 18)
+# 存量账号被动换号与旧号投递（G4-K04c）：别名状态机、旧码 send/ws、180 天点名失败、失败补偿、并发不重复。
+$renumberGate = Invoke-Capture 'node' @('scripts/test-renumber.mjs') $root
+Add-Check 'legacy route-id renumbering and alias delivery' ($renumberGate.code -eq 0) ($renumberGate.text | Select-Object -Last 20)
 # 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
 $serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
 Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)
@@ -155,11 +160,11 @@ $bundleOut = Join-Path $root 'output/wd-preflight'
 $serverBundle = Invoke-Capture 'npx.cmd' @('--no-install', 'wrangler', 'deploy', '-c', 'server/wrangler.toml', '--dry-run', '--outdir', 'output/wd-preflight') $root
 $bundleMissing = @()
 if ($serverBundle.code -ne 0) { $bundleMissing += 'wrangler 退出码非 0' }
-foreach ($doClass in @('RegistryDO', 'SignalDO', 'RelayDO', 'AdminDO', 'NickIndexDO')) {
+foreach ($doClass in @('RegistryDO', 'SignalDO', 'RelayDO', 'AdminDO', 'NickIndexDO', 'AliasDO')) {
   $pattern = 'env\.[A-Z_]+ \(' + $doClass + '\)'
   if ($serverBundle.text -notmatch $pattern) { $bundleMissing += ("绑定缺失 " + $doClass) }
 }
-Add-Check 'server worker bundles all five DO bindings' ($bundleMissing.Count -eq 0) (($bundleMissing -join '; ') + ' | ' + ($serverBundle.text | Select-Object -Last 10))
+Add-Check 'server worker bundles all six DO bindings' ($bundleMissing.Count -eq 0) (($bundleMissing -join '; ') + ' | ' + ($serverBundle.text | Select-Object -Last 10))
 if (Test-Path -LiteralPath $bundleOut) { Remove-Item -LiteralPath $bundleOut -Recurse -Force }
 
 $planCheck = Invoke-Capture 'node' @('scripts/check-plan.mjs') $root

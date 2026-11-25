@@ -16,7 +16,8 @@ const files = {
   worker: 'server/src/worker.js',
   shard: 'server/src/shard.js',
   admin: 'server/src/admin-do.js',
-  nick: 'server/src/nick-index-do.js'
+  nick: 'server/src/nick-index-do.js',
+  alias: 'server/src/alias-do.js'
 };
 const gates = {
   hardening: 'scripts/test-server-hardening.mjs',
@@ -24,7 +25,8 @@ const gates = {
   cluster: 'scripts/test-cluster-admin.mjs',
   routing: 'scripts/test-shard-routing.mjs',
   lock: 'scripts/test-nick-index.mjs',
-  capacity: 'scripts/test-user-sharding.mjs'
+  capacity: 'scripts/test-user-sharding.mjs',
+  alias: 'scripts/test-renumber.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -177,11 +179,11 @@ const mutations = [
   { label: 'cluster：缺绑定时崩溃而不是 503', gate: 'cluster', file: 'worker', expectNamed: ['A-07c'],
     from: "      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);", to: '' },
   { label: 'routing：/ws 退回单一 global 实例', gate: 'routing', file: 'worker', expectNamed: ['R-01b'],
-    from: '    const id = routingInstanceFor(code);', to: "    const id = 'user-global';" },
+    from: '    const id = routingInstanceFor(target.code);', to: "    const id = 'user-global';" },
   { label: 'routing：/send 退回单一 global 实例', gate: 'routing', file: 'worker', expectNamed: ['R-01'],
-    from: '  const id = routingInstanceFor(to);', to: "  const id = 'user-global';" },
+    from: '  const id = routingInstanceFor(target.code);', to: "  const id = 'user-global';" },
   { label: 'routing：/send 按 from 而非 to 路由', gate: 'routing', file: 'worker', expectNamed: ['R-01'],
-    from: '  const id = routingInstanceFor(to);', to: '  const id = routingInstanceFor(JSON.parse(raw).from);' },
+    from: '  const id = routingInstanceFor(target.code);', to: '  const id = routingInstanceFor(JSON.parse(raw).from);' },
   {
     // 最阴险的一种：读过 body 算完分片键后，把**原始 request** 转发出去，
     // 流已耗尽 → DO 收到空 body。线上表现为「send 全部静默失败」，却没有任何异常抛出。
@@ -190,7 +192,7 @@ const mutations = [
     to: 'return ns.get(ns.idFromName(withBody.id)).fetch(request);'
   },
   { label: 'routing：notify-add 按发起方码定位分片（改坏真实路由决策）', gate: 'routing', file: 'worker', expectNamed: ['R-04'],
-    from: '      const targetShard = routingInstanceFor(vj.code);', to: '      const targetShard = routingInstanceFor(body.fromCode);' },
+    from: '      const targetShard = routingInstanceFor(target.code);', to: '      const targetShard = routingInstanceFor(body.fromCode);' },
   { label: 'routing：/admin/reset 不清注册表（分片上的账号留着却报成功）', gate: 'routing', file: 'worker', expectNamed: ['R-05b'],
     from: "        targets.push({ kind: 'registry', promise: env.REGISTRY.get(env.REGISTRY.idFromName(name)).fetch(new Request('https://internal/registry/reset', { method: 'POST', headers: internal })) });",
     to: '        // 漏掉注册表' },
@@ -271,7 +273,7 @@ const mutations = [
   { label: 'capacity：建号临界区退化为并发起跑（超卖）', gate: 'capacity', file: 'dos', expectNamed: ['U-02'],
     from: '    const run = this.creationChain.then(fn, fn);', to: '    const run = Promise.resolve().then(fn, fn);' },
   { label: 'capacity：不再判容量上限', gate: 'capacity', file: 'dos', expectNamed: ['U-01'],
-    from: '      if (used >= MAX_ACCOUNTS_PER_SERVER) {', to: '      if (false) {' },
+    from: '      if (used >= MAX_ACCOUNTS_PER_SERVER) {\n        return j({ ok: false, reason: \'server-full\', error: \'server at capacity\', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);\n      }\n      const code = await this.genCode();\n      const u = {', to: '      if (false) {\n        return j({ ok: false, reason: \'server-full\', error: \'server at capacity\', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);\n      }\n      const code = await this.genCode();\n      const u = {' },
   { label: 'capacity：计数键丢失时当成 0（住满的机器重新开门）', gate: 'capacity', file: 'dos', expectNamed: ['U-06'],
     from: "    const stored = await this.state.storage.get(COUNT_KEY);\n    if (Number.isInteger(stored) && stored >= 0) return stored;\n    const entries = await listAll(this.state.storage, 'user:');\n    return entries.length;",
     to: '    const stored = await this.state.storage.get(COUNT_KEY);\n    return Number.isInteger(stored) && stored >= 0 ? stored : 0;' },
@@ -293,6 +295,26 @@ const mutations = [
     from: "    if (!(parsed && parsed.reason === 'server-full')) {", to: '    if (true) {' },
   { label: 'capacity：新注册不经 AdminDO 直接投旧实例', gate: 'hardening', file: 'worker', expectNamed: ['G-01b'],
     from: '      return identityNewAccount(request, env, raw);', to: '      return legacy();' },
+
+  // ── 存量账号换号与旧号投递（G4-K04c）────────────────────────
+  { label: 'alias：首次旧码 identity 不再触发换号（存量账号永远留在 global）', gate: 'alias', file: 'worker', expectNamed: ['R-01'],
+    from: '  const result = await renumberLegacyAccount(env, oldCode, body.fp);',
+    to: '  const result = { code: oldCode };' },
+  { label: 'alias：/send 不再查别名目录（旧码投递落回已退役的 global）', gate: 'alias', file: 'worker', expectNamed: ['R-01'],
+    from: '  const target = await aliasTarget(env, parsed.to);\n  if (target.expired) return { error: \'recipient-renumbered\', reason: \'recipient-renumbered\', status: 410, previousCode: parsed.to };',
+    to: '  const target = { code: parsed.to };\n  if (false) return { error: \'recipient-renumbered\', reason: \'recipient-renumbered\', status: 410, previousCode: parsed.to };' },
+  { label: 'alias：commit 不校验租约持有者（别人铸的号也能把旧码接走）', gate: 'alias', file: 'alias', expectNamed: ['A-00'],
+    from: '    if (existing.routeId !== checked.routeId) return j({ ok: false, error: \'not the lease holder\', state: existing.state }, 409);',
+    to: '    if (false) return j({ ok: false, error: \'not the lease holder\', state: existing.state }, 409);' },
+  { label: 'alias：昵称 rekey 不校验 from（第三方能把别人的名字改到任意新号）', gate: 'alias', file: 'nick', expectNamed: ['R-01'],
+    from: "    if (existing.routeId !== from) {\n      return j({ ok: false, error: 'nick is held by another route id', holderState: existing.state }, 409);\n    }",
+    to: '' },
+  { label: 'alias：leased 时不看旧记录墓碑就直接 commit（旧账号还活着就把别名钉死）', gate: 'alias', file: 'worker', expectNamed: ['R-08'],
+    from: '    const hint = account.body && account.body.renumberedTo;\n    if (hint === info.routeId) {',
+    to: '    const hint = account.body && account.body.renumberedTo;\n    if (true) {' },
+  { label: 'alias：恢复路径跳过 retire/rekey，直接放行到新号（旧记录继续活着）', gate: 'alias', file: 'worker', expectNamed: ['R-08'],
+    from: '        const finished = await finishRenumber(env, exported.body.user, info.routeId);',
+    to: '        const finished = { ok: true, aliasPending: false };' },
 ];
 
 // 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到（一条变异有多处时逐处检查）。

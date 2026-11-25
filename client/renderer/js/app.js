@@ -228,10 +228,11 @@ async function wzFinish(skipped){
       // 双端统一：注册携带登录密码与加密恢复包，服务器不保存明文密码或私钥
       let recovery=null;
       try{ recovery=await window.cfw.identity.createRecovery(password); }catch(e){ throw new Error('生成恢复包失败：'+e.message); }
-      const d=await api('/identity',{method:'POST',body:JSON.stringify({fp:me.fp,pub:realPub,password,recovery,...devicePayload(realDevice)})});
+      const d=await api('/identity',{method:'POST',body:JSON.stringify({code:me.code||undefined,fp:me.fp,pub:realPub,password,recovery,...devicePayload(realDevice)})});
       me.code=d.code;
       target.code=d.code;
       if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick});
+      if(d.previousCode)await applyRouteIdChange(d,{reconnect:false});
       step('已连接 '+target.url+'（本机指纹 '+me.fp+'）');
       step('服务器发放路由号 ✓');
     }catch(err){
@@ -1438,6 +1439,7 @@ async function refreshPresence(){
     const d=await api('/heartbeat',{method:'POST',body:JSON.stringify({code,...devicePayload(info)})});
     s.bootstrapped=!!d.listed;
     if(d.nick)me.nick=d.nick;
+    if(d.previousCode)await applyRouteIdChange(d);
     renderIdentity();renderServers();persistState();
   }catch(e){
     // 云端注册表被清理或账号迁移后，本地旧路由号会变成 unknown code。
@@ -1456,8 +1458,9 @@ async function saveRecoveryPassword(){
   if(password!==confirm){toast('两次输入的密码不一致','err');return}
   if(!me||!me.fp||!me.code){toast('当前账号尚未连接服务器','err');return}
   try{
-    const info=await window.cfw.identity.get(),recovery=await window.cfw.identity.createRecovery(password),d=await api('/identity',{method:'POST',body:JSON.stringify({fp:info.fp,pub:info.pub,password,recovery,...devicePayload(info)})});
+    const info=await window.cfw.identity.get(),recovery=await window.cfw.identity.createRecovery(password),d=await api('/identity',{method:'POST',body:JSON.stringify({code:me.code||undefined,fp:info.fp,pub:info.pub,password,recovery,...devicePayload(info)})});
     if(!d.ok)throw new Error(d.error||'服务器拒绝保存');
+    if(d.previousCode)await applyRouteIdChange(d);
     toast('登录密码已更新，可在移动端恢复此身份','ok');
     $('recoveryPassword').value='';$('recoveryConfirm').value='';
   }catch(err){toast('恢复密码保存失败：'+err.message,'err')}
@@ -1518,8 +1521,9 @@ async function connectServer(i){
   try{
     setActiveServer(s);
     const info=await window.cfw.identity.get();
-    const d=await api('/identity',{method:'POST',body:JSON.stringify({fp:info.fp,pub:info.pub,...devicePayload(info)})});
+    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:me.code||undefined,fp:info.fp,pub:info.pub,...devicePayload(info)})});
     s.code=d.code;me.code=d.code;me.fp=info.fp;me.pub=info.pub;me.deviceId=info.deviceId;me.deviceLabel=info.deviceLabel||'我的电脑';me.cur=i;
+    if(d.previousCode)await applyRouteIdChange(d,{reconnect:false});
     s.bootstrapped=false;
     try{
       const hb=await api('/heartbeat',{method:'POST',body:JSON.stringify({code:s.code,...devicePayload(info)})});
@@ -1657,6 +1661,26 @@ function seed(){
 
 /* ===== B12：本地加密持久化（防抖全量保存；图片/文件本体不入盘，正式版分块落盘） ===== */
 let saveTimer=null;
+// 服务端把旧 6 位路由号被动换成了集群码（G4-K04c）。本地必须三处同时收敛：
+// 内存 me.code、当前服务器条目、身份存储；否则下次心跳/连接仍拿旧号，界面却显示新号。
+async function applyRouteIdChange(data,{reconnect=true}={}){
+  const next=data&&data.code,prev=data&&data.previousCode;
+  if(!next||!prev||next===prev)return false;
+  const stale=new Set([prev,me.code].filter(Boolean));
+  me.code=next;
+  (me.servers||[]).forEach(s=>{if(s&&stale.has(s.code))s.code=next});
+  if(window.cfw&&window.cfw.identity){try{await window.cfw.identity.set({code:next})}catch(e){}}
+  persistState();renderIdentity();renderServers();
+  if(reconnect&&window.NET&&me.code){
+    NET.stop&&NET.stop();
+    NET.setMe({code:me.code,fp:me.fp,nick:me.nick,pub:me.pub,deviceId:me.deviceId});
+    NET.init({code:me.code,fp:me.fp,deviceId:me.deviceId});
+    syncOwnDeviceSessions().catch(()=>{});
+  }
+  copyText(next);
+  toast(`路由号已更换：${next}（旧号 ${prev} 仍可投递 180 天），新号已复制`,'ok');
+  return true;
+}
 function persistState(){
   if(!me||!(window.cfw&&window.cfw.appstore))return;
   clearTimeout(saveTimer);

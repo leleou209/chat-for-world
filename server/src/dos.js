@@ -8,7 +8,7 @@
 // UserDO：登录、验证码、设备槽、清退这些规则若出现第二份实现，就是建构 104 一路在防的「第二处谁能
 // 绕过的接缝」在数据层的翻版。
 // 分片键与路由号合成一律经 shard.js（plan.md §14.10 不变量③），本文件只调用不重写。
-import { USER_MODULUS, formatRouteId, routingInstanceFor } from './shard.js';
+import { USER_MODULUS, formatRouteId, routingInstanceFor, legacyCodeKey, parseRouteId } from './shard.js';
 
 function j(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -238,7 +238,7 @@ export class RegistryDO {
     if (guard) return guard;
     try {
       const limit = registryRateRule(sub);
-      const bodyRoutes = ['/identity', '/login', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/devices/rename', '/devices/revoke'];
+      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/devices/rename', '/devices/revoke', '/adopt', '/discard', '/retire', '/restore'];
       const body = request.method === 'POST' && bodyRoutes.includes(sub) ? await request.json() : null;
       if (limit) {
         const keys = [`ip:${clientAddress(request)}|${sub}`];
@@ -276,6 +276,38 @@ export class RegistryDO {
         const internal = requireInternalAdmin(request, this.env, sub, '/registry');
         if (internal) return internal;
         return await this.nickOwner(url.searchParams.get('nick'));
+      }
+      // 换号（G4-K04c）的四条内部接口：导出旧记录、迁入新台、退役旧记录、失败补偿。
+      // 它们能读写凭证字段，因此**每个口都单独要求内部令牌**，且不挂在任何公共分发支路上。
+      if (sub === '/export' && request.method === 'GET') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.exportAccount(url.searchParams.get('code'));
+      }
+      if (sub === '/login-by-code' && request.method === 'POST') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.loginByCode(body);
+      }
+      if (sub === '/adopt' && request.method === 'POST') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.adoptAccount(body);
+      }
+      if (sub === '/discard' && request.method === 'POST') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.discardAdopted(body);
+      }
+      if (sub === '/retire' && request.method === 'POST') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.retireLegacy(body);
+      }
+      if (sub === '/restore' && request.method === 'POST') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.restoreLegacy(body);
       }
       return j({ ok: false, error: 'unknown registry endpoint', sub }, 404);
     } catch (e) {
@@ -395,7 +427,117 @@ export class RegistryDO {
     const wanted = String(code || '').trim();
     const u = wanted ? await this.userByCode(wanted) : null;
     if (!u) return j({ ok: true, exists: false, code: wanted });
-    return j({ ok: true, exists: true, code: u.code, fp: u.fp, nick: u.nick || null, listed: !!u.listed });
+    return j({ ok: true, exists: true, code: u.code, fp: u.fp, nick: u.nick || null, listed: !!u.listed, renumberedTo: u.renumberedTo || null });
+  }
+
+  /**
+   * 换号的四个内部步骤（G4-K04c）。跨 DO 没有事务，所以每一步都必须可重试、可观测：
+   * export → adopt → retire → alias commit，任何一步失败都由 Worker 补偿。这里只负责单步原子性。
+   */
+  async exportAccount(code) {
+    const wanted = String(code || '').trim();
+    const u = wanted ? await this.userByCode(wanted) : null;
+    if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    return j({ ok: true, exists: true, code: u.code, user: u });
+  }
+
+  async adoptAccount(body) {
+    const record = body && body.user;
+    const fromKey = legacyCodeKey(body && body.from);
+    if (!record || typeof record !== 'object') return j({ ok: false, error: 'user record required' }, 400);
+    if (fromKey === null) return j({ ok: false, error: 'from must be a 6-digit legacy route id' }, 400);
+    if (legacyCodeKey(record.code) !== fromKey) return j({ ok: false, error: 'record code does not match from' }, 400);
+    const fp = String(record.fp || '').trim();
+    if (!fp) return j({ ok: false, error: 'record fp required' }, 400);
+    const rank = this.serverRank();
+    if (rank === null) return j({ ok: false, error: 'adopt requires a server rank' }, 503);
+    return this.withCreationLock(async () => {
+      const existing = await this.userByFp(fp);
+      if (existing) {
+        // 重试落到同一台：返回已经铸好的新号，而不是再铸一个。`importedFrom` 是这条幂等性的锚。
+        if (String(existing.importedFrom || '') === fromKey) {
+          return j({ ok: true, code: existing.code, rank, existed: true, importedFrom: fromKey, devices: this.safeDevices(existing) });
+        }
+        return j({ ok: false, error: 'fp already lives on this server', code: existing.code }, 409);
+      }
+      const used = await this.accountCount();
+      if (used >= MAX_ACCOUNTS_PER_SERVER) {
+        return j({ ok: false, reason: 'server-full', error: 'server at capacity', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);
+      }
+      const code = await this.genCode();
+      const now = Date.now();
+      const adopted = JSON.parse(JSON.stringify(record));
+      adopted.code = code;
+      adopted.fp = fp;
+      adopted.nick = typeof record.nick === 'string' ? record.nick : null;
+      adopted.listed = !!record.listed;
+      adopted.importedFrom = fromKey;
+      adopted.renumberedAt = now;
+      adopted.lastSeen = now;
+      adopted.created = Number(record.created) || now;
+      adopted.devices = Array.isArray(record.devices) ? record.devices : [];
+      delete adopted.renumberedTo;
+      this.normalizeDevices(adopted);
+      await this.saveUser(adopted);
+      await this.state.storage.put(COUNT_KEY, used + 1);
+      return j({ ok: true, code, rank, existed: false, importedFrom: fromKey, devices: this.safeDevices(adopted) });
+    });
+  }
+
+  async discardAdopted(body) {
+    const code = String(body && body.code || '').trim();
+    const fp = String(body && body.fp || '').trim();
+    const fromKey = legacyCodeKey(body && body.from);
+    if (!code || !fp || fromKey === null) return j({ ok: false, error: 'code/fp/from required' }, 400);
+    return this.withCreationLock(async () => {
+      const u = await this.userByCode(code);
+      if (!u) return j({ ok: true, discarded: false, missing: true });
+      // 只允许丢弃「这次换号刚铸出来、还没被人用过」的账号。指纹或来源对不上就不能删：
+      // 那可能是另一个用户的真实账号，误删比留一个孤儿严重得多。
+      if (u.fp !== fp || String(u.importedFrom || '') !== fromKey) {
+        return j({ ok: false, error: 'adopted account does not match discard request' }, 409);
+      }
+      await this.state.storage.delete('user:' + code);
+      await this.state.storage.delete('fp:' + fp);
+      const remaining = (await listAll(this.state.storage, 'user:')).length;
+      await this.state.storage.put(COUNT_KEY, remaining);
+      return j({ ok: true, discarded: true, code, remaining });
+    });
+  }
+
+  async retireLegacy(body) {
+    const code = String(body && body.code || '').trim();
+    const to = String(body && body.to || '').trim();
+    if (!code) return j({ ok: false, error: 'code required' }, 400);
+    if (parseRouteId(to) === null) return j({ ok: false, error: 'to must be a cluster route id' }, 400);
+    const u = await this.userByCode(code);
+    if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (legacyCodeKey(u.code) === null) return j({ ok: false, error: 'only legacy accounts can be retired' }, 400);
+    if (u.renumberedTo) {
+      if (u.renumberedTo === to) return j({ ok: true, retired: true, existed: true, code: u.code, renumberedTo: to });
+      return j({ ok: false, error: 'account already renumbered elsewhere', code: u.renumberedTo }, 409);
+    }
+    u.renumberedTo = to;
+    u.renumberedAt = Date.now();
+    // lastSeen 记换号时刻而不是保留旧值：旧记录还会在昵称搜索里被读到（K06 之前），
+    // 让好友看到「刚活跃过」比看到一个半年前的时间戳更接近事实。
+    u.lastSeen = u.renumberedAt;
+    await this.saveUser(u);
+    return j({ ok: true, retired: true, existed: false, code: u.code, renumberedTo: to });
+  }
+
+  async restoreLegacy(body) {
+    const code = String(body && body.code || '').trim();
+    const to = String(body && body.to || '').trim();
+    if (!code || !to) return j({ ok: false, error: 'code/to required' }, 400);
+    const u = await this.userByCode(code);
+    if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (!u.renumberedTo) return j({ ok: true, restored: false, already: true });
+    if (u.renumberedTo !== to) return j({ ok: false, error: 'renumberedTo changed, refusing to restore' }, 409);
+    delete u.renumberedTo;
+    delete u.renumberedAt;
+    await this.saveUser(u);
+    return j({ ok: true, restored: true, code: u.code });
   }
 
   /**
@@ -451,6 +593,11 @@ export class RegistryDO {
     if (!fp) return j({ ok: false, error: 'fp required' }, 400);
     const existed = await this.userByFp(fp);
     if (existed) {
+      // 别名目录查不到（或尚未提交）时，旧记录上的墓碑是最后一道提示：告诉 Worker 去新台，
+      // 而不是让客户端继续拿旧号登录、把设备登记在一份已经退役的记录上。
+      if (existed.renumberedTo) {
+        return j({ ok: false, error: 'route id changed', code: existed.renumberedTo, previousCode: existed.code, renumbered: true }, 409);
+      }
       // 旧客户端可能在身份创建时没有提交公钥；后续带上公钥时补写，
       // 这样移动端首次接入网络层不会被旧的 null 公钥卡住。
       if (pub && (!existed.pub || existed.pub.x25519 !== pub.x25519)) {
@@ -513,15 +660,47 @@ export class RegistryDO {
       if ((await sha256Hex(candidate.passwordSalt + ':' + password)) === candidate.passwordHash) { u = candidate; break; }
     }
     if (!u) return j({ ok: false, error: 'password incorrect' }, 403);
+    // 已换号：不要在旧记录上登记设备（那会让新记录永远看不到这台设备）。
+    // 只把新号交回 Worker，由它按 code 去新台完成设备同步。
+    if (u.renumberedTo) {
+      return j({
+        ok: true, code: u.renumberedTo, previousCode: u.code, renumbered: true,
+        fp: u.fp, pub: u.pub || null, nick: u.nick, listed: !!u.listed,
+        recovery: u.recovery, device: null, devices: this.safeDevices(u)
+      });
+    }
     const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
     if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
     await this.saveUser(u);
     return j({ ok: true, code: u.code, fp: u.fp, pub: u.pub || null, nick: u.nick, listed: !!u.listed, recovery: u.recovery, device: deviceResult.device, devices: this.safeDevices(u) });
   }
 
+  /**
+   * 内部登录：换号后 NickIndex 已迁到新码，但 K06 之前 `/login` 仍只查旧台。
+   * 当旧台密码校验失败而昵称锁指向新台时，Worker 用这条接缝按 code+fp 重新认证。
+   * 它不做昵称解析，避免成为第二条「按昵称找账号」的分发路径。
+   */
+  async loginByCode({ code, fp, password, deviceId, platform, deviceLabel }) {
+    const u = await this.userByCode(String(code || '').trim());
+    if (!u || u.fp !== String(fp || '').trim()) return j({ ok: false, error: 'account not found' }, 404);
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, renumbered: true }, 409);
+    if (!u.passwordHash || !u.passwordSalt || !u.recovery) return j({ ok: false, error: '此账号尚未设置恢复密码，请在原设备设置后再登录' }, 409);
+    if (typeof password !== 'string' || (await sha256Hex(u.passwordSalt + ':' + password)) !== u.passwordHash) {
+      return j({ ok: false, error: 'password incorrect' }, 403);
+    }
+    const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
+    if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
+    await this.saveUser(u);
+    return j({
+      ok: true, code: u.code, fp: u.fp, pub: u.pub || null, nick: u.nick, listed: !!u.listed,
+      recovery: u.recovery, device: deviceResult.device, devices: this.safeDevices(u), renumbered: true
+    });
+  }
+
   async bootstrap({ code, nick, vc }) {
     const u = await this.userByCode(code);
     if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
     const n = (nick || '').trim();
     if (n.length < 2 || n.length > 16) return j({ ok: false, error: 'nick length 2-16' }, 400);
     const owner = await this.userByNick(n);
@@ -540,39 +719,43 @@ export class RegistryDO {
     u.lastSeen = Date.now();
     await this.saveUser(u);
     await this.addNickCode(n, u.code);
-    return j({ ok: true, nick: u.nick, hasVc: !!u.vcHash, online: true });
+    return j({ ok: true, code: u.code, nick: u.nick, hasVc: !!u.vcHash, online: true });
   }
 
   async unbootstrap({ code }) {
     const u = await this.userByCode(code);
     if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
     u.listed = false;
     u.lastSeen = Date.now();
     await this.saveUser(u);
     // 索引保留：取消自举只让账号从搜索中消失，但用户仍必须能凭「昵称 + 密码」登录找回身份。
     // 旧实现在这里删除索引，导致未自举账号的登录只能靠全表扫描命中——扫描一被截断账号就永久找不回。
-    return j({ ok: true, listed: false });
+    return j({ ok: true, code: u.code, listed: false });
   }
 
   async heartbeat({ code, deviceId, platform, deviceLabel }) {
     const u = await this.userByCode(code);
     if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
     const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
     if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
     u.lastSeen = Date.now();
     await this.saveUser(u);
-    return j({ ok: true, listed: u.listed, nick: u.nick, hasVc: !!u.vcHash, device: deviceResult.device, devices: this.safeDevices(u) });
+    return j({ ok: true, code: u.code, listed: u.listed, nick: u.nick, hasVc: !!u.vcHash, device: deviceResult.device, devices: this.safeDevices(u) });
   }
 
   async devices(code) {
     const u = await this.userByCode(String(code || '').trim());
     if (!u) return j({ ok: false, error: 'unknown code' }, 404);
-    return j({ ok: true, devices: this.safeDevices(u) });
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
+    return j({ ok: true, code: u.code, devices: this.safeDevices(u) });
   }
 
   async renameDevice({ code, deviceId, deviceLabel }) {
     const u = await this.userByCode(String(code || '').trim());
     if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
     const id = String(deviceId || '').trim();
     const label = String(deviceLabel || '').trim().slice(0, 40);
     if (!DEVICE_ID_RE.test(id) || !label) return j({ ok: false, error: 'deviceId/deviceLabel required' }, 400);
@@ -586,6 +769,7 @@ export class RegistryDO {
   async revokeDevice({ code, deviceId }) {
     const u = await this.userByCode(String(code || '').trim());
     if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
     const id = String(deviceId || '').trim();
     if (!DEVICE_ID_RE.test(id)) return j({ ok: false, error: 'deviceId required' }, 400);
     const devices = this.normalizeDevices(u);
@@ -600,11 +784,14 @@ export class RegistryDO {
     const u = await this.userByFp(fp);
     if (!u || !u.listed) return j({ ok: false, error: 'not found' }, 404);
     // 自举时未设置验证码代表公开可添加；设置验证码时才进行哈希校验。
-    if (!u.vcHash) return j({ ok: true, nick: u.nick, code: u.code, pub: u.pub });
+    // 已换号的账号：验证码仍是本人的，但返回的必须是新号——好友加的是新地址。
+    const route = u.renumberedTo || u.code;
+    const renamed = u.renumberedTo ? { previousCode: u.code, renumbered: true } : {};
+    if (!u.vcHash) return j({ ok: true, nick: u.nick, code: route, pub: u.pub, ...renamed });
     const candidate = (vc || '').replace(/\s/g, '');
     const ok = (await sha256Hex(u.vcSalt ? u.vcSalt + ':' + candidate : candidate)) === u.vcHash;
     if (!ok) return j({ ok: false, error: 'wrong vc' }, 403);
-    return j({ ok: true, nick: u.nick, code: u.code, pub: u.pub });
+    return j({ ok: true, nick: u.nick, code: route, pub: u.pub, ...renamed });
   }
 
   async search(url) {

@@ -54,6 +54,7 @@ export class NickIndexDO {
       if (sub === '/commit' && request.method === 'POST') return await this.commit(body);
       if (sub === '/release' && request.method === 'POST') return await this.release(body);
       if (sub === '/adopt' && request.method === 'POST') return await this.adopt(body);
+      if (sub === '/rekey' && request.method === 'POST') return await this.rekey(body);
       if (sub === '/peek' && request.method === 'POST') return await this.peek(body);
       if (sub === '/lookup' && request.method === 'POST') return await this.lookup(body);
       if (sub === '/stats' && request.method === 'GET') return await this.stats();
@@ -218,6 +219,44 @@ export class NickIndexDO {
       adopted: true
     });
     return j({ ok: true, state: 'bound', replaced: !!existing });
+  }
+
+  /**
+   * 换号时把昵称锁从旧号搬到新号（G4-K04c）。
+   *
+   * 必须搬而不是「留着旧条目再给新号加一条」：一个昵称只能有一个持有者，两条记录会让
+   * `bootstrap` 继续撞旧号、`lookup` 仍返回已经退役的地址。这里只允许旧持有者这次换号
+   * 的 `from → to`，任何第三方条目一律 409，不能借换号把别人的名字改走。
+   */
+  async rekey(body) {
+    const checked = await this.accept(body);
+    if (checked.error) return j({ ok: false, error: checked.error, status: checked.status }, checked.status);
+    const from = String(body && body.from || '').trim();
+    if (!from || routingInstanceFor(from) === null) return j({ ok: false, error: 'from must be a routable route id' }, 400);
+    if (from === checked.routeId) return j({ ok: true, state: 'bound', already: true });
+    const now = Date.now();
+    const existing = await this.state.storage.get(entryKey(checked.key));
+    if (!existing) {
+      // 老账号可能从未在锁里登记（K04b 之前的索引还没被触碰）。换号是它第一次进锁，
+      // 直接登记成 bound，否则新号以后自举/被搜索都会落空。
+      await this.state.storage.put(entryKey(checked.key), {
+        nickKey: checked.key, routeId: checked.routeId, fp: checked.fp || null,
+        state: 'bound', leasedAt: null, leaseExpiresAt: null, committedAt: now,
+        updatedAt: now, rekeyedFrom: from, adopted: true
+      });
+      return j({ ok: true, state: 'bound', adopted: true });
+    }
+    if (existing.routeId === checked.routeId) return j({ ok: true, state: existing.state, already: true });
+    if (existing.routeId !== from) {
+      return j({ ok: false, error: 'nick is held by another route id', holderState: existing.state }, 409);
+    }
+    await this.state.storage.put(entryKey(checked.key), {
+      ...existing, routeId: checked.routeId, fp: checked.fp || existing.fp || null,
+      state: 'bound', leasedAt: null, leaseExpiresAt: null,
+      committedAt: existing.committedAt || now, updatedAt: now,
+      rekeyedFrom: from, rekeyedAt: now
+    });
+    return j({ ok: true, state: 'bound', rekeyedFrom: from });
   }
 
   async peek(body) {

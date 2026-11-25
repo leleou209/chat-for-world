@@ -359,6 +359,23 @@ function flushAllMobileOutbox(){
   state.outbox.forEach(task=>{if(task&&!task.paused&&Number(task.nextAt||0)>now)scheduleMobileOutbox(task,Number(task.nextAt)-now)});
   Array.from(new Set(state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&Number(task.nextAt||0)<=now).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushMobileOutbox(fp,false).catch(()=>{}));
 }
+// 服务端把旧号换成了集群码（G4-K04c）：本地存档、界面和网络层必须同时切到新号，
+// 否则下一次心跳/连接仍拿旧号，界面却已经显示新号。
+async function applyMobileRouteChange(data,{reconnect=true}={}){
+  const next=data&&data.code,prev=data&&data.previousCode;
+  if(!next||!prev||next===prev)return false;
+  state.me.code=next;
+  if(Object.prototype.hasOwnProperty.call(data,'listed'))state.me.bootstrapped=!!data.listed;
+  persist();render();
+  if(reconnect&&window.MobileNet&&state.me.code){
+    MobileNet.stop&&MobileNet.stop();
+    MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'});
+    MobileNet.init({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'});
+  }
+  try{await navigator.clipboard.writeText(next)}catch(e){}
+  showToast(`路由号已更换为 ${next}，旧号仍可投递 180 天`);
+  return true;
+}
 function persist(){
   const sessions=JSON.parse(JSON.stringify(state.sessions,(key,value)=>(key==='img'||key==='fileData'||key==='dataUrl')?undefined:value));
   const files=state.files.map(file=>{const copy={...file};delete copy.data;return copy});
@@ -542,10 +559,11 @@ async function startMobileNetwork(){
   try{
     const id=await MobileNet.ensureIdentity();
     state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
-    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:state.me.fp,pub:state.me.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
     const identity=await identityResponse.json();
     if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
-    if(identity.code&&identity.code!==state.me.code){state.me.code=identity.code;state.me.bootstrapped=false;}
+    if(identity.previousCode)await applyMobileRouteChange(identity,{reconnect:false});
+    else if(identity.code&&identity.code!==state.me.code){state.me.code=identity.code;state.me.bootstrapped=false;}
     persist();
     MobileNet.setApi(API);MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
     MobileNet.hooks={onStatus:onMobileStatus,onNetwork:onMobileNetwork,onMessage:onMobileMessage,onAttachmentMeta:onMobileAttachmentMeta,onAttachmentProgress:onMobileAttachmentProgress,onAttachment:onMobileAttachment,onAttachmentError:onMobileAttachmentError,onFriendAdd:onMobileFriendAdd,onSpace:onMobileSpace,onSpaceReq:onMobileSpaceReq};
@@ -780,8 +798,9 @@ async function saveRecovery(event){
   if(password.length<8||password!==confirm){showToast(password!==confirm?'两次输入的密码不一致':'登录密码至少需要 8 位',true);return}
   button.disabled=true;button.textContent='正在加密保存…';
   try{
-    const recovery=await MobileNet.createRecovery(password),response=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:state.me.fp,pub:state.me.pub,password,recovery})}),data=await response.json();
+    const recovery=await MobileNet.createRecovery(password),response=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,password,recovery,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'})}),data=await response.json();
     if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);
+    if(data.previousCode)await applyMobileRouteChange(data);
     closeModal();showToast('登录密码已更新，可用于新设备恢复','ok');
   }catch(error){button.disabled=false;button.textContent='保存恢复密码';showToast(`保存失败：${error.message}`,true)}
 }
@@ -805,9 +824,10 @@ async function setupAccount(event){
     const localIdentity=await MobileNet.ensureIdentity();
     const recovery=await MobileNet.createRecovery(password);
     state.me={...state.me,fp:localIdentity.fp,pub:localIdentity.pub,deviceId:localIdentity.deviceId};
-    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:state.me.fp,pub:state.me.pub,password,recovery,deviceId:localIdentity.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,password,recovery,deviceId:localIdentity.deviceId,platform:'android',deviceLabel:'我的手机'})});
     const identity=await identityResponse.json();
     if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
+    if(identity.previousCode)await applyMobileRouteChange(identity,{reconnect:false});
     const bootstrapResponse=await fetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:identity.code,nick,vc})});
     const bootstrap=await bootstrapResponse.json();
     if(!bootstrapResponse.ok||!bootstrap.ok)throw new Error(bootstrap.error||`HTTP ${bootstrapResponse.status}`);
@@ -823,10 +843,11 @@ async function loginAccount(event){
     const data=await response.json();
     if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);
     const id=await MobileNet.restoreRecovery(data.recovery,password,data.fp);
-    const deviceResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    if(data.previousCode)await applyMobileRouteChange(data,{reconnect:false});
+    const deviceResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:data.code||undefined,fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
     const deviceData=await deviceResponse.json();
     if(!deviceResponse.ok||!deviceData.ok)throw new Error(deviceData.error||`HTTP ${deviceResponse.status}`);
-    state.me={...state.me,name:data.nick||nick,code:data.code,vc:null,deviceId:id.deviceId,bootstrapped:!!data.listed,fp:id.fp,pub:id.pub,whale:true};
+    state.me={...state.me,name:data.nick||nick,code:deviceData.code||data.code,vc:null,deviceId:id.deviceId,bootstrapped:!!data.listed,fp:id.fp,pub:id.pub,whale:true};
     state.authenticated=true;welcomeMode='register';persist();render();startMobileNetwork();showToast('登录成功，已恢复本机身份');
   }catch(error){
     button.disabled=false;button.textContent='验证并登录';

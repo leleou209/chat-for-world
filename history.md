@@ -4,6 +4,20 @@
 >
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 
+### 2026-10-21
+
+- **建构 117 · G4-K04c 存量老号被动换号：旧号不是垃圾，是必须继续投递的地址**（局部验证）
+  - 前置裁决（第七轮，appeal.md）：存量 6 位码账号下次登录时被动换成 `n+6` 集群码；旧号在 180 天内继续可投递，到期失败必须点名原因。K05 的租约机件与 K04b 的按台容量就位后，本轮把这条路径接成真实实现。
+  - 新机件 `server/src/alias-do.js`：独立 `AliasDO`，不并入 `NickIndexDO`（一个是显示名唯一性锁，一个是旧地址投递目录，混在一起会让两种租约语义互相污染）。按旧码规范形哈希到 256 个 `alias-<bucket>`；状态 `leased`→`bound`，`claim` 不自动抢占，`preempt` 带观察值 CAS，`commit` 只认持有者，`ALIAS_TTL_MS` 固定 180 天。错桶、无内部令牌、非集群目标一律拒收。
+  - 换号编排与补偿：`global` 导出旧账号 → 目标台 `adopt`（按 `fp+importedFrom` 幂等，容量内才收）→ `alias claim` → 昵称 `rekey` 旧码→新码 → 旧记录写 `renumberedTo` 墓碑 → `alias commit`。adopt 失败保留旧账号；claim 冲突读取赢家并 `discard` 自己多铸的账号；rekey/retire 失败回滚 rekey、release 别名、discard 新账号；commit 失败可留 leased，后续 `resolve` 自愈。R-04 用注入的 claim 失败专门验补偿，R-06 验两路并发最终只有一个新账号、一个别名；R-08 专验 claim 后崩溃留下的 leased 别名——旧记录未退役时投递不得抢先 commit，本人旧码 identity 必须先补 rekey/retire 再放行，否则旧账号会与新账号同时活着。
+  - 旧码解析不只在投递口：`/signal/ws`、`/signal/send`、`/relay/ws`、`/relay/send`、notify-add 以及 `/registry/heartbeat|bootstrap|unbootstrap|devices*` 都先过别名，再把请求里的 `code`/`to` **改写成新码**后转发。不改写的话，socket key 仍是旧码，新台按新号发来的消息永远投不进这个连接——这是本轮设计时最容易漏的一处，R-01 的 ws 断言与 R-07 的管理路径断言分别钉住。
+  - 失败口径写死：`ALIAS` 未绑定视为「换号不可能发生」，旧码继续走 `global`（fail-open，存量账号不能被新功能锁死）；目录存在但查询报错返回 503，不静默丢消息；别名过期返回 410 `recipient-renumbered` + `state:'expired'`，且本人拿旧码仍可凭墓碑 hint 被引导到新台。`aliasTarget.previousCode` 回传调用方**原始字符串**（如 `588 459`），不是规范形，否则 UI 与断言会错位。
+  - 双端收敛：桌面 `applyRouteIdChange` 与移动 `applyMobileRouteChange` 同时更新 `me.code`/当前服务器条目/本地身份存储，重连网络层，并自动复制新号、提示旧号仍可投递 180 天。桌面所有 `/identity` 调用补 `code`；移动登录后先用 `/login` 返回的新码调 `/identity`，不再按 fp 在新台重复开户——这是 K04b 留下的真实缺陷，R-02 与移动登录路径一起修掉。
+  - 两条门禁自身的教训：①Worker 改写请求后，上一轮的 routing 变异锚点（`routingInstanceFor(to)` 等）全部过期，变异检查的开工前置检查直接列出文件与锚点，避免把「锚点过期」误读成「实现有 bug」；②新增的 `adopt` 容量判断与注册容量判断文本相同，`capacity：不再判容量上限` 的锚点被首次替换抢到 adopt 分支，门禁一度空转——给锚点补上后一行 `const u = {` 让它唯一后恢复转红。
+  - 验证：`scripts/test-renumber.mjs` **9/9**（A-00、R-01…R-08）；回归 `test-user-sharding` 10/10、`test-nick-index` 16/16、`test-shard-routing` 21/21；变异检查 **70/70 可检出全部压红** + 3 条等价体，`restoredByteIdentical:true`；`node --check` 全部服务端文件通过；`preflight` 除 ADB 安装被设备端拒绝（`INSTALL_FAILED_ABORTED: User rejected permissions`）外，代码与服务端门禁全绿。`wrangler.toml` 四处环境均加 `ALIAS` 绑定并新增 `v4` 迁移。
+  - 边界：内存级验收，未部署、未上真机，**没有双设备通过**；`login`/`search`/`verify` 仍只读旧实例，K06 才接昵称目录；`/admin/prune` 不做 alias 256 桶扇出，依赖 TTL 惰性过期；migration `v4` 须人工 `wrangler migration apply`，未跑时 alias 路径刻意 fail-closed。
+
+
 ### 2026-10-01
 
 - **建构 116 · G4-K04b 账号存储按台分片：原文那句「DO 单线程所以判定原子」是错的**（局部验证）

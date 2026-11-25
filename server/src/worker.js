@@ -2,9 +2,10 @@
 import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited, nickKey } from './dos.js';
 import { AdminDO } from './admin-do.js';
 import { NickIndexDO } from './nick-index-do.js';
-import { routingInstanceFor, LEGACY_INSTANCE, nickShardOf } from './shard.js';
+import { AliasDO } from './alias-do.js';
+import { routingInstanceFor, LEGACY_INSTANCE, nickShardOf, legacyCodeKey, aliasShardOf, parseRouteId } from './shard.js';
 
-export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO };
+export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
 const edgeRateBuckets = new Map();
 
@@ -19,14 +20,22 @@ const edgeRateBuckets = new Map();
  * 返回 { id } 表示可以路由；返回 { error } 表示拒绝。拒绝时**绝不碰 DO**，
  * 否则无效码会变成一次无意义的冷启动 DO。
  */
-function routeForRouter(kind, request) {
+async function routeForRouter(kind, request, env) {
   const url = new URL(request.url);
   const sub = url.pathname.replace(new RegExp('^/' + kind), '') || '/';
   if (sub === '/ws') {
     const code = url.searchParams.get('code');
-    const id = routingInstanceFor(code);
+    // 旧号先查换号别名：连接必须落在新台上，否则 socket 的 key 还是旧码，
+    // 新台按新码发来的消息永远投不进这个连接。
+    const target = await aliasTarget(env, code);
+    if (target.expired) return { error: 'recipient-renumbered', reason: 'recipient-renumbered', status: 410, previousCode: code };
+    if (target.error) return { error: target.error, status: 503 };
+    const id = routingInstanceFor(target.code);
     if (id === null) return { error: 'invalid or unroutable code' };
-    return { id };
+    if (target.code === code) return { id };
+    const rewritten = new URL(url.toString());
+    rewritten.searchParams.set('code', target.code);
+    return { id, request: new Request(rewritten.toString(), request) };
   }
   return { needsBody: true, sub };
 }
@@ -43,14 +52,19 @@ function rebuildRequest(request, raw) {
   });
 }
 
-async function routeForRouterBody(kind, request, sub) {
+async function routeForRouterBody(kind, request, sub, env) {
   if (sub !== '/send') return { error: 'unknown ' + kind + ' endpoint', sub };
   const raw = await request.text();
-  let to = null;
-  try { to = JSON.parse(raw).to; } catch { return { error: 'invalid json body' }; }
-  const id = routingInstanceFor(to);
+  let parsed = null;
+  try { parsed = JSON.parse(raw); } catch { return { error: 'invalid json body' }; }
+  const target = await aliasTarget(env, parsed.to);
+  if (target.expired) return { error: 'recipient-renumbered', reason: 'recipient-renumbered', status: 410, previousCode: parsed.to };
+  if (target.error) return { error: target.error, status: 503 };
+  const id = routingInstanceFor(target.code);
   if (id === null) return { error: 'invalid or unroutable to' };
-  return { id, request: rebuildRequest(request, raw) };
+  // 只改写 to，其余字段原样保留：投递信封的签名/密文不归 Worker 解读，也不能因一次重排丢字段。
+  const body = target.code === parsed.to ? raw : JSON.stringify({ ...parsed, to: target.code });
+  return { id, request: rebuildRequest(request, body) };
 }
 
 /**
@@ -123,6 +137,215 @@ async function nickShardCall(env, nick, sub, payload) {
   return { status: response.status, body: await response.json().catch(() => null), id };
 }
 
+/* ── 换号别名投递（G4-K04c）────────────────────────────────────────
+ *
+ * 旧 6 位码本身仍由 routingInstanceFor 导回 `global`，那条兜底不能拆：别名目录尚未建立
+ * （或迁移没跑）时，存量账号必须还能照常登录。别名只在**确实存在**换号记录时改写目标。
+ * 目录查不到 ⇒ 老路径；目录报错 ⇒ 503（不能把「不知道新号」当成「没有新号」而投给旧记录）。
+ */
+async function aliasCall(env, old, sub, payload) {
+  if (!env.ALIAS) return { status: 503, body: { ok: false, error: 'alias directory is not bound' }, instance: null };
+  const bucket = aliasShardOf(old);
+  if (bucket === null) return { status: 400, body: { ok: false, error: 'not a legacy route id' }, instance: null };
+  const instance = env.ALIAS.get(env.ALIAS.idFromName('alias-' + bucket));
+  const response = await instance.fetch(new Request('https://internal/alias' + sub, {
+    method: 'POST', headers: internalHeaders(env), body: JSON.stringify(payload || {})
+  }));
+  return { status: response.status, body: await response.json().catch(() => null), instance };
+}
+
+async function aliasResolve(env, code) {
+  const old = legacyCodeKey(code);
+  if (old === null) return { applicable: false };
+  // 没绑别名目录时 fail-open 到旧路径：换号根本不可能发生（没有写入口），存量账号仍是原号。
+  if (!env.ALIAS) return { applicable: false, unbound: true };
+  try {
+    const reply = await aliasCall(env, old, '/resolve', { old });
+    if (!reply.body || reply.body.ok !== true) return { applicable: true, error: (reply.body && reply.body.error) || 'alias lookup failed' };
+    return { applicable: true, ...reply.body };
+  } catch (error) {
+    return { applicable: true, error: String(error && error.message || error) };
+  }
+}
+
+/**
+ * 把一个可能是旧码的地址解析成当前投递地址。
+ * `expired` 是**明确结论**，不是「查不到」：调用方必须回 410 并点名原因，不能静默投递或丢弃。
+ */
+async function aliasTarget(env, code) {
+  const info = await aliasResolve(env, code);
+  if (!info.applicable) return { code: String(code || '').trim() };
+  if (info.error) return { error: info.error };
+  if (!info.found) return { code: String(code || '').trim() };
+  if (info.state === 'expired') return { expired: true, old: info.old, expiredAt: info.expiredAt || null };
+  if (!info.routeId) return { error: 'alias entry has no route id' };
+  if (info.state === 'leased') {
+    const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code), code);
+    const hint = account.body && account.body.renumberedTo;
+    if (hint === info.routeId) {
+      await aliasCall(env, info.old, '/commit', { old: info.old, routeId: info.routeId }).catch(() => null);
+    }
+  }
+  // 回给客户端的 previousCode 用**它自己提交的原样**：`588 459` 与 `588459` 都是同一个旧号，
+  // UI 要显示用户认得的那一串，而不是内部规范形。
+  return { code: info.routeId, previousCode: String(code).trim(), renumbered: true, state: info.state };
+}
+
+function expiredAliasResponse(old) {
+  return json({
+    ok: false, error: 'recipient changed route id; ask the owner for the new one',
+    reason: 'recipient-renumbered', state: 'expired', previousCode: old
+  }, 410);
+}
+
+/** 409 里的换号提示：别名还没提交时，旧记录上的墓碑仍能指向新台。 */
+function renumberHint(parsed) {
+  if (!parsed || parsed.renumbered !== true) return null;
+  const code = String(parsed.code || '').trim();
+  return parseRouteId(code) === null ? null : code;
+}
+
+async function annotateChanged(response, previousCode) {
+  const text = await response.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { /* 非 JSON 原样回传 */ }
+  if (!parsed || !parsed.code || !previousCode || parsed.code === previousCode) {
+    return new Response(text, { status: response.status, headers: responseHeaders(response) });
+  }
+  // DO 已经返回新号，但客户端需要知道「这次变了」才能更新本地存档并提示用户分享新号。
+  parsed.previousCode = parsed.previousCode || previousCode;
+  parsed.renumbered = true;
+  return json(parsed, response.status);
+}
+
+async function registryPostTo(env, instance, path, payload) {
+  const response = await instance.fetch(new Request('https://internal/registry' + path, {
+    method: 'POST', headers: internalHeaders(env), body: JSON.stringify(payload || {})
+  }));
+  return { status: response.status, body: await response.json().catch(() => null) };
+}
+
+async function registryPost(env, codeForRouting, path, payload) {
+  const instance = registryInstanceForCode(env, codeForRouting);
+  if (!instance) return { status: 400, body: { ok: false, error: 'invalid or unroutable code' } };
+  const response = await instance.fetch(new Request('https://internal/registry' + path, {
+    method: 'POST', headers: internalHeaders(env), body: JSON.stringify(payload || {})
+  }));
+  return { status: response.status, body: await response.json().catch(() => null) };
+}
+
+/**
+ * 登录时被动换号（G4-K04c）。顺序不是随便排的：
+ * export → adopt → alias claim → nick rekey → retire → alias commit。
+ * 任何一步失败都要把**已经造成的影响**撤掉（删新号、放别名、把昵称搬回旧号），
+ * 否则会出现两个账号共用一个旧码，或者一个昵称同时锁在两个号上。跨 DO 无事务，所以只能补偿。
+ */
+async function renumberLegacyAccount(env, oldCode, fp) {
+  if (!env.ALIAS) return { skipped: true, reason: 'alias directory is not bound' };
+  const oldKey = legacyCodeKey(oldCode);
+  if (oldKey === null) return { skipped: true, reason: 'not a legacy route id' };
+  const exported = await registryAsk(env, '/export?code=' + encodeURIComponent(oldCode), oldCode);
+  if (!exported.body || exported.body.ok !== true || !exported.body.user) {
+    return { error: (exported.body && exported.body.error) || 'legacy account not found' };
+  }
+  const oldUser = exported.body.user;
+  if (oldUser.renumberedTo) return { code: oldUser.renumberedTo, previousCode: oldUser.code, already: true };
+  if (String(oldUser.fp || '') !== String(fp || '')) return { error: 'fp does not own this legacy account' };
+
+  let adopted = null;
+  let newCode = null;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const allocated = await allocateRankInstance(env);
+    if (allocated.error) return { error: allocated.error, status: allocated.status };
+    const reply = await registryPostTo(env, allocated.instance, '/adopt', { from: oldKey, user: oldUser });
+    if (reply.body && reply.body.reason === 'server-full') {
+      await env.ADMIN.get(env.ADMIN.idFromName('global')).fetch(new Request('https://internal/admin/report-full', {
+        method: 'POST', headers: internalHeaders(env), body: JSON.stringify({ rank: allocated.rank })
+      }));
+      continue;
+    }
+    if (!reply.body || reply.body.ok !== true) return { error: (reply.body && reply.body.error) || 'adopt failed', status: reply.status };
+    adopted = allocated;
+    newCode = reply.body.code;
+    break;
+  }
+  if (!newCode) return { error: 'no server has room for the renumbered account' };
+
+  const rollback = async ({ rekeyNick = false } = {}) => {
+    if (rekeyNick && oldUser.nick) {
+      await nickShardCall(env, oldUser.nick, '/rekey', {
+        nick: oldUser.nick, routeId: oldUser.code, from: newCode, fp: oldUser.fp
+      }).catch(() => null);
+    }
+    await aliasCall(env, oldKey, '/release', { old: oldKey, routeId: newCode }).catch(() => null);
+    await registryPostTo(env, adopted.instance, '/discard', { code: newCode, fp: oldUser.fp, from: oldKey }).catch(() => null);
+  };
+
+  const claimed = await aliasCall(env, oldKey, '/claim', { old: oldKey, routeId: newCode });
+  if (!claimed.body || claimed.body.ok !== true) {
+    if (claimed.status === 409) {
+      const held = await aliasCall(env, oldKey, '/resolve', { old: oldKey });
+      const winner = held.body && held.body.found ? held.body.routeId : null;
+      if (winner && winner !== newCode) {
+        if (oldUser.renumberedTo && oldUser.renumberedTo !== winner) {
+          await registryPostTo(env, adopted.instance, '/discard', { code: newCode, fp: oldUser.fp, from: oldKey }).catch(() => null);
+          return { error: 'alias points at a different route id than the account tombstone', status: 409 };
+        }
+        const finished = await finishRenumber(env, oldUser, winner);
+        await registryPostTo(env, adopted.instance, '/discard', { code: newCode, fp: oldUser.fp, from: oldKey }).catch(() => null);
+        if (!finished.ok) return finished;
+        return {
+          code: winner, previousCode: oldUser.code, already: true, raced: true,
+          aliasPending: finished.aliasPending
+        };
+      }
+    }
+    await rollback();
+    return { error: (claimed.body && claimed.body.error) || 'alias claim failed', status: claimed.status || 503 };
+  }
+
+  const finished = await finishRenumber(env, oldUser, newCode);
+  if (!finished.ok) {
+    await rollback({ rekeyNick: !!oldUser.nick });
+    return finished;
+  }
+  return {
+    code: newCode, previousCode: oldUser.code, renumbered: true,
+    aliasPending: finished.aliasPending
+  };
+}
+
+async function finishRenumber(env, oldUser, newCode) {
+  const target = await registryAsk(env, '/account?code=' + encodeURIComponent(newCode), newCode);
+  if (!target.body || target.body.ok !== true || target.body.exists !== true
+    || String(target.body.fp || '') !== String(oldUser.fp || '')) {
+    return { error: 'renumber target is missing or owned by another account', status: 409 };
+  }
+  const oldKey = legacyCodeKey(oldUser.code);
+  if (oldKey === null) return { error: 'not a legacy route id', status: 400 };
+
+  const rekey = async (routeId, from) => {
+    if (!oldUser.nick) return { ok: true };
+    const reply = await nickShardCall(env, oldUser.nick, '/rekey', {
+      nick: oldUser.nick, routeId, from, fp: oldUser.fp
+    });
+    if (reply.body && reply.body.ok === true) return { ok: true };
+    return { error: (reply.body && reply.body.error) || 'nick rekey failed', status: reply.status || 503 };
+  };
+
+  const rekeyed = await rekey(newCode, oldUser.code);
+  if (!rekeyed.ok) return rekeyed;
+
+  const retired = await registryPost(env, oldUser.code, '/retire', { code: oldUser.code, to: newCode });
+  if (!retired.body || retired.body.ok !== true) {
+    await rekey(oldUser.code, newCode).catch(() => null);
+    return { error: (retired.body && retired.body.error) || 'retire failed', status: retired.status || 503 };
+  }
+
+  const committed = await aliasCall(env, oldKey, '/commit', { old: oldKey, routeId: newCode });
+  return { ok: true, aliasPending: !(committed.body && committed.body.ok === true) };
+}
+
 function lockUnavailable(detail) {
   return json({ ok: false, error: 'nickname lock unavailable', detail: detail || null }, 503);
 }
@@ -168,15 +391,25 @@ async function releaseNickLock(env, nick, code) {
  * ②锁里没这个名字，但建构 104 那份老索引里有 → 首次触碰即迁移成 bound，从此老名字也受这把锁管。
  */
 async function bootstrapWithLock(request, env) {
-  const raw = await request.text();
+  let raw = await request.text();
   let body = null;
   try { body = JSON.parse(raw); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
   const nick = String(body && body.nick || '').trim();
-  const code = String(body && body.code || '').trim();
+  let code = String(body && body.code || '').trim();
   if (!nick || !code) return json({ ok: false, error: 'nick/code required' }, 400);
   if (!env.NICKINDEX) return json({ ok: false, error: 'nickname lock is not bound' }, 503);
   const guarded = edgeGuard(request, 'bootstrap', [`nick:${nickKey(nick)}|bootstrap`, `id:${code}|bootstrap`]);
   if (guarded) return guarded;
+
+  // 自举发生在换号之后的旧设备上：先把旧码改写成新码，昵称锁和账号查询都必须看新台。
+  const target = await aliasTarget(env, code);
+  if (target.expired) return expiredAliasResponse(code);
+  if (target.error) return json({ ok: false, error: target.error }, 503);
+  if (target.code !== code) {
+    code = target.code;
+    body.code = code;
+    raw = JSON.stringify(body);
+  }
 
   const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code), code);
   if (!account.body || account.body.ok !== true) return lockUnavailable(account.body && account.body.error);
@@ -219,10 +452,10 @@ async function bootstrapWithLock(request, env) {
   }
 
   // 账号记录住在哪一台就投哪一台（旧 6 位码经 routingInstanceFor 自动落回 global）。
-  const target = registryInstanceForCode(env, code);
-  if (!target) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
-  const upstream = await target.fetch(rebuildRequest(request, raw));
-  const text = await upstream.text();
+  const instance = registryInstanceForCode(env, code);
+  if (!instance) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
+  const upstream = await instance.fetch(rebuildRequest(request, raw));
+  let text = await upstream.text();
   let parsed = null;
   try { parsed = JSON.parse(text); } catch { /* 注册表回了非 JSON：按状态码判定即可 */ }
   const succeeded = upstream.status === 200 && !!parsed && parsed.ok === true;
@@ -234,6 +467,12 @@ async function bootstrapWithLock(request, env) {
     if (priorNick && nickKey(priorNick) !== nickKey(nick)) await releaseNickLock(env, priorNick, code);
   } else {
     await nickShardCall(env, nick, '/release', { nick, routeId: code });
+  }
+  if (target.renumbered && parsed && succeeded) {
+    parsed.code = code;
+    parsed.previousCode = target.previousCode;
+    parsed.renumbered = true;
+    text = JSON.stringify(parsed);
   }
   return new Response(text, {
     status: upstream.status,
@@ -253,22 +492,36 @@ async function bootstrapWithLock(request, env) {
  * 名字被别人注册不进去，而原主也找不回自己的显示名。
  */
 async function unbootstrapAndRelease(request, env) {
-  const raw = await request.text();
+  let raw = await request.text();
   let body = null;
   try { body = JSON.parse(raw); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-  const code = String(body && body.code || '').trim();
+  let code = String(body && body.code || '').trim();
   if (!code) return json({ ok: false, error: 'code required' }, 400);
   const guarded = edgeGuard(request, 'unbootstrap', [`id:${code}|unbootstrap`]);
   if (guarded) return guarded;
+  const route = await aliasTarget(env, code);
+  if (route.expired) return expiredAliasResponse(code);
+  if (route.error) return json({ ok: false, error: route.error }, 503);
+  if (route.code !== code) {
+    code = route.code;
+    body.code = code;
+    raw = JSON.stringify(body);
+  }
   const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code), code);
-  const target = registryInstanceForCode(env, code);
-  if (!target) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
-  const upstream = await target.fetch(rebuildRequest(request, raw));
-  const text = await upstream.text();
+  const instance = registryInstanceForCode(env, code);
+  if (!instance) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
+  const upstream = await instance.fetch(rebuildRequest(request, raw));
+  let text = await upstream.text();
   let parsed = null;
   try { parsed = JSON.parse(text); } catch { /* ignore */ }
   if (upstream.status === 200 && parsed && parsed.ok === true && account.body && account.body.exists && account.body.nick) {
     await releaseNickLock(env, account.body.nick, code);
+  }
+  if (route.renumbered && parsed && parsed.ok === true) {
+    parsed.code = code;
+    parsed.previousCode = route.previousCode;
+    parsed.renumbered = true;
+    text = JSON.stringify(parsed);
   }
   return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
 }
@@ -304,12 +557,13 @@ async function allocateRankInstance(env) {
  * 没有 code 的 code-寻址请求也走 ③ 那条兜底支路，为的是让 DO 报出它一贯的「unknown code」，
  * 而不是我在这儿另造一套错误文本——同一个错误有两个出处就是第二处接缝。
  */
-const NICK_FP_ADDRESSED = new Set(['/login', '/search', '/verify']);
+const NICK_FP_ADDRESSED = new Set(['/search', '/verify']);
 
 async function routeRegistryRequest(request, env) {
   const url = new URL(request.url);
   const sub = url.pathname.replace(/^\/registry/, '') || '/';
   const legacy = () => registryInstance(env).fetch(request);
+  if (sub === '/login' && request.method === 'POST') return await handleLogin(request, env);
   if (NICK_FP_ADDRESSED.has(sub)) return legacy();
 
   let code = null;
@@ -329,10 +583,207 @@ async function routeRegistryRequest(request, env) {
     }
     return legacy();
   }
+
+  // 旧码的 identity 有额外语义：它既要能跟随别名，也要在**第一次**旧码登录时完成被动换号。
+  if (sub === '/identity' && request.method === 'POST' && legacyCodeKey(code) !== null) {
+    return await identityLegacy(request, env, raw, code);
+  }
+
+  const target = await aliasTarget(env, code);
+  if (target.expired) return expiredAliasResponse(code);
+  if (target.error) return json({ ok: false, error: target.error }, 503);
+  let outgoing = request;
+  if (request.method === 'GET') {
+    if (target.code !== code) {
+      code = target.code;
+      const rewritten = new URL(url.toString());
+      rewritten.searchParams.set('code', code);
+      outgoing = new Request(rewritten.toString(), request);
+    }
+  } else {
+    // raw 已经被读走，即使不需要改写 code 也必须用原文重建，否则 DO 收到的是空请求。
+    const body = JSON.parse(raw);
+    if (target.code !== code) {
+      code = target.code;
+      body.code = code;
+      raw = JSON.stringify(body);
+    }
+    outgoing = rebuildRequest(request, raw);
+  }
+  const upstream = await forwardRegistry(env, code, outgoing, raw, request.method);
+  if (target.renumbered) return annotateChanged(upstream, target.previousCode);
+  return upstream;
+}
+
+async function forwardRegistry(env, code, request, raw, method) {
   const instance = registryInstanceForCode(env, code);
-  if (instance === null) return json({ ok: false, error: 'invalid or unroutable code', sub }, 400);
-  if (request.method === 'GET') return instance.fetch(request);
-  return instance.fetch(rebuildRequest(request, raw));
+  if (instance === null) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
+  const upstream = await instance.fetch(request);
+  const text = await upstream.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { /* 非 JSON 原样回传 */ }
+  const hint = renumberHint(parsed);
+  if (!hint) return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
+  // 别名还没提交，但旧记录上的墓碑已经指向新台。跟随一次；这不是第二条换号路径，
+  // 只是把同一次换号的后半段补完。
+  const next = registryInstanceForCode(env, hint);
+  if (!next) return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
+  let nextRequest;
+  if (method === 'GET') {
+    const rewritten = new URL(request.url);
+    rewritten.searchParams.set('code', hint);
+    nextRequest = new Request(rewritten.toString(), request);
+  } else {
+    const body = JSON.parse(raw);
+    body.code = hint;
+    nextRequest = rebuildRequest(request, JSON.stringify(body));
+  }
+  return annotateChanged(await next.fetch(nextRequest), code);
+}
+
+async function identityLegacy(request, env, raw, oldCode) {
+  const body = JSON.parse(raw);
+  const info = await aliasResolve(env, oldCode);
+  if (info.error) return json({ ok: false, error: info.error }, 503);
+  if (info.found && info.state === 'expired') {
+    // 投递地址过期了，但本人仍可能拿着旧设备来报到。只有旧记录墓碑明确指向新台时才放行，
+    // 且不恢复别名——旧号对外仍然按「已换号 180 天」处理。
+    const account = await registryAsk(env, '/account?code=' + encodeURIComponent(oldCode), oldCode);
+    const hint = account.body && account.body.renumberedTo;
+    if (!hint) return expiredAliasResponse(oldCode);
+    return await forwardToNewCode(request, env, raw, oldCode, hint);
+  }
+  if (info.found) {
+    if (info.state === 'leased') {
+      const account = await registryAsk(env, '/account?code=' + encodeURIComponent(oldCode), oldCode);
+      if (!account.body || account.body.ok !== true) {
+        return json({ ok: false, error: 'legacy account lookup failed', renumberPending: true }, 503);
+      }
+      const hint = account.body.renumberedTo;
+      if (hint && hint !== info.routeId) {
+        return json({ ok: false, error: 'route id changed', code: hint, previousCode: oldCode, renumbered: true }, 409);
+      }
+      if (!hint) {
+        if (account.body.exists !== true || String(account.body.fp || '') !== String(body.fp || '')) {
+          return json({ ok: false, error: 'fp does not own this legacy account' }, 403);
+        }
+        const exported = await registryAsk(env, '/export?code=' + encodeURIComponent(oldCode), oldCode);
+        if (!exported.body || exported.body.ok !== true || !exported.body.user) {
+          return json({ ok: false, error: 'legacy account export failed', renumberPending: true }, 503);
+        }
+        const finished = await finishRenumber(env, exported.body.user, info.routeId);
+        if (!finished.ok) return json({ ok: false, error: finished.error, renumberPending: true }, finished.status || 503);
+      }
+    }
+    const target = await aliasTarget(env, oldCode);
+    if (target.expired) return expiredAliasResponse(oldCode);
+    if (target.error) return json({ ok: false, error: target.error }, 503);
+    return annotateChanged(await forwardToNewCode(request, env, raw, oldCode, target.code), oldCode);
+  }
+
+  // 没有别名：这是第一次用旧码登录。先让旧台按原逻辑登记设备，成功后再搬去新台。
+  const instance = registryInstanceForCode(env, oldCode);
+  if (!instance) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
+  const upstream = await instance.fetch(rebuildRequest(request, raw));
+  const text = await upstream.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { /* 原样回传 */ }
+  const hint = renumberHint(parsed);
+  if (hint) return annotateChanged(await forwardToNewCode(request, env, raw, oldCode, hint), oldCode);
+  if (!(upstream.status === 200 && parsed && parsed.ok === true && parsed.existed === true)) {
+    return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
+  }
+  const result = await renumberLegacyAccount(env, oldCode, body.fp);
+  if (result.code && result.code !== oldCode) {
+    parsed.code = result.code;
+    parsed.previousCode = oldCode;
+    parsed.renumbered = true;
+    if (result.aliasPending) parsed.aliasPending = true;
+    return json(parsed, 200);
+  }
+  // 换号失败不能反过来把登录打死：旧账号仍在，照常返回原响应，但如实标记本次未完成。
+  if (result.error && !result.skipped) parsed.renumberPending = true;
+  return json(parsed, upstream.status);
+}
+
+async function forwardToNewCode(request, env, raw, previousCode, newCode) {
+  const body = JSON.parse(raw);
+  body.code = newCode;
+  const next = rebuildRequest(request, JSON.stringify(body));
+  const instance = registryInstanceForCode(env, newCode);
+  if (!instance) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
+  const upstream = await instance.fetch(next);
+  return annotateChanged(upstream, previousCode);
+}
+
+/**
+ * 登录是唯一「输入里没有 code」却可能命中旧账号的入口。三步：
+ * ① 旧台按昵称+密码登录；若已换号，旧记录会交出 new code（但不会在老记录上登记设备）；
+ * ② 若旧台密码已过期（换号后在新台改过密码），昵称锁已 rekey 到新号，按 code+fp 重新认证；
+ * ③ 若这是第一次登录旧号，登录成功后立刻换号，并把设备随导出记录一起搬走。
+ */
+async function handleLogin(request, env) {
+  const raw = await request.text();
+  let body = null;
+  try { body = JSON.parse(raw); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+  const nick = String(body && body.nick || '').trim();
+  if (!nick) return json({ ok: false, error: 'nick/password required' }, 400);
+  const guarded = edgeGuard(request, 'login', [`nick:${nickKey(nick)}|login`]);
+  if (guarded) return guarded;
+
+  const upstream = await registryInstance(env).fetch(rebuildRequest(request, raw));
+  const text = await upstream.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { /* 原样回传 */ }
+  if (upstream.status === 200 && parsed && parsed.ok === true) {
+    if (parseRouteId(parsed.code) !== null && parsed.previousCode) {
+      return await syncLoginToNewCode(env, parsed, body);
+    }
+    if (legacyCodeKey(parsed.code) !== null) {
+      const result = await renumberLegacyAccount(env, parsed.code, parsed.fp);
+      if (result.code && result.code !== parsed.code) {
+        parsed.code = result.code;
+        parsed.previousCode = result.previousCode || parsed.code;
+        parsed.renumbered = true;
+        if (result.aliasPending) parsed.aliasPending = true;
+        return json(parsed, 200);
+      }
+      if (result.error && !result.skipped) parsed.renumberPending = true;
+    }
+    return json(parsed, upstream.status);
+  }
+
+  if ((upstream.status === 403 || upstream.status === 404) && env.NICKINDEX) {
+    const lookup = await nickShardCall(env, nick, '/lookup', { nick });
+    const routeId = lookup.body && lookup.body.found ? lookup.body.routeId : null;
+    if (routeId && parseRouteId(routeId) !== null) {
+      const retry = await registryPost(env, routeId, '/login-by-code', {
+        ...body, code: routeId, fp: lookup.body.fp
+      });
+      if (retry.body && (retry.body.ok === true || retry.status === 409)) {
+        // 409 是设备槽满这类**密码已经正确**之后的拒绝，必须原样回给用户；
+        // 继续回旧台的 403 会把「设备太多」伪装成「密码错误」。
+        if (retry.body.ok === true) retry.body.renumbered = true;
+        return json(retry.body, retry.status);
+      }
+    }
+  }
+  return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
+}
+
+async function syncLoginToNewCode(env, parsed, loginBody) {
+  const identity = await registryPost(env, parsed.code, '/identity', {
+    code: parsed.code, fp: parsed.fp, pub: parsed.pub,
+    deviceId: loginBody.deviceId, platform: loginBody.platform, deviceLabel: loginBody.deviceLabel
+  });
+  if (!identity.body || identity.body.ok !== true) {
+    return json({ ...parsed, needsIdentitySync: true }, 200);
+  }
+  return json({
+    ...parsed, ...identity.body,
+    code: parsed.code, previousCode: parsed.previousCode || null, renumbered: true,
+    recovery: parsed.recovery, nick: parsed.nick, listed: parsed.listed
+  }, 200);
 }
 
 /**
@@ -420,13 +871,17 @@ export default {
       const vj = await v.json();
       if (!vj.ok) return json({ ok: false, error: vj.error || 'verify failed' }, 403);
       // 加好友通知要投到**目标所在那台**：路由键是 verify 解析出的对方路由号，不是发起方。
-      const targetShard = routingInstanceFor(vj.code);
+      // 好友的验证码可能在换号前缓存在客户端，所以这里同样要过一遍别名。
+      const target = await aliasTarget(env, vj.code);
+      if (target.expired) return expiredAliasResponse(vj.code);
+      if (target.error) return json({ ok: false, error: target.error }, 503);
+      const targetShard = routingInstanceFor(target.code);
       if (targetShard === null) return json({ ok: false, error: 'verified code is not routable' }, 502);
       const sig = env.SIGNAL.get(env.SIGNAL.idFromName(targetShard));
       return sig.fetch(new Request('https://internal/signal/notify-add', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ fromFp: body.fromFp, fromCode: body.fromCode, fromNick: body.fromNick, fromPub: body.fromPub, toCode: vj.code })
+        body: JSON.stringify({ fromFp: body.fromFp, fromCode: body.fromCode, fromNick: body.fromNick, fromPub: body.fromPub, toCode: target.code })
       }));
     }
 
@@ -450,14 +905,21 @@ export default {
         targets.push({ kind: 'signal', promise: env.SIGNAL.get(env.SIGNAL.idFromName(name)).fetch(new Request('https://internal/signal/reset', { method: 'POST', headers: internal })) });
         targets.push({ kind: 'relay', promise: env.RELAY.get(env.RELAY.idFromName(name)).fetch(new Request('https://internal/relay/reset', { method: 'POST', headers: internal })) });
       }
+      // 别名目录按 256 个哈希桶分片，实例名不由成员表枚举；重置必须显式扇出全部桶，
+      // 否则换号记录原地留着，而回执照样报「已清空」。
+      if (env.ALIAS) {
+        for (let bucket = 0; bucket < 256; bucket++) {
+          targets.push({ kind: 'alias', promise: env.ALIAS.get(env.ALIAS.idFromName('alias-' + bucket)).fetch(new Request('https://internal/alias/reset', { method: 'POST', headers: internal })) });
+        }
+      }
       const payload = await Promise.all(targets.map(async target => ({ kind: target.kind, data: await (await target.promise).json() })));
-      const deleted = { registry: 0, signal: 0, relay: 0 };
+      const deleted = { registry: 0, signal: 0, relay: 0, alias: 0 };
       for (const item of payload) deleted[item.kind] += Number(item.data.deleted || 0);
       const outcome = payload.map(item => ({ kind: item.kind, ok: !!item.data.ok, deleted: Number(item.data.deleted || 0), error: item.data.error || null }));
       return json({
         ok: outcome.every(item => item.ok),
         deleted,
-        shards: { registry: router.names.length, signal: router.names.length, relay: router.names.length },
+        shards: { registry: router.names.length, signal: router.names.length, relay: router.names.length, alias: env.ALIAS ? 256 : 0 },
         instances: router.names, ranksSource: router.source, authoritativeRanks: router.source === 'admin',
         results: outcome
       });
@@ -530,14 +992,20 @@ export default {
     if (path.startsWith('/signal/') || path.startsWith('/relay/')) {
       const kind = path.split('/')[1];
       const ns = kind === 'signal' ? env.SIGNAL : env.RELAY;
-      const route = routeForRouter(kind, request);
-      if (route.error) return json({ ok: false, error: route.error, kind }, 400);
+      const route = await routeForRouter(kind, request, env);
+      if (route.error) {
+        if (route.reason === 'recipient-renumbered') return expiredAliasResponse(route.previousCode);
+        return json({ ok: false, error: route.error, kind }, route.status || 400);
+      }
       if (route.needsBody) {
-        const withBody = await routeForRouterBody(kind, request, route.sub);
-        if (withBody.error) return json({ ok: false, error: withBody.error, kind }, 400);
+        const withBody = await routeForRouterBody(kind, request, route.sub, env);
+        if (withBody.error) {
+          if (withBody.reason === 'recipient-renumbered') return expiredAliasResponse(withBody.previousCode);
+          return json({ ok: false, error: withBody.error, kind }, withBody.status || 400);
+        }
         return ns.get(ns.idFromName(withBody.id)).fetch(withBody.request);
       }
-      return ns.get(ns.idFromName(route.id)).fetch(request);
+      return ns.get(ns.idFromName(route.id)).fetch(route.request || request);
     }
 
     if (path.split('/')[1] !== 'registry') {
