@@ -665,10 +665,10 @@
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
   }
   function viaOf(fp) { const p = NET.peers[fp]; return (p && p.dc && p.dc.readyState === 'open') ? 'direct' : 'relay'; }
-  NET.notifyAdd = async function (toFp, vc) {
+  NET.notifyAdd = async function (toNick, vc) {
     const r = await fetch(API + '/signal/notify-add', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ fromFp: NET.me.fp, fromCode: NET.me.code, fromNick: NET.peerNames['__me__'] || null, fromPub: NET.me.pub, toFp, vc })
+      body: JSON.stringify({ fromFp: NET.me.fp, fromCode: NET.me.code, fromNick: NET.peerNames['__me__'] || null, fromPub: NET.me.pub, toNick, vc })
     });
     const d = await r.json();
     if (!d.ok) throw new Error(d.error || 'notify failed');

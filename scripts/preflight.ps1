@@ -146,6 +146,9 @@ Add-Check 'per-server account capacity regression' ($capacityGate.code -eq 0) ($
 # 存量账号被动换号与旧号投递（G4-K04c）：别名状态机、旧码 send/ws、180 天点名失败、失败补偿、并发不重复。
 $renumberGate = Invoke-Capture 'node' @('scripts/test-renumber.mjs') $root
 Add-Check 'legacy route-id renumbering and alias delivery' ($renumberGate.code -eq 0) ($renumberGate.text | Select-Object -Last 20)
+# 搜索按昵称解析 + 加好友寻址契约（G4-K06 / G4-K11）：1 路无扇出、死条目自愈、拒收裸 fp/routeId、按目标台试码限流。
+$searchVerifyGate = Invoke-Capture 'node' @('scripts/test-search-verify.mjs') $root
+Add-Check 'cluster search and nickname verify contract' ($searchVerifyGate.code -eq 0) ($searchVerifyGate.text | Select-Object -Last 20)
 # 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
 $serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
 Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)

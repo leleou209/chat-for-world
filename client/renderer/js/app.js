@@ -1067,7 +1067,7 @@ async function verifyPick(){
   // B6/B7：验证码交服务器比对哈希；B7 起通过 SignalDO 通知对方并交换公钥
   let d;
   try{
-    d=await api('/verify',{method:'POST',body:JSON.stringify({fp:r.fp,vc:$('findCode').value.trim()})});
+    d=await api('/verify',{method:'POST',body:JSON.stringify({nick:r.name,vc:$('findCode').value.trim()})});
   }catch(err){
     $('codeErr').textContent=err.message==='wrong vc'?'验证码不正确——请核对对方发给你的码':('校验失败：'+err.message);
     $('codeErr').classList.remove('hidden');return;
@@ -1089,7 +1089,7 @@ async function verifyPick(){
   if(window.NET){
     NET.registerPeer(r.fp,{code:d.code,pub:d.pub,name:r.name});
     try{
-      const n=await NET.notifyAdd(r.fp,$('findCode').value.trim());
+      const n=await NET.notifyAdd(r.name,$('findCode').value.trim());
       await step(n.delivered?'已通知对方（在线）':'对方离线：通知已暂存，上线送达');
     }catch(err){ await step('通知对方失败：'+err.message); }
     await step('尝试建立直连…（失败自动走加密中继）');

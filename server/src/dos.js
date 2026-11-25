@@ -96,7 +96,7 @@ function registryRateRule(sub) {
 // 才能在换规则当天就发现「现网每个账号都连不上」。
 // nickKey 导出给 NickIndexDO 复用：昵称归一形必须有且只有一份定义，否则「账号侧认为同名的两个昵称」
 // 与「锁侧认为不同的两个昵称」就成了两套真值——建构 104 那类第二接缝的数据层翻版。
-export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey };
+export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey, ONLINE_MS };
 
 // Durable Objects 的 storage.list 默认每页只返回 1000 个键。任何需要遍历全量的路径必须显式带游标翻页，
 // 否则会在第 1000 条之后静默少处理——管理员据此得出“已清理全部”的结论是错的。
@@ -427,7 +427,7 @@ export class RegistryDO {
     const wanted = String(code || '').trim();
     const u = wanted ? await this.userByCode(wanted) : null;
     if (!u) return j({ ok: true, exists: false, code: wanted });
-    return j({ ok: true, exists: true, code: u.code, fp: u.fp, nick: u.nick || null, listed: !!u.listed, renumberedTo: u.renumberedTo || null });
+    return j({ ok: true, exists: true, code: u.code, fp: u.fp, nick: u.nick || null, listed: !!u.listed, lastSeen: Number(u.lastSeen) || 0, renumberedTo: u.renumberedTo || null });
   }
 
   /**
@@ -549,7 +549,7 @@ export class RegistryDO {
   async nickOwner(nick) {
     const owner = await this.userByNick(String(nick || '').trim());
     if (!owner) return j({ ok: true, found: false, code: null, fp: null });
-    return j({ ok: true, found: true, code: owner.code, fp: owner.fp, nick: owner.nick });
+    return j({ ok: true, found: true, code: owner.code, fp: owner.fp, nick: owner.nick, lastSeen: Number(owner.lastSeen) || 0 });
   }
   // 路由号是对外可见的账号标识，随机源必须是 CSPRNG：可预测的码意味着可预先算出他人的路由号。
   //
@@ -693,7 +693,8 @@ export class RegistryDO {
     await this.saveUser(u);
     return j({
       ok: true, code: u.code, fp: u.fp, pub: u.pub || null, nick: u.nick, listed: !!u.listed,
-      recovery: u.recovery, device: deviceResult.device, devices: this.safeDevices(u), renumbered: true
+      recovery: u.recovery, device: deviceResult.device, devices: this.safeDevices(u),
+      ...(u.importedFrom ? { renumbered: true, previousCode: u.importedFrom } : {})
     });
   }
 
@@ -780,18 +781,27 @@ export class RegistryDO {
     return j({ ok: true, revoked: id, devices: this.safeDevices(u) });
   }
 
-  async verify({ fp, vc }) {
-    const u = await this.userByFp(fp);
+  async verify({ nick, vc, code }) {
+    // G4-K11：verify 一律以昵称为入口，不接受裸 fp 或裸 routeId 直接试码（plan.md §14.6）。
+    const n = String(nick || '').trim();
+    if (!n) return j({ ok: false, error: 'nick required' }, 400);
+    let u = null;
+    if (code) {
+      const candidate = await this.userByCode(String(code).trim());
+      if (candidate && candidate.listed && nickKey(candidate.nick) === nickKey(n)) u = candidate;
+    } else {
+      u = await this.userByNick(n);
+    }
     if (!u || !u.listed) return j({ ok: false, error: 'not found' }, 404);
     // 自举时未设置验证码代表公开可添加；设置验证码时才进行哈希校验。
     // 已换号的账号：验证码仍是本人的，但返回的必须是新号——好友加的是新地址。
     const route = u.renumberedTo || u.code;
     const renamed = u.renumberedTo ? { previousCode: u.code, renumbered: true } : {};
-    if (!u.vcHash) return j({ ok: true, nick: u.nick, code: route, pub: u.pub, ...renamed });
+    if (!u.vcHash) return j({ ok: true, nick: u.nick, fp: u.fp, code: route, pub: u.pub, ...renamed });
     const candidate = (vc || '').replace(/\s/g, '');
     const ok = (await sha256Hex(u.vcSalt ? u.vcSalt + ':' + candidate : candidate)) === u.vcHash;
     if (!ok) return j({ ok: false, error: 'wrong vc' }, 403);
-    return j({ ok: true, nick: u.nick, code: route, pub: u.pub, ...renamed });
+    return j({ ok: true, nick: u.nick, fp: u.fp, code: route, pub: u.pub, ...renamed });
   }
 
   async search(url) {

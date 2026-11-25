@@ -4,6 +4,15 @@
 >
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 
+### 2026-11-26
+
+- **建构 118 · G4-K06 搜索与登录按昵称解析 + G4-K11 加好友寻址契约：集群读写正式闭合**（局部验证）
+  - 起因：K04b/K04c 落地后新注册与换号账号已落入 `user-<rank>` 分片，但 `search`/`login`/`verify` 仍只读旧 `global` 实例，形成「写进分片却搜不到、加不了好友」的断链。本轮一并完成 G4-K06 与 G4-K11，把全部按昵称寻址的读/校验路径切上 `NickIndexDO`。
+  - G4-K06 实现：`server/src/worker.js` 新增共享解析器 `resolveNickTarget`（一次 `NickIndexDO /lookup` 得唯一 `routeId`；仅未命中时回查一次 `global /nick-owner` 做存量老账号首触迁移并 `adopt` 进锁）、`handleSearch`（查锁 → 回查目标分片 `/account` 取在线态与 `lastSeen`，集群内恒为 1 路无扇出；目标分片已无此人或已改名时自动 `releaseNickLock` 自愈并返回空数组）、并升级 `handleLogin`（优先查 `NickIndexDO`，集群新账号直达目标分片 `/login-by-code` 不必先打 `global`）；`server/src/dos.js` 导出 `ONLINE_MS`，在内部 `/account`、`/nick-owner` 回传 `lastSeen`，并修复 `loginByCode` 不再对全新集群账号误标 `renumbered:true`（仅 `u.importedFrom` 存在时才标）。
+  - G4-K11 实现：`server/src/worker.js` 新增 `verifyByNick`/`handleVerify` 并改写 `/signal/notify-add` 入口为 `toNick + vc`；`server/src/dos.js` 的 `verify()` 改为强制要求 `nick` 并回传 `fp` 供防自加校验。裸 `fp`、裸路由号、裸 `toFp` 在 Worker 入口直接 `400` 拒绝且**零 DO 调用**；试码 30 次/分预算经转发客户端 IP 头落在目标那一台 `RegistryDO` 上，互不放大、互不串台；命中死条目返回 `404` 并自愈清锁。双端同步切换：`client/renderer/js/app.js`、`client/renderer/js/net.js`、`mobile/app.js` 的 `/verify` 与 `/signal/notify-add` 均改传昵称。
+  - 验证：`scripts/test-search-verify.mjs` **10/10**（K-00..K-09，3 个 rank 1/2/7 + 存量 6 位老码，覆盖 1 路无扇出、空数组、死条目自愈、老号首触迁移、新号直达登录、裸 fp/routeId 零 DO 拒收、按目标台 30 次/分限流隔离）；回归 `test-shard-routing` 21/21、`test-renumber` 9/9、`test-user-sharding` 10/10、`test-nick-index` 16/16；变异检查新增 6 条（共 **76/76 可检出全部压红** + 3 条等价体，`restoredByteIdentical:true`）；`check-plan` 与 `check-terminology` 全绿；`preflight.ps1` 已接入 `test-search-verify.mjs`。
+  - 边界：内存级验收，未部署、未上真机；双端客户端尚未重建打包。下一步进入 G4-K07（只读管理面与审计）。
+
 ### 2026-10-21
 
 - **建构 117 · G4-K04c 存量老号被动换号：旧号不是垃圾，是必须继续投递的地址**（局部验证）

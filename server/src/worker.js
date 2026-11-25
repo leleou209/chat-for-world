@@ -1,5 +1,5 @@
 // chat for world · Worker 入口（B1 骨架：按首段路径路由到对应 DO）
-import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited, nickKey } from './dos.js';
+import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited, nickKey, ONLINE_MS } from './dos.js';
 import { AdminDO } from './admin-do.js';
 import { NickIndexDO } from './nick-index-do.js';
 import { AliasDO } from './alias-do.js';
@@ -369,14 +369,140 @@ function lockReply(reply) {
  * 所以必须在编排之前先按 IP 与按昵称各设一道边缘限流，否则未登录者可以用一个请求换来
  * 数次冷启动——这正是建构 104 修的「放大面」在同一条新路径上的复发形态。
  */
-function edgeGuard(request, sub, identityKeys) {
-  const ipLimit = consumeRate(edgeRateBuckets, `ip:${clientAddress(request)}|${sub}`, 30);
+function edgeGuard(request, sub, identityKeys, limit = 30) {
+  const ipLimit = consumeRate(edgeRateBuckets, `ip:${clientAddress(request)}|${sub}`, limit);
   if (!ipLimit.ok) return rateLimited('/' + sub, ipLimit.retryAfter);
   for (const key of identityKeys) {
-    const limit = consumeRate(edgeRateBuckets, key, 30);
-    if (!limit.ok) return rateLimited('/' + sub, limit.retryAfter);
+    const idLimit = consumeRate(edgeRateBuckets, key, limit);
+    if (!idLimit.ok) return rateLimited('/' + sub, idLimit.retryAfter);
   }
   return null;
+}
+
+/**
+ * 全集群按昵称解析目标（G4-K06 / G4-K11）：
+ * 一次 `NickIndexDO /lookup` 得唯一 routeId（集群内恒为 1 路，无扇出）；
+ * 仅在锁里未命中时回查一次老 `global` 索引做「首次触碰即迁」，避免 K05 之前建的老账号搜不到。
+ */
+async function resolveNickTarget(env, nick) {
+  const lookup = await nickShardCall(env, nick, '/lookup', { nick });
+  if (!lookup.body || lookup.body.ok !== true) {
+    return { error: (lookup.body && lookup.body.error) || 'nick lookup failed', status: lookup.status === 400 ? 400 : 503 };
+  }
+  if (lookup.body.found) {
+    return { found: true, routeId: lookup.body.routeId, fp: lookup.body.fp || null, source: 'nick-index' };
+  }
+  const legacyOwner = await registryAsk(env, '/nick-owner?nick=' + encodeURIComponent(nick));
+  if (!legacyOwner.body || legacyOwner.body.ok !== true) {
+    return { error: (legacyOwner.body && legacyOwner.body.error) || 'legacy nick lookup failed', status: 503 };
+  }
+  if (legacyOwner.body.found) {
+    await nickShardCall(env, nick, '/adopt', {
+      nick, routeId: legacyOwner.body.code, fp: legacyOwner.body.fp
+    }).catch(() => null);
+    return { found: true, routeId: legacyOwner.body.code, fp: legacyOwner.body.fp, source: 'legacy-adopted' };
+  }
+  return { found: false };
+}
+
+function forwardClientHeaders(request) {
+  const headers = { 'content-type': 'application/json; charset=utf-8' };
+  const cfIp = request.headers.get('cf-connecting-ip');
+  const xff = request.headers.get('x-forwarded-for');
+  if (cfIp) headers['cf-connecting-ip'] = cfIp;
+  if (xff) headers['x-forwarded-for'] = xff;
+  return headers;
+}
+
+/**
+ * G4-K06：搜索改为按昵称解析（集群内恒为 1 路，无扇出）。
+ * NickIndex 查得唯一 routeId → 回查目标分片 `/account` 取在线态与 `lastSeen`；
+ * 若目标分片已无此人或已改名（死条目），顺手 release 自愈并返回空数组。
+ */
+async function handleSearch(request, env) {
+  const url = new URL(request.url);
+  const nick = (url.searchParams.get('nick') || '').trim();
+  if (!nick) return json({ ok: false, error: 'nick required' }, 400);
+  const guarded = edgeGuard(request, 'search', [`nick:${nickKey(nick)}|search`], 60);
+  if (guarded) return guarded;
+  if (!env.NICKINDEX) return registryInstance(env).fetch(request);
+  if (nick.length < 2 || nick.length > 16) return json({ ok: true, nick, matches: [] });
+
+  const resolved = await resolveNickTarget(env, nick);
+  if (resolved.error) return json({ ok: false, error: resolved.error }, resolved.status || 503);
+  if (!resolved.found) return json({ ok: true, nick, matches: [] });
+
+  const target = await aliasTarget(env, resolved.routeId);
+  if (target.expired) {
+    await releaseNickLock(env, nick, resolved.routeId).catch(() => null);
+    return json({ ok: true, nick, matches: [] });
+  }
+  if (target.error) return json({ ok: false, error: target.error }, 503);
+
+  const account = await registryAsk(env, '/account?code=' + encodeURIComponent(target.code), target.code);
+  if (!account.body || account.body.ok !== true) {
+    return json({ ok: false, error: (account.body && account.body.error) || 'account lookup failed' }, 503);
+  }
+  if (!account.body.exists || nickKey(account.body.nick) !== nickKey(nick)) {
+    await releaseNickLock(env, nick, resolved.routeId).catch(() => null);
+    return json({ ok: true, nick, matches: [] });
+  }
+  if (!account.body.listed) return json({ ok: true, nick, matches: [] });
+  const lastSeen = Number(account.body.lastSeen) || 0;
+  const online = Date.now() - lastSeen < ONLINE_MS;
+  return json({ ok: true, nick, matches: [{ fp: account.body.fp, online, lastSeen }] });
+}
+
+/**
+ * G4-K11：加好友验证码校验（以昵称为唯一入口，拒绝裸 fp / 裸 routeId 试码）。
+ * Worker 经 NickIndexDO 解析出唯一目标台后，将请求转到目标那一台执行校验与 30 次/分限流。
+ */
+async function verifyByNick(request, env, nickInput, vc) {
+  const nick = String(nickInput || '').trim();
+  if (!nick) return { status: 400, body: { ok: false, error: 'nick required; bare fp or route id is not accepted' } };
+  if (nick.length < 2 || nick.length > 16) return { status: 400, body: { ok: false, error: 'nick length 2-16' } };
+
+  const headers = forwardClientHeaders(request);
+  if (!env.NICKINDEX) {
+    const upstream = await registryInstance(env).fetch(new Request('https://internal/registry/verify', {
+      method: 'POST', headers, body: JSON.stringify({ nick, vc })
+    }));
+    const body = await upstream.json().catch(() => ({ ok: false, error: 'verify failed' }));
+    return { status: upstream.status, body, retryAfter: upstream.headers.get('retry-after') };
+  }
+
+  const resolved = await resolveNickTarget(env, nick);
+  if (resolved.error) return { status: resolved.status || 503, body: { ok: false, error: resolved.error } };
+  if (!resolved.found) return { status: 404, body: { ok: false, error: 'not found' } };
+
+  const target = await aliasTarget(env, resolved.routeId);
+  if (target.expired) {
+    await releaseNickLock(env, nick, resolved.routeId).catch(() => null);
+    return { status: 410, expired: true, previousCode: resolved.routeId };
+  }
+  if (target.error) return { status: 503, body: { ok: false, error: target.error } };
+
+  const instance = registryInstanceForCode(env, target.code);
+  if (!instance) return { status: 502, body: { ok: false, error: 'resolved route id is not routable' } };
+
+  const upstream = await instance.fetch(new Request('https://internal/registry/verify', {
+    method: 'POST', headers, body: JSON.stringify({ nick, vc, code: target.code })
+  }));
+  const body = await upstream.json().catch(() => ({ ok: false, error: 'verify failed' }));
+  if (upstream.status === 404) {
+    await releaseNickLock(env, nick, resolved.routeId).catch(() => null);
+  }
+  return { status: upstream.status, body, retryAfter: upstream.headers.get('retry-after') };
+}
+
+async function handleVerify(request, env) {
+  let body = null;
+  try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+  const result = await verifyByNick(request, env, body && body.nick, body && body.vc);
+  if (result.expired) return expiredAliasResponse(result.previousCode);
+  const response = json(result.body, result.status);
+  if (result.retryAfter) response.headers.set('retry-after', result.retryAfter);
+  return response;
 }
 
 async function releaseNickLock(env, nick, code) {
@@ -557,14 +683,13 @@ async function allocateRankInstance(env) {
  * 没有 code 的 code-寻址请求也走 ③ 那条兜底支路，为的是让 DO 报出它一贯的「unknown code」，
  * 而不是我在这儿另造一套错误文本——同一个错误有两个出处就是第二处接缝。
  */
-const NICK_FP_ADDRESSED = new Set(['/search', '/verify']);
-
 async function routeRegistryRequest(request, env) {
   const url = new URL(request.url);
   const sub = url.pathname.replace(/^\/registry/, '') || '/';
   const legacy = () => registryInstance(env).fetch(request);
   if (sub === '/login' && request.method === 'POST') return await handleLogin(request, env);
-  if (NICK_FP_ADDRESSED.has(sub)) return legacy();
+  if (sub === '/search' && request.method === 'GET') return await handleSearch(request, env);
+  if (sub === '/verify' && request.method === 'POST') return await handleVerify(request, env);
 
   let code = null;
   let raw = null;
@@ -731,6 +856,22 @@ async function handleLogin(request, env) {
   const guarded = edgeGuard(request, 'login', [`nick:${nickKey(nick)}|login`]);
   if (guarded) return guarded;
 
+  // G4-K06：优先查 NickIndexDO，集群分片上的新账号/已换号账号直达目标台，不必先打 global。
+  if (env.NICKINDEX) {
+    const lookup = await nickShardCall(env, nick, '/lookup', { nick });
+    const routeId = lookup.body && lookup.body.found ? lookup.body.routeId : null;
+    if (routeId && parseRouteId(routeId) !== null) {
+      const direct = await registryPost(env, routeId, '/login-by-code', {
+        ...body, code: routeId, fp: lookup.body.fp
+      });
+      if (direct.status === 404) {
+        await releaseNickLock(env, nick, routeId).catch(() => null);
+      } else if (direct.body) {
+        return json(direct.body, direct.status);
+      }
+    }
+  }
+
   const upstream = await registryInstance(env).fetch(rebuildRequest(request, raw));
   const text = await upstream.text();
   let parsed = null;
@@ -851,25 +992,29 @@ export default {
       }
     });
 
-    // B7：加好友通知——worker 层编排：先经 RegistryDO 校验验证码，再转发 SignalDO 路由
+    // B7 / G4-K11：加好友通知——以昵称+验证码为入口，经 NickIndexDO 解析到目标那一台校验验证码，再转发目标 SignalDO
     if (path === '/signal/notify-add' && request.method === 'POST') {
       const edgeLimit = consumeRate(edgeRateBuckets, `ip:${clientAddress(request)}|notify-add`, 30);
       if (!edgeLimit.ok) return rateLimited('/notify-add', edgeLimit.retryAfter);
-      const body = await request.json();
-      if (!body.fromFp || !body.toFp) return json({ ok: false, error: 'fromFp/toFp required' }, 400);
-      if (body.fromFp === body.toFp) return json({ ok: false, error: 'cannot add self' }, 400);
-      for (const key of [`from:${body.fromFp}|notify-add`, `to:${body.toFp}|notify-add`]) {
+      let body = null;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+      const toNick = String(body && body.toNick || '').trim();
+      if (!body || !body.fromFp || !toNick) return json({ ok: false, error: 'fromFp/toNick required; bare toFp is not accepted' }, 400);
+      for (const key of [`from:${body.fromFp}|notify-add`, `toNick:${nickKey(toNick)}|notify-add`]) {
         const identityLimit = consumeRate(edgeRateBuckets, key, 30);
         if (!identityLimit.ok) return rateLimited('/notify-add', identityLimit.retryAfter);
       }
-      const reg = env.REGISTRY.get(env.REGISTRY.idFromName('global'));
-      const v = await reg.fetch(new Request('https://internal/registry/verify', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ fp: body.toFp, vc: body.vc })
-      }));
-      const vj = await v.json();
-      if (!vj.ok) return json({ ok: false, error: vj.error || 'verify failed' }, 403);
+      const verified = await verifyByNick(request, env, toNick, body.vc);
+      if (verified.expired) return expiredAliasResponse(verified.previousCode);
+      const vj = verified.body || {};
+      if (!vj.ok) {
+        const errStatus = verified.status === 429 || verified.status === 404 || verified.status === 400 || verified.status === 503 || verified.status === 502
+          ? verified.status : 403;
+        const resp = json({ ok: false, error: vj.error || 'verify failed' }, errStatus);
+        if (verified.retryAfter) resp.headers.set('retry-after', verified.retryAfter);
+        return resp;
+      }
+      if (vj.fp && vj.fp === body.fromFp) return json({ ok: false, error: 'cannot add self' }, 400);
       // 加好友通知要投到**目标所在那台**：路由键是 verify 解析出的对方路由号，不是发起方。
       // 好友的验证码可能在换号前缓存在客户端，所以这里同样要过一遍别名。
       const target = await aliasTarget(env, vj.code);

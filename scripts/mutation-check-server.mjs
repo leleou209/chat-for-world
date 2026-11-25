@@ -26,7 +26,8 @@ const gates = {
   routing: 'scripts/test-shard-routing.mjs',
   lock: 'scripts/test-nick-index.mjs',
   capacity: 'scripts/test-user-sharding.mjs',
-  alias: 'scripts/test-renumber.mjs'
+  alias: 'scripts/test-renumber.mjs',
+  searchVerify: 'scripts/test-search-verify.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -315,6 +316,25 @@ const mutations = [
   { label: 'alias：恢复路径跳过 retire/rekey，直接放行到新号（旧记录继续活着）', gate: 'alias', file: 'worker', expectNamed: ['R-08'],
     from: '        const finished = await finishRenumber(env, exported.body.user, info.routeId);',
     to: '        const finished = { ok: true, aliasPending: false };' },
+  // ── 搜索按昵称解析 + 加好友寻址契约（G4-K06 / G4-K11）──────────
+  { label: 'search：绕过 NickIndexDO 直接查旧 global（分片新账号搜不到）', gate: 'searchVerify', file: 'worker', expectNamed: ['K-01'],
+    from: "  if (sub === '/search' && request.method === 'GET') return await handleSearch(request, env);",
+    to: "  if (sub === '/search' && request.method === 'GET') return legacy();" },
+  { label: 'search：命中死条目时不自愈清理 NickIndexDO', gate: 'searchVerify', file: 'worker', expectNamed: ['K-03'],
+    from: '  if (!account.body.exists || nickKey(account.body.nick) !== nickKey(nick)) {\n    await releaseNickLock(env, nick, resolved.routeId).catch(() => null);',
+    to: '  if (!account.body.exists || nickKey(account.body.nick) !== nickKey(nick)) {\n    await Promise.resolve();' },
+  { label: 'login：集群新账号跳过 NickIndexDO 先打旧 global', gate: 'searchVerify', file: 'worker', expectNamed: ['K-05'],
+    from: '  // G4-K06：优先查 NickIndexDO，集群分片上的新账号/已换号账号直达目标台，不必先打 global。\n  if (env.NICKINDEX) {',
+    to: '  // G4-K06：优先查 NickIndexDO，集群分片上的新账号/已换号账号直达目标台，不必先打 global。\n  if (false && env.NICKINDEX) {' },
+  { label: 'verify：放行裸 fp 试码（不校验 nick 必填）', gate: 'searchVerify', file: 'worker', expectNamed: ['K-06'],
+    from: "  if (!nick) return { status: 400, body: { ok: false, error: 'nick required; bare fp or route id is not accepted' } };",
+    to: '  if (!nick) return { status: 200, body: { ok: true } };' },
+  { label: 'notify-add：取消禁止自己加自己守卫', gate: 'searchVerify', file: 'worker', expectNamed: ['K-07'],
+    from: "      if (vj.fp && vj.fp === body.fromFp) return json({ ok: false, error: 'cannot add self' }, 400);",
+    to: "      if (false && vj.fp && vj.fp === body.fromFp) return json({ ok: false, error: 'cannot add self' }, 400);" },
+  { label: 'verify：命中死条目时不自愈清理 NickIndexDO', gate: 'searchVerify', file: 'worker', expectNamed: ['K-09'],
+    from: '  if (upstream.status === 404) {\n    await releaseNickLock(env, nick, resolved.routeId).catch(() => null);\n  }',
+    to: '  if (upstream.status === 404) {\n    await Promise.resolve();\n  }' },
 ];
 
 // 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到（一条变异有多处时逐处检查）。
@@ -364,7 +384,8 @@ for (const [rel, text] of Object.entries(backups)) {
 }
 const cleanOutcome = {
   hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code,
-  routing: runGate('routing').code, lock: runGate('lock').code, capacity: runGate('capacity').code
+  routing: runGate('routing').code, lock: runGate('lock').code, capacity: runGate('capacity').code,
+  alias: runGate('alias').code, searchVerify: runGate('searchVerify').code
 };
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');

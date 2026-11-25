@@ -152,7 +152,7 @@ await gate('R-03b /send 缺 to 或 body 非 JSON → 400 且不碰 DO', async ()
 await gate('R-04 notify-add 按 verify 解析出的目标路由号投递', async () => {
   const { env, calls } = buildEnv();     // 桩的 REGISTRY.verify 返回 code = CODES[2]（rank 7）
   const answer = await out(await worker.fetch(post('/signal/notify-add', {
-    fromFp: 'AA:11', toFp: 'BB:22', vc: '1234', fromCode: CODES[0], fromNick: '阿鲸', fromPub: { x25519: 'p' }
+    fromFp: 'AA:11', toNick: '目标鲸', vc: '1234', fromCode: CODES[0], fromNick: '阿鲸', fromPub: { x25519: 'p' }
   }), env));
   assert.equal(answer.body.ok, true);
   const signal = calls.filter(call => call.id.startsWith('SIGNAL/'));
@@ -173,7 +173,7 @@ await gate('R-04b verify 返回不可路由的码 → 502 且不投信令', asyn
     SIGNAL: fakeNamespace('SIGNAL', calls), RELAY: fakeNamespace('RELAY', calls),
     ADMIN: fakeNamespace('ADMIN', calls), ADMIN_RESET_TOKEN: TOKEN, CFW_ENV: 'dev'
   };
-  const answer = await out(await worker.fetch(post('/signal/notify-add', { fromFp: 'AA', toFp: 'BB', vc: '1' }), env));
+  const answer = await out(await worker.fetch(post('/signal/notify-add', { fromFp: 'AA', toNick: '目标鲸', vc: '1' }), env));
   assert.equal(answer.status, 502, '目标码无法定位分片却仍然成功返回');
   assert.equal(calls.filter(call => call.id.startsWith('SIGNAL/')).length, 0);
 });
@@ -342,22 +342,28 @@ await gate('R-06 按 code 寻址的注册表路径落到那一台；旧 6 位码
   await out(await worker.fetch(new Request(`https://routing.test/registry/devices?code=${encodeURIComponent(CODES[2])}`), getProbe.env));
   assert.equal(getProbe.calls.filter(call => call.id.startsWith('REGISTRY/'))[0].id, 'REGISTRY/user-7');
 });
-await gate('R-06c 昵称或 fp 寻址的三条路仍留在 global，且这是写明的事实不是遗漏', async () => {
-  // login/search/verify 的请求里没有台号：昵称要 K06 才经目录解析，fp 按 §14.6 根本不建目录。
-  // 这条用例的存在本身就是一种防护——它让「忘了切」和「还不能切」在文档上长得一模一样。
+await gate('R-06c 未绑 NICKINDEX 时 login/search/verify 回退 global；裸 fp 试码一律 400 不碰 DO', async () => {
+  // K06/K11 落地后：有 NICKINDEX 时走目录解析（见 test-search-verify.mjs）；
+  // 本用例的桩未绑 NICKINDEX，验证无目录部署时三条昵称路径仍能平滑回退 global，
+  // 同时验证裸 fp（不带 nick）在入口就被 400 拦下、一次 DO 都不碰。
   for (const [path, payload] of [
     ['/registry/login', { nick: '阿鲸', password: 'whatever-123' }],
-    ['/registry/verify', { fp: 'AA:11', vc: '1234' }]
+    ['/registry/verify', { nick: '阿鲸', vc: '1234' }]
   ]) {
     const { env, calls } = buildEnv();
     await out(await worker.fetch(post(path, payload), env));
     const registry = calls.filter(call => call.id.startsWith('REGISTRY/'));
     assert.ok(registry.length >= 1, `${path} 没有抵达注册表`);
-    assert.equal(registry[0].id, 'REGISTRY/global', `${path} 被提前分片了，目录还没接上`);
+    assert.equal(registry[0].id, 'REGISTRY/global', `${path} 在无 NICKINDEX 时未回退 global`);
   }
   const searchProbe = buildEnv();
   await out(await worker.fetch(new Request('https://routing.test/registry/search?nick=' + encodeURIComponent('阿鲸')), searchProbe.env));
   assert.equal(searchProbe.calls.filter(call => call.id.startsWith('REGISTRY/'))[0].id, 'REGISTRY/global');
+
+  const bareFp = buildEnv();
+  const rejected = await out(await worker.fetch(post('/registry/verify', { fp: 'AA:11', vc: '1234' }), bareFp.env));
+  assert.equal(rejected.status, 400, '裸 fp 试码未被 400 拒绝');
+  assert.equal(bareFp.calls.length, 0, '裸 fp 试码仍然触达了 DO');
 });
 await gate('R-06b 未知首段路径仍然 404', async () => {
   const { env, calls } = buildEnv();
@@ -442,7 +448,7 @@ await gate('R-08b notify-add 的目标是老码时投 global，不再误报 502'
     ADMIN_RESET_TOKEN: TOKEN, CFW_ENV: 'dev'
   };
   const answer = await out(await worker.fetch(post('/signal/notify-add', {
-    fromFp: 'AA:11', toFp: 'BB:22', vc: '1234', fromCode: CODES[0], fromNick: '阿鲸', fromPub: { x25519: 'p' }
+    fromFp: 'AA:11', toNick: '老码鲸', vc: '1234', fromCode: CODES[0], fromNick: '阿鲸', fromPub: { x25519: 'p' }
   }), env));
   assert.equal(answer.body.ok, true, '目标持老码时加好友不该失败');
   const signal = calls.filter(call => call.id.startsWith('SIGNAL/'));

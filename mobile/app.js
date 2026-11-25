@@ -868,11 +868,11 @@ async function sendFriendRequest(event){
   if(!r)return;
   button.disabled=true;button.textContent='正在验证…';status.hidden=false;status.textContent='正在向服务器验证联系人…';
   try{
-    const verifyResponse=await fetch(`${API}/registry/verify`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fp:r.fp,vc})});
+    const verifyResponse=await fetch(`${API}/registry/verify`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nick:r.nick,vc})});
     const verified=await verifyResponse.json();
     if(!verifyResponse.ok||!verified.ok)throw new Error(verified.error||`HTTP ${verifyResponse.status}`);
     status.textContent='验证码正确，正在发送好友请求…';
-    const notifyResponse=await fetch(`${API}/signal/notify-add`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fromFp:state.me.fp,fromCode:state.me.code||null,fromNick:state.me.name,fromPub:state.me.pub||null,toFp:r.fp,vc})});
+    const notifyResponse=await fetch(`${API}/signal/notify-add`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fromFp:state.me.fp,fromCode:state.me.code||null,fromNick:state.me.name,fromPub:state.me.pub||null,toNick:r.nick,vc})});
     const notified=await notifyResponse.json();
     if(!notifyResponse.ok||!notified.ok)throw new Error(notified.error||`HTTP ${notifyResponse.status}`);
     const id=`remote-${r.fp.replace(/[^A-Z0-9]/gi,'').slice(0,20)}`;
