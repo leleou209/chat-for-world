@@ -10,6 +10,10 @@ import { MAX_SERVER_NUMBER } from './shard.js';
 
 const RANK_PREFIX = 'cluster:rank:';
 const CURSOR_KEY = 'cluster:cursor';
+const AUDIT_PREFIX = 'audit:';
+const AUDIT_SEQ_KEY = 'audit:seq';
+const MAX_AUDIT_ENTRIES = 500;
+const AUDIT_TS_CEILING = 9999999999999;
 // active = 可以接受新注册；sealed = 人工摘除（不再接受，但现任用户不受影响）；
 // full = **该台自己报告**住满了（G4-K04b）。三者都不能复用台号、都不删数据。
 // 为什么要单独一个 full：容量真值住在 UserDO（§14.3），AdminDO 不可能自己知道谁满了；
@@ -39,6 +43,9 @@ export class AdminDO {
     if (guard) return guard;
     try {
       if (sub === '/cluster' && request.method === 'GET') return await this.clusterStatus();
+      if (sub === '/quota' && request.method === 'GET') return await this.quotaStatus();
+      if (sub === '/audit' && request.method === 'GET') return await this.listAudit(url);
+      if (sub === '/audit/record' && request.method === 'POST') return await this.recordAudit(await request.json());
       if (sub === '/cluster/join' && request.method === 'POST') return await this.join(await request.json());
       if (sub === '/cluster/seal' && request.method === 'POST') return await this.seal(await request.json());
       if (sub === '/allocate' && request.method === 'POST') return await this.allocate();
@@ -66,9 +73,11 @@ export class AdminDO {
     const countOf = status => list.filter(item => item.status === status).length;
     const quota = await this.quotaView();
     const blocked = (await listAll(this.state.storage, 'block:')).length;
+    const highest = list.length ? list[list.length - 1].rank : 0;
     return j({
       ok: true,
       locked: await this.state.storage.get('cluster:locked') === true,
+      rankWidth: highest > 0 ? String(highest).length : 1,
       servers: list.map(({ rank, status, createdAt, sealedAt, fullAt }) => ({
         rank, status, createdAt, sealedAt: sealedAt || null, fullAt: fullAt || null
       })),
@@ -164,10 +173,78 @@ export class AdminDO {
   }
 
   async setQuota({ daily } = {}) {
+    if (daily === null) {
+      await this.state.storage.delete('quota:daily');
+      return j({ ok: true, daily: null });
+    }
     const value = Number(daily);
     if (!Number.isInteger(value) || value < 0) return j({ ok: false, error: 'daily must be a non-negative integer' }, 400);
     await this.state.storage.put('quota:daily', value);
     return j({ ok: true, daily: value });
+  }
+
+  async quotaStatus() {
+    const quota = await this.quotaView();
+    const locked = await this.state.storage.get('cluster:locked') === true;
+    const blockedFingerprints = (await listAll(this.state.storage, 'block:')).length;
+    return j({ ok: true, quota, locked, blockedFingerprints });
+  }
+
+  /**
+   * 管理面审计日志（G4-K07，plan.md §14.9 约束③）：
+   * 仅落白名单安全字段 { id, ts, action, targetRank, status, ok, ipHash }；
+   * 绝不落管理令牌明文，绝不落完整来源 IP（调用方只传脱敏哈希）。
+   */
+  async recordAudit(body = {}) {
+    const action = String(body && body.action || '').trim().slice(0, 64);
+    if (!action) return j({ ok: false, error: 'action required' }, 400);
+    const ts = Number.isFinite(Number(body.ts)) && Number(body.ts) > 0 ? Math.floor(Number(body.ts)) : Date.now();
+    const seq = ((Number(await this.state.storage.get(AUDIT_SEQ_KEY)) || 0) + 1) % 1000000;
+    await this.state.storage.put(AUDIT_SEQ_KEY, seq);
+    const invTs = String(Math.max(0, AUDIT_TS_CEILING - ts)).padStart(13, '0');
+    const invSeq = String(999999 - seq).padStart(6, '0');
+    const id = `${invTs}-${invSeq}`;
+    const rankNum = body.targetRank === null || body.targetRank === undefined ? null : Number(body.targetRank);
+    const targetRank = Number.isInteger(rankNum) && rankNum >= 1 ? rankNum : null;
+    const rawHash = String(body.ipHash || '').trim();
+    const ipHash = /^[0-9a-f]{8,64}$/i.test(rawHash) ? rawHash.toLowerCase().slice(0, 16) : 'unknown';
+    const entry = {
+      id,
+      ts,
+      action,
+      targetRank,
+      status: Number.isInteger(Number(body.status)) ? Number(body.status) : 200,
+      ok: body.ok !== false,
+      ipHash
+    };
+    await this.state.storage.put(AUDIT_PREFIX + id, entry);
+    // 超过上限时裁剪最旧记录，防止审计键无限增长。
+    const all = await listAll(this.state.storage, AUDIT_PREFIX);
+    if (all.length > MAX_AUDIT_ENTRIES) {
+      for (const [oldKey] of all.slice(MAX_AUDIT_ENTRIES)) {
+        await this.state.storage.delete(oldKey);
+      }
+    }
+    return j({ ok: true, entry });
+  }
+
+  async listAudit(url) {
+    const rawLimit = Number(url.searchParams.get('limit'));
+    const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 100) : 50;
+    const cursor = String(url.searchParams.get('cursor') || '').trim();
+    const all = (await listAll(this.state.storage, AUDIT_PREFIX))
+      .filter(([key]) => key !== AUDIT_SEQ_KEY)
+      .map(([, value]) => value)
+      .filter(value => value && value.id);
+    const startIndex = cursor ? all.findIndex(item => item.id > cursor) : 0;
+    const slice = startIndex < 0 ? [] : all.slice(startIndex, startIndex + limit);
+    const hasMore = startIndex >= 0 && startIndex + limit < all.length;
+    return j({
+      ok: true,
+      items: slice,
+      total: all.length,
+      nextCursor: hasMore && slice.length ? slice[slice.length - 1].id : null
+    });
   }
 
   async dayKey() {

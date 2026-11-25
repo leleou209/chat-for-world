@@ -3,7 +3,7 @@ import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited,
 import { AdminDO } from './admin-do.js';
 import { NickIndexDO } from './nick-index-do.js';
 import { AliasDO } from './alias-do.js';
-import { routingInstanceFor, LEGACY_INSTANCE, nickShardOf, legacyCodeKey, aliasShardOf, parseRouteId } from './shard.js';
+import { routingInstanceFor, LEGACY_INSTANCE, nickShardOf, legacyCodeKey, aliasShardOf, parseRouteId, MAX_SERVER_NUMBER } from './shard.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -956,6 +956,32 @@ async function identityNewAccount(request, env, raw) {
   return json({ ok: false, error: lastError, detail: 'candidate rotation exhausted' }, lastStatus === 507 ? 507 : 503);
 }
 
+function requireExternalAdmin(request, env) {
+  const expected = String(env.ADMIN_RESET_TOKEN || '');
+  const provided = String(request.headers.get('x-admin-token') || '');
+  if (!expected || !provided || provided !== expected) return json({ ok: false, error: 'unauthorized' }, 401);
+  return null;
+}
+
+async function hashAuditIp(request) {
+  const raw = clientAddress(request);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('cfw-audit:' + raw));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+
+async function recordAdminAudit(env, request, { action, targetRank = null, status = 200, ok = true }) {
+  if (!env.ADMIN) return;
+  try {
+    const ipHash = await hashAuditIp(request);
+    const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+    await admin.fetch(new Request('https://internal/admin/audit/record', {
+      method: 'POST',
+      headers: internalHeaders(env),
+      body: JSON.stringify({ action, targetRank, status, ok, ipHash })
+    }));
+  } catch { /* 审计落库失败不掩盖主响应 */ }
+}
+
 function responseHeaders(upstream) {
   return {
     'content-type': 'application/json; charset=utf-8',
@@ -1112,24 +1138,168 @@ export default {
       });
     }
 
-    // 只读集群状态（G4-K03 的真实消费方）。写侧的 join/seal/lock/quota/block 仍只在部署内部可用，
-    // 等 K07 补齐管理面时再一起开外部路由——现在开出去就是一个没有审计、没有 UI 的裸写接口。
+    // 只读与受控管理面（G4-K03 / G4-K07，plan.md §14.9）。
+    // 全部 /admin/* 端点一律过 x-admin-token + 内部令牌，不挂在 /registry/* 公共分发支路上，
+    // 且每次管理调用落一条不含令牌明文与完整 IP 的审计事件。
     if (path === '/admin/cluster' && request.method === 'GET') {
-      const expected = String(env.ADMIN_RESET_TOKEN || '');
-      const provided = String(request.headers.get('x-admin-token') || '');
-      if (!expected || !provided || provided !== expected) return json({ ok: false, error: 'unauthorized' }, 401);
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
       if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);
       const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
-      return admin.fetch(new Request('https://internal/admin/cluster', {
+      const upstream = await admin.fetch(new Request('https://internal/admin/cluster', {
         method: 'GET',
-        headers: { 'x-internal-admin': expected }
+        headers: internalHeaders(env)
       }));
+      const data = await upstream.json().catch(() => null);
+      if (upstream.status !== 200 || !data || data.ok !== true) {
+        await recordAdminAudit(env, request, { action: 'cluster.read', status: upstream.status, ok: false });
+        return json(data || { ok: false, error: 'cluster status unavailable' }, upstream.status);
+      }
+      // 补齐每台实际占用与余量（从各台 RegistryDO 取摘要，容错降级为 null）
+      let totalUsers = 0;
+      let countsAvailable = true;
+      const enriched = await Promise.all((data.servers || []).map(async server => {
+        try {
+          const reg = env.REGISTRY.get(env.REGISTRY.idFromName('user-' + server.rank));
+          const reply = await reg.fetch(new Request('https://internal/registry/admin-accounts?summary=1', {
+            method: 'GET',
+            headers: internalHeaders(env)
+          }));
+          const summary = await reply.json().catch(() => null);
+          if (reply.status === 200 && summary && summary.ok === true && Number.isInteger(summary.used)) {
+            totalUsers += summary.used;
+            return { ...server, used: summary.used, remaining: summary.remaining, limit: summary.limit };
+          }
+        } catch { /* 单台不可达不拖垮整个集群视图 */ }
+        countsAvailable = false;
+        return { ...server, used: null, remaining: null };
+      }));
+      data.servers = enriched;
+      data.totalUsers = countsAvailable ? totalUsers : null;
+      await recordAdminAudit(env, request, { action: 'cluster.read', status: 200, ok: true });
+      return json(data, 200);
+    }
+
+    if (path === '/admin/cluster' && request.method === 'POST') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);
+      let body = null;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+      const action = String(body && body.action || '').trim();
+      if (action !== 'join' && action !== 'seal') {
+        await recordAdminAudit(env, request, { action: 'cluster.write', status: 400, ok: false });
+        return json({ ok: false, error: 'action must be join or seal' }, 400);
+      }
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const upstream = await admin.fetch(new Request(`https://internal/admin/cluster/${action}`, {
+        method: 'POST',
+        headers: internalHeaders(env),
+        body: JSON.stringify(body.rank === undefined ? {} : { rank: body.rank })
+      }));
+      const data = await upstream.json().catch(() => ({ ok: false, error: 'cluster update failed' }));
+      await recordAdminAudit(env, request, {
+        action: `cluster.${action}`,
+        targetRank: (data && data.rank) || body.rank || null,
+        status: upstream.status,
+        ok: upstream.status === 200 && !!data.ok
+      });
+      return json(data, upstream.status);
+    }
+
+    if (path.startsWith('/admin/server/') && request.method === 'GET') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      const rawRank = path.slice('/admin/server/'.length);
+      if (!/^[1-9]\d*$/.test(rawRank)) return json({ ok: false, error: 'rank must be a positive integer' }, 400);
+      const rank = Number(rawRank);
+      if (!Number.isInteger(rank) || rank > MAX_SERVER_NUMBER) {
+        return json({ ok: false, error: 'rank exceeds the current route-id width', rank, max: MAX_SERVER_NUMBER }, 400);
+      }
+      const reg = env.REGISTRY.get(env.REGISTRY.idFromName('user-' + rank));
+      const upstream = await reg.fetch(new Request('https://internal/registry/admin-accounts', {
+        method: 'GET',
+        headers: internalHeaders(env)
+      }));
+      const data = await upstream.json().catch(() => ({ ok: false, error: 'server accounts unavailable' }));
+      await recordAdminAudit(env, request, {
+        action: 'server.accounts',
+        targetRank: rank,
+        status: upstream.status,
+        ok: upstream.status === 200 && !!data.ok
+      });
+      return json(data, upstream.status);
+    }
+
+    if (path === '/admin/quota' && request.method === 'GET') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const upstream = await admin.fetch(new Request('https://internal/admin/quota', {
+        method: 'GET',
+        headers: internalHeaders(env)
+      }));
+      const data = await upstream.json().catch(() => ({ ok: false, error: 'quota unavailable' }));
+      await recordAdminAudit(env, request, { action: 'quota.read', status: upstream.status, ok: upstream.status === 200 && !!data.ok });
+      return json(data, upstream.status);
+    }
+
+    if (path === '/admin/quota' && request.method === 'POST') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);
+      let body = null;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const upstream = await admin.fetch(new Request('https://internal/admin/quota', {
+        method: 'POST',
+        headers: internalHeaders(env),
+        body: JSON.stringify(body || {})
+      }));
+      const data = await upstream.json().catch(() => ({ ok: false, error: 'quota update failed' }));
+      await recordAdminAudit(env, request, { action: 'quota.write', status: upstream.status, ok: upstream.status === 200 && !!data.ok });
+      return json(data, upstream.status);
+    }
+
+    if (path === '/admin/lock' && request.method === 'POST') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);
+      let body = null;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const upstream = await admin.fetch(new Request('https://internal/admin/lock', {
+        method: 'POST',
+        headers: internalHeaders(env),
+        body: JSON.stringify(body || {})
+      }));
+      const data = await upstream.json().catch(() => ({ ok: false, error: 'lock update failed' }));
+      await recordAdminAudit(env, request, { action: 'lock.write', status: upstream.status, ok: upstream.status === 200 && !!data.ok });
+      return json(data, upstream.status);
+    }
+
+    if (path === '/admin/audit' && request.method === 'GET') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      if (!env.ADMIN) return json({ ok: false, error: 'AdminDO is not bound in this deployment' }, 503);
+      const url = new URL(request.url);
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const upstream = await admin.fetch(new Request('https://internal/admin/audit' + url.search, {
+        method: 'GET',
+        headers: internalHeaders(env)
+      }));
+      const data = await upstream.json().catch(() => ({ ok: false, error: 'audit unavailable' }));
+      return json(data, upstream.status);
     }
 
     // 破坏性管理子路由不走公共分发。此前 /registry、/signal、/relay 的首段分发会把任意子路径
     // 原样转给 DO，于是 POST /registry/reset 无需令牌就能清空整个注册表（/admin/* 的校验被完全绕过）。
     // 用 404 而不是 401，避免把管理面的存在性告诉外部探测者。
     if (/\/(reset|prune)$/.test(path)) {
+      return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+    if (/\/admin-accounts$/.test(path)) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
 

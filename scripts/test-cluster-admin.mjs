@@ -247,17 +247,23 @@ await gate('A-07a GET /admin/cluster 经 Worker 可达且出示内部令牌', as
     new Request('https://cluster.test/admin/cluster', { headers: { 'x-admin-token': TOKEN } }), env));
   assert.equal(authorized.body.ok, true, '带令牌的只读集群查询失败');
 });
-await gate('A-07b 写侧管理端点不从外部经公共分发可达', async () => {
+await gate('A-07b 内部专用端点不外溢（404），K07 外部写端点无令牌一律 401 且零 DO 调用', async () => {
   const calls = [];
   const env = {
     REGISTRY: stubNamespace(calls), SIGNAL: stubNamespace(calls), RELAY: stubNamespace(calls),
     ADMIN: stubNamespace(calls), ADMIN_RESET_TOKEN: TOKEN, CFW_ENV: 'dev'
   };
-  for (const path of ['/admin/allocate', '/admin/cluster/join', '/admin/lock', '/admin/quota', '/admin/block', '/admin/consume']) {
+  for (const path of ['/admin/allocate', '/admin/cluster/join', '/admin/block', '/admin/consume']) {
     calls.length = 0;
     const probe = await out(await worker.fetch(new Request(`https://cluster.test${path}`, { method: 'POST', body: '{}' }), env));
-    assert.equal(probe.status, 404, `${path} 从公共面可达（写侧应只在 K07 带审计与 UI 后才开）`);
+    assert.equal(probe.status, 404, `${path} 从公共面可达`);
     assert.equal(calls.length, 0, `${path} 已转发进 DO`);
+  }
+  for (const path of ['/admin/cluster', '/admin/lock', '/admin/quota']) {
+    calls.length = 0;
+    const probe = await out(await worker.fetch(new Request(`https://cluster.test${path}`, { method: 'POST', body: '{}' }), env));
+    assert.equal(probe.status, 401, `${path} 无令牌却未返回 401`);
+    assert.equal(calls.length, 0, `${path} 无令牌却转发进了 DO`);
   }
   // 镜像：同一套分发下业务请求必须仍然通，否则 404 是无差别挂死
   calls.length = 0;

@@ -309,6 +309,12 @@ export class RegistryDO {
         if (internal) return internal;
         return await this.restoreLegacy(body);
       }
+      // G4-K07 只读管理面：按台列出账号安全投影或占用摘要，严格过滤全部凭证/哈希字段。
+      if (sub === '/admin-accounts' && request.method === 'GET') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.adminAccounts(url.searchParams.get('summary') === '1');
+      }
       return j({ ok: false, error: 'unknown registry endpoint', sub }, 404);
     } catch (e) {
       return j({ ok: false, error: String(e && e.message || e) }, 400);
@@ -814,6 +820,44 @@ export class RegistryDO {
       .map(u => ({ fp: u.fp, online: now - u.lastSeen < ONLINE_MS, lastSeen: u.lastSeen }))
       .sort((a, b) => (b.online - a.online) || (b.lastSeen - a.lastSeen));
     return j({ ok: true, nick, matches });
+  }
+
+  /**
+   * G4-K07 只读管理面（plan.md §14.9 约束①）：
+   * 仅投影公开/运维安全字段（routeId/nick/fp/listed/lastSeen/created/deviceCount），
+   * 绝不包含 credentialCode、recovery、vcHash、vcSalt、passwordHash、passwordSalt 或任何密钥字段。
+   */
+  async adminAccounts(summaryOnly = false) {
+    const rank = this.serverRank();
+    const limit = rank !== null ? MAX_ACCOUNTS_PER_SERVER : null;
+    if (summaryOnly) {
+      const used = await this.accountCount();
+      return j({ ok: true, rank, limit, used, remaining: limit !== null ? Math.max(0, limit - used) : null });
+    }
+    const entries = await listAll(this.state.storage, 'user:');
+    const accounts = [];
+    for (const [, u] of entries) {
+      if (!u || !u.code) continue;
+      accounts.push({
+        routeId: u.code,
+        nick: u.nick || null,
+        fp: u.fp || null,
+        listed: !!u.listed,
+        lastSeen: Number(u.lastSeen) || 0,
+        created: Number(u.created) || 0,
+        deviceCount: Array.isArray(u.devices) ? u.devices.length : 0,
+        renumberedTo: u.renumberedTo || null
+      });
+    }
+    accounts.sort((a, b) => (a.routeId < b.routeId ? -1 : a.routeId > b.routeId ? 1 : 0));
+    return j({
+      ok: true,
+      rank,
+      limit,
+      used: accounts.length,
+      remaining: limit !== null ? Math.max(0, limit - accounts.length) : null,
+      accounts
+    });
   }
 
   // 仅由 Worker 的受保护管理路由调用；按服务端最后上线时间清理过期登记。

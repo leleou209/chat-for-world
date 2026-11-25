@@ -27,7 +27,8 @@ const gates = {
   lock: 'scripts/test-nick-index.mjs',
   capacity: 'scripts/test-user-sharding.mjs',
   alias: 'scripts/test-renumber.mjs',
-  searchVerify: 'scripts/test-search-verify.mjs'
+  searchVerify: 'scripts/test-search-verify.mjs',
+  adminApi: 'scripts/test-admin-api.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -335,6 +336,23 @@ const mutations = [
   { label: 'verify：命中死条目时不自愈清理 NickIndexDO', gate: 'searchVerify', file: 'worker', expectNamed: ['K-09'],
     from: '  if (upstream.status === 404) {\n    await releaseNickLock(env, nick, resolved.routeId).catch(() => null);\n  }',
     to: '  if (upstream.status === 404) {\n    await Promise.resolve();\n  }' },
+
+  // ── 只读与受控管理面（G4-K07）─────────────────────────────────
+  { label: 'adminApi：/registry/admin-accounts 从公共分发外溢', gate: 'adminApi', file: 'worker', expectNamed: ['M-01'],
+    from: "    if (/\\/admin-accounts$/.test(path)) {",
+    to: '    if (false) {' },
+  { label: 'adminApi：RegistryDO /admin-accounts 去掉内部令牌守卫', gate: 'adminApi', file: 'dos', expectNamed: ['M-01'],
+    from: "      if (sub === '/admin-accounts' && request.method === 'GET') {\n        const internal = requireInternalAdmin(request, this.env, sub, '/registry');",
+    to: "      if (sub === '/admin-accounts' && request.method === 'GET') {\n        const internal = null;" },
+  { label: 'adminApi：/admin/server/:rank 响应泄露 passwordHash（违反 §14.9 约束①）', gate: 'adminApi', file: 'dos', expectNamed: ['M-03'],
+    from: '        renumberedTo: u.renumberedTo || null\n      });',
+    to: '        renumberedTo: u.renumberedTo || null,\n        passwordHash: u.passwordHash || null\n      });' },
+  { label: 'adminApi：审计日志落完整来源 IP（违反 §14.9 约束③）', gate: 'adminApi', file: 'worker', expectNamed: ['M-05'],
+    from: "async function hashAuditIp(request) {\n  const raw = clientAddress(request);\n  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('cfw-audit:' + raw));\n  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);\n}",
+    to: 'async function hashAuditIp(request) {\n  return clientAddress(request);\n}' },
+  { label: 'adminApi：审计写入跳过落库', gate: 'adminApi', file: 'worker', expectNamed: ['M-05'],
+    from: "    const ipHash = await hashAuditIp(request);\n    const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));",
+    to: "    return;\n    const ipHash = await hashAuditIp(request);\n    const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));" },
 ];
 
 // 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到（一条变异有多处时逐处检查）。
@@ -385,7 +403,7 @@ for (const [rel, text] of Object.entries(backups)) {
 const cleanOutcome = {
   hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code,
   routing: runGate('routing').code, lock: runGate('lock').code, capacity: runGate('capacity').code,
-  alias: runGate('alias').code, searchVerify: runGate('searchVerify').code
+  alias: runGate('alias').code, searchVerify: runGate('searchVerify').code, adminApi: runGate('adminApi').code
 };
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');

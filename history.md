@@ -6,6 +6,12 @@
 
 ### 2026-11-26
 
+- **建构 119 · G4-K07 只读与受控管理面 + 脱敏审计日志落地**（局部验证）
+  - 起因：此前管理面只有 `/admin/reset`、`/admin/prune` 两个破坏性操作和基础 `/admin/cluster`，无法查看单台账号、配额、锁定状态，也无操作审计。本轮按 `plan.md §14.9` 补齐全部 7 条 `/admin/*` 接口并落地三条硬约束。
+  - 实现：`server/src/admin-do.js` 新增 `GET /admin/quota`、`GET /admin/audit`（cursor 分页，上限 500 条自动裁剪）、`POST /admin/audit/record`（仅白名单安全字段）以及 `POST /admin/quota` 支持 `daily: null` 重置不限量；`server/src/dos.js` 新增内部受控 `GET /registry/admin-accounts`（支持 `?summary=1` 摘要与完整列表，严格投影 `routeId/nick/fp/listed/lastSeen/created/deviceCount/renumberedTo`，零凭证/哈希字段）；`server/src/worker.js` 挂齐 `GET /admin/cluster`（聚合每台占用/余量/总人数）、`GET /admin/server/:rank`、`GET /admin/quota`、`GET /admin/audit`、`POST /admin/cluster`（join/seal）、`POST /admin/lock`、`POST /admin/quota`，全部走 `requireExternalAdmin` + 内部令牌 + SHA-256 截断 `ipHash` 审计落库，并在公共分发封堵 `/registry/admin-accounts`（404）。
+  - 验证：`scripts/test-admin-api.mjs` **5/5**（M-01..M-05，3 台 rank 1/2/3，覆盖全端点 401/零 DO 调用、`/registry/admin-accounts` 隔离、成员表增删与占用聚合、全响应递归扫描零凭证字段、配额与注册锁定联动、审计分页且绝不含令牌明文与完整 IP）；`test-cluster-admin.mjs` 16/16 全绿；变异检查新增 5 条（共 **81/81 可检出全部压红** + 3 条等价体，`restoredByteIdentical:true`）；`check-plan` 与 `check-terminology` 全绿；`preflight.ps1` 已接入 `test-admin-api.mjs`。
+  - 边界：内存级局部验证，未部署、未上真机。下一步进入桌面端 `/login`（解 A-015）与 G4-K08/K09（12 位身份码凭证 + X25519 真认证）。
+
 - **建构 118 · G4-K06 搜索与登录按昵称解析 + G4-K11 加好友寻址契约：集群读写正式闭合**（局部验证）
   - 起因：K04b/K04c 落地后新注册与换号账号已落入 `user-<rank>` 分片，但 `search`/`login`/`verify` 仍只读旧 `global` 实例，形成「写进分片却搜不到、加不了好友」的断链。本轮一并完成 G4-K06 与 G4-K11，把全部按昵称寻址的读/校验路径切上 `NickIndexDO`。
   - G4-K06 实现：`server/src/worker.js` 新增共享解析器 `resolveNickTarget`（一次 `NickIndexDO /lookup` 得唯一 `routeId`；仅未命中时回查一次 `global /nick-owner` 做存量老账号首触迁移并 `adopt` 进锁）、`handleSearch`（查锁 → 回查目标分片 `/account` 取在线态与 `lastSeen`，集群内恒为 1 路无扇出；目标分片已无此人或已改名时自动 `releaseNickLock` 自愈并返回空数组）、并升级 `handleLogin`（优先查 `NickIndexDO`，集群新账号直达目标分片 `/login-by-code` 不必先打 `global`）；`server/src/dos.js` 导出 `ONLINE_MS`，在内部 `/account`、`/nick-owner` 回传 `lastSeen`，并修复 `loginByCode` 不再对全新集群账号误标 `renumbered:true`（仅 `u.importedFrom` 存在时才标）。
