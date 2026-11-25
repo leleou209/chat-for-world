@@ -17,7 +17,8 @@ const files = {
   shard: 'server/src/shard.js',
   admin: 'server/src/admin-do.js',
   nick: 'server/src/nick-index-do.js',
-  alias: 'server/src/alias-do.js'
+  alias: 'server/src/alias-do.js',
+  auth: 'server/src/auth.js'
 };
 const gates = {
   hardening: 'scripts/test-server-hardening.mjs',
@@ -28,7 +29,8 @@ const gates = {
   capacity: 'scripts/test-user-sharding.mjs',
   alias: 'scripts/test-renumber.mjs',
   searchVerify: 'scripts/test-search-verify.mjs',
-  adminApi: 'scripts/test-admin-api.mjs'
+  adminApi: 'scripts/test-admin-api.mjs',
+  credAuth: 'scripts/test-credential-auth.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -275,7 +277,8 @@ const mutations = [
   { label: 'capacity：建号临界区退化为并发起跑（超卖）', gate: 'capacity', file: 'dos', expectNamed: ['U-02'],
     from: '    const run = this.creationChain.then(fn, fn);', to: '    const run = Promise.resolve().then(fn, fn);' },
   { label: 'capacity：不再判容量上限', gate: 'capacity', file: 'dos', expectNamed: ['U-01'],
-    from: '      if (used >= MAX_ACCOUNTS_PER_SERVER) {\n        return j({ ok: false, reason: \'server-full\', error: \'server at capacity\', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);\n      }\n      const code = await this.genCode();\n      const u = {', to: '      if (false) {\n        return j({ ok: false, reason: \'server-full\', error: \'server at capacity\', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);\n      }\n      const code = await this.genCode();\n      const u = {' },
+    from: '      if (used >= MAX_ACCOUNTS_PER_SERVER) {\n        return j({ ok: false, reason: \'server-full\', error: \'server at capacity\', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);\n      }\n      const code = await this.genCode();\n      const issued = generateCredentialCode();',
+    to: '      if (false) {\n        return j({ ok: false, reason: \'server-full\', error: \'server at capacity\', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);\n      }\n      const code = await this.genCode();\n      const issued = generateCredentialCode();' },
   { label: 'capacity：计数键丢失时当成 0（住满的机器重新开门）', gate: 'capacity', file: 'dos', expectNamed: ['U-06'],
     from: "    const stored = await this.state.storage.get(COUNT_KEY);\n    if (Number.isInteger(stored) && stored >= 0) return stored;\n    const entries = await listAll(this.state.storage, 'user:');\n    return entries.length;",
     to: '    const stored = await this.state.storage.get(COUNT_KEY);\n    return Number.isInteger(stored) && stored >= 0 ? stored : 0;' },
@@ -353,6 +356,23 @@ const mutations = [
   { label: 'adminApi：审计写入跳过落库', gate: 'adminApi', file: 'worker', expectNamed: ['M-05'],
     from: "    const ipHash = await hashAuditIp(request);\n    const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));",
     to: "    return;\n    const ipHash = await hashAuditIp(request);\n    const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));" },
+
+  // ── 身份码凭证与双维冷却锁定（G4-K08）───────────────────────────
+  { label: 'credAuth：校验位失效（错字直接放行）', gate: 'credAuth', file: 'auth', expectNamed: ['C-01'],
+    from: "  if (expected !== check) return { ok: false, reason: 'checksum' };",
+    to: "  if (false && expected !== check) return { ok: false, reason: 'checksum' };" },
+  { label: 'credAuth：边缘跳过身份码校验位（错字穿透到 DO）', gate: 'credAuth', file: 'worker', expectNamed: ['C-03'],
+    from: "  if (hasCred) {\n    const checked = validateCredentialCode(body.credentialCode);\n    if (!checked.ok) return json({ ok: false, error: 'invalid credential code', reason: checked.reason }, 400);\n  }",
+    to: '  if (false && hasCred) {}' },
+  { label: 'credAuth：去掉连续失败冷却锁定检查', gate: 'credAuth', file: 'worker', expectNamed: ['C-04'],
+    from: "  const cooldown = checkAuthCooldown(authFailureBuckets, [failIpKey, failNickKey]);\n  if (cooldown.blocked) return rateLimited('/login', cooldown.retryAfter);",
+    to: '  const cooldown = { blocked: false, retryAfter: 0 };' },
+  { label: 'credAuth：登录成功把 IP 失败计数也清零（攻击者可借小号重置 IP 锁定）', gate: 'credAuth', file: 'worker', expectNamed: ['C-04'],
+    from: '      clearAuthFailures(authFailureBuckets, [failNickKey]);',
+    to: '      clearAuthFailures(authFailureBuckets, [failIpKey, failNickKey]);' },
+  { label: 'credAuth：把明文 12 位身份码凭证存进账号记录', gate: 'credAuth', file: 'dos', expectNamed: ['C-02'],
+    from: '        credSalt, credHash,',
+    to: '        credSalt, credHash, credentialCode: issued.normalized,' },
 ];
 
 // 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到（一条变异有多处时逐处检查）。
@@ -403,7 +423,8 @@ for (const [rel, text] of Object.entries(backups)) {
 const cleanOutcome = {
   hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code,
   routing: runGate('routing').code, lock: runGate('lock').code, capacity: runGate('capacity').code,
-  alias: runGate('alias').code, searchVerify: runGate('searchVerify').code, adminApi: runGate('adminApi').code
+  alias: runGate('alias').code, searchVerify: runGate('searchVerify').code, adminApi: runGate('adminApi').code,
+  credAuth: runGate('credAuth').code
 };
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');

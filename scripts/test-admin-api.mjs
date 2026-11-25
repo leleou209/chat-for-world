@@ -18,7 +18,7 @@ const ADMIN_IP = '203.0.113.88';
 const api = apiFor('https://admin-api.test');
 
 const FORBIDDEN_KEYS = [
-  'credentialCode', 'recovery', 'vcHash', 'vcSalt',
+  'credentialCode', 'credHash', 'credSalt', 'recovery', 'vcHash', 'vcSalt',
   'passwordHash', 'passwordSalt', 'x25519', 'ed25519', 'priv', 'token', 'adminToken'
 ];
 

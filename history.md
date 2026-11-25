@@ -6,6 +6,12 @@
 
 ### 2026-11-26
 
+- **建构 120 · G4-K08 身份码凭证（`server/src/auth.js`）与双维度失败冷却锁定落地**（局部验证）
+  - 前置裁决（2026-11-26 入档 `appeal.md`）：明确「本地密码管人记与端侧迁移（永不上云）、12 位 `CFW` 身份码管设备与服务器认领/握手、路由号 `n+6` 仅作公开分片地址」。
+  - 实现：新建 `server/src/auth.js`（落实 `plan.md §14.10` 不变量②），包含去歧义 32 字符表（剔除 `I/L/O/U`）、互素加权校验位（100% 拦截单字符错字与相邻换位）、CSPRNG 无偏 12 位 `CFW` 身份码生成、加盐 SHA-256 哈希与常量时间比对，以及按 IP + 按昵称双维度连续失败 5 次指数冷却锁定（30s 起步倍增至 15min，登录成功只清昵称计数不清 IP 计数防绕过）。`server/src/dos.js` 在新账号创建时无须密码即签发 12 位身份码且仅存 `credSalt`/`credHash`（明文绝不落库），`login`/`loginByCode` 切到 `{ nick, credentialCode }` 主路径并兼容存量旧密码自动补发身份码。`server/src/worker.js` 在 `/registry/login` 入口先验校验位（错字直接 400 且零 DO 调用）、再查双维冷却与边缘限流（冷却期间直接 429 且零 DO 调用）。
+  - 验证：`scripts/test-credential-auth.mjs` **5/5**（C-01..C-05，3 台 rank 1/2/7）；`test-admin-api.mjs` 增补 `credHash`/`credSalt` 禁泄扫描全绿；变异检查新增 5 条（共 **86/86 可检出全部压红** + 3 条等价体，`restoredByteIdentical:true`）；`check-plan` 与 `check-terminology` 全绿；`preflight.ps1` 已接入 `test-credential-auth.mjs`。
+  - 边界：服务端内存级局部验证，未部署、未上真机；客户端（桌面 `/login`、身份码明文展示/保存、以及 K09 X25519 真认证）将在下一步一并收口。
+
 - **建构 119 · G4-K07 只读与受控管理面 + 脱敏审计日志落地**（局部验证）
   - 起因：此前管理面只有 `/admin/reset`、`/admin/prune` 两个破坏性操作和基础 `/admin/cluster`，无法查看单台账号、配额、锁定状态，也无操作审计。本轮按 `plan.md §14.9` 补齐全部 7 条 `/admin/*` 接口并落地三条硬约束。
   - 实现：`server/src/admin-do.js` 新增 `GET /admin/quota`、`GET /admin/audit`（cursor 分页，上限 500 条自动裁剪）、`POST /admin/audit/record`（仅白名单安全字段）以及 `POST /admin/quota` 支持 `daily: null` 重置不限量；`server/src/dos.js` 新增内部受控 `GET /registry/admin-accounts`（支持 `?summary=1` 摘要与完整列表，严格投影 `routeId/nick/fp/listed/lastSeen/created/deviceCount/renumberedTo`，零凭证/哈希字段）；`server/src/worker.js` 挂齐 `GET /admin/cluster`（聚合每台占用/余量/总人数）、`GET /admin/server/:rank`、`GET /admin/quota`、`GET /admin/audit`、`POST /admin/cluster`（join/seal）、`POST /admin/lock`、`POST /admin/quota`，全部走 `requireExternalAdmin` + 内部令牌 + SHA-256 截断 `ipHash` 审计落库，并在公共分发封堵 `/registry/admin-accounts`（404）。

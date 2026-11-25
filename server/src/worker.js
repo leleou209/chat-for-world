@@ -4,10 +4,12 @@ import { AdminDO } from './admin-do.js';
 import { NickIndexDO } from './nick-index-do.js';
 import { AliasDO } from './alias-do.js';
 import { routingInstanceFor, LEGACY_INSTANCE, nickShardOf, legacyCodeKey, aliasShardOf, parseRouteId, MAX_SERVER_NUMBER } from './shard.js';
+import { validateCredentialCode, checkAuthCooldown, recordAuthFailure, clearAuthFailures } from './auth.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
 const edgeRateBuckets = new Map();
+const authFailureBuckets = new Map();
 
 /**
  * 信令与中继按台分片（K04a）。这两个 namespace 的**每一个**对外端点都以路由号寻址
@@ -852,9 +854,35 @@ async function handleLogin(request, env) {
   let body = null;
   try { body = JSON.parse(raw); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
   const nick = String(body && body.nick || '').trim();
-  if (!nick) return json({ ok: false, error: 'nick/password required' }, 400);
-  const guarded = edgeGuard(request, 'login', [`nick:${nickKey(nick)}|login`]);
+  const hasCred = typeof (body && body.credentialCode) === 'string' && body.credentialCode.trim().length > 0;
+  const hasPassword = typeof (body && body.password) === 'string';
+  if (!nick || (!hasCred && !hasPassword)) {
+    return json({ ok: false, error: 'nick and credentialCode (or legacy password) required' }, 400);
+  }
+  // G4-K08：12 位身份码凭证（credentialCode）先在边缘过校验位，错字当场拦下、一次 DO 都不碰。
+  if (hasCred) {
+    const checked = validateCredentialCode(body.credentialCode);
+    if (!checked.ok) return json({ ok: false, error: 'invalid credential code', reason: checked.reason }, 400);
+  }
+  // G4-K08：40 bit 熵不靠熵抗猜测，必须按 IP + 按昵称双维度设连续失败冷却锁定。
+  const failIpKey = `ip:${clientAddress(request)}|login-fail`;
+  const failNickKey = `nick:${nickKey(nick)}|login-fail`;
+  const cooldown = checkAuthCooldown(authFailureBuckets, [failIpKey, failNickKey]);
+  if (cooldown.blocked) return rateLimited('/login', cooldown.retryAfter);
+
+  const guarded = edgeGuard(request, 'login', [`nick:${nickKey(nick)}|login`], 12);
   if (guarded) return guarded;
+
+  const finalize = response => {
+    if (response.status === 403) {
+      const outcome = recordAuthFailure(authFailureBuckets, [failIpKey, failNickKey]);
+      if (outcome.locked) response.headers.set('retry-after', String(outcome.retryAfter));
+    } else if (response.status === 200) {
+      // 登录成功只清昵称失败计数，不清 IP 计数（防攻击者用自己小号反复清零 IP 锁定）。
+      clearAuthFailures(authFailureBuckets, [failNickKey]);
+    }
+    return response;
+  };
 
   // G4-K06：优先查 NickIndexDO，集群分片上的新账号/已换号账号直达目标台，不必先打 global。
   if (env.NICKINDEX) {
@@ -867,7 +895,7 @@ async function handleLogin(request, env) {
       if (direct.status === 404) {
         await releaseNickLock(env, nick, routeId).catch(() => null);
       } else if (direct.body) {
-        return json(direct.body, direct.status);
+        return finalize(json(direct.body, direct.status));
       }
     }
   }
@@ -878,7 +906,7 @@ async function handleLogin(request, env) {
   try { parsed = JSON.parse(text); } catch { /* 原样回传 */ }
   if (upstream.status === 200 && parsed && parsed.ok === true) {
     if (parseRouteId(parsed.code) !== null && parsed.previousCode) {
-      return await syncLoginToNewCode(env, parsed, body);
+      return finalize(await syncLoginToNewCode(env, parsed, body));
     }
     if (legacyCodeKey(parsed.code) !== null) {
       const result = await renumberLegacyAccount(env, parsed.code, parsed.fp);
@@ -887,11 +915,11 @@ async function handleLogin(request, env) {
         parsed.previousCode = result.previousCode || parsed.code;
         parsed.renumbered = true;
         if (result.aliasPending) parsed.aliasPending = true;
-        return json(parsed, 200);
+        return finalize(json(parsed, 200));
       }
       if (result.error && !result.skipped) parsed.renumberPending = true;
     }
-    return json(parsed, upstream.status);
+    return finalize(json(parsed, upstream.status));
   }
 
   if ((upstream.status === 403 || upstream.status === 404) && env.NICKINDEX) {
@@ -902,14 +930,14 @@ async function handleLogin(request, env) {
         ...body, code: routeId, fp: lookup.body.fp
       });
       if (retry.body && (retry.body.ok === true || retry.status === 409)) {
-        // 409 是设备槽满这类**密码已经正确**之后的拒绝，必须原样回给用户；
-        // 继续回旧台的 403 会把「设备太多」伪装成「密码错误」。
+        // 409 是设备槽满这类**凭证已经正确**之后的拒绝，必须原样回给用户；
+        // 继续回旧台的 403 会把「设备太多」伪装成「凭证错误」。
         if (retry.body.ok === true) retry.body.renumbered = true;
-        return json(retry.body, retry.status);
+        return finalize(json(retry.body, retry.status));
       }
     }
   }
-  return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
+  return finalize(new Response(text, { status: upstream.status, headers: responseHeaders(upstream) }));
 }
 
 async function syncLoginToNewCode(env, parsed, loginBody) {

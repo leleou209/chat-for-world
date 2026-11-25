@@ -152,6 +152,9 @@ Add-Check 'cluster search and nickname verify contract' ($searchVerifyGate.code 
 # 只读与受控管理面（G4-K07）：全端点认证、零凭证字段外泄、单台安全投影、审计分页且无明文令牌/完整 IP。
 $adminApiGate = Invoke-Capture 'node' @('scripts/test-admin-api.mjs') $root
 Add-Check 'cluster admin read/write and audit API' ($adminApiGate.code -eq 0) ($adminApiGate.text | Select-Object -Last 20)
+# 身份码凭证与双维防暴力冷却（G4-K08）：12 位 CFW 校验位、无密码注册签发、只存哈希、IP/昵称双维失败锁定。
+$credAuthGate = Invoke-Capture 'node' @('scripts/test-credential-auth.mjs') $root
+Add-Check 'credential code and dual-dimension lockout' ($credAuthGate.code -eq 0) ($credAuthGate.text | Select-Object -Last 20)
 # 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
 $serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
 Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)

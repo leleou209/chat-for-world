@@ -9,6 +9,7 @@
 // 绕过的接缝」在数据层的翻版。
 // 分片键与路由号合成一律经 shard.js（plan.md §14.10 不变量③），本文件只调用不重写。
 import { USER_MODULUS, formatRouteId, routingInstanceFor, legacyCodeKey, parseRouteId } from './shard.js';
+import { generateCredentialCode, hashCredentialCode, verifyCredentialCode, validateCredentialCode } from './auth.js';
 
 function j(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -635,7 +636,14 @@ export class RegistryDO {
         return j({ ok: false, reason: 'server-full', error: 'server at capacity', rank, limit: MAX_ACCOUNTS_PER_SERVER, used }, 507);
       }
       const code = await this.genCode();
-      const u = { code, fp, pub: pub || null, nick: null, vcHash: null, vcSalt: null, listed: false, lastSeen: Date.now(), created: Date.now(), devices: [] };
+      const issued = generateCredentialCode();
+      const credSalt = randomHex(16);
+      const credHash = await hashCredentialCode(issued.compact, credSalt);
+      const u = {
+        code, fp, pub: pub || null, nick: null, vcHash: null, vcSalt: null,
+        credSalt, credHash,
+        listed: false, lastSeen: Date.now(), created: Date.now(), devices: []
+      };
       const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
       if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
       if (password !== undefined) {
@@ -648,58 +656,107 @@ export class RegistryDO {
       // 就不可能因重算时机（账号已落库）而偏大。偏大一格意味着 100 人的上限实际只有 99，
       // 而这种偏差永远不会报错——它只会在某天被发现时解释不了一台为什么"满"得比规则早。
       await this.state.storage.put(COUNT_KEY, used + 1);
-      return j({ ok: true, code, existed: false, rank, device: deviceResult.device, devices: this.safeDevices(u) });
+      return j({ ok: true, code, credentialCode: issued.normalized, existed: false, rank, device: deviceResult.device, devices: this.safeDevices(u) });
     });
   }
 
-  async login({ nick, password, deviceId, platform, deviceLabel }) {
+  async login({ nick, credentialCode, password, deviceId, platform, deviceLabel }) {
     const n = String(nick || '').trim();
-    if (n.length < 2 || n.length > 16 || typeof password !== 'string') return j({ ok: false, error: 'nick/password required' }, 400);
+    const hasCred = typeof credentialCode === 'string' && credentialCode.trim().length > 0;
+    const hasPassword = typeof password === 'string';
+    if (n.length < 2 || n.length > 16 || (!hasCred && !hasPassword)) {
+      return j({ ok: false, error: 'nick and credentialCode (or legacy password) required' }, 400);
+    }
+    if (hasCred) {
+      const checked = validateCredentialCode(credentialCode);
+      if (!checked.ok) return j({ ok: false, error: 'invalid credential code', reason: checked.reason }, 400);
+    }
     // 同一昵称索引下可能登记多个账号（其一已取消自举，或启用唯一昵称规则前的历史重名），
-    // 所以必须逐个候选比对密码，不能只取第一个命中就判定失败。
+    // 所以必须逐个候选比对凭证，不能只取第一个命中就判定失败。
     const candidates = await this.resolveNick(n, { listedOnly: false });
     if (!candidates.length) return j({ ok: false, error: 'account not found' }, 404);
-    const recoverable = candidates.filter(u => u.passwordHash && u.passwordSalt && u.recovery);
-    if (!recoverable.length) return j({ ok: false, error: '此账号尚未设置恢复密码，请在原设备设置后再登录' }, 409);
     let u = null;
-    for (const candidate of recoverable) {
-      if ((await sha256Hex(candidate.passwordSalt + ':' + password)) === candidate.passwordHash) { u = candidate; break; }
+    let authMethod = 'password';
+    let newlyIssuedCred = null;
+    if (hasCred) {
+      const withCred = candidates.filter(c => c.credHash && c.credSalt);
+      if (!withCred.length) return j({ ok: false, error: '此账号尚未签发 12 位身份码凭证，请先用旧设备登录升级' }, 409);
+      for (const candidate of withCred) {
+        const verified = await verifyCredentialCode(credentialCode, candidate.credSalt, candidate.credHash);
+        if (verified.ok) { u = candidate; authMethod = 'credentialCode'; break; }
+      }
+      if (!u) return j({ ok: false, error: 'credential code incorrect' }, 403);
+    } else {
+      const recoverable = candidates.filter(c => c.passwordHash && c.passwordSalt && c.recovery);
+      if (!recoverable.length) return j({ ok: false, error: '此账号尚未设置恢复密码，请在原设备设置后再登录' }, 409);
+      for (const candidate of recoverable) {
+        if ((await sha256Hex(candidate.passwordSalt + ':' + password)) === candidate.passwordHash) { u = candidate; break; }
+      }
+      if (!u) return j({ ok: false, error: 'password incorrect' }, 403);
+      if (!u.credHash || !u.credSalt) {
+        const issued = generateCredentialCode();
+        u.credSalt = randomHex(16);
+        u.credHash = await hashCredentialCode(issued.compact, u.credSalt);
+        newlyIssuedCred = issued.normalized;
+      }
     }
-    if (!u) return j({ ok: false, error: 'password incorrect' }, 403);
     // 已换号：不要在旧记录上登记设备（那会让新记录永远看不到这台设备）。
     // 只把新号交回 Worker，由它按 code 去新台完成设备同步。
     if (u.renumberedTo) {
       return j({
-        ok: true, code: u.renumberedTo, previousCode: u.code, renumbered: true,
+        ok: true, code: u.renumberedTo, previousCode: u.code, renumbered: true, authMethod,
+        ...(newlyIssuedCred ? { credentialCode: newlyIssuedCred } : {}),
         fp: u.fp, pub: u.pub || null, nick: u.nick, listed: !!u.listed,
-        recovery: u.recovery, device: null, devices: this.safeDevices(u)
+        recovery: u.recovery || null, device: null, devices: this.safeDevices(u)
       });
-    }
-    const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
-    if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
-    await this.saveUser(u);
-    return j({ ok: true, code: u.code, fp: u.fp, pub: u.pub || null, nick: u.nick, listed: !!u.listed, recovery: u.recovery, device: deviceResult.device, devices: this.safeDevices(u) });
-  }
-
-  /**
-   * 内部登录：换号后 NickIndex 已迁到新码，但 K06 之前 `/login` 仍只查旧台。
-   * 当旧台密码校验失败而昵称锁指向新台时，Worker 用这条接缝按 code+fp 重新认证。
-   * 它不做昵称解析，避免成为第二条「按昵称找账号」的分发路径。
-   */
-  async loginByCode({ code, fp, password, deviceId, platform, deviceLabel }) {
-    const u = await this.userByCode(String(code || '').trim());
-    if (!u || u.fp !== String(fp || '').trim()) return j({ ok: false, error: 'account not found' }, 404);
-    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, renumbered: true }, 409);
-    if (!u.passwordHash || !u.passwordSalt || !u.recovery) return j({ ok: false, error: '此账号尚未设置恢复密码，请在原设备设置后再登录' }, 409);
-    if (typeof password !== 'string' || (await sha256Hex(u.passwordSalt + ':' + password)) !== u.passwordHash) {
-      return j({ ok: false, error: 'password incorrect' }, 403);
     }
     const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
     if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
     await this.saveUser(u);
     return j({
       ok: true, code: u.code, fp: u.fp, pub: u.pub || null, nick: u.nick, listed: !!u.listed,
-      recovery: u.recovery, device: deviceResult.device, devices: this.safeDevices(u),
+      authMethod, ...(newlyIssuedCred ? { credentialCode: newlyIssuedCred } : {}),
+      recovery: u.recovery || null, device: deviceResult.device, devices: this.safeDevices(u)
+    });
+  }
+
+  /**
+   * 内部登录：经 NickIndexDO 解析到目标分片后，按 code+fp 认证（支持 12 位身份码与存量旧密码过渡）。
+   * 它不做昵称解析，避免成为第二条「按昵称找账号」的分发路径。
+   */
+  async loginByCode({ code, fp, credentialCode, password, deviceId, platform, deviceLabel }) {
+    const u = await this.userByCode(String(code || '').trim());
+    if (!u || u.fp !== String(fp || '').trim()) return j({ ok: false, error: 'account not found' }, 404);
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, renumbered: true }, 409);
+    const hasCred = typeof credentialCode === 'string' && credentialCode.trim().length > 0;
+    let authMethod = 'password';
+    let newlyIssuedCred = null;
+    if (hasCred) {
+      const checked = validateCredentialCode(credentialCode);
+      if (!checked.ok) return j({ ok: false, error: 'invalid credential code', reason: checked.reason }, 400);
+      if (!u.credHash || !u.credSalt) return j({ ok: false, error: '此账号尚未签发 12 位身份码凭证，请先用旧设备登录升级' }, 409);
+      const verified = await verifyCredentialCode(credentialCode, u.credSalt, u.credHash);
+      if (!verified.ok) return j({ ok: false, error: 'credential code incorrect' }, 403);
+      authMethod = 'credentialCode';
+    } else {
+      if (!u.passwordHash || !u.passwordSalt || !u.recovery) return j({ ok: false, error: '此账号尚未设置恢复密码，请在原设备设置后再登录' }, 409);
+      if (typeof password !== 'string' || (await sha256Hex(u.passwordSalt + ':' + password)) !== u.passwordHash) {
+        return j({ ok: false, error: 'password incorrect' }, 403);
+      }
+      if (!u.credHash || !u.credSalt) {
+        const issued = generateCredentialCode();
+        u.credSalt = randomHex(16);
+        u.credHash = await hashCredentialCode(issued.compact, u.credSalt);
+        newlyIssuedCred = issued.normalized;
+      }
+    }
+    const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
+    if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
+    await this.saveUser(u);
+    return j({
+      ok: true, code: u.code, fp: u.fp, pub: u.pub || null, nick: u.nick, listed: !!u.listed,
+      authMethod, ...(newlyIssuedCred ? { credentialCode: newlyIssuedCred } : {}),
+      recovery: u.recovery || null, device: deviceResult.device, devices: this.safeDevices(u),
       ...(u.importedFrom ? { renumbered: true, previousCode: u.importedFrom } : {})
     });
   }
