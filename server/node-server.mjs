@@ -60,7 +60,7 @@ for (const [name, Cls] of namespaces) {
   env[name] = persistentNamespaceFor(Cls, name, DATA_DIR, env);
 }
 
-// 兼容 Cloudflare Workers 全局 WebSocketPair：在 HTTP upgrade 时按请求临时注入当前升级后的 socket
+// 兼容 Cloudflare Workers 全局 WebSocketPair 与 status:101 Response（标准 Node Response 限制 status ∈ [200,599]）
 let activeUpgradeSocket = null;
 globalThis.WebSocketPair = class NodeWebSocketPair {
   constructor() {
@@ -68,6 +68,21 @@ globalThis.WebSocketPair = class NodeWebSocketPair {
     activeUpgradeSocket = null;
     this[0] = ws; // client side placeholder
     this[1] = ws; // server side consumed by RouterDO
+  }
+};
+const NativeResponse = globalThis.Response;
+globalThis.Response = class CompatResponse extends NativeResponse {
+  constructor(body, init) {
+    if (init && init.status === 101) {
+      super(null, { status: 200 });
+      this._wsStatus = 101;
+      this.webSocket = init.webSocket || null;
+      return;
+    }
+    super(body, init);
+  }
+  get status() {
+    return this._wsStatus || super.status;
   }
 };
 
