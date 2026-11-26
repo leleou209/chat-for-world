@@ -31,7 +31,8 @@ const gates = {
   searchVerify: 'scripts/test-search-verify.mjs',
   adminApi: 'scripts/test-admin-api.mjs',
   credAuth: 'scripts/test-credential-auth.mjs',
-  sessionAuth: 'scripts/test-session-auth.mjs'
+  sessionAuth: 'scripts/test-session-auth.mjs',
+  relayForward: 'scripts/test-relay-forward.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -394,6 +395,14 @@ const mutations = [
   { label: 'sessionAuth：生产环境缺 SESSION_SECRET 静默放行而非 fail-closed 503', gate: 'sessionAuth', file: 'worker', expectNamed: ['X-05'],
     from: "    if (String(env && env.CFW_ENV || 'dev') === 'production') {\n      return { error: json({ ok: false, error: 'session auth secret is not configured' }, 503) };\n    }",
     to: '    if (false) {}' },
+
+  // ── 服务器网络协议留位（G4-K10）─────────────────────────────────
+  { label: 'relayForward：hopLimit 不递减（多跳转发可能死循环）', gate: 'relayForward', file: 'dos', expectNamed: ['F-02'],
+    from: '        nextHopLimit: hopLimit - 1,',
+    to: '        nextHopLimit: hopLimit,' },
+  { label: 'relayForward：放行 hopLimit <= 0', gate: 'relayForward', file: 'dos', expectNamed: ['F-01'],
+    from: "      if (hopLimit <= 0) return j({ ok: false, error: 'hopLimit exhausted', hopLimit: 0 }, 400);",
+    to: '      if (false) {}' },
 ];
 
 // 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到（一条变异有多处时逐处检查）。
@@ -445,7 +454,8 @@ const cleanOutcome = {
   hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code,
   routing: runGate('routing').code, lock: runGate('lock').code, capacity: runGate('capacity').code,
   alias: runGate('alias').code, searchVerify: runGate('searchVerify').code, adminApi: runGate('adminApi').code,
-  credAuth: runGate('credAuth').code, sessionAuth: runGate('sessionAuth').code
+  credAuth: runGate('credAuth').code, sessionAuth: runGate('sessionAuth').code,
+  relayForward: runGate('relayForward').code
 };
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');

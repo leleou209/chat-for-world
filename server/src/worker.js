@@ -60,6 +60,15 @@ function rebuildRequest(request, raw) {
 }
 
 async function routeForRouterBody(kind, request, sub, env) {
+  if (kind === 'relay' && sub === '/forward') {
+    const raw = await request.text();
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch { return { error: 'invalid json body' }; }
+    const auth = await requireSessionAuth(request, env);
+    if (auth.error) return { response: auth.error };
+    const id = (parsed && parsed.to && routingInstanceFor(parsed.to)) || LEGACY_INSTANCE;
+    return { id, request: rebuildRequest(request, raw) };
+  }
   if (sub !== '/send') return { error: 'unknown ' + kind + ' endpoint', sub };
   const raw = await request.text();
   let parsed = null;

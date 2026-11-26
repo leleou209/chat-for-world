@@ -6,6 +6,11 @@
 
 ### 2026-11-26
 
+- **建构 123 · G4-K10 服务器网络多跳中继协议留位（`/relay/forward`）**：`G4-K01–K11` 全部收官（局部验证）
+  - 实现：`server/src/dos.js`（`RelayDO`）与 `server/src/worker.js` 落地 `POST /relay/forward` 协议留位（`cfw-forward-v1`）：校验 `nextHop`、`hopLimit`（1..8 正整数）、`payload`（≤128KB），计算递减 `nextHopLimit = hopLimit - 1` 并返回 `501 { persisted: false }`，严禁调用 `stash()` 或写入任何存储；`/signal/forward` 直接 `400` 拒绝（防止混入离线暂存语义）。
+  - 验证：`scripts/test-relay-forward.mjs` **3/3**（F-01..F-03）；变异检查新增 2 条（94/94）；`check-plan` 与 `check-terminology` 全绿；`preflight.ps1` 已接入。
+  - 边界：仅协议留位，不实现跨集群多跳转发；接下来切回双端 UI 补齐身份码展示/桌面登录表单并准备连 Staging 真机验收。
+
 - **建构 122 · Cloudflare Staging 实网上云验收（10/10）与两项真实云端缺陷修复**（局部验证）
   - 起因：Wrangler 已登录，将建构 104–121 累积的全部集群与安全改造首次部署至隔离的 Cloudflare `staging` 环境（`chat-for-world-server-staging.leleou209.workers.dev`），执行真实云端 10 项全链路验收。
   - **实网抓出的两项内存单测无法暴露的缺陷**：

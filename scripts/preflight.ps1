@@ -158,6 +158,9 @@ Add-Check 'credential code and dual-dimension lockout' ($credAuthGate.code -eq 0
 # X25519 密钥持有证明与无状态 Session Token（G4-K09）：握手放行、防重放、401/403 零 DO、生产 fail-closed 503。
 $sessionAuthGate = Invoke-Capture 'node' @('scripts/test-session-auth.mjs') $root
 Add-Check 'X25519 key possession and session token auth' ($sessionAuthGate.code -eq 0) ($sessionAuthGate.text | Select-Object -Last 20)
+# 服务器网络多跳中继协议留位（G4-K10）：hopLimit 递减、零持久化不 stash、501 契约。
+$forwardGate = Invoke-Capture 'node' @('scripts/test-relay-forward.mjs') $root
+Add-Check 'inter-cluster relay forward reservation' ($forwardGate.code -eq 0) ($forwardGate.text | Select-Object -Last 16)
 # 变异检查：逐条撤掉修复后对应门禁必须转红，防止断言空转；脚本自身负责还原并逐字节校验。
 $serverMutation = Invoke-Capture 'node' @('scripts/mutation-check-server.mjs') $root
 Add-Check 'server hardening gates are falsifiable (mutation check)' (($serverMutation.code -eq 0) -and ($serverMutation.text -match '"restoredByteIdentical":\s*true')) ($serverMutation.text | Select-Object -Last 10)

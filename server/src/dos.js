@@ -1247,7 +1247,37 @@ export class SignalDO extends RouterDO {
   }
 }
 
-/* ============================== RelayDO（B10） ============================== */
+/* ============================== RelayDO（B10 / G4-K10） ============================== */
+export const MAX_FORWARD_HOPS = 8;
+
 export class RelayDO extends RouterDO {
   constructor(state, env) { super(state, env, 'relay', false); }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const sub = url.pathname.replace(/^\/relay/, '') || '/';
+    // G4-K10 服务器网络（烫手山芋/多跳不保留）协议留位：
+    // 校验 hopLimit 递减与载荷大小，严禁调用 stash() 或写任何持久化存储，明确返回 501 未启用。
+    if (sub === '/forward' && request.method === 'POST') {
+      let body = null;
+      try { body = await request.json(); } catch { return j({ ok: false, error: 'invalid json body' }, 400); }
+      const nextHop = String(body && body.nextHop || '').trim();
+      const hopLimit = body && body.hopLimit;
+      const payload = body && body.payload;
+      if (!nextHop || nextHop.length > 200) return j({ ok: false, error: 'nextHop required' }, 400);
+      if (!Number.isInteger(hopLimit)) return j({ ok: false, error: 'hopLimit must be an integer' }, 400);
+      if (hopLimit <= 0) return j({ ok: false, error: 'hopLimit exhausted', hopLimit: 0 }, 400);
+      if (hopLimit > MAX_FORWARD_HOPS) return j({ ok: false, error: `hopLimit exceeds max (${MAX_FORWARD_HOPS})`, max: MAX_FORWARD_HOPS }, 400);
+      if (!payload || typeof payload !== 'object') return j({ ok: false, error: 'payload object required' }, 400);
+      if (JSON.stringify(payload).length > 128000) return j({ ok: false, error: 'forward payload too large' }, 413);
+      return j({
+        ok: false,
+        error: 'inter-cluster relay forwarding is reserved (G4-K10) and not enabled yet',
+        protocol: 'cfw-forward-v1',
+        nextHopLimit: hopLimit - 1,
+        persisted: false
+      }, 501);
+    }
+    return super.fetch(request);
+  }
 }
