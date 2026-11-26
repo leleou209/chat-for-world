@@ -6,6 +6,10 @@
 
 ### 2026-11-26
 
+- **建构 135 · 切换双端默认官方服务地址至正式集群 Worker（`chat-for-world-server.leleou209.workers.dev`）并修复移动端旧地址反写**（局部验证）
+  - 根因：`cfw-mobile-gateway.pages.dev` 在当前网络下直连超时（`UND_ERR_CONNECT_TIMEOUT`），且 `mobile/app.js` 遗留 `if (API === LEGACY_API)` 将 `chat-for-world-server.leleou209.workers.dev` 强制改回 `pages.dev`，导致手机端注册与登录卡死/超时。
+  - 修复：将 `client/renderer/js/app.js`、`client/renderer/js/net.js`、`mobile/app.js`、`mobile/net.js` 的默认 `DEFAULT_API` 统一指向已上线的正式集群 Worker `https://chat-for-world-server.leleou209.workers.dev`，并反转 `mobile/app.js` 迁移逻辑将旧 `cfw-mobile-gateway.pages.dev` 自动迁至正式 Worker；重编正式签名版 APK 同步至 `release/latest/android/chat-for-world-mobile-release.apk`。
+
 - **建构 134 · 修复 Windows 打包清单漏列 `local-backup.js` 导致主进程启动报 `Cannot find module './local-backup'`**（局部验证）
   - 在 `client/package.json` 的 `build.files` 补入 `"local-backup.js"`，重新打包 `release/latest/windows/chat-for-world-portable.exe` 与 `chat-for-world-setup.exe` 并更新 `manifest.json` 校验通过。
 

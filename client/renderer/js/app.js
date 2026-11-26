@@ -1,6 +1,6 @@
 /* chat for world · 渲染层逻辑 —— 自 demo.html（建构14 版）迁移；B6 起逐步接入真实数据 */
 /* ================= 预填数据（vc=加好友验证码；id 仅服务器内部使用，不出现在 UI） ================= */
-const DEFAULT_API='https://cfw-mobile-gateway.pages.dev'; // 官方 Pages 边缘网关：workers.dev 在部分网络被 DNS 污染（2026-09-11 裁决）
+const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev'; // 正式服集群 Worker（cfw-mobile-gateway.pages.dev 当前网络超时）
 const OFFICIAL={name:'官方服务',url:DEFAULT_API};
 let API=DEFAULT_API;
 function normalizeApi(base){

@@ -1,7 +1,7 @@
 const API_KEY='cfw-mobile-api';
 // 移动网络可能拦截 workers.dev；Pages 网关在边缘转发到同一 Worker/DO。
-const DEFAULT_API='https://cfw-mobile-gateway.pages.dev';
-const LEGACY_API='https://chat-for-world-server.leleou209.workers.dev';
+const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev';
+const LEGACY_API='https://cfw-mobile-gateway.pages.dev';
 const mascot='assets/mascot-bubble-whale.png';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const initials=name=>String(name||'?').trim().slice(0,1).toUpperCase();

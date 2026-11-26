@@ -1,7 +1,7 @@
 // chat for world · 移动端网络层：X25519/AES-GCM + WebRTC 优先 + Relay 兜底
 (function () {
   let ID_KEY = 'cfw-mobile-identity-v1';
-  const DEFAULT_API = 'https://cfw-mobile-gateway.pages.dev';
+  const DEFAULT_API = 'https://chat-for-world-server.leleou209.workers.dev';
   const NET = {
     api: DEFAULT_API,
     me: { code: null, fp: null, pub: null, nick: null },
