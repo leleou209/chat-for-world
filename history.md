@@ -6,6 +6,10 @@
 
 ### 2026-11-26
 
+- **建构 138 · 双端 `(1 本地 + n 云端)` 账户快速切换 UI 与「云 → 本」升级入口**（局部验证）
+  - 桌面端（`client/renderer/index.html`、`client/renderer/css/app.css`、`client/renderer/js/app.js`）：主界面最左侧新增 `58px` 账户工作区切换轨（`#wsRail`），顶部固定「本（本地账户）」，下方依次排列各云端服务器账户（含独立未读角标与 `＋` 快捷加服），窗口内毫秒级切换无需重启；云端联系人详情新增「加入本地账户（本地直连）」按钮。
+  - 移动端（`mobile/index.html`、`mobile/styles.css`、`mobile/app.js`）：顶栏下方新增横向账户切换条（`#mobileWsBar`），支持「本 · 本地直连 / 云 · 各服务器」一键切换与「加入本地账户」。
+
 - **建构 137 · 网络层解耦：独立本地 P2P 直连层（切服不断 P2P）+ 多云端账户连接池（`serverConns`）**（局部验证）
   - 双端网络层（`client/renderer/js/net.js`、`mobile/net.js`）：拆分 `stopServerOnly()` 与 `switchServerTransport()`，切服务器仅重建云端 WS，完整保留已建立的本地 P2P `peers`；新增 `connectCloudWorkspace()` / `disconnectCloudWorkspace()` / `listCloudConnections()` 多云端账户并发连接池（各自维护独立 `api`/`code`/`sessionToken`/`signalWs`/`relayWs`）；桌面端 `connectServer()` 改走 `switchServerTransport()`。
   - 验证：`scripts/test-multi-server-pool.mjs` 在桌面与移动双端均通过（切服不断 P2P、多云端独立连接与独立断开），`node --check`、`check-plan`、`check-terminology` 全绿。

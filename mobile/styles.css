@@ -59,3 +59,10 @@ button{border:0;cursor:pointer;color:inherit;background:transparent}
 .img-lightbox-save{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 24px);left:50%;transform:translateX(-50%);border:none;border-radius:22px;padding:10px 26px;background:rgba(255,255,255,.16);color:#fff;font-size:15px;cursor:pointer}
 .img-lightbox-save:active{background:rgba(255,255,255,.3)}
 .share-concurrency{width:52px;margin:0 3px;padding:2px 5px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:inherit}
+
+/* 建构 138：移动端 (1 本地 + n 云端) 账户快速切换栏 */
+.ws-bar{display:flex;align-items:center;gap:6px;padding:6px 12px;overflow-x:auto;border-bottom:1px solid var(--line);background:var(--surface)}
+.ws-bar.hidden{display:none}
+.ws-pill{flex:0 0 auto;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.ws-pill.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.ws-pill.add{border-style:dashed;color:var(--muted)}

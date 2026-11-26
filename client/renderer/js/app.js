@@ -188,6 +188,74 @@ function avatarHTML(sp){
   return esc(sp.avatar||'🙂');
 }
 function setAvatar(el,sp){el.innerHTML=avatarHTML(sp)}
+let wsStore=null;
+function ensureWsStore(){
+  if(wsStore)return wsStore;
+  if(!window.CFWWorkspaces||!me)return null;
+  wsStore=CFWWorkspaces.createStore({
+    localNick:me.localNick||me.nick||'本地账户',
+    space:me.space,
+    servers:me.servers||[],
+    friends,
+    sessions,
+    preferCloud:Array.isArray(me.servers)&&me.servers.length>0&&me.cur>=0
+  });
+  return wsStore;
+}
+function snapshotActiveWorkspace(){
+  const st=ensureWsStore();if(!st)return;
+  const active=CFWWorkspaces.getActive(st);
+  if(!active)return;
+  active.friends=friends;
+  active.sessions=sessions;
+  if(me&&me.space)active.space=me.space;
+}
+function renderWorkspaceRail(){
+  const rail=$('wsRail');if(!rail||!me)return;
+  const st=ensureWsStore();if(!st)return;
+  const list=CFWWorkspaces.listWorkspaces(st);
+  rail.innerHTML=list.map(w=>{
+    const active=st.activeId===w.id?' active':'';
+    const unread=CFWWorkspaces.unreadCount(w);
+    const badge=unread?`<span class="ws-badge">${unread>99?'99+':unread}</span>`:'';
+    if(w.kind==='local'){
+      return `<button class="ws-btn local${active}" title="本地账户（本地直连 + 本机全部文件）" onclick="switchDesktopWorkspace('local')">本${badge}</button><div class="ws-sep"></div>`;
+    }
+    const label=(w.cloudNick||w.serverName||'云').slice(0,2);
+    const tip=`云端账户：${w.serverName}${w.cloudNick?' · '+w.cloudNick:''}\n${w.serverUrl}`;
+    return `<button class="ws-btn${active}" title="${esc(tip)}" onclick="switchDesktopWorkspace('${esc(w.id)}')">${esc(label)}${badge}</button>`;
+  }).join('')+`<button class="ws-btn add" title="添加新的云端服务器账户" onclick="openSettings();setTab('srv')">＋</button>`;
+}
+function switchDesktopWorkspace(targetId){
+  const st=ensureWsStore();if(!st||!st.workspaces[targetId])return;
+  if(st.activeId===targetId){renderWorkspaceRail();return;}
+  snapshotActiveWorkspace();
+  const next=CFWWorkspaces.switchWorkspace(st,targetId);
+  friends=next.friends;
+  sessions=next.sessions;
+  if(me&&next.space)me.space=next.space;
+  current=null;selectedContact=null;
+  if(next.kind==='cloud'){
+    const idx=(me.servers||[]).findIndex(s=>normalizeApi(s.url)===normalizeApi(next.serverUrl));
+    if(idx>=0&&idx!==me.cur)connectServer(idx);
+  }
+  renderWorkspaceRail();renderIdentity();renderSessions();
+  if(currentPage==='contacts'){renderContactsSidebar();renderContactsPage();}
+  else if(currentPage==='space'){renderSpaceSidebar();renderSpacePage();}
+  else if(currentPage==='files'){renderFilesSidebar();renderFilesPage();}
+  const empty=$('chatEmpty'),box=$('chatBox');
+  if(empty&&box){empty.classList.remove('hidden');box.classList.add('hidden');}
+  toast(next.kind==='local'?'已切至「本地账户」（本地直连 · 可看本机全部文件）':`已切至云端账户「${next.serverName}${next.cloudNick?' · '+next.cloudNick:''}」`,'ok');
+}
+function promoteFriendToLocal(fp){
+  const st=ensureWsStore();if(!st||st.activeId==='local')return;
+  snapshotActiveWorkspace();
+  try{
+    const promoted=CFWWorkspaces.promoteToLocal(st,st.activeId,fp);
+    persistState();renderWorkspaceRail();
+    toast(`已将「${promoted.name}」加入本地账户（原云端记录保留）`,'ok');
+  }catch(e){toast('加入本地账户失败：'+e.message,'err');}
+}
 function rcpt(m){if(m.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收">✓×</span>';if(m.read||m.receipt==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';return '<span class="receipt sent" title="对方已接收，尚未阅读">✓</span>'}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel').classList.remove('open');hideContextMenu()}});
 document.addEventListener('click',e=>{
@@ -285,6 +353,7 @@ function enterApp(){
   document.body.classList.add('app-ready');
   showPage('chat');
   setActiveServer(curSrv());
+  ensureWsStore();renderWorkspaceRail();
   renderIdentity();renderServers();
   refreshPresence(); // 恢复存档后立即确认当前服务器的在线租约
   // 正式包不自动注入演示联系人；仅在显式开发开关下保留 seed() 便于 UI 联测。
@@ -413,6 +482,7 @@ function renderContactsPage(){
       ${canChat?'<button class="btn-mini acc" type="button" onclick="showPage(\'chat\');openSession(\''+esc(key)+'\')"><svg class="ic"><use href="#i-chat"/></svg>发消息</button>':''}
       ${!f.group?'<button class="btn-mini" type="button" onclick="viewSpaceInPage(\''+esc(key)+'\')"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>':''}
       ${canChat?'<button class="btn-mini" type="button" onclick="filesFilter=\''+esc(key)+'\';showPage(\'files\')"><svg class="ic"><use href="#i-folder"/></svg>会话文件</button>':''}
+      ${(!f.group&&wsStore&&wsStore.activeId!=='local'&&f.fp)?'<button class="btn-mini acc" type="button" onclick="promoteFriendToLocal(\''+esc(f.fp)+'\')">加入本地账户</button>':''}
     </div>
     ${f.group?'<div class="detail-section-title">群成员</div><div class="detail-members">'+['我'].concat(f.members||[]).map(m=>{const sp=avatarOf(m);return '<div class="detail-member"><div class="avatar">'+avatarHTML(sp)+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span></div>'}).join('')+'</div>':'<div class="detail-section-title">本地身份层</div><div class="detail-kv"><span>本地自称</span><span>'+esc(f.localNick||f.name)+(f.localExchanged?' · 已交换 ✓':' · 待交换')+'</span></div><div class="detail-kv"><span>本地指纹（fp）</span><span class="v" title="点击复制" onclick="copyText(\''+esc(f.fp||'')+'\')">'+esc(f.fp||'未交换')+'</span></div><div class="detail-section-title">云端绑定层</div><div class="detail-kv"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="detail-kv"><span>所属服务器</span><span class="v">'+esc(f.serverUrl||API)+'</span></div><div class="detail-kv"><span>在线状态</span><span>'+esc(status)+'</span></div><div class="detail-kv"><span>最近在线</span><span>'+esc(f.online?'现在在线':f.lastSeen||'未知')+'</span></div>'}
     <div class="detail-section-title">${f.group?'群说明':'TA 的空间动态'}</div>
@@ -1615,6 +1685,7 @@ function addServer(){
   if(!validServerUrl(u)){err.classList.remove('hidden');return}
   err.classList.add('hidden');
   me.servers.push({name:'自建服务器 #'+me.servers.length,url:u,bootstrapped:false});
+  if(wsStore&&window.CFWWorkspaces){CFWWorkspaces.addCloudWorkspace(wsStore,{serverName:'自建服务器 #'+(me.servers.length-1),serverUrl:u});renderWorkspaceRail();}
   $('newSrv').value='';renderServers();
   toast('已添加，点「连接」切换过去');
 }

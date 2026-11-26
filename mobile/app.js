@@ -31,6 +31,8 @@ function localFingerprint(){
 
 const state={
   page:'chat',chatId:null,contactFilter:'all',contactId:null,spaceId:'me',fileFilter:'all',
+  activeWsId:'local',
+  workspaces:null,
   searchMatches:[],
   authenticated:false,
   me:{name:'',localNick:'',sign:'',code:null,credentialCode:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()},
@@ -424,10 +426,59 @@ async function hydrateMobileAttachments(){
 }
 function loadPersisted(){try{const saved=JSON.parse(localStorage.getItem(STATE_KEY)||'null');if(!saved||![2,3].includes(saved.version))return;if(saved.me)state.me={...state.me,...saved.me,fp:saved.me.fp||state.me.fp};if(Array.isArray(saved.servers))state.servers=saved.servers;state.authenticated=!!(state.me.name&&state.me.code);if(Array.isArray(saved.friends))state.friends=saved.friends.filter(f=>f&&f.real);if(saved.sessions)state.sessions=saved.sessions;if(Array.isArray(saved.files))state.files=saved.files;if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&& (task.kind==='message'||task.kind==='attachment') && task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}))}catch(e){localStorage.removeItem(STATE_KEY)}}
 function setPage(page){state.page=page;if(page!=='chat')state.chatId=null;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));render();window.scrollTo({top:0,behavior:'smooth'})}
+function ensureMobileWorkspaces(){
+  if(state.workspaces&&state.workspaces.local)return state.workspaces;
+  const localWs={id:'local',kind:'local',name:state.me.localNick||state.me.name||'本地账户',space:{sign:state.me.sign||'',posts:[]},friends:[],sessions:{}};
+  const cloudId='cloud:0';
+  const cloudWs={id:cloudId,kind:'cloud',serverUrl:API,cloudNick:state.me.name||'',code:state.me.code||null,credentialCode:state.me.credentialCode||null,space:{sign:state.me.sign||'',posts:[]},friends:state.friends||[],sessions:state.sessions||{}};
+  state.workspaces={local:localWs,[cloudId]:cloudWs};
+  state.activeWsId=state.authenticated?cloudId:'local';
+  return state.workspaces;
+}
+function renderMobileWsBar(){
+  const bar=document.getElementById('mobileWsBar');if(!bar)return;
+  if(!state.authenticated){bar.classList.add('hidden');return;}
+  const wss=ensureMobileWorkspaces();
+  bar.classList.remove('hidden');
+  bar.innerHTML=Object.keys(wss).map(id=>{
+    const w=wss[id],active=state.activeWsId===id?' active':'';
+    const label=w.kind==='local'?'本 · 本地直连':('云 · '+(w.cloudNick||w.serverUrl.replace(/^https?:\/\//,'').slice(0,12)));
+    return `<button class="ws-pill${active}" type="button" data-action="switch-ws" data-ws-id="${esc(id)}">${esc(label)}</button>`;
+  }).join('')+`<button class="ws-pill add" type="button" data-action="open-settings">＋ 云服</button>`;
+}
+function switchMobileWorkspace(targetId){
+  const wss=ensureMobileWorkspaces();
+  if(!wss[targetId]||state.activeWsId===targetId)return;
+  const cur=wss[state.activeWsId];
+  if(cur){cur.friends=state.friends;cur.sessions=state.sessions;cur.space={sign:state.me.sign||'',posts:[]};}
+  state.activeWsId=targetId;
+  const next=wss[targetId];
+  state.friends=next.friends||[];
+  state.sessions=next.sessions||{};
+  state.me.sign=next.space?.sign||'';
+  state.chatId=null;state.contactId=null;
+  if(next.kind==='cloud'&&next.serverUrl&&normServerKey(next.serverUrl)!==normServerKey(API)){
+    try{switchMobileServer(next.serverUrl);}catch(e){}
+  }
+  persist();render();
+  showToast(next.kind==='local'?'已切至本地账户（可看本机全部文件）':`已切至云端账户「${next.cloudNick||next.serverUrl}」`);
+}
+function promoteMobileFriendToLocal(fp){
+  const wss=ensureMobileWorkspaces();
+  const src=wss[state.activeWsId];if(!src||src.kind!=='cloud')return;
+  const f=state.friends.find(x=>x&&x.fp===fp);if(!f)return;
+  const dst=wss.local;
+  if(!dst.friends.some(x=>x&&x.fp===fp)){
+    const copy={...f,name:f.localNick||f.name,localExchanged:true};
+    dst.friends.push(copy);
+    if(!dst.sessions[copy.id])dst.sessions[copy.id]={unread:0,last:'已加入本地账户（本地直连）',time:nowTime(),messages:[]};
+  }
+  persist();showToast(`已将「${f.localNick||f.name}」加入本地账户`);
+}
 function render(){
   const nav=document.querySelector('.bottom-nav');
-  if(!state.authenticated){renderWelcome();nav?.classList.add('hidden');updateHeader();return}
-  nav?.classList.remove('hidden');
+  if(!state.authenticated){renderWelcome();renderMobileWsBar();nav?.classList.add('hidden');updateHeader();return}
+  nav?.classList.remove('hidden');renderMobileWsBar();
   renderChat();renderContacts();renderSpace();renderFiles();
   updateHeader();
 }
@@ -752,7 +803,7 @@ function renderContacts(){
   if(selected)state.contactId=selected.id;
   root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>通讯录</h1><p>管理好友、群聊和联系人资料</p></div><button class="head-action" type="button" data-action="add-contact">＋ 添加</button></div><div class="filter-row">${[['all','全部 '+state.friends.length],['friends','好友 '+people.length],['groups','群聊 '+groups.length]].map(([k,t])=>`<button class="filter ${state.contactFilter===k?'active':''}" type="button" data-contact-filter="${k}">${t}</button>`).join('')}</div><div class="contact-list">${list.map(f=>`<button class="contact-card ${selected&&selected.id===f.id?'selected':''}" type="button" data-contact="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.name)}</span><span class="item-sub">${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.sign||f.mode||'联系人')}</span></span><span class="online-dot ${f.online?'on':''}"></span><span class="item-chevron">›</span></button>`).join('')||'<div class="card empty">还没有联系人</div>'}</div>${selected?contactDetail(selected):''}`;
 }
-function contactDetail(f){const s=state.sessions[f.id],posts=f.space?.posts||[];return `<div class="section-label">选中联系人</div><article class="card detail-card"><div class="profile-hero">${avatar(f)}<div><h2>${esc(f.localNick||f.name)}</h2><p>${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.online?f.mode:'离线')}</p></div></div><div class="detail-actions">${s?'<button class="detail-button dark" type="button" data-chat="'+f.id+'">发消息</button>':''}${!f.group?'<button class="detail-button" type="button" data-space="'+f.id+'">查看空间</button>':''}${s?'<button class="detail-button" type="button" data-file-session="'+f.id+'">会话文件</button>':''}</div>${f.group?'<div class="section-label">群成员</div><div class="info-list">'+(f.members||[]).map(m=>'<div class="info-row"><span>'+esc(m)+'</span><span>群成员</span></div>').join('')+'</div>':'<div class="section-label">本地身份层</div><div class="info-list"><div class="info-row"><span>本地自称</span><span>'+esc(f.localNick||f.name)+(f.localExchanged?' · 已交换 ✓':' · 待交换')+'</span></div><div class="info-row"><span>本地指纹（fp）</span><span>'+esc(f.fp||'未交换')+'</span></div></div><div class="section-label">云端绑定层</div><div class="info-list"><div class="info-row"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="info-row"><span>所属服务器</span><span>'+esc(f.serverUrl||API)+'</span></div><div class="info-row"><span>在线状态</span><span>'+esc(f.online?f.mode:'离线')+'</span></div></div><div class="section-label">空间动态</div>'+(posts.length?posts.map(p=>'<div class="post">'+esc(p.text||'')+'<small>'+esc(p.t||'')+'</small></div>').join(''):'<div class="empty">还没有动态</div>')}</article>`}
+function contactDetail(f){const s=state.sessions[f.id],posts=f.space?.posts||[];return `<div class="section-label">选中联系人</div><article class="card detail-card"><div class="profile-hero">${avatar(f)}<div><h2>${esc(f.localNick||f.name)}</h2><p>${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.online?f.mode:'离线')}</p></div></div><div class="detail-actions">${s?'<button class="detail-button dark" type="button" data-chat="'+f.id+'">发消息</button>':''}${!f.group?'<button class="detail-button" type="button" data-space="'+f.id+'">查看空间</button>':''}${s?'<button class="detail-button" type="button" data-file-session="'+f.id+'">会话文件</button>':''}${!f.group&&state.activeWsId!=='local'&&f.fp?'<button class="detail-button" type="button" data-action="promote-to-local" data-fp="'+esc(f.fp)+'">加入本地账户</button>':''}</div>${f.group?'<div class="section-label">群成员</div><div class="info-list">'+(f.members||[]).map(m=>'<div class="info-row"><span>'+esc(m)+'</span><span>群成员</span></div>').join('')+'</div>':'<div class="section-label">本地身份层</div><div class="info-list"><div class="info-row"><span>本地自称</span><span>'+esc(f.localNick||f.name)+(f.localExchanged?' · 已交换 ✓':' · 待交换')+'</span></div><div class="info-row"><span>本地指纹（fp）</span><span>'+esc(f.fp||'未交换')+'</span></div></div><div class="section-label">云端绑定层</div><div class="info-list"><div class="info-row"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="info-row"><span>所属服务器</span><span>'+esc(f.serverUrl||API)+'</span></div><div class="info-row"><span>在线状态</span><span>'+esc(f.online?f.mode:'离线')+'</span></div></div><div class="section-label">空间动态</div>'+(posts.length?posts.map(p=>'<div class="post">'+esc(p.text||'')+'<small>'+esc(p.t||'')+'</small></div>').join(''):'<div class="empty">还没有动态</div>')}</article>`}
 function renderSpace(){
   const root=document.getElementById('view-space'),people=state.friends.filter(f=>!f.group),selected=state.spaceId==='me'?state.me:friend(state.spaceId)||state.me,isMe=state.spaceId==='me';
   root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>空间</h1><p>左侧选择自己或联系人，右侧查看空间资料</p></div></div><div class="section-label">自己与联系人</div><div class="space-list"><button class="space-card ${isMe?'selected':''}" type="button" data-space="me">${avatar(state.me,'me')}<span class="item-main"><span class="item-title">${esc(state.me.name)}（我）</span><span class="item-sub">本机资料 · 可编辑</span></span><span class="item-chevron">›</span></button>${people.map(f=>`<button class="space-card ${!isMe&&selected.id===f.id?'selected':''}" type="button" data-space="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.name)}</span><span class="item-sub">${f.online?'在线':'离线'} · 空间</span></span><span class="item-chevron">›</span></button>`).join('')}</div><div class="section-label">${isMe?'我的资料':'联系人资料'}</div>${isMe?`<article class="card detail-card space-editor"><div class="field"><label>昵称</label><input id="spaceNick" value="${esc(state.me.name)}" maxlength="16"></div><div class="field"><label>签名</label><textarea id="spaceSign" maxlength="80">${esc(state.me.sign||'')}</textarea></div><div class="field"><label>说明</label><p style="margin:0;color:var(--muted);font-size:11px;line-height:1.55">试用版资料保存在当前浏览器。原生 Android 版会接入正式身份密钥和端到端空间同步。</p></div><button class="save-button" type="button" data-action="save-space">保存资料</button></article>`:spaceDetail(selected)}`;
@@ -1124,6 +1175,8 @@ function handleAction(target){
   if(action==='save-lightbox-image')return saveMobileLightboxImage();
   if(action==='preview-image')return showMobileImageLightbox(target.getAttribute('src'));
   if(action==='share-file')return shareMobileAttachment(target.dataset.fileId);
+  if(action==='switch-ws')return switchMobileWorkspace(target.dataset.wsId);
+  if(action==='promote-to-local')return promoteMobileFriendToLocal(target.dataset.fp);
   if(action==='account-switch')return openAccountSwitch();
   if(action==='switch-local-account')return switchMobileAccount(target.dataset.accountId);
   if(action==='create-local-account')return createMobileAccount();
