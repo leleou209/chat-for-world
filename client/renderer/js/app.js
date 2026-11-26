@@ -1745,11 +1745,10 @@ function seed(){
         me.deviceId = me.deviceId || info.deviceId || null;
         me.deviceLabel = me.deviceLabel || info.deviceLabel || '我的电脑';
         me.servers = Array.isArray(me.servers) && me.servers.length ? me.servers : [{ name: OFFICIAL.name, url: OFFICIAL.url, bootstrapped: false }];
-        // B19：旧版本把官方服务写成 localhost；升级后迁移到已部署的官方 Worker，避免继续打到开发端口。
-        // 2026-09-12：官方服务旧地址为 *.workers.dev，在部分网络被 DNS 污染不可达——迁移到 Pages 边缘网关。
+        // 迁移旧官方地址（localhost / 超时的 cfw-mobile-gateway.pages.dev）至已上线的正式集群 Worker。
         me.servers.forEach(s => {
           const u = String(s.url || '');
-          if (s.name === OFFICIAL.name && (/^(https?:\/\/)?(localhost|127\.0\.0\.1):8787\/?$/i.test(u) || /\.workers\.dev(\/)?$/i.test(u))) {
+          if (s.name === OFFICIAL.name && (/^(https?:\/\/)?(localhost|127\.0\.0\.1):8787\/?$/i.test(u) || /cfw-mobile-gateway\.pages\.dev(\/)?$/i.test(u))) {
             s.url = OFFICIAL.url;
             s.code = null;
             s.bootstrapped = false;
