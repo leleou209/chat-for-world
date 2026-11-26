@@ -582,7 +582,8 @@ function chooseAddMode(mode){
 }
 function openBootstrapDialog(){
   const s=curSrv();if(!s){toast('未连接服务器——请先在「设置」中连接','err');return}
-  $('bootNick').value=me.nick;$('bootVc').value=me.vc||'';
+  if(!me.localNick)me.localNick=me.nick;
+  $('bootNick').value=(s&&s.cloudNick)||me.localNick||me.nick;$('bootVc').value=(s&&s.vc)||me.vc||'';
   const active=!!s.bootstrapped,cancel=$('bootCancel'),publish=$('bootPublish');
   if(cancel)cancel.classList.toggle('hidden',!active);
   if(publish)publish.innerHTML='<svg class="ic"><use href="#i-radio"/></svg>'+(active?'更新公开资料':'发布到服务器');
@@ -621,11 +622,15 @@ async function doBootstrap(){
   toast('正在向 '+s.name+' 发布「'+nick+'」…');
   try{
     const d=await api('/bootstrap',{method:'POST',body:JSON.stringify({code:me.code,nick,vc})});
-    me.nick=nick;me.vc=vc;s.code=me.code;s.bootstrapped=true;
-    if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({nick,vc});
+    if(!me.localNick)me.localNick=me.nick||nick;
+    s.cloudNick=nick;s.vc=vc;s.code=me.code;s.bootstrapped=true;
+    me.vc=vc;
+    if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({nick:me.localNick,vc});
     renderIdentity();
+    renderServers();
     renderContactsSidebar();
-    toast('自举完成：别人可以搜到你了'+(d.hasVc?'（需凭验证码加你）':'（未设验证码，任何人可加）'),'ok');
+    persistState();
+    toast('自举完成：在 '+s.name+' 上以「'+nick+'」公开'+(d.hasVc?'（需凭验证码加你）':'（未设验证码，任何人可加）'),'ok');
   }catch(err){
     toast('自举失败：'+(err.message==='nick already in use'?'这个昵称已被占用，请换一个':err.message),'err');
   }
@@ -1555,7 +1560,8 @@ function renderServers(){
   const box=$('srvList');box.innerHTML='';
   me.servers.forEach((s,i)=>{
     const d=document.createElement('div');d.className='srvrow';
-    d.innerHTML=`<div><div>${esc(s.name)} ${i===me.cur?'<span class="cur">· 当前</span>':''}</div><div class="su">${esc(s.url)}${s.bootstrapped?' · 已自举':''}</div></div>
+    const cloudTag=s.cloudNick?(' · 云端昵称 '+esc(s.cloudNick)):'';
+    d.innerHTML=`<div><div>${esc(s.name)} ${i===me.cur?'<span class="cur">· 当前</span>':''}</div><div class="su">${esc(s.url)}${cloudTag}${s.bootstrapped?' · 已自举':''}</div></div>
       <div>${i===me.cur?'<button class="btn-mini" disabled>当前</button>':'<button class="btn-mini acc" onclick="connectServer('+i+')">连接</button>'}</div>`;
     box.appendChild(d);
   });
@@ -1563,7 +1569,9 @@ function renderServers(){
 async function connectServer(i){
   const s=me.servers[i];
   if(!s)return;
+  if(!me.localNick)me.localNick=me.nick;
   const prev=curSrv(),prevApi=API,prevCode=me.code,prevCred=me.credentialCode,prevCur=me.cur;
+  if(prev){prev.code=me.code||prev.code;if(me.credentialCode)prev.credentialCode=me.credentialCode;}
   toast('正在连接 '+s.name+'…');
   try{
     setActiveServer(s);
@@ -1573,26 +1581,27 @@ async function connectServer(i){
     s.code=d.code;me.code=d.code;me.fp=info.fp;me.pub=info.pub;me.deviceId=info.deviceId;me.deviceLabel=info.deviceLabel||'我的电脑';me.cur=i;
     if(d.credentialCode){s.credentialCode=d.credentialCode;me.credentialCode=d.credentialCode;}
     else{me.credentialCode=s.credentialCode||null;}
-    if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick:me.nick,...(me.credentialCode?{credentialCode:me.credentialCode}:{})});
+    if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick:me.localNick||me.nick,...(me.credentialCode?{credentialCode:me.credentialCode}:{})});
     if(d.previousCode)await applyRouteIdChange(d,{reconnect:false});
     if(window.NET&&me.code){
-      NET.setMe({code:me.code,fp:me.fp,nick:me.nick,pub:me.pub,deviceId:me.deviceId});
+      NET.setMe({code:me.code,fp:me.fp,nick:s.cloudNick||me.localNick||me.nick,pub:me.pub,deviceId:me.deviceId});
       await NET.authenticate(true).catch(()=>null);
     }
     s.bootstrapped=false;
     try{
       const hb=await api('/heartbeat',{method:'POST',body:JSON.stringify({code:s.code,...devicePayload(info)})});
       s.bootstrapped=!!hb.listed;
-      if(hb.nick)me.nick=hb.nick;
+      if(hb.nick)s.cloudNick=hb.nick;
     }catch(e){}
     if(window.NET&&me.code){
       NET.stop&&NET.stop();
-      NET.setMe({code:me.code,fp:me.fp,nick:me.nick,pub:me.pub,deviceId:me.deviceId});
+      NET.setMe({code:me.code,fp:me.fp,nick:s.cloudNick||me.localNick||me.nick,pub:me.pub,deviceId:me.deviceId});
       NET.init({code:me.code,fp:me.fp,deviceId:me.deviceId});
       syncOwnDeviceSessions().catch(()=>{});
     }
     closeModal('m-settings');renderIdentity();renderServers();persistState();
-    toast('已连接 '+s.name+(s.bootstrapped?'（已恢复自举状态）':'（请在此服务器重新自举）'),'ok');
+    const nickNote=s.cloudNick?('（云端昵称「'+s.cloudNick+'」）'):'（请在此服务器设置云端昵称并自举）';
+    toast('已切换到 '+s.name+nickNote+' · 本地好友库已保留','ok');
   }catch(err){
     me.cur=prevCur;me.code=prevCode;me.credentialCode=prevCred;
     if(prev) setActiveServer(prev); else API=prevApi;

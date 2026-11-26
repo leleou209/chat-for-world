@@ -6,6 +6,11 @@
 
 ### 2026-11-26
 
+- **建构 129 · G3-I03 跨服务器昵称穿梭（同 `fp` 多服独立云端昵称与好友保留）**（局部验证）
+  - 桌面端（`client/renderer/js/app.js`）：分离 `me.localNick` 与各服务器自有的 `s.cloudNick`/`s.code`/`s.credentialCode`/`s.vc`；自举弹窗与服务器列表按目标服读写各自云端昵称，切服时不再覆盖本地自称，也不丢失以 `fp` 为主键的本地好友库。
+  - 移动端（`mobile/app.js`）：新增 `state.servers` 持久化与 `switchMobileServer()`，设置弹窗展示已接入服务器列表与各自云端昵称，支持一键跨服穿梭并保留好友库。
+  - 验证：`scripts/test-cross-server-shuttle.mjs` 在两套独立集群实例上验证同一本地 `fp` 分别以 `Alice_A` / `Alice_B` 注册、签发独立 12 位身份码凭证、互不串名且切回原服无缝续连；`node --check`、`check-plan`、`check-terminology` 全绿。
+
 - **建构 128 · G3-I01 本地身份与云端身份彻底分离 + 跨端本地密码加密迁移包（`cfw-local-backup-v1`）**（局部验证）
   - 剥离密码上云：桌面端（`client/renderer/js/app.js` `wzFinish()`）与移动端（`mobile/app.js` `setupAccount()`）新注册不再调用 `createRecovery` 也不再向 `/registry/identity` 发送 `password`/`recovery`，服务器仅收公钥与设备信息并签发路由号 + 12 位 `CFW` 身份码凭证。
   - 跨端离线迁移包：新增 `client/local-backup.js`（Node crypto）并在 `client/identity.js`、`client/main.js`、`client/preload.js` 与 `mobile/net.js`（WebCrypto）落地统一 `cfw-local-backup-v1` 格式（PBKDF2-SHA256 210,000 次 + AES-256-GCM，私钥不出主进程/端侧），支持 Windows ↔ Android 离线导出与导入还原 X25519 私钥、`fp`、本地昵称、好友与服务器清单。

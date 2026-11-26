@@ -21,7 +21,8 @@ const state={
   page:'chat',chatId:null,contactFilter:'all',contactId:null,spaceId:'me',fileFilter:'all',
   searchMatches:[],
   authenticated:false,
-  me:{name:'',sign:'',code:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()},
+  me:{name:'',localNick:'',sign:'',code:null,credentialCode:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()},
+  servers:[],
   friends:[], sessions:{}, files:[], outbox:[]
 };
 const mobileAttachmentProgressLast={};
@@ -763,7 +764,41 @@ function closeModal(){const root=document.getElementById('modalRoot');root.class
 function openAddContact(){openModal(`<div class="modal-top"><h2>添加联系人</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>可以公开自己，也可以搜索当前服务器中已经自举的成员。</p><div class="mode-grid"><button class="mode-card" type="button" data-action="open-bootstrap"><b>自举</b><span>公开自我，让更多人找到你</span></button><button class="mode-card" type="button" data-action="open-search"><b>搜索</b><span>搜索当前服务器中的自举成员</span></button></div>`)}
 function openBootstrap(){openModal(`<div class="modal-top"><h2>${state.me.bootstrapped?'管理自举':'自举'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>公开身份会同步到当前服务器。昵称必须唯一，验证码留空表示允许好友直接添加。</p><form class="modal-form" id="bootstrapForm"><div><label>公开昵称</label><input id="bootstrapNick" value="${esc(state.me.name)}" maxlength="16"></div><div><label>加好友验证码（选填）</label><input id="bootstrapVc" placeholder="只发给想加你的朋友" value="${esc(state.me.vc||'')}"></div><button class="modal-primary" type="submit">${state.me.bootstrapped?'更新公开资料':'保存自举状态'}</button>${state.me.bootstrapped?'<button class="modal-secondary" type="button" data-action="cancel-bootstrap">取消自举</button>':''}</form>`)}
 function openSearch(){state.searchMatches=[];openModal(`<div class="modal-top"><h2>搜索成员</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>输入完整昵称，查询当前 Cloudflare 服务中已自举的成员。</p><form class="modal-form" id="searchForm"><input id="searchNick" placeholder="完整昵称" required><button class="modal-primary" type="submit">搜索当前服务器</button></form><div id="searchResults" class="search-results"></div>`)}
-function openSettings(){openModal(`<div class="modal-top"><h2>服务器设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>当前移动试用版支持切换到自建 Worker 地址。</p><form class="modal-form" id="settingsForm"><input id="apiInput" value="${esc(API)}" inputmode="url"><button class="modal-primary" type="submit">保存服务地址</button></form><button class="modal-secondary" type="button" data-action="reset-api">恢复官方服务</button>`)}
+function normServerKey(u){return String(u||'').trim().replace(/\/+$/,'').toLowerCase()}
+function syncCurrentServerRecord(){
+  if(!Array.isArray(state.servers))state.servers=[];
+  const key=normServerKey(API);if(!key)return null;
+  let rec=state.servers.find(s=>normServerKey(s.url)===key);
+  if(!rec){rec={url:API,code:null,credentialCode:null,cloudNick:null,vc:null,bootstrapped:false};state.servers.push(rec);}
+  if(state.me.code)rec.code=state.me.code;
+  if(state.me.credentialCode)rec.credentialCode=state.me.credentialCode;
+  if(state.me.name)rec.cloudNick=state.me.name;
+  if(state.me.vc!==undefined)rec.vc=state.me.vc;
+  rec.bootstrapped=!!state.me.bootstrapped;
+  return rec;
+}
+function switchMobileServer(targetUrl){
+  const nextUrl=String(targetUrl||'').trim().replace(/\/+$/,'');
+  if(!/^https?:\/\//i.test(nextUrl))throw new Error('服务地址需要以 http:// 或 https:// 开头');
+  if(!state.me.localNick&&state.me.name)state.me.localNick=state.me.name;
+  syncCurrentServerRecord();
+  API=nextUrl;localStorage.setItem(API_KEY,API);
+  if(window.MobileNet){MobileNet.sessionToken=null;MobileNet.sessionExpiresAt=0;MobileNet.setApi?.(API);}
+  const target=(state.servers||[]).find(s=>normServerKey(s.url)===normServerKey(nextUrl));
+  state.me.code=target?.code||null;
+  state.me.credentialCode=target?.credentialCode||null;
+  state.me.name=target?.cloudNick||state.me.localNick||state.me.name;
+  state.me.vc=target?.vc||null;
+  state.me.bootstrapped=!!target?.bootstrapped;
+  persist();
+  if(state.authenticated)startMobileNetwork();
+  return target||null;
+}
+function openSettings(){
+  syncCurrentServerRecord();
+  const list=(state.servers||[]).map(s=>`<div class="info-row"><span>${esc(s.url)}<br><small>${esc(s.cloudNick||'未设云端昵称')}${s.bootstrapped?' · 已自举':''}</small></span>${normServerKey(s.url)===normServerKey(API)?'<span>当前</span>':`<button class="modal-secondary" type="button" data-action="switch-server" data-server-url="${esc(s.url)}" style="width:auto;padding:4px 10px">切换</button>`}</div>`).join('');
+  openModal(`<div class="modal-top"><h2>服务器设置（跨服穿梭）</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>同一本地身份（同一指纹与好友库）可在不同服务器绑定不同云端昵称与路由号。</p>${list?`<div class="info-list">${list}</div>`:''}<form class="modal-form" id="settingsForm"><input id="apiInput" value="${esc(API)}" inputmode="url"><button class="modal-primary" type="submit">保存并切换到此服务器</button></form><button class="modal-secondary" type="button" data-action="reset-api">恢复官方服务</button>`);
+}
 function displayRouteId(code){
   const digits=String(code||'').replace(/\s+/g,'');
   if(/^[1-9]\d{6,}$/.test(digits)){
@@ -1031,7 +1066,8 @@ function handleAction(target){
   if(action==='account-switch')return openAccountSwitch();
   if(action==='reset-local')return resetLocalData();
   if(action==='cancel-bootstrap')return cancelBootstrap();
-  if(action==='reset-api'){API=DEFAULT_API;localStorage.removeItem(API_KEY);if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);closeModal();render();return showToast('已恢复官方服务')}
+  if(action==='switch-server'){try{switchMobileServer(target.dataset.serverUrl);closeModal();render();return showToast('已切换服务器，本地好友库已保留')}catch(e){return showToast(e.message,true)}}
+  if(action==='reset-api'){try{switchMobileServer(DEFAULT_API);localStorage.removeItem(API_KEY);closeModal();render();return showToast('已恢复官方服务')}catch(e){return showToast(e.message,true)}}
   if(action==='chat-back'){state.chatId=null;renderChat();return}
   if(action==='pick-file'){document.getElementById('mobileFileInput').click();return}
   if(action==='save-space')return saveSpace();
@@ -1048,7 +1084,7 @@ document.addEventListener('click',event=>{
   if(target.dataset.contactFilter){state.contactFilter=target.dataset.contactFilter;renderContacts();return}
   handleAction(target);
 });
- document.addEventListener('submit',event=>{if(event.target.id==='composer')sendMessage(event);if(event.target.id==='setupForm')setupAccount(event);if(event.target.id==='loginForm')loginAccount(event);if(event.target.id==='recoveryForm')saveRecovery(event);if(event.target.id==='mobileBackupExportForm')exportMobileLocalBackup(event);if(event.target.id==='mobileBackupImportForm')importMobileLocalBackup(event);if(event.target.id==='bootstrapForm')saveBootstrap(event);if(event.target.id==='friendAddForm')sendFriendRequest(event);if(event.target.id==='searchForm'){event.preventDefault();searchServer()}if(event.target.id==='settingsForm'){event.preventDefault();const value=document.getElementById('apiInput').value.trim().replace(/\/$/,'');if(!/^https?:\/\//i.test(value)){showToast('服务地址需要以 http:// 或 https:// 开头',true);return}API=value;localStorage.setItem(API_KEY,API);if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);closeModal();render();showToast('服务地址已保存')}});
+ document.addEventListener('submit',event=>{if(event.target.id==='composer')sendMessage(event);if(event.target.id==='setupForm')setupAccount(event);if(event.target.id==='loginForm')loginAccount(event);if(event.target.id==='recoveryForm')saveRecovery(event);if(event.target.id==='mobileBackupExportForm')exportMobileLocalBackup(event);if(event.target.id==='mobileBackupImportForm')importMobileLocalBackup(event);if(event.target.id==='bootstrapForm')saveBootstrap(event);if(event.target.id==='friendAddForm')sendFriendRequest(event);if(event.target.id==='searchForm'){event.preventDefault();searchServer()}if(event.target.id==='settingsForm'){event.preventDefault();const value=document.getElementById('apiInput').value.trim().replace(/\/$/,'');if(!/^https?:\/\//i.test(value)){showToast('服务地址需要以 http:// 或 https:// 开头',true);return}try{switchMobileServer(value);closeModal();render();showToast('已切换服务地址，本地好友库已保留')}catch(e){showToast(e.message,true)}}});
  document.getElementById('serverStatus').addEventListener('click',openSettings);
  document.getElementById('accountButton').addEventListener('click',openAccountDrawer);
 document.getElementById('modalRoot').addEventListener('click',event=>{if(event.target===event.currentTarget)closeModal()});
