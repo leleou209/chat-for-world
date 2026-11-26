@@ -144,7 +144,12 @@ app.whenReady().then(() => {
     if (id === activeProfileId) return { ok: true, current: true };
     const args = process.argv.slice(1).filter(a => !a.startsWith('--cfw-profile=') && a !== '--background');
     args.push('--cfw-profile=' + id);
-    app.relaunch({ args });
+    const relaunchOpts = { args };
+    // electron-builder 便携版从临时目录解压运行，退出后临时目录即被清理；必须以 PORTABLE_EXECUTABLE_FILE 重启外层便携 exe。
+    if (process.env.PORTABLE_EXECUTABLE_FILE) {
+      relaunchOpts.execPath = process.env.PORTABLE_EXECUTABLE_FILE;
+    }
+    app.relaunch(relaunchOpts);
     isQuitting = true;
     app.exit(0);
     return { ok: true, id };

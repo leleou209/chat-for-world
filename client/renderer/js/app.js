@@ -1565,14 +1565,22 @@ function renderServers(){
 async function connectServer(i){
   const s=me.servers[i];
   if(!s)return;
-  const prev=curSrv(),prevApi=API,prevCode=me.code,prevCur=me.cur;
+  const prev=curSrv(),prevApi=API,prevCode=me.code,prevCred=me.credentialCode,prevCur=me.cur;
   toast('正在连接 '+s.name+'…');
   try{
     setActiveServer(s);
+    if(window.NET){NET.sessionToken=null;NET.sessionExpiresAt=0;}
     const info=await window.cfw.identity.get();
-    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:me.code||undefined,fp:info.fp,pub:info.pub,...devicePayload(info)})});
+    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:s.code||undefined,fp:info.fp,pub:info.pub,...devicePayload(info)})});
     s.code=d.code;me.code=d.code;me.fp=info.fp;me.pub=info.pub;me.deviceId=info.deviceId;me.deviceLabel=info.deviceLabel||'我的电脑';me.cur=i;
+    if(d.credentialCode){s.credentialCode=d.credentialCode;me.credentialCode=d.credentialCode;}
+    else{me.credentialCode=s.credentialCode||null;}
+    if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick:me.nick,...(me.credentialCode?{credentialCode:me.credentialCode}:{})});
     if(d.previousCode)await applyRouteIdChange(d,{reconnect:false});
+    if(window.NET&&me.code){
+      NET.setMe({code:me.code,fp:me.fp,nick:me.nick,pub:me.pub,deviceId:me.deviceId});
+      await NET.authenticate(true).catch(()=>null);
+    }
     s.bootstrapped=false;
     try{
       const hb=await api('/heartbeat',{method:'POST',body:JSON.stringify({code:s.code,...devicePayload(info)})});
@@ -1588,8 +1596,9 @@ async function connectServer(i){
     closeModal('m-settings');renderIdentity();renderServers();persistState();
     toast('已连接 '+s.name+(s.bootstrapped?'（已恢复自举状态）':'（请在此服务器重新自举）'),'ok');
   }catch(err){
-    me.cur=prevCur;me.code=prevCode;
+    me.cur=prevCur;me.code=prevCode;me.credentialCode=prevCred;
     if(prev) setActiveServer(prev); else API=prevApi;
+    if(window.NET){NET.sessionToken=null;NET.sessionExpiresAt=0;}
     renderIdentity();renderServers();
     toast('连接 '+s.name+' 失败：'+err.message,'err');
   }
