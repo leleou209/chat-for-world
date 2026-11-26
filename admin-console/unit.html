@@ -104,6 +104,22 @@
     </div>
   </div>
 
+  <div class="card" style="margin-bottom:14px;">
+    <h2>
+      <span>本单元距离矢量路由表（可达服务器 · 下一跳 · 跳数开销）</span>
+      <div class="row">
+        <span id="routeCount" class="muted">0 可达</span>
+        <button style="padding:3px 9px;font-size:12px;" onclick="syncRoutes()">向邻居同步路由</button>
+      </div>
+    </h2>
+    <table>
+      <thead>
+        <tr><th>目标服务器（平等个体）</th><th>可达性</th><th>下一跳（直连邻居）</th><th>跳数开销 (Cost)</th></tr>
+      </thead>
+      <tbody id="routesBody"></tbody>
+    </table>
+  </div>
+
   <div class="card">
     <h2>
       <span>本单元签收的跨服密文信封（不解密，仅元数据）</span>
@@ -129,10 +145,11 @@ async function api(path, method = 'GET', body) {
 }
 
 async function refreshAll() {
-  const [health, cluster, peers, inbox] = await Promise.all([
+  const [health, cluster, peers, routes, inbox] = await Promise.all([
     api('/health'),
     api('/admin/cluster'),
     api('/federation/peers'),
+    api('/federation/routes'),
     api('/federation/inbox')
   ]);
   if (health.data) {
@@ -172,6 +189,16 @@ async function refreshAll() {
       </td>
     </tr>`).join('');
   }
+  if (routes.data && routes.data.ok) {
+    const list = routes.data.routes || [];
+    document.getElementById('routeCount').textContent = `${list.length} 个可达目标`;
+    document.getElementById('routesBody').innerHTML = list.length ? list.map(r => `<tr>
+      <td><strong>${r.targetNode}</strong></td>
+      <td><span class="badge ok">可达</span></td>
+      <td class="mono">${r.nextHop}${r.direct ? ' (直连)' : ''}</td>
+      <td class="mono">${r.hops} 跳 (cost=${r.cost})</td>
+    </tr>`).join('') : '<tr><td colspan="4" class="muted">暂无可达路由（请点击向邻居同步路由）</td></tr>';
+  }
   if (inbox.data && inbox.data.ok) {
     const items = inbox.data.items || [];
     document.getElementById('inboxCount').textContent = items.length + ' 条';
@@ -190,6 +217,11 @@ async function sealShard(rank) { await api('/admin/cluster', 'POST', { action: '
 async function seedUsers(n) { await api('/lab/seed?count=' + n, 'POST'); refreshAll(); }
 async function togglePeer(peerId, enabled) {
   await api('/federation/peers', 'POST', { action: 'toggle', peerId, enabled });
+  await api('/federation/sync-routes', 'POST');
+  refreshAll();
+}
+async function syncRoutes() {
+  await api('/federation/sync-routes', 'POST');
   refreshAll();
 }
 async function sendForward() {

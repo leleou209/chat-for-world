@@ -1,30 +1,74 @@
-// chat for world · 外挂块：federation（去中心化服务器集群 · 本地邻居交接与多跳转发）
+// chat for world · 外挂块：federation（去中心化服务器集群 · 距离矢量路由表 + 跨服密文转发）
 //
 // 严格遵循去中心化体积云边界（appeal.md 2026-11-27）：
-// - 本模块**没有全网拓扑视图**，只维护与当前单元直连的邻居交接表（Peers）；
-// - 只负责按交接关系转接密文信封（/federation/forward），带 TTL 递减与 msgId 防环；
-// - 绝不窥探密文内容，绝不管辖邻居内部账号或配置。
+// - 本模块**没有全网拓扑地图**，只与直连邻居交换「可达目标 + 最小跳数开销（Distance-Vector）」；
+// - 每个加入者（不论 6 核、3 核还是单核）在集群中都是平等个体，可查「能否到达某服、下一跳是谁、跳数开销多少」；
+// - 跨服消息全程保持端到端密文（E2E ciphertext），沿途节点与目标服绝不解密。
 import { parseNodeConfig } from './modules.js';
+import { routingInstanceFor } from './shard.js';
 
 const MAX_SEEN_IDS = 1000;
 const MAX_INBOX = 100;
+const MAX_HOPS = 8;
 const DEFAULT_TTL = 6;
 
-// 按 env 对象隔离每个自治单元的本地路由状态（本地多单元实验与单实例 Worker 均安全隔离）。
 const unitStates = new WeakMap();
 
 function getState(env) {
   let st = unitStates.get(env);
   if (!st) {
     st = {
-      peers: new Map(),      // peerId -> { peerId, endpoint, label, enabled, tx, rx, errors, addedAt }
-      seen: new Map(),       // msgId -> ts (防环去重)
-      inbox: [],             // 投递到本单元的密文信封摘要
-      stats: { received: 0, forwarded: 0, delivered: 0, droppedLoop: 0, droppedTtl: 0, droppedUnreachable: 0 }
+      peers: new Map(),       // peerId -> { peerId, endpoint, label, enabled, tx, rx, errors, addedAt }
+      peerVectors: new Map(), // peerId -> Map<targetNode, hops>（仅保存直连邻居宣告的距离矢量）
+      routes: new Map(),      // targetNode -> { targetNode, nextHop, hops, cost, updatedAt }
+      seen: new Map(),        // msgId -> ts (防环去重)
+      inbox: [],              // 管理面只读摘要（仅元数据与密文长度/前缀）
+      userInbox: new Map(),   // targetCode -> Array<opaque E2E envelope>（供本服用户拉取跨服密文）
+      stats: { received: 0, forwarded: 0, delivered: 0, droppedLoop: 0, droppedTtl: 0, droppedUnreachable: 0, gossipRx: 0, gossipTx: 0 }
     };
     unitStates.set(env, st);
   }
   return st;
+}
+
+function recomputeRoutes(st, myNodeId) {
+  const next = new Map();
+  const now = Date.now();
+  // 1) 所有已启用的直连邻居默认 1 跳可达
+  for (const peer of st.peers.values()) {
+    if (!peer.enabled) continue;
+    next.set(peer.peerId, {
+      targetNode: peer.peerId,
+      nextHop: peer.peerId,
+      hops: 1,
+      cost: 1,
+      direct: true,
+      updatedAt: now
+    });
+  }
+  // 2) 合并直连邻居宣告的距离矢量（Bellman-Ford，取最小跳数开销）
+  for (const [peerId, vec] of st.peerVectors.entries()) {
+    const peer = st.peers.get(peerId);
+    if (!peer || !peer.enabled) continue;
+    for (const [targetNode, peerHops] of vec.entries()) {
+      if (!targetNode || targetNode === myNodeId) continue;
+      const candidateHops = Number(peerHops) + 1;
+      if (!Number.isInteger(candidateHops) || candidateHops < 1 || candidateHops > MAX_HOPS) continue;
+      const existing = next.get(targetNode);
+      if (!existing || candidateHops < existing.hops || (candidateHops === existing.hops && peerId < existing.nextHop)) {
+        next.set(targetNode, {
+          targetNode,
+          nextHop: peerId,
+          hops: candidateHops,
+          cost: candidateHops,
+          direct: candidateHops === 1,
+          updatedAt: now
+        });
+      }
+    }
+  }
+  st.routes = next;
+  return next;
 }
 
 function recordSeen(st, msgId) {
@@ -49,27 +93,280 @@ function json(obj, status = 200) {
   });
 }
 
+async function broadcastGossip(st, myNodeId) {
+  recomputeRoutes(st, myNodeId);
+  let sent = 0;
+  for (const peer of st.peers.values()) {
+    if (!peer.enabled) continue;
+    // 水平分割（Split Horizon）：不把「下一跳就是该邻居」的路由回灌给它，防止路由环路
+    const vector = [{ targetNode: myNodeId, hops: 0 }];
+    for (const r of st.routes.values()) {
+      if (r.nextHop !== peer.peerId && r.hops < MAX_HOPS) {
+        vector.push({ targetNode: r.targetNode, hops: r.hops });
+      }
+    }
+    try {
+      st.stats.gossipTx++;
+      sent++;
+      await fetch(`${peer.endpoint}/federation/gossip`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-peer-from': myNodeId },
+        body: JSON.stringify({ fromPeer: myNodeId, vector })
+      });
+    } catch {
+      peer.errors++;
+    }
+  }
+  return sent;
+}
+
+async function forwardEnvelope(st, env, cfg, envelope, fromPeer) {
+  const {
+    msgId, originNode, targetNode, fromCode = null, fromNick = null, fromFp = null,
+    targetCode = null, ttl = DEFAULT_TTL, path: pathTrace = [], ciphertext, iv = null
+  } = envelope;
+
+  st.stats.received++;
+  if (fromPeer && st.peers.has(fromPeer)) {
+    st.peers.get(fromPeer).rx++;
+  }
+
+  // ① 防环去重
+  if (!recordSeen(st, msgId)) {
+    st.stats.droppedLoop++;
+    return { status: 200, body: { ok: true, action: 'dropped', reason: 'loop-detected', nodeId: cfg.nodeId, msgId } };
+  }
+
+  const nextPath = [...pathTrace, cfg.nodeId];
+
+  // ② 目标就是本单元 → 签收并投递给本服目标用户的真实 RelayDO + 密文收件箱
+  if (targetNode === cfg.nodeId) {
+    st.stats.delivered++;
+    const hops = Math.max(0, nextPath.length - 1);
+    const receivedAt = Date.now();
+    const summary = {
+      msgId,
+      originNode,
+      fromCode,
+      fromNick,
+      targetNode,
+      targetCode,
+      hops,
+      path: nextPath,
+      ciphertextPreview: String(ciphertext).slice(0, 32),
+      ciphertextBytes: String(ciphertext).length,
+      receivedAt
+    };
+    st.inbox.push(summary);
+    if (st.inbox.length > MAX_INBOX) st.inbox.shift();
+
+    let relayDelivered = false;
+    if (targetCode) {
+      const userEnvelope = {
+        msgId,
+        originNode,
+        fromCode,
+        fromNick,
+        fromFp,
+        targetNode,
+        targetCode,
+        hops,
+        path: nextPath,
+        ciphertext,
+        iv,
+        receivedAt
+      };
+      const list = st.userInbox.get(String(targetCode)) || [];
+      list.push(userEnvelope);
+      if (list.length > 200) list.shift();
+      st.userInbox.set(String(targetCode), list);
+
+      // 同时尝试实时投递到该用户所在分片的真实 RelayDO（若在线则 WS 即时推达）
+      if (env.RELAY) {
+        const shardName = routingInstanceFor(String(targetCode));
+        if (shardName) {
+          try {
+            const relay = env.RELAY.get(env.RELAY.idFromName(shardName));
+            const rRes = await relay.fetch(new Request('https://internal/relay/send', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                to: String(targetCode),
+                from: `${fromCode || fromFp || 'remote'}@${originNode}`,
+                data: { t: 'fed-cipher', msgId, originNode, fromCode, fromNick, fromFp, hops, path: nextPath, ciphertext, iv }
+              })
+            }));
+            const rData = await rRes.json().catch(() => null);
+            relayDelivered = !!(rData && rData.delivered);
+          } catch { /* 离线或不在线时由 userInbox 承接 */ }
+        }
+      }
+    }
+
+    return {
+      status: 200,
+      body: { ok: true, action: 'delivered', nodeId: cfg.nodeId, msgId, hops, path: nextPath, relayDelivered }
+    };
+  }
+
+  // ③ TTL 耗尽 → 丢弃
+  if (ttl <= 0) {
+    st.stats.droppedTtl++;
+    return { status: 200, body: { ok: true, action: 'dropped', reason: 'ttl-expired', nodeId: cfg.nodeId, msgId } };
+  }
+
+  // ④ 查本地距离矢量路由表：优先走最小开销 nextHop，失败时才退化到其他直连邻居
+  recomputeRoutes(st, cfg.nodeId);
+  const enabledPeers = [...st.peers.values()].filter(p => p.enabled && p.peerId !== fromPeer && !nextPath.includes(p.peerId));
+  const route = st.routes.get(targetNode);
+  const candidates = [];
+  if (route) {
+    const preferred = enabledPeers.find(p => p.peerId === route.nextHop);
+    if (preferred) candidates.push(preferred);
+  }
+  for (const p of enabledPeers) {
+    if (!candidates.includes(p)) candidates.push(p);
+  }
+
+  if (!candidates.length) {
+    st.stats.droppedUnreachable++;
+    return { status: 502, body: { ok: false, action: 'dropped', reason: 'no-available-neighbor', nodeId: cfg.nodeId, msgId } };
+  }
+
+  const payload = JSON.stringify({
+    msgId,
+    originNode,
+    fromCode,
+    fromNick,
+    fromFp,
+    targetNode,
+    targetCode,
+    ttl: ttl - 1,
+    prevHop: cfg.nodeId,
+    path: nextPath,
+    ciphertext,
+    iv
+  });
+
+  for (const peer of candidates) {
+    try {
+      peer.tx++;
+      st.stats.forwarded++;
+      const resp = await fetch(`${peer.endpoint}/federation/forward`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-peer-from': cfg.nodeId },
+        body: payload
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data && data.action === 'delivered') {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            action: 'delivered',
+            via: peer.peerId,
+            plannedNextHop: route ? route.nextHop : null,
+            plannedHops: route ? route.hops : null,
+            nodeId: cfg.nodeId,
+            msgId,
+            hops: data.hops,
+            path: data.path
+          }
+        };
+      }
+    } catch {
+      peer.errors++;
+    }
+  }
+
+  st.stats.droppedUnreachable++;
+  return { status: 502, body: { ok: false, action: 'dropped', reason: 'unreachable-via-neighbors', nodeId: cfg.nodeId, msgId } };
+}
+
 export async function handleFederation(request, env, { requireExternalAdmin }) {
   const url = new URL(request.url);
   const sub = url.pathname.replace(/^\/federation/, '') || '/';
   const cfg = parseNodeConfig(env);
   const st = getState(env);
 
-  // GET /federation/peers — 只读本单元的直连邻居与本地转发计数（绝无全网视图）
+  // GET /federation/routes — 查本单元的距离矢量路由表（可达性、下一跳、跳数开销）
+  if (sub === '/routes' && request.method === 'GET') {
+    recomputeRoutes(st, cfg.nodeId);
+    const target = String(url.searchParams.get('target') || '').trim();
+    const list = [...st.routes.values()].sort((a, b) => a.hops - b.hops || a.targetNode.localeCompare(b.targetNode));
+    if (target) {
+      if (target === cfg.nodeId) {
+        return json({ ok: true, nodeId: cfg.nodeId, targetNode: target, reachable: true, hops: 0, cost: 0, nextHop: 'self' });
+      }
+      const hit = st.routes.get(target);
+      return json({
+        ok: true,
+        nodeId: cfg.nodeId,
+        targetNode: target,
+        reachable: !!hit,
+        hops: hit ? hit.hops : null,
+        cost: hit ? hit.cost : null,
+        nextHop: hit ? hit.nextHop : null
+      });
+    }
+    return json({
+      ok: true,
+      nodeId: cfg.nodeId,
+      unitType: cfg.unitType,
+      reachableCount: list.length,
+      routes: list
+    });
+  }
+
+  // POST /federation/gossip — 接收直连邻居宣告的距离矢量并更新本地路由表
+  if (sub === '/gossip' && request.method === 'POST') {
+    let body = null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+    const fromPeer = String(request.headers.get('x-peer-from') || (body && body.fromPeer) || '').trim();
+    const peer = st.peers.get(fromPeer);
+    if (!peer || !peer.enabled) {
+      return json({ ok: false, error: 'gossip accepted only from enabled direct neighbor' }, 403);
+    }
+    const vector = Array.isArray(body && body.vector) ? body.vector : [];
+    const vecMap = new Map();
+    for (const item of vector) {
+      const t = String(item && item.targetNode || '').trim();
+      const h = Number(item && item.hops);
+      if (t && t !== cfg.nodeId && Number.isInteger(h) && h >= 0 && h < MAX_HOPS) {
+        vecMap.set(t, h);
+      }
+    }
+    st.peerVectors.set(fromPeer, vecMap);
+    st.stats.gossipRx++;
+    recomputeRoutes(st, cfg.nodeId);
+    return json({ ok: true, nodeId: cfg.nodeId, reachableCount: st.routes.size });
+  }
+
+  // POST /federation/sync-routes — 主动向所有直连邻居广播本单元的距离矢量
+  if (sub === '/sync-routes' && request.method === 'POST') {
+    const denied = requireExternalAdmin(request, env);
+    if (denied) return denied;
+    const sent = await broadcastGossip(st, cfg.nodeId);
+    return json({ ok: true, nodeId: cfg.nodeId, notifiedPeers: sent, reachableCount: st.routes.size });
+  }
+
+  // GET /federation/peers — 只读本单元的直连邻居与本地转发计数
   if (sub === '/peers' && request.method === 'GET') {
     const denied = requireExternalAdmin(request, env);
     if (denied) return denied;
+    recomputeRoutes(st, cfg.nodeId);
     return json({
       ok: true,
       nodeId: cfg.nodeId,
       unitType: cfg.unitType,
       peers: [...st.peers.values()],
+      reachableCount: st.routes.size,
       stats: { ...st.stats },
       inboxCount: st.inbox.length
     });
   }
 
-  // POST /federation/peers — 增删/启停与本单元直连的邻居交接关系
+  // POST /federation/peers — 增删/启停与本单元直连的邻居交接关系（自动重算本地路由表）
   if (sub === '/peers' && request.method === 'POST') {
     const denied = requireExternalAdmin(request, env);
     if (denied) return denied;
@@ -81,13 +378,17 @@ export async function handleFederation(request, env, { requireExternalAdmin }) {
 
     if (action === 'remove') {
       const existed = st.peers.delete(peerId);
-      return json({ ok: true, action: 'remove', peerId, existed });
+      st.peerVectors.delete(peerId);
+      recomputeRoutes(st, cfg.nodeId);
+      return json({ ok: true, action: 'remove', peerId, existed, reachableCount: st.routes.size });
     }
     if (action === 'toggle') {
       const existing = st.peers.get(peerId);
       if (!existing) return json({ ok: false, error: 'unknown peerId' }, 404);
       existing.enabled = typeof body.enabled === 'boolean' ? body.enabled : !existing.enabled;
-      return json({ ok: true, action: 'toggle', peer: existing });
+      if (!existing.enabled) st.peerVectors.delete(peerId);
+      recomputeRoutes(st, cfg.nodeId);
+      return json({ ok: true, action: 'toggle', peer: existing, reachableCount: st.routes.size });
     }
     const endpoint = String(body && body.endpoint || '').trim().replace(/\/+$/, '');
     if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
@@ -110,119 +411,83 @@ export async function handleFederation(request, env, { requireExternalAdmin }) {
       addedAt: Date.now()
     };
     st.peers.set(peerId, record);
-    return json({ ok: true, action: 'upsert', peer: record });
+    recomputeRoutes(st, cfg.nodeId);
+    return json({ ok: true, action: 'upsert', peer: record, reachableCount: st.routes.size });
   }
 
-  // GET /federation/inbox — 查看投递到本单元的密文信封（仅元数据与密文摘要）
+  // GET /federation/inbox — 管理面查看签收摘要（仅元数据，无明文）
   if (sub === '/inbox' && request.method === 'GET') {
     const denied = requireExternalAdmin(request, env);
     if (denied) return denied;
     return json({ ok: true, nodeId: cfg.nodeId, items: st.inbox.slice().reverse() });
   }
 
-  // POST /federation/forward — 去中心化多跳转发（只认直连邻居，带 TTL 与 msgId 防环）
+  // POST /federation/send — 用户视角跨服发送端到端加密消息（先查路由表可达性与开销，再沿最优路径转发）
+  if (sub === '/send' && request.method === 'POST') {
+    let body = null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+    const targetNode = String(body && body.targetNode || '').trim();
+    const targetCode = String(body && body.targetCode || '').trim();
+    const ciphertext = String(body && body.ciphertext || '');
+    if (!targetNode || !targetCode || !ciphertext) {
+      return json({ ok: false, error: 'targetNode, targetCode and ciphertext required' }, 400);
+    }
+    recomputeRoutes(st, cfg.nodeId);
+    if (targetNode !== cfg.nodeId && !st.routes.has(targetNode)) {
+      return json({ ok: false, error: 'target server unreachable from this node', nodeId: cfg.nodeId, targetNode }, 404);
+    }
+    const msgId = String(body.msgId || ('u-' + Math.random().toString(36).slice(2, 10)));
+    const result = await forwardEnvelope(st, env, cfg, {
+      msgId,
+      originNode: cfg.nodeId,
+      fromCode: body.fromCode ? String(body.fromCode) : null,
+      fromNick: body.fromNick ? String(body.fromNick) : null,
+      fromFp: body.fromFp ? String(body.fromFp) : null,
+      targetNode,
+      targetCode,
+      ttl: Number.isInteger(Number(body.ttl)) ? Number(body.ttl) : DEFAULT_TTL,
+      path: [],
+      ciphertext,
+      iv: body.iv || null
+    }, '');
+    return json(result.body, result.status);
+  }
+
+  // GET /federation/user-inbox?code=<routeId> — 本服用户拉取收到的跨服端到端密文信封
+  if (sub === '/user-inbox' && request.method === 'GET') {
+    const code = String(url.searchParams.get('code') || '').trim();
+    if (!code) return json({ ok: false, error: 'code required' }, 400);
+    const drain = url.searchParams.get('drain') === '1';
+    const items = st.userInbox.get(code) || [];
+    if (drain) st.userInbox.set(code, []);
+    return json({ ok: true, nodeId: cfg.nodeId, code, items });
+  }
+
+  // POST /federation/forward — 节点间多跳转发入口
   if (sub === '/forward' && request.method === 'POST') {
     let body = null;
     try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
     const msgId = String(body && body.msgId || '').trim();
     const targetNode = String(body && body.targetNode || '').trim();
-    const originNode = String(body && body.originNode || cfg.nodeId).trim();
-    const fromPeer = String(request.headers.get('x-peer-from') || body.prevHop || '').trim();
-    const ttl = Number.isInteger(Number(body && body.ttl)) ? Number(body.ttl) : DEFAULT_TTL;
-    const pathTrace = Array.isArray(body && body.path) ? body.path.map(String) : [];
     const ciphertext = String(body && body.ciphertext || '');
-
     if (!msgId || !targetNode || !ciphertext) {
       return json({ ok: false, error: 'msgId, targetNode and ciphertext required' }, 400);
     }
-
-    st.stats.received++;
-    if (fromPeer && st.peers.has(fromPeer)) {
-      st.peers.get(fromPeer).rx++;
-    }
-
-    // ① 防环去重
-    if (!recordSeen(st, msgId)) {
-      st.stats.droppedLoop++;
-      return json({ ok: true, action: 'dropped', reason: 'loop-detected', nodeId: cfg.nodeId, msgId });
-    }
-
-    const nextPath = [...pathTrace, cfg.nodeId];
-
-    // ② 目标就是本单元 → 本地签收（密文原样保留，不解密）
-    if (targetNode === cfg.nodeId) {
-      st.stats.delivered++;
-      const entry = {
-        msgId,
-        originNode,
-        targetNode,
-        targetCode: body.targetCode || null,
-        hops: Math.max(0, nextPath.length - 1),
-        path: nextPath,
-        ciphertextPreview: ciphertext.slice(0, 32),
-        ciphertextBytes: ciphertext.length,
-        receivedAt: Date.now()
-      };
-      st.inbox.push(entry);
-      if (st.inbox.length > MAX_INBOX) st.inbox.shift();
-      return json({ ok: true, action: 'delivered', nodeId: cfg.nodeId, msgId, hops: entry.hops, path: nextPath });
-    }
-
-    // ③ TTL 耗尽 → 丢弃
-    if (ttl <= 0) {
-      st.stats.droppedTtl++;
-      return json({ ok: true, action: 'dropped', reason: 'ttl-expired', nodeId: cfg.nodeId, msgId });
-    }
-
-    // ④ 选路：优先直连邻居命中目标；否则按本地邻居表受控转发（排除来源邻居与已走路径）
-    const enabledPeers = [...st.peers.values()].filter(p => p.enabled && p.peerId !== fromPeer && !nextPath.includes(p.peerId));
-    const direct = enabledPeers.find(p => p.peerId === targetNode);
-    const candidates = direct ? [direct] : enabledPeers;
-
-    if (!candidates.length) {
-      st.stats.droppedUnreachable++;
-      return json({ ok: false, action: 'dropped', reason: 'no-available-neighbor', nodeId: cfg.nodeId, msgId }, 502);
-    }
-
-    const payload = JSON.stringify({
+    const fromPeer = String(request.headers.get('x-peer-from') || body.prevHop || '').trim();
+    const result = await forwardEnvelope(st, env, cfg, {
       msgId,
-      originNode,
+      originNode: String(body.originNode || cfg.nodeId).trim(),
+      fromCode: body.fromCode || null,
+      fromNick: body.fromNick || null,
+      fromFp: body.fromFp || null,
       targetNode,
       targetCode: body.targetCode || null,
-      ttl: ttl - 1,
-      prevHop: cfg.nodeId,
-      path: nextPath,
-      ciphertext
-    });
-
-    for (const peer of candidates) {
-      try {
-        peer.tx++;
-        st.stats.forwarded++;
-        const resp = await fetch(`${peer.endpoint}/federation/forward`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-peer-from': cfg.nodeId },
-          body: payload
-        });
-        const data = await resp.json().catch(() => null);
-        if (resp.ok && data && data.action === 'delivered') {
-          return json({
-            ok: true,
-            action: 'delivered',
-            via: peer.peerId,
-            nodeId: cfg.nodeId,
-            msgId,
-            hops: data.hops,
-            path: data.path
-          });
-        }
-      } catch {
-        peer.errors++;
-      }
-    }
-
-    st.stats.droppedUnreachable++;
-    return json({ ok: false, action: 'dropped', reason: 'unreachable-via-neighbors', nodeId: cfg.nodeId, msgId }, 502);
+      ttl: Number.isInteger(Number(body.ttl)) ? Number(body.ttl) : DEFAULT_TTL,
+      path: Array.isArray(body.path) ? body.path.map(String) : [],
+      ciphertext,
+      iv: body.iv || null
+    }, fromPeer);
+    return json(result.body, result.status);
   }
 
   return json({ ok: false, error: 'unknown federation endpoint', sub }, 404);

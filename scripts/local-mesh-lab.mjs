@@ -171,8 +171,28 @@ for (const [a, b] of EDGES) {
   });
 }
 
+// 运行 4 轮去中心化邻居距离矢量交换（Gossip），让 8 个单元自然收敛出各自的最短跳数路由表
+async function convergeMesh(rounds = 4) {
+  const activeUnits = UNITS.filter(u => u.role === 'center');
+  for (let i = 0; i < rounds; i++) {
+    await Promise.all(activeUnits.map(u =>
+      fetch(`http://127.0.0.1:${u.port}/federation/sync-routes`, {
+        method: 'POST',
+        headers: { 'x-admin-token': ADMIN_TOKEN }
+      }).catch(() => null)
+    ));
+  }
+}
+await convergeMesh(4);
+
 // 本地实验入口页（端口 8800，仅为本地跳转快捷目录，并非集群管理中心）
-const indexServer = http.createServer((req, res) => {
+const indexServer = http.createServer(async (req, res) => {
+  if (req.url === '/lab/converge' && req.method === 'POST') {
+    await convergeMesh(4);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, convergedRounds: 4 }));
+    return;
+  }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
   const rows = UNITS.map(u => {
     const link = u.role === 'center'
