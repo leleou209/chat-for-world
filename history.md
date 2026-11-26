@@ -6,6 +6,11 @@
 
 ### 2026-11-27
 
+- **建构 144–145 · G4-C04 配额 50%/75%/90% 分级告警 + G4-C09 威胁模型 + 图形化集群管理台与本地集群实验室**（局部验证）
+  - 服务端（`server/src/admin-do.js`）：`quotaView()` 增加 `ratio`、`alertLevel`（`ok`/`warn_50`/`high_75`/`critical_90`/`exhausted`）与 `thresholds: [0.5, 0.75, 0.9]`，`/admin/quota` 与 `/admin/cluster` 实时回传告警水位。
+  - 威胁模型（`docs/threat-model.md`）：完整沉淀 8 类威胁面与已落地防线对照表。
+  - 图形化管理台与本地集群实验室（`admin-console/index.html`、`scripts/local-cluster-lab.mjs`）：提供分片小台拓扑卡片（容量进度条、一键扩容、封存、紧急锁库）、单台脱敏成员查看、配额告警水位调节、审计日志流与本地模拟批量注册测试（直连真实 `worker.js` + 6 个 DO）。
+
 - **建构 143 · 修复桌面端 B-v3 顶栏右对齐错位并隐藏冗余底栏与开发标注按钮**（局部验证）
   - `client/renderer/css/app.css`：修复 `#window-chrome` 使用 `left: 64px; right: 0;` 与 `.chrome-tabs { margin-left: auto; }` 让 4 导航菜单与右上角全局设置/窗口控制按钮贴齐右缘；隐藏侧栏底部重复的 `.side-me` 区块与右下角 `#devToggle` 开发标注按钮。
 

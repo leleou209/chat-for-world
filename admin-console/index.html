@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chat for world · 集群服务器图形化管理台</title>
+<style>
+  :root {
+    --bg: #f3f5f2; --card: #fff; --ink: #14212e; --muted: #64748b; --line: #e2e8e4;
+    --accent: #0ea5e9; --ok: #10b981; --warn: #f59e0b; --high: #ea580c; --danger: #dc2626;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --mono: "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--ink); }
+  .top {
+    position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.94); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line); padding: 12px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between;
+  }
+  .top-left { display: flex; align-items: center; gap: 10px; }
+  .top-left strong { font-size: 16px; }
+  .conn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  input {
+    border: 1px solid var(--line); background: #f8faf9; color: var(--ink); border-radius: 10px;
+    padding: 7px 11px; font-size: 12.5px; outline: none; font-family: var(--mono);
+  }
+  input:focus { border-color: var(--accent); background: #fff; }
+  button {
+    border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 10px;
+    padding: 7px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all .14s;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+  button.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
+
+  .wrap { max-width: 1220px; margin: 18px auto 40px; padding: 0 20px; display: flex; flex-direction: column; gap: 16px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .stat small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .stat b { font-size: 24px; font-family: var(--mono); }
+
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .panel-head h2 { margin: 0; font-size: 15px; }
+  .panel-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+  .shard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .shard {
+    border: 1.5px solid var(--line); border-radius: 14px; padding: 13px; background: #fafbfa;
+    display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: all .15s;
+  }
+  .shard:hover { border-color: var(--accent); transform: translateY(-1px); background: #fff; }
+  .shard.selected { border-color: var(--accent); background: #f0f9ff; }
+  .shard-top { display: flex; align-items: center; justify-content: space-between; }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .pill.active { background: #ecfdf5; color: #059669; }
+  .pill.sealed { background: #fef3c7; color: #b45309; }
+  .pill.full { background: #fee2e2; color: #dc2626; }
+  .pill.warn_50 { background: #fef3c7; color: #b45309; }
+  .pill.high_75 { background: #ffedd5; color: #c2410c; }
+  .pill.critical_90, .pill.exhausted { background: #fee2e2; color: #dc2626; }
+  .bar-bg { height: 8px; border-radius: 99px; background: #e5e9e6; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width .25s; }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-fill.full { background: var(--danger); }
+
+  .two-col { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; }
+  @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; }
+  .mono { font-family: var(--mono); }
+  .toast { position: fixed; bottom: 20px; right: 20px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 13px; display: none; z-index: 50; }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-left">
+    <strong id="title">🐳 chat for world · 集群服务器管理台</strong>
+    <span class="pill active" id="connBadge">未连接</span>
+  </div>
+  <div class="conn">
+    <input id="apiUrl" style="width:270px" placeholder="服务器地址" value="http://127.0.0.1:8788">
+    <input id="adminToken" type="password" style="width:170px" placeholder="Admin Token" value="local-lab-admin-token">
+    <button class="primary" onclick="refreshAll()">连接 / 刷新</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="stats">
+    <div class="stat"><small>分片小服务器总数</small><b id="stTotal">—</b></div>
+    <div class="stat"><small>活跃小台 / 满载 / 封存</small><b id="stSplit">—</b></div>
+    <div class="stat"><small>集群总用户数</small><b id="stUsers">—</b></div>
+    <div class="stat"><small>每日配额与告警水位</small><b id="stQuota">—</b></div>
+    <div class="stat"><small>写入状态</small><b id="stLock">—</b></div>
+  </section>
+
+  <!-- 1. 集群服务器拓扑（一个大服务器由多个小服务器拼合） -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>1. 集群服务器拓扑（大服务器 = 多个 100 人小分片拼合）</h2>
+      <div class="panel-actions">
+        <button class="ok" onclick="joinNextRank()">＋ 扩容新小台</button>
+        <button onclick="toggleLock()" id="lockBtn">🔒 紧急锁库</button>
+        <input id="quotaInput" type="number" min="0" style="width:92px" placeholder="日配额">
+        <button onclick="applyQuota()">设日配额</button>
+        <button class="primary" id="seedBtn" onclick="seedLabUsers(10)" title="仅本地实验服可用">⚡ 本地模拟注册 +10 人</button>
+      </div>
+    </div>
+    <div class="shard-grid" id="shardGrid"></div>
+  </section>
+
+  <!-- 2. 单台脱敏成员 & 审计日志 -->
+  <section class="two-col">
+    <div class="panel">
+      <div class="panel-head">
+        <h2 id="memberTitle">2. 分片小台成员（点击上方任意小台查看 · 零凭证脱敏）</h2>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>路由号</th><th>云端昵称</th><th>指纹</th><th>公开</th><th>设备数</th></tr></thead>
+          <tbody id="memberBody"><tr><td colspan="5" style="color:var(--muted)">点击上方任意小服务器卡片加载脱敏成员列表</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>3. 管理审计日志（仅落脱敏 ipHash）</h2>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>时间</th><th>动作</th><th>目标台</th><th>状态</th></tr></thead>
+          <tbody id="auditBody"><tr><td colspan="4" style="color:var(--muted)">暂无审计记录</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 服务器集群（多独立大服务器协作网络 · G4-K10 留位） -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>4. 服务器集群 / 协作网络（G4-K10 跨独立大服务器「烫手山芋」转发留位）</h2>
+      <span class="pill warn_50">cfw-forward-v1 已留位 · 公开 Beta 后启用</span>
+    </div>
+    <div style="font-size:13px;color:var(--muted);line-height:1.6">
+      当前已预留 <code>POST /relay/forward</code>（<code>hopLimit 1..8</code> 递减、<code>persisted: false</code> 沿途不落盘）；后续接入合作大服务器（Peers）后，将在此展示跨独立大服务器的转发链路与互认状态。
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let LAST_CLUSTER = null;
+let SELECTED_RANK = null;
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+function apiBase() { return document.getElementById('apiUrl').value.trim().replace(/\/+$/, ''); }
+function token() { return document.getElementById('adminToken').value.trim(); }
+async function adminFetch(path, opts = {}) {
+  const r = await fetch(apiBase() + path, {
+    ...opts,
+    headers: { 'content-type': 'application/json', 'x-admin-token': token(), ...(opts.headers || {}) }
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
+  return body;
+}
+
+async function refreshAll() {
+  try {
+    const [cl, q, au] = await Promise.all([
+      adminFetch('/admin/cluster'),
+      adminFetch('/admin/quota'),
+      adminFetch('/admin/audit?limit=15')
+    ]);
+    LAST_CLUSTER = cl;
+    document.getElementById('connBadge').textContent = '已连接';
+    document.getElementById('connBadge').className = 'pill active';
+    document.getElementById('stTotal').textContent = cl.counts?.total ?? 0;
+    document.getElementById('stSplit').textContent = `${cl.counts?.active ?? 0} / ${cl.counts?.full ?? 0} / ${cl.counts?.sealed ?? 0}`;
+    document.getElementById('stUsers').textContent = cl.totalUsers ?? 0;
+    const qt = q.quota || cl.quota || {};
+    const qText = qt.daily === null ? '不限' : `${qt.used}/${qt.daily}`;
+    document.getElementById('stQuota').innerHTML = `${qText} <span class="pill ${qt.alertLevel||'active'}">${qt.alertLevel||'ok'}</span>`;
+    document.getElementById('stLock').innerHTML = cl.locked ? '<span style="color:var(--danger)">已锁库</span>' : '<span style="color:var(--ok)">正常开放</span>';
+    document.getElementById('lockBtn').textContent = cl.locked ? '🔓 解除锁库' : '🔒 紧急锁库';
+
+    renderShards(cl.servers || []);
+    renderAudit(au.items || []);
+    if (SELECTED_RANK) loadRankMembers(SELECTED_RANK).catch(() => {});
+  } catch (err) {
+    document.getElementById('connBadge').textContent = '连接失败';
+    document.getElementById('connBadge').className = 'pill full';
+    toast('刷新失败：' + err.message);
+  }
+}
+
+function renderShards(servers) {
+  const grid = document.getElementById('shardGrid');
+  if (!servers.length) {
+    grid.innerHTML = '<div style="color:var(--muted);font-size:13px">当前还没有分片小服务器，点击「＋ 扩容新小台」创建 rank 1</div>';
+    return;
+  }
+  grid.innerHTML = servers.map(s => {
+    const pct = Math.min(100, Math.round((s.used / (s.limit || 100)) * 100));
+    const fillCls = pct >= 90 ? 'full' : pct >= 70 ? 'warn' : '';
+    const sel = SELECTED_RANK === s.rank ? ' selected' : '';
+    return `<div class="shard${sel}" onclick="loadRankMembers(${s.rank})">
+      <div class="shard-top">
+        <strong class="mono">小服务器 #${s.rank}</strong>
+        <span class="pill ${s.status}">${s.status}</span>
+      </div>
+      <div class="bar-bg"><div class="bar-fill ${fillCls}" style="width:${pct}%"></div></div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
+        <span class="mono">${s.used} / ${s.limit} 人 (${pct}%)</span>
+        <span>剩余 ${s.remaining}</span>
+      </div>
+      <div style="display:flex;gap:6px;margin-top:4px" onclick="event.stopPropagation()">
+        ${s.status === 'active' ? `<button style="padding:4px 8px;font-size:11px" onclick="sealRank(${s.rank})">封存此台</button>` : ''}
+        <button style="padding:4px 8px;font-size:11px" onclick="loadRankMembers(${s.rank})">看成员</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function loadRankMembers(rank) {
+  SELECTED_RANK = rank;
+  if (LAST_CLUSTER) renderShards(LAST_CLUSTER.servers || []);
+  document.getElementById('memberTitle').textContent = `2. 小服务器 #${rank} 脱敏成员（零凭证）`;
+  try {
+    const d = await adminFetch(`/admin/server/${rank}?limit=50`);
+    const rows = d.accounts || [];
+    const tbody = document.getElementById('memberBody');
+    tbody.innerHTML = rows.length ? rows.map(a => `<tr>
+      <td class="mono">${a.code}</td>
+      <td>${a.nick || '—'}</td>
+      <td class="mono" style="font-size:11px">${a.fp || '—'}</td>
+      <td>${a.listed ? '已自举' : '私密'}</td>
+      <td>${a.deviceCount ?? 0}</td>
+    </tr>`).join('') : '<tr><td colspan="5" style="color:var(--muted)">该小台暂无账号</td></tr>';
+  } catch (err) { toast('读取成员失败：' + err.message); }
+}
+
+function renderAudit(items) {
+  const tbody = document.getElementById('auditBody');
+  tbody.innerHTML = items.length ? items.map(it => `<tr>
+    <td class="mono" style="font-size:11px">${new Date(it.ts).toLocaleTimeString()}</td>
+    <td class="mono">${it.action}</td>
+    <td class="mono">${it.targetRank ?? '—'}</td>
+    <td>${it.status}</td>
+  </tr>`).join('') : '<tr><td colspan="4" style="color:var(--muted)">暂无审计记录</td></tr>';
+}
+
+async function joinNextRank() {
+  const ranks = (LAST_CLUSTER?.servers || []).map(s => s.rank);
+  const next = ranks.length ? Math.max(...ranks) + 1 : 1;
+  try {
+    await adminFetch('/admin/cluster', { method: 'POST', body: JSON.stringify({ action: 'join', rank: next }) });
+    toast(`已扩容新小台 #${next}`);
+    await refreshAll();
+  } catch (err) { toast('扩容失败：' + err.message); }
+}
+
+async function sealRank(rank) {
+  try {
+    await adminFetch('/admin/cluster', { method: 'POST', body: JSON.stringify({ action: 'seal', rank }) });
+    toast(`已封存小台 #${rank}`);
+    await refreshAll();
+  } catch (err) { toast('封存失败：' + err.message); }
+}
+
+async function toggleLock() {
+  const next = !(LAST_CLUSTER && LAST_CLUSTER.locked);
+  try {
+    await adminFetch('/admin/lock', { method: 'POST', body: JSON.stringify({ locked: next }) });
+    toast(next ? '已开启紧急锁库' : '已解除锁库');
+    await refreshAll();
+  } catch (err) { toast('操作失败：' + err.message); }
+}
+
+async function applyQuota() {
+  const raw = document.getElementById('quotaInput').value.trim();
+  const daily = raw === '' ? null : Number(raw);
+  try {
+    await adminFetch('/admin/quota', { method: 'POST', body: JSON.stringify({ daily }) });
+    toast(daily === null ? '已取消日配额限制' : `日配额已设为 ${daily}`);
+    await refreshAll();
+  } catch (err) { toast('设置配额失败：' + err.message); }
+}
+
+async function seedLabUsers(count) {
+  try {
+    const r = await fetch(apiBase() + '/lab/seed?count=' + count, { method: 'POST', headers: { 'x-admin-token': token() } });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    toast(`已通过真实 Worker 模拟注册 ${d.created} 人（分布于分片 ${d.ranks.join(', ')}）`);
+    await refreshAll();
+  } catch (err) { toast('模拟注册失败（仅本地 lab 支持）：' + err.message); }
+}
+
+refreshAll();
+</script>
+</body>
+</html>

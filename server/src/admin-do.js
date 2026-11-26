@@ -253,11 +253,20 @@ export class AdminDO {
 
   async quotaView() {
     const daily = await this.state.storage.get('quota:daily');
-    if (!Number.isInteger(daily)) return { daily: null, used: 0, remaining: null };
+    if (!Number.isInteger(daily)) {
+      return { daily: null, used: 0, remaining: null, ratio: 0, alertLevel: 'unlimited', thresholds: [0.5, 0.75, 0.9] };
+    }
     const today = await this.dayKey();
     const storedDay = await this.state.storage.get('quota:day');
     const used = storedDay === today ? (await this.state.storage.get('quota:used')) || 0 : 0;
-    return { daily, used, remaining: Math.max(0, daily - used) };
+    const remaining = Math.max(0, daily - used);
+    const ratio = daily > 0 ? Number((used / daily).toFixed(4)) : 1;
+    const alertLevel = remaining <= 0 ? 'exhausted'
+      : ratio >= 0.9 ? 'critical_90'
+      : ratio >= 0.75 ? 'high_75'
+      : ratio >= 0.5 ? 'warn_50'
+      : 'ok';
+    return { daily, used, remaining, ratio, alertLevel, thresholds: [0.5, 0.75, 0.9] };
   }
 
   async consumeQuota() {
