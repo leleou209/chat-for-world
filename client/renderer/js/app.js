@@ -264,16 +264,17 @@ async function wzFinish(skipped){
       const d=await api('/identity',{method:'POST',body:JSON.stringify({code:me.code||undefined,fp:me.fp,pub:realPub,password,recovery,...devicePayload(realDevice)})});
       me.code=d.code;
       target.code=d.code;
-      if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick});
+      if(d.credentialCode){me.credentialCode=d.credentialCode;target.credentialCode=d.credentialCode;}
+      if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,nick,...(d.credentialCode?{credentialCode:d.credentialCode}:{})});
       if(d.previousCode)await applyRouteIdChange(d,{reconnect:false});
       step('已连接 '+target.url+'（本机指纹 '+me.fp+'）');
-      step('服务器发放路由号 ✓');
+      step('服务器发放路由号 ✓'+(d.credentialCode?' · 已自动保存 12 位身份码凭证':''));
     }catch(err){
       step('✕ 连接失败：'+err.message);
       step('未领取到路由号——可重试连接，或暂不连接仅本地使用');
       toast('领取路由号失败：'+err.message,'err');
     }
-    $('wzCode').textContent=me.code||'——';
+    $('wzCode').textContent=me.code?displayRouteId(me.code):'——';
     $('wzCodeBox').classList.remove('hidden');
     // 失败语义（2026-09-11 裁决）：未领到路由号不得直接进入聊天，只给重试或仅本地使用
     if(me.code)$('wzEnter').classList.remove('hidden');
@@ -335,10 +336,12 @@ function renderIdentity(){
   $('meSub2').textContent=sub;$('meSub3').textContent=sub;
   $('meSub2').className='me-sub'+(s?'':' off');$('meSub3').className='me-sub'+(s?'':' off');
   const myCode=$('myCode');
-  if(myCode){myCode.textContent=me.code||'未获取';myCode.onclick=()=>copyText(me.code)}
+  if(myCode){myCode.textContent=me.code?displayRouteId(me.code):'未获取';myCode.onclick=()=>copyText(displayRouteId(me.code||''))}
   $('myFp').textContent=me.fp.slice(0,11)+'…';
   $('myFp').onclick=()=>copyText(me.fp);
-  $('setCode').value=me.code||'（未连接服务器）';
+  $('setCode').value=me.code?displayRouteId(me.code):'（未连接服务器）';
+  const setCred=$('setCredCode');
+  if(setCred)setCred.value=me.credentialCode||'（待签发或旧账号登录后自动补发）';
   const bootBtn=$('bootBtn');
   if(bootBtn){bootBtn.innerHTML='<svg class="ic"><use href="#i-radio"/></svg>'+(s&&s.bootstrapped?'已自举':'自举');bootBtn.title=(s&&s.bootstrapped)?'管理或取消自举':'把昵称+验证码发布到当前服务器'}
   const chromeMeta=$('chromeMeta');
@@ -1485,6 +1488,19 @@ async function refreshPresence(){
   }
 }
 function openSettings(){renderServers();renderLook();openModal('m-settings')}
+async function submitDesktopCredLogin(){
+  const nick=($('credLoginNick')?.value||'').trim(),cred=($('credLoginCode')?.value||'').trim();
+  if(nick.length<2||nick.length>16){toast('请输入 2–16 位云端昵称','err');return}
+  if(!cred){toast('请输入 12 位身份码凭证','err');return}
+  try{
+    const d=await loginWithCredential(nick,cred);
+    $('credLoginCode').value='';
+    renderIdentity();renderServers();refreshDevices();
+    toast('已通过 12 位身份码凭证接入云端（路由号 '+displayRouteId(d.code)+'）','ok');
+  }catch(err){
+    toast('云端接入失败：'+err.message,'err');
+  }
+}
 async function saveRecoveryPassword(){
   const password=$('recoveryPassword')?.value||'',confirm=$('recoveryConfirm')?.value||'';
   if(password.length<8){toast('登录密码至少需要 8 位','err');return}

@@ -424,9 +424,18 @@
           <label>路由号</label>
           <div class="row">
             <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
-            <button class="btn-mini" onclick="copyText(me.code||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+            <button class="btn-mini" onclick="copyText(displayRouteId(me.code||''))"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
           </div>
-          <div class="hint mut">仅面向服务器，无需外发</div>
+          <div class="hint mut">公开分片路由地址，仅面向服务器与集群寻址</div>
+          <label style="margin-top:16px">12 位身份码凭证（CFW）</label>
+          <div class="row">
+            <input id="setCredCode" readonly style="font-family:var(--mono);letter-spacing:1.5px">
+            <button class="btn-mini" onclick="copyText(me.credentialCode||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+          </div>
+          <div class="hint mut">用于新设备或重装后接入同一云端身份，已自动保存在本机，请勿泄露给陌生人。</div>
+          <label style="margin-top:16px">使用 12 位身份码凭证登录已有云端身份</label>
+          <div class="row"><input id="credLoginNick" minlength="2" maxlength="16" placeholder="云端昵称"><input id="credLoginCode" placeholder="12 位身份码凭证（如 CFW7-3K9M-2QX4）" style="font-family:var(--mono)"><button class="btn-mini acc" onclick="submitDesktopCredLogin()">接入云端</button></div>
+          <div class="hint mut">输入云端昵称与 12 位身份码凭证即可将本机接入已有云端身份并登记设备槽位。</div>
           <label style="margin-top:16px">新设备登录密码</label>
           <div class="row"><input id="recoveryPassword" type="password" minlength="8" placeholder="至少 8 位，用于恢复身份"><input id="recoveryConfirm" type="password" minlength="8" placeholder="确认密码"><button class="btn-mini acc" onclick="saveRecoveryPassword()">保存</button></div>
           <div class="hint mut">密码只在本机派生加密恢复包；服务器不保存明文私钥。</div>

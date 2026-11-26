@@ -752,10 +752,20 @@ function openAddContact(){openModal(`<div class="modal-top"><h2>添加联系人<
 function openBootstrap(){openModal(`<div class="modal-top"><h2>${state.me.bootstrapped?'管理自举':'自举'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>公开身份会同步到当前服务器。昵称必须唯一，验证码留空表示允许好友直接添加。</p><form class="modal-form" id="bootstrapForm"><div><label>公开昵称</label><input id="bootstrapNick" value="${esc(state.me.name)}" maxlength="16"></div><div><label>加好友验证码（选填）</label><input id="bootstrapVc" placeholder="只发给想加你的朋友" value="${esc(state.me.vc||'')}"></div><button class="modal-primary" type="submit">${state.me.bootstrapped?'更新公开资料':'保存自举状态'}</button>${state.me.bootstrapped?'<button class="modal-secondary" type="button" data-action="cancel-bootstrap">取消自举</button>':''}</form>`)}
 function openSearch(){state.searchMatches=[];openModal(`<div class="modal-top"><h2>搜索成员</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>输入完整昵称，查询当前 Cloudflare 服务中已自举的成员。</p><form class="modal-form" id="searchForm"><input id="searchNick" placeholder="完整昵称" required><button class="modal-primary" type="submit">搜索当前服务器</button></form><div id="searchResults" class="search-results"></div>`)}
 function openSettings(){openModal(`<div class="modal-top"><h2>服务器设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>当前移动试用版支持切换到自建 Worker 地址。</p><form class="modal-form" id="settingsForm"><input id="apiInput" value="${esc(API)}" inputmode="url"><button class="modal-primary" type="submit">保存服务地址</button></form><button class="modal-secondary" type="button" data-action="reset-api">恢复官方服务</button>`)}
+function displayRouteId(code){
+  const digits=String(code||'').replace(/\s+/g,'');
+  if(/^[1-9]\d{6,}$/.test(digits)){
+    const head=digits.slice(0,-6),tail=digits.slice(-6);
+    return `${head} ${tail.slice(0,3)} ${tail.slice(3)}`;
+  }
+  return String(code||'');
+}
 function openAccountDrawer(){
   const root=document.getElementById('modalRoot');
   root.classList.add('drawer-root');root.classList.remove('hidden');root.setAttribute('aria-hidden','false');setModalScrollLock(true);
-  root.innerHTML=`<aside class="drawer" role="dialog" aria-modal="true"><div class="drawer-head">${avatar(state.me,'drawer-avatar')}<div><strong>${esc(state.me.name||'未登录')}</strong><span>${state.me.code?'路由号已保存':'尚未注册'}</span></div><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="drawer-list">${state.authenticated?`<button type="button" data-action="open-bootstrap"><span class="drawer-icon">✎</span><span><b>修改昵称与自举</b><small>管理服务器上的公开身份</small></span><i>›</i></button><button type="button" data-action="open-recovery"><span class="drawer-icon">🔐</span><span><b>设置登录密码</b><small>在新设备恢复此账号</small></span><i>›</i></button><button type="button" data-action="open-devices"><span class="drawer-icon">▣</span><span><b>设备管理</b><small>查看、重命名或撤销登录设备</small></span><i>›</i></button><button type="button" data-action="open-diagnostics"><span class="drawer-icon">⌁</span><span><b>连接诊断</b><small>查看信令、P2P 和中转状态</small></span><i>›</i></button>`:''}<button type="button" data-action="open-settings"><span class="drawer-icon">⚙</span><span><b>服务器设置</b><small>切换官方或自建服务</small></span><i>›</i></button><button type="button" data-action="account-switch"><span class="drawer-icon">⇄</span><span><b>切换账号</b><small>清除本机后重新注册其他身份</small></span><i>›</i></button></div><div class="drawer-foot"><button class="drawer-danger" type="button" data-action="reset-local">清除本机数据并重新注册</button><p>只会清理此设备的本地记录，不会删除服务器账号。</p></div></aside>`;
+  const routeText=state.me.code?('路由号 '+displayRouteId(state.me.code)):'尚未注册';
+  const credButton=state.me.credentialCode?`<button type="button" data-action="copy-cred-code"><span class="drawer-icon">🔑</span><span><b>12 位身份码凭证</b><small>${esc(state.me.credentialCode)} · 点此复制</small></span><i>⧉</i></button>`:'';
+  root.innerHTML=`<aside class="drawer" role="dialog" aria-modal="true"><div class="drawer-head">${avatar(state.me,'drawer-avatar')}<div><strong>${esc(state.me.name||'未登录')}</strong><span>${esc(routeText)}</span></div><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="drawer-list">${state.authenticated?`${credButton}<button type="button" data-action="open-bootstrap"><span class="drawer-icon">✎</span><span><b>修改昵称与自举</b><small>管理服务器上的公开身份</small></span><i>›</i></button><button type="button" data-action="open-recovery"><span class="drawer-icon">🔐</span><span><b>设置登录密码</b><small>在新设备恢复此账号</small></span><i>›</i></button><button type="button" data-action="open-devices"><span class="drawer-icon">▣</span><span><b>设备管理</b><small>查看、重命名或撤销登录设备</small></span><i>›</i></button><button type="button" data-action="open-diagnostics"><span class="drawer-icon">⌁</span><span><b>连接诊断</b><small>查看信令、P2P 和中转状态</small></span><i>›</i></button>`:''}<button type="button" data-action="open-settings"><span class="drawer-icon">⚙</span><span><b>服务器设置</b><small>切换官方或自建服务</small></span><i>›</i></button><button type="button" data-action="account-switch"><span class="drawer-icon">⇄</span><span><b>切换账号</b><small>清除本机后重新注册其他身份</small></span><i>›</i></button></div><div class="drawer-foot"><button class="drawer-danger" type="button" data-action="reset-local">清除本机数据并重新注册</button><p>只会清理此设备的本地记录，不会删除服务器账号。</p></div></aside>`;
 }
 function deviceSeenText(value){const stamp=Number(value||0);if(!stamp)return '未上报';const age=Math.max(0,Date.now()-stamp);if(age<65000)return '现在在线';if(age<3600000)return Math.floor(age/60000)+' 分钟前';if(age<86400000)return Math.floor(age/3600000)+' 小时前';return Math.floor(age/86400000)+' 天前'}
 function renderMobileDevices(devices){
@@ -828,10 +838,12 @@ async function setupAccount(event){
     const identity=await identityResponse.json();
     if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
     if(identity.previousCode)await applyMobileRouteChange(identity,{reconnect:false});
-    const bootstrapResponse=await fetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:identity.code,nick,vc})});
+    if(window.MobileNet){MobileNet.setMe({code:identity.code,fp:state.me.fp,pub:state.me.pub,deviceId:localIdentity.deviceId});await MobileNet.authenticate(true).catch(()=>null);}
+    const bootAuth=window.MobileNet&&MobileNet.authHeaders?MobileNet.authHeaders():{};
+    const bootstrapResponse=await fetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json',...bootAuth},body:JSON.stringify({code:identity.code,nick,vc})});
     const bootstrap=await bootstrapResponse.json();
     if(!bootstrapResponse.ok||!bootstrap.ok)throw new Error(bootstrap.error||`HTTP ${bootstrapResponse.status}`);
-    state.me={...state.me,name:nick,code:identity.code,vc:vc||null,deviceId:localIdentity.deviceId,bootstrapped:true};state.authenticated=true;persist();render();startMobileNetwork();showToast('注册成功，欢迎加入 chat for world');
+    state.me={...state.me,name:nick,code:identity.code,credentialCode:identity.credentialCode||state.me.credentialCode||null,vc:vc||null,deviceId:localIdentity.deviceId,bootstrapped:true};state.authenticated=true;persist();render();startMobileNetwork();showToast('注册成功，已自动保存 12 位身份码凭证');
   }catch(error){button.disabled=false;button.textContent='注册并进入';showToast(error.message==='nick already in use'?'这个昵称已被占用，请换一个':`注册失败：${error.message}`,true)}
 }
 async function loginAccount(event){
@@ -940,6 +952,10 @@ function handleAction(target){
   if(action==='open-search')return openSearch();
   if(action==='add-search-result')return openFriendRequest(Number(target.dataset.searchIndex));
   if(action==='open-settings')return openSettings();
+  if(action==='copy-cred-code'){
+    if(state.me.credentialCode){navigator.clipboard?.writeText?.(state.me.credentialCode).catch(()=>{});showToast('已复制 12 位身份码凭证');}
+    return;
+  }
   if(action==='open-recovery')return openRecovery();
   if(action==='open-devices')return openDevices();
   if(action==='refresh-devices')return refreshMobileDevices();
