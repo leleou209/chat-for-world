@@ -88,6 +88,7 @@ function publicInfo() {
     platform: id.platform || 'windows',
     deviceLabel: id.deviceLabel || '我的电脑',
     code: id.code,
+    credentialCode: id.credentialCode || null,
     nick: id.nick,
     createdAt: id.createdAt,
     pub: { x25519: id.x25519.pub, ed25519: id.ed25519.pub }, // 供服务器登记（B6）
@@ -99,7 +100,7 @@ function publicInfo() {
 // 渲染层回写字段（B6：路由号/昵称/验证码 由向导与自举流程写入）
 function setFields(patch) {
   const id = get();
-  ['code', 'nick', 'vc', 'deviceLabel'].forEach(k => { if (patch && k in patch) id[k] = patch[k]; });
+  ['code', 'nick', 'vc', 'deviceLabel', 'credentialCode'].forEach(k => { if (patch && k in patch) id[k] = patch[k]; });
   persist();
   return publicInfo();
 }

@@ -30,7 +30,8 @@ const gates = {
   alias: 'scripts/test-renumber.mjs',
   searchVerify: 'scripts/test-search-verify.mjs',
   adminApi: 'scripts/test-admin-api.mjs',
-  credAuth: 'scripts/test-credential-auth.mjs'
+  credAuth: 'scripts/test-credential-auth.mjs',
+  sessionAuth: 'scripts/test-session-auth.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -373,6 +374,26 @@ const mutations = [
   { label: 'credAuth：把明文 12 位身份码凭证存进账号记录', gate: 'credAuth', file: 'dos', expectNamed: ['C-02'],
     from: '        credSalt, credHash,',
     to: '        credSalt, credHash, credentialCode: issued.normalized,' },
+
+  // ── X25519 密钥持有证明与无状态 Session Token（G4-K09）───────────
+  { label: 'sessionAuth：挑战消费后不删除（允许重放攻击）', gate: 'sessionAuth', file: 'dos', expectNamed: ['X-02'],
+    from: '    if (challenge) this.authChallenges.delete(cid);',
+    to: '    if (false && challenge) this.authChallenges.delete(cid);' },
+  { label: 'sessionAuth：跳过 X25519 proof 校验（陌生私钥也能拿 Token）', gate: 'sessionAuth', file: 'dos', expectNamed: ['X-02'],
+    from: "    if (!verifyAuthProofConstantTime(providedProof, expected)) {\n      return j({ ok: false, error: 'invalid key possession proof' }, 403);\n    }",
+    to: '    if (false) {}' },
+  { label: 'sessionAuth：Token 验签跳过 HMAC 比对（篡改 Token 也能通过）', gate: 'sessionAuth', file: 'auth', expectNamed: ['X-03'],
+    from: "  if (!timingSafeEqualStr(parts[2], expectedSig)) return { ok: false, reason: 'signature' };",
+    to: "  if (false && !timingSafeEqualStr(parts[2], expectedSig)) return { ok: false, reason: 'signature' };" },
+  { label: 'sessionAuth：Token 不校验过期时间', gate: 'sessionAuth', file: 'auth', expectNamed: ['X-03'],
+    from: "  if (payload.exp <= now) return { ok: false, reason: 'expired' };",
+    to: "  if (false && payload.exp <= now) return { ok: false, reason: 'expired' };" },
+  { label: 'sessionAuth：不校验 Token 归属路由号（甲可冒充乙操纵账号）', gate: 'sessionAuth', file: 'worker', expectNamed: ['X-04'],
+    from: "  if (expectCode !== null && session.code !== String(expectCode)) {\n    return { error: json({ ok: false, error: 'session does not own this route id' }, 403) };\n  }",
+    to: '  if (false) {}' },
+  { label: 'sessionAuth：生产环境缺 SESSION_SECRET 静默放行而非 fail-closed 503', gate: 'sessionAuth', file: 'worker', expectNamed: ['X-05'],
+    from: "    if (String(env && env.CFW_ENV || 'dev') === 'production') {\n      return { error: json({ ok: false, error: 'session auth secret is not configured' }, 503) };\n    }",
+    to: '    if (false) {}' },
 ];
 
 // 开工前置检查：每条变异的锚点都必须在**未突变的源码**里找得到（一条变异有多处时逐处检查）。
@@ -424,7 +445,7 @@ const cleanOutcome = {
   hardening: runGate('hardening').code, shard: runGate('shard').code, cluster: runGate('cluster').code,
   routing: runGate('routing').code, lock: runGate('lock').code, capacity: runGate('capacity').code,
   alias: runGate('alias').code, searchVerify: runGate('searchVerify').code, adminApi: runGate('adminApi').code,
-  credAuth: runGate('credAuth').code
+  credAuth: runGate('credAuth').code, sessionAuth: runGate('sessionAuth').code
 };
 const problems = [];
 if (!restoredByteIdentical) problems.push('还原后文件与基线不一致');

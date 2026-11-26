@@ -6,6 +6,8 @@
 
   const NET = {
     me: { code: null, fp: null, deviceId: null },
+    sessionToken: null,
+    sessionExpiresAt: 0,
     signalWs: null, relayWs: null,
     peers: {},      // fp -> {pc, dc, status}
     peerCodes: {},  // fp -> 对方路由号（路由用）
@@ -26,10 +28,47 @@
   }
   NET.setApi = function (base) { API = normalizeApi(base); };
 
+  NET.authHeaders = function () {
+    return NET.sessionToken ? { authorization: 'Bearer ' + NET.sessionToken } : {};
+  };
+
+  async function computeAuthProofHex(sharedB64, { challengeId, code, deviceId, nonce }) {
+    const raw = b64ToBuf(sharedB64);
+    const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const msg = `cfw-auth-v1:${challengeId}:${code}:${deviceId || ''}:${nonce}`;
+    const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg));
+    return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  NET.authenticate = async function (force = false) {
+    if (!NET.me.code || !(window.cfw && window.cfw.crypto && window.cfw.crypto.shared)) return null;
+    if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
+    const chRes = await fetch(API + '/registry/auth/challenge', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: NET.me.code, deviceId: NET.me.deviceId || null })
+    });
+    const ch = await chRes.json().catch(() => null);
+    if (!chRes.ok || !ch || !ch.ok) return null;
+    const sharedB64 = await window.cfw.crypto.shared(ch.serverEphemPub);
+    const proof = await computeAuthProofHex(sharedB64, {
+      challengeId: ch.challengeId, code: ch.code, deviceId: NET.me.deviceId || '', nonce: ch.nonce
+    });
+    const vRes = await fetch(API + '/registry/auth/verify', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
+    });
+    const v = await vRes.json().catch(() => null);
+    if (!vRes.ok || !v || !v.ok || !v.token) return null;
+    NET.sessionToken = v.token;
+    NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
+    return NET.sessionToken;
+  };
+
   /* ---------- WS（B7 信令 + B10 中继共用连接管理） ---------- */
   function wsConnect(kind, ondata, attempt = 0) {
     const deviceQuery = NET.me.deviceId ? '&deviceId=' + encodeURIComponent(NET.me.deviceId) : '';
-    const url = API.replace('http', 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery;
+    const tokenQuery = NET.sessionToken ? '&token=' + encodeURIComponent(NET.sessionToken) : '';
+    const url = API.replace('http', 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery + tokenQuery;
     const ws = new WebSocket(url);
     ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.from === '__server__') return; route(m); } catch (err) { } };
     ws.onopen = () => { ws._cfwAttempt = 0; };
@@ -53,8 +92,11 @@
     const previous = [NET.signalWs, NET.relayWs];
     NET.signalWs = NET.relayWs = null;
     previous.forEach(ws => { try { ws?._cfwRetry && clearTimeout(ws._cfwRetry); ws && ws.close(); } catch (e) { } });
-    NET.signalWs = wsConnect('signal', route);
-    NET.relayWs = wsConnect('relay', route);
+    NET.authenticate().catch(() => null).finally(() => {
+      if (!NET.started || NET.me.code !== code) return;
+      NET.signalWs = wsConnect('signal', route);
+      NET.relayWs = wsConnect('relay', route);
+    });
   };
   NET.resume = function () {
     if (!NET.started || !NET.me.code) return;
@@ -84,7 +126,7 @@
     const to = NET.peerCodes[toFp];
     if (!to) throw new Error('缺少对方路由号（路由不可达）');
     const r = await fetch(API + '/signal/send', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
       body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[toFp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data })
     });
     if (!r.ok) throw new Error('信令发送失败（HTTP ' + r.status + '）');
@@ -655,7 +697,7 @@
     let r;
     try {
       r = await fetch(API + '/relay/send', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
       body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env } }), signal: controller.signal
       });
     } finally { clearTimeout(timer); }
@@ -667,7 +709,7 @@
   function viaOf(fp) { const p = NET.peers[fp]; return (p && p.dc && p.dc.readyState === 'open') ? 'direct' : 'relay'; }
   NET.notifyAdd = async function (toNick, vc) {
     const r = await fetch(API + '/signal/notify-add', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
       body: JSON.stringify({ fromFp: NET.me.fp, fromCode: NET.me.code, fromNick: NET.peerNames['__me__'] || null, fromPub: NET.me.pub, toNick, vc })
     });
     const d = await r.json();

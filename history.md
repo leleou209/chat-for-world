@@ -6,6 +6,12 @@
 
 ### 2026-11-26
 
+- **建构 121 · G4-K09 X25519 密钥持有证明 + 无状态 Session Token 与端到端实景实验**（局部验证）
+  - 起因：封堵最后一项服务端 P0（`A-009`：公开路由号即可冒充连接/发消息/改资料），并补齐桌面/移动端自动握手与 12 位身份码接入。
+  - 实现：`server/src/auth.js` 新增 X25519 临时密钥对生成、与桌面 `crypto:shared` / 移动 RFC 7748 逐字节一致的 `SHA-256(X25519)` 共享密钥派生、`HMAC-SHA256` 证明校验、以及 12 小时无状态 `v1.<payload>.<sig>` Session Token 签发/验签；`server/src/dos.js` 新增 `POST /registry/auth/challenge`（60s 内存态）与 `POST /registry/auth/verify`（严格单次消费防重放）；`server/src/worker.js` 在 `/ws`、`/send`、`/notify-add`、`/bootstrap`、`/unbootstrap`、`/heartbeat`、`/devices*` 与带 `code` 的 `/identity` 入口强制验签并校验路由号/发送方归属（生产环境缺 `SESSION_SECRET` fail-closed 503，均零 DO 调用）；桌面端（`client/identity.js`、`client/renderer/js/net.js`、`client/renderer/js/app.js`）与移动端（`mobile/net.js`、`mobile/app.js`）接入自动 X25519 握手、Bearer/`?token=` 附带、12 位身份码持久化与桌面 `loginWithCredential`（解 A-015）/`displayRouteId`。
+  - 验证：`scripts/test-session-auth.mjs` **5/5**（X-01..X-05，3 台 rank 1/2/7 + 真实 X25519 密钥对）；变异检查新增 6 条（共 **92/92 可检出全部压红** + 3 条等价体，`restoredByteIdentical:true`）；`scripts/experiment-cluster-e2e.mjs` 实景演练全链路（3 台集群注册→12 位身份码→X25519 握手→自举→搜索→加好友→跨台加密投递→第二台设备身份码登录→冒充与错字/暴力拦截→只读管理面与脱敏审计）全部通过；`preflight.ps1 -SkipDevice` 与 `wrangler deploy -c server/wrangler.toml --dry-run` 全绿。
+  - 边界：服务端集群 K01–K09/K11 均已达成内存级局部验证，但尚未在真实 Cloudflare 预发布环境跑 `v2/v3/v4` migration 与双端真机联调。
+
 - **建构 120 · G4-K08 身份码凭证（`server/src/auth.js`）与双维度失败冷却锁定落地**（局部验证）
   - 前置裁决（2026-11-26 入档 `appeal.md`）：明确「本地密码管人记与端侧迁移（永不上云）、12 位 `CFW` 身份码管设备与服务器认领/握手、路由号 `n+6` 仅作公开分片地址」。
   - 实现：新建 `server/src/auth.js`（落实 `plan.md §14.10` 不变量②），包含去歧义 32 字符表（剔除 `I/L/O/U`）、互素加权校验位（100% 拦截单字符错字与相邻换位）、CSPRNG 无偏 12 位 `CFW` 身份码生成、加盐 SHA-256 哈希与常量时间比对，以及按 IP + 按昵称双维度连续失败 5 次指数冷却锁定（30s 起步倍增至 15min，登录成功只清昵称计数不清 IP 计数防绕过）。`server/src/dos.js` 在新账号创建时无须密码即签发 12 位身份码且仅存 `credSalt`/`credHash`（明文绝不落库），`login`/`loginByCode` 切到 `{ nick, credentialCode }` 主路径并兼容存量旧密码自动补发身份码。`server/src/worker.js` 在 `/registry/login` 入口先验校验位（错字直接 400 且零 DO 调用）、再查双维冷却与边缘限流（冷却期间直接 429 且零 DO 调用）。

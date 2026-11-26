@@ -4,7 +4,10 @@ import { AdminDO } from './admin-do.js';
 import { NickIndexDO } from './nick-index-do.js';
 import { AliasDO } from './alias-do.js';
 import { routingInstanceFor, LEGACY_INSTANCE, nickShardOf, legacyCodeKey, aliasShardOf, parseRouteId, MAX_SERVER_NUMBER } from './shard.js';
-import { validateCredentialCode, checkAuthCooldown, recordAuthFailure, clearAuthFailures } from './auth.js';
+import {
+  validateCredentialCode, checkAuthCooldown, recordAuthFailure, clearAuthFailures,
+  verifySessionToken, extractSessionToken
+} from './auth.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -32,6 +35,8 @@ async function routeForRouter(kind, request, env) {
     const target = await aliasTarget(env, code);
     if (target.expired) return { error: 'recipient-renumbered', reason: 'recipient-renumbered', status: 410, previousCode: code };
     if (target.error) return { error: target.error, status: 503 };
+    const auth = await requireSessionAuth(request, env, { expectCode: target.code });
+    if (auth.error) return { response: auth.error };
     const id = routingInstanceFor(target.code);
     if (id === null) return { error: 'invalid or unroutable code' };
     if (target.code === code) return { id };
@@ -59,6 +64,8 @@ async function routeForRouterBody(kind, request, sub, env) {
   const raw = await request.text();
   let parsed = null;
   try { parsed = JSON.parse(raw); } catch { return { error: 'invalid json body' }; }
+  const auth = await requireSessionAuth(request, env, { expectSender: parsed && parsed.from });
+  if (auth.error) return { response: auth.error };
   const target = await aliasTarget(env, parsed.to);
   if (target.expired) return { error: 'recipient-renumbered', reason: 'recipient-renumbered', status: 410, previousCode: parsed.to };
   if (target.error) return { error: target.error, status: 503 };
@@ -538,6 +545,8 @@ async function bootstrapWithLock(request, env) {
     body.code = code;
     raw = JSON.stringify(body);
   }
+  const auth = await requireSessionAuth(request, env, { expectCode: code });
+  if (auth.error) return auth.error;
 
   const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code), code);
   if (!account.body || account.body.ok !== true) return lockUnavailable(account.body && account.body.error);
@@ -608,7 +617,7 @@ async function bootstrapWithLock(request, env) {
       'content-type': 'application/json; charset=utf-8',
       'access-control-allow-origin': '*',
       'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type',
+      'access-control-allow-headers': 'content-type,authorization',
       'access-control-expose-headers': 'retry-after'
     }
   });
@@ -635,6 +644,8 @@ async function unbootstrapAndRelease(request, env) {
     body.code = code;
     raw = JSON.stringify(body);
   }
+  const auth = await requireSessionAuth(request, env, { expectCode: code });
+  if (auth.error) return auth.error;
   const account = await registryAsk(env, '/account?code=' + encodeURIComponent(code), code);
   const instance = registryInstanceForCode(env, code);
   if (!instance) return json({ ok: false, error: 'invalid or unroutable code' }, 400);
@@ -713,12 +724,19 @@ async function routeRegistryRequest(request, env) {
 
   // 旧码的 identity 有额外语义：它既要能跟随别名，也要在**第一次**旧码登录时完成被动换号。
   if (sub === '/identity' && request.method === 'POST' && legacyCodeKey(code) !== null) {
+    const legacyAuth = await requireSessionAuth(request, env, { expectCode: code });
+    if (legacyAuth.error) return legacyAuth.error;
     return await identityLegacy(request, env, raw, code);
   }
 
   const target = await aliasTarget(env, code);
   if (target.expired) return expiredAliasResponse(code);
   if (target.error) return json({ ok: false, error: target.error }, 503);
+  const isAuthHandshake = sub === '/auth/challenge' || sub === '/auth/verify';
+  if (!isAuthHandshake) {
+    const auth = await requireSessionAuth(request, env, { expectCode: target.code });
+    if (auth.error) return auth.error;
+  }
   let outgoing = request;
   if (request.method === 'GET') {
     if (target.code !== code) {
@@ -1010,6 +1028,35 @@ async function recordAdminAudit(env, request, { action, targetRank = null, statu
   } catch { /* 审计落库失败不掩盖主响应 */ }
 }
 
+/**
+ * G4-K09：无状态 Session Token 守卫（封堵 A-009 P0）。
+ * - 配置了 `SESSION_SECRET` 时严格验签、验过期，并校验令牌归属（路由号或发送方 fp）；
+ * - 生产环境（`CFW_ENV === 'production'`）未配密钥时 fail-closed 返回 503，绝不静默降级；
+ * - 非生产单测未配密钥时显式跳过，避免破坏不测试认证的正交单测夹具。
+ */
+async function requireSessionAuth(request, env, { expectCode = null, expectSender = null } = {}) {
+  const secret = String(env && env.SESSION_SECRET || '');
+  if (!secret) {
+    if (String(env && env.CFW_ENV || 'dev') === 'production') {
+      return { error: json({ ok: false, error: 'session auth secret is not configured' }, 503) };
+    }
+    return { ok: true, skipped: true, session: null };
+  }
+  const token = extractSessionToken(request);
+  const verified = await verifySessionToken(token, secret);
+  if (!verified.ok) {
+    return { error: json({ ok: false, error: 'session authentication required', reason: verified.reason }, 401) };
+  }
+  const session = verified.session;
+  if (expectCode !== null && session.code !== String(expectCode)) {
+    return { error: json({ ok: false, error: 'session does not own this route id' }, 403) };
+  }
+  if (expectSender !== null && session.fp !== String(expectSender) && session.code !== String(expectSender)) {
+    return { error: json({ ok: false, error: 'session cannot spoof another sender' }, 403) };
+  }
+  return { ok: true, skipped: false, session };
+}
+
 function responseHeaders(upstream) {
   return {
     'content-type': 'application/json; charset=utf-8',
@@ -1027,7 +1074,7 @@ function json(obj, status = 200) {
       'content-type': 'application/json; charset=utf-8',
       'access-control-allow-origin': '*',
       'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type',
+      'access-control-allow-headers': 'content-type,authorization',
       'access-control-expose-headers': 'retry-after'
     }
   });
@@ -1041,7 +1088,7 @@ export default {
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'content-type',
+        'access-control-allow-headers': 'content-type,authorization',
         'access-control-expose-headers': 'retry-after'
       }
     });
@@ -1054,6 +1101,8 @@ export default {
       try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
       const toNick = String(body && body.toNick || '').trim();
       if (!body || !body.fromFp || !toNick) return json({ ok: false, error: 'fromFp/toNick required; bare toFp is not accepted' }, 400);
+      const notifyAuth = await requireSessionAuth(request, env, { expectSender: body.fromFp });
+      if (notifyAuth.error) return notifyAuth.error;
       for (const key of [`from:${body.fromFp}|notify-add`, `toNick:${nickKey(toNick)}|notify-add`]) {
         const identityLimit = consumeRate(edgeRateBuckets, key, 30);
         if (!identityLimit.ok) return rateLimited('/notify-add', identityLimit.retryAfter);
@@ -1336,12 +1385,14 @@ export default {
       const kind = path.split('/')[1];
       const ns = kind === 'signal' ? env.SIGNAL : env.RELAY;
       const route = await routeForRouter(kind, request, env);
+      if (route.response) return route.response;
       if (route.error) {
         if (route.reason === 'recipient-renumbered') return expiredAliasResponse(route.previousCode);
         return json({ ok: false, error: route.error, kind }, route.status || 400);
       }
       if (route.needsBody) {
         const withBody = await routeForRouterBody(kind, request, route.sub, env);
+        if (withBody.response) return withBody.response;
         if (withBody.error) {
           if (withBody.reason === 'recipient-renumbered') return expiredAliasResponse(withBody.previousCode);
           return json({ ok: false, error: withBody.error, kind }, withBody.status || 400);

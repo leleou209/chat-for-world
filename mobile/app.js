@@ -839,15 +839,19 @@ async function loginAccount(event){
   const nick=document.getElementById('loginNick').value.trim(),password=document.getElementById('loginPassword').value,button=event.target.querySelector('button[type="submit"]');
   button.disabled=true;button.textContent='正在验证…';
   try{
-    const response=await fetch(`${API}/registry/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nick,password})});
+    const isCred=/^cfw/i.test(password.replace(/[\s-]+/g,''));
+    const payload=isCred?{nick,credentialCode:password}:{nick,password};
+    const response=await fetch(`${API}/registry/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
     const data=await response.json();
     if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);
-    const id=await MobileNet.restoreRecovery(data.recovery,password,data.fp);
+    const id=isCred?await MobileNet.ensureIdentity():await MobileNet.restoreRecovery(data.recovery,password,data.fp);
     if(data.previousCode)await applyMobileRouteChange(data,{reconnect:false});
-    const deviceResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:data.code||undefined,fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    if(window.MobileNet){MobileNet.setMe({code:data.code,fp:id.fp,pub:id.pub,deviceId:id.deviceId});await MobileNet.authenticate(true).catch(()=>null);}
+    const authHdr=window.MobileNet&&MobileNet.authHeaders?MobileNet.authHeaders():{};
+    const deviceResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json',...authHdr},body:JSON.stringify({code:data.code||undefined,fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
     const deviceData=await deviceResponse.json();
     if(!deviceResponse.ok||!deviceData.ok)throw new Error(deviceData.error||`HTTP ${deviceResponse.status}`);
-    state.me={...state.me,name:data.nick||nick,code:deviceData.code||data.code,vc:null,deviceId:id.deviceId,bootstrapped:!!data.listed,fp:id.fp,pub:id.pub,whale:true};
+    state.me={...state.me,name:data.nick||nick,code:deviceData.code||data.code,credentialCode:data.credentialCode||(isCred?password.trim().toUpperCase():state.me.credentialCode||null),vc:null,deviceId:id.deviceId,bootstrapped:!!data.listed,fp:id.fp,pub:id.pub,whale:true};
     state.authenticated=true;welcomeMode='register';persist();render();startMobileNetwork();showToast('登录成功，已恢复本机身份');
   }catch(error){
     button.disabled=false;button.textContent='验证并登录';

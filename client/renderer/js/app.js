@@ -17,9 +17,42 @@ function setActiveServer(s){
   if(window.NET&&NET.setApi)NET.setApi(API);
 }
 async function api(path,opts={}){
-  const r=await fetch(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});
-  const d=await r.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
+  const auth=window.NET&&NET.authHeaders?NET.authHeaders():{};
+  let r=await fetch(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',...auth,...(opts.headers||{})}});
+  let d=await r.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
+  if(r.status===401&&window.NET&&NET.authenticate&&NET.me?.code&&!path.startsWith('/auth/')){
+    const token=await NET.authenticate(true).catch(()=>null);
+    if(token){
+      r=await fetch(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',authorization:'Bearer '+token,...(opts.headers||{})}});
+      d=await r.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
+    }
+  }
   if(!d.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+function displayRouteId(code){
+  const digits=String(code||'').replace(/\s+/g,'');
+  if(/^[1-9]\d{6,}$/.test(digits)){
+    const head=digits.slice(0,-6),tail=digits.slice(-6);
+    return `${head} ${tail.slice(0,3)} ${tail.slice(3)}`;
+  }
+  return String(code||'');
+}
+async function loginWithCredential(nick,credentialCode){
+  const info=window.cfw?.identity?await window.cfw.identity.get():{};
+  const d=await api('/login',{method:'POST',body:JSON.stringify({nick:String(nick||'').trim(),credentialCode:String(credentialCode||'').trim(),...devicePayload(info)})});
+  if(d.code){
+    me=me||{};
+    me.code=d.code;
+    if(d.nick)me.nick=d.nick;
+    if(d.credentialCode)me.credentialCode=d.credentialCode;
+    else me.credentialCode=String(credentialCode||'').trim().toUpperCase();
+    const s=curSrv();
+    if(s){s.code=d.code;s.bootstrapped=!!d.listed;}
+    if(window.cfw?.identity?.set)await window.cfw.identity.set({code:d.code,nick:me.nick,credentialCode:me.credentialCode});
+    if(window.NET){NET.setMe({code:d.code,fp:info.fp||d.fp,nick:me.nick,pub:info.pub||d.pub,deviceId:info.deviceId});await NET.authenticate(true).catch(()=>null);}
+    persistState();
+  }
   return d;
 }
 function devicePayload(info){

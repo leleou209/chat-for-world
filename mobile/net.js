@@ -5,6 +5,8 @@
   const NET = {
     api: DEFAULT_API,
     me: { code: null, fp: null, pub: null, nick: null },
+    sessionToken: null,
+    sessionExpiresAt: 0,
     identity: null,
     peers: {},
     peerCodes: {},
@@ -243,9 +245,49 @@
     if (data && data.pub) NET.peerPubs[fp] = data.pub;
     delete NET.keys[fp];
   };
+  NET.authHeaders = function () {
+    return NET.sessionToken ? { authorization: 'Bearer ' + NET.sessionToken } : {};
+  };
+  NET.deriveSharedBytes = async function (peerPubX) {
+    const id = await NET.ensureIdentity();
+    let shared;
+    if (await detectX25519Subtle()) {
+      const privateKey = await crypto.subtle.importKey('jwk', id.privateJwk, { name: 'X25519' }, false, ['deriveBits']);
+      const publicKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'X25519', x: String(peerPubX) }, { name: 'X25519' }, false, []);
+      shared = await crypto.subtle.deriveBits({ name: 'X25519', public: publicKey }, privateKey, 256);
+    } else {
+      shared = xjsScalarMult(b64ToBuf(id.privateJwk.d), b64ToBuf(peerPubX)).buffer;
+    }
+    return new Uint8Array(await crypto.subtle.digest('SHA-256', shared));
+  };
+  NET.authenticate = async function (force = false) {
+    if (!NET.me.code) return null;
+    if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
+    const chRes = await fetch(NET.api + '/registry/auth/challenge', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: NET.me.code, deviceId: NET.me.deviceId || null })
+    });
+    const ch = await chRes.json().catch(() => null);
+    if (!chRes.ok || !ch || !ch.ok) return null;
+    const sharedBytes = await NET.deriveSharedBytes(ch.serverEphemPub);
+    const hmacKey = await crypto.subtle.importKey('raw', sharedBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const msg = `cfw-auth-v1:${ch.challengeId}:${ch.code}:${NET.me.deviceId || ''}:${ch.nonce}`;
+    const sig = await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(msg));
+    const proof = [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
+    const vRes = await fetch(NET.api + '/registry/auth/verify', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
+    });
+    const v = await vRes.json().catch(() => null);
+    if (!vRes.ok || !v || !v.ok || !v.token) return null;
+    NET.sessionToken = v.token;
+    NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
+    return NET.sessionToken;
+  };
   function signalUrl(kind) {
     const device = NET.me.deviceId ? '&deviceId=' + encodeURIComponent(NET.me.deviceId) : '';
-    return NET.api.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + device;
+    const token = NET.sessionToken ? '&token=' + encodeURIComponent(NET.sessionToken) : '';
+    return NET.api.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + device + token;
   }
   function socketSlot(kind) { return kind === 'signal' ? 'signalWs' : 'relayWs'; }
   function connectSocket(kind, attempt = 0) {
@@ -319,7 +361,7 @@
   async function signalSend(fp, data) {
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('缺少对方路由号');
-    const response = await fetch(NET.api + '/signal/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data }) });
+    const response = await fetch(NET.api + '/signal/send', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()), body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data }) });
     if (!response.ok) throw new Error('信令发送失败（HTTP ' + response.status + '）');
   }
   // ICE 候选通常会在一次握手中产生多条；合并成一个信令请求，避免候选风暴占用 Worker 配额。

@@ -9,7 +9,11 @@
 // 绕过的接缝」在数据层的翻版。
 // 分片键与路由号合成一律经 shard.js（plan.md §14.10 不变量③），本文件只调用不重写。
 import { USER_MODULUS, formatRouteId, routingInstanceFor, legacyCodeKey, parseRouteId } from './shard.js';
-import { generateCredentialCode, hashCredentialCode, verifyCredentialCode, validateCredentialCode } from './auth.js';
+import {
+  generateCredentialCode, hashCredentialCode, verifyCredentialCode, validateCredentialCode,
+  AUTH_CHALLENGE_TTL_MS, generateEphemeralX25519, deriveSharedKeyBytes, computeAuthProof,
+  verifyAuthProofConstantTime, signSessionToken
+} from './auth.js';
 
 function j(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -86,7 +90,9 @@ function registryRateRule(sub) {
     '/verify': 30,
     '/devices': 60,
     '/devices/rename': 30,
-    '/devices/revoke': 30
+    '/devices/revoke': 30,
+    '/auth/challenge': 20,
+    '/auth/verify': 20
   }[sub] || 0;
 }
 
@@ -219,6 +225,7 @@ export class RegistryDO {
     this.state = state;
     this.env = env;
     this.rateBuckets = new Map();
+    this.authChallenges = new Map();
     // 建号串行链。DO 是单 isolate 但**不是**单请求：一个请求在 `await` 处会让位给下一个，
     // 所以「先数一下有没有满」和「再写进去」之间天生有窗口，10 个并发注册能一起读到 99 然后
     // 一起写，把 100 人的硬上限冲成 105。这条链把「查容量 → 铸号 → 落库 → 计数」锁成一段临界区。
@@ -239,7 +246,7 @@ export class RegistryDO {
     if (guard) return guard;
     try {
       const limit = registryRateRule(sub);
-      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/devices/rename', '/devices/revoke', '/adopt', '/discard', '/retire', '/restore'];
+      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/devices/rename', '/devices/revoke', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
       const body = request.method === 'POST' && bodyRoutes.includes(sub) ? await request.json() : null;
       if (limit) {
         const keys = [`ip:${clientAddress(request)}|${sub}`];
@@ -260,6 +267,8 @@ export class RegistryDO {
       if (sub === '/devices' && request.method === 'GET') return await this.devices(url.searchParams.get('code'));
       if (sub === '/devices/rename' && request.method === 'POST') return await this.renameDevice(body);
       if (sub === '/devices/revoke' && request.method === 'POST') return await this.revokeDevice(body);
+      if (sub === '/auth/challenge' && request.method === 'POST') return await this.authChallenge(body);
+      if (sub === '/auth/verify' && request.method === 'POST') return await this.authVerify(body);
       if (sub === '/search' && request.method === 'GET') return await this.search(url);
       if (sub === '/verify' && request.method === 'POST') return await this.verify(body);
       if (sub === '/prune' && request.method === 'POST') return await this.prune(await request.json());
@@ -842,6 +851,91 @@ export class RegistryDO {
     devices.splice(index, 1);
     await this.saveUser(u);
     return j({ ok: true, revoked: id, devices: this.safeDevices(u) });
+  }
+
+  /**
+   * G4-K09：X25519 密钥持有证明握手（Challenge → Verify → 无状态 Session Token）。
+   * 挑战态只存内存、TTL 60 秒、单次消费即删（防重放）。
+   */
+  async authChallenge({ code, deviceId } = {}) {
+    const targetCode = String(code || '').trim();
+    if (!targetCode) return j({ ok: false, error: 'code required' }, 400);
+    const u = await this.userByCode(targetCode);
+    if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
+    if (!u.pub || !u.pub.x25519) return j({ ok: false, error: 'account has no x25519 public key' }, 409);
+
+    const now = Date.now();
+    if (this.authChallenges.size >= 512) {
+      for (const [cid, entry] of this.authChallenges) {
+        if (entry.expiresAt <= now) this.authChallenges.delete(cid);
+      }
+      while (this.authChallenges.size >= 512) {
+        const oldest = this.authChallenges.keys().next().value;
+        if (oldest === undefined) break;
+        this.authChallenges.delete(oldest);
+      }
+    }
+
+    const { privJwk, pubX } = await generateEphemeralX25519();
+    const challengeId = randomHex(16);
+    const nonce = randomHex(16);
+    this.authChallenges.set(challengeId, {
+      challengeId,
+      code: u.code,
+      fp: u.fp,
+      deviceId: deviceId ? String(deviceId).trim() : '',
+      serverPrivJwk: privJwk,
+      nonce,
+      expiresAt: now + AUTH_CHALLENGE_TTL_MS
+    });
+    return j({
+      ok: true,
+      challengeId,
+      code: u.code,
+      serverEphemPub: pubX,
+      nonce,
+      expiresInMs: AUTH_CHALLENGE_TTL_MS
+    });
+  }
+
+  async authVerify({ code, challengeId, deviceId, proof } = {}) {
+    const targetCode = String(code || '').trim();
+    const cid = String(challengeId || '').trim();
+    const providedProof = String(proof || '').trim();
+    if (!targetCode || !cid || !providedProof) return j({ ok: false, error: 'code/challengeId/proof required' }, 400);
+    const challenge = this.authChallenges.get(cid);
+    // 无论成功或失败立刻删除，确保挑战严格单次使用（防重放）。
+    if (challenge) this.authChallenges.delete(cid);
+    if (!challenge || challenge.expiresAt <= Date.now()) {
+      return j({ ok: false, error: 'challenge expired or unknown' }, 401);
+    }
+    const dev = deviceId ? String(deviceId).trim() : '';
+    if (challenge.code !== targetCode || challenge.deviceId !== dev) {
+      return j({ ok: false, error: 'challenge mismatch' }, 401);
+    }
+    const u = await this.userByCode(targetCode);
+    if (!u || !u.pub || !u.pub.x25519) return j({ ok: false, error: 'unknown code' }, 404);
+    const shared = await deriveSharedKeyBytes(challenge.serverPrivJwk, u.pub.x25519);
+    const expected = await computeAuthProof(shared, {
+      challengeId: cid, code: u.code, deviceId: dev, nonce: challenge.nonce
+    });
+    if (!verifyAuthProofConstantTime(providedProof, expected)) {
+      return j({ ok: false, error: 'invalid key possession proof' }, 403);
+    }
+    const secret = String(this.env && this.env.SESSION_SECRET || '');
+    if (!secret) {
+      return j({ ok: false, error: 'session auth secret is not configured' }, 503);
+    }
+    const issued = await signSessionToken({ code: u.code, fp: u.fp, deviceId: dev || null }, secret);
+    return j({
+      ok: true,
+      code: u.code,
+      fp: u.fp,
+      deviceId: dev || null,
+      token: issued.token,
+      expiresAt: issued.expiresAt
+    });
   }
 
   async verify({ nick, vc, code }) {

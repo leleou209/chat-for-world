@@ -13,8 +13,21 @@ export const CRED_PREFIX = 'CFW';
 export const CRED_PAYLOAD_LEN = 8;
 export const CRED_TOTAL_LEN = CRED_PREFIX.length + 1 + CRED_PAYLOAD_LEN; // 12
 
-// 互素权重 + 版本偏置，保证任意单字符错字与相邻换位都会改变校验位。
-const CHECK_WEIGHTS = [3, 7, 11, 13, 17, 19, 23, 29];
+// GF(32)（本原多项式 x^5 + x^2 + 1 = 0x25）校验位：
+// 有限域内任意非零元素均可逆，且相邻权重的异或差恒非零，数学上保证 100% 拦下任意单字符错字与任意相邻换位。
+const GF32_POLY = 0x25;
+function gf32Mul(a, b) {
+  let r = 0, x = a & 31, y = b & 31;
+  for (let i = 0; i < 5; i++) {
+    if (y & 1) r ^= x;
+    const hi = x & 16;
+    x = (x << 1) & 31;
+    if (hi) x ^= (GF32_POLY & 31);
+    y >>= 1;
+  }
+  return r & 31;
+}
+const CHECK_WEIGHTS = [2, 4, 8, 16, 5, 10, 20, 13]; // alpha^1 .. alpha^8 in GF(32)
 const CHECK_VERSION_SALT = 1;
 
 export const AUTH_FAIL_WINDOW_MS = 15 * 60 * 1000;   // 15 分钟统计窗口
@@ -24,13 +37,13 @@ export const AUTH_COOLDOWN_MAX_MS = 15 * 60 * 1000;  // 单次冷却上限 15 �
 const AUTH_MAX_BUCKETS = 4096;
 
 function computeCheckChar(payload) {
-  let sum = CHECK_VERSION_SALT;
+  let acc = CHECK_VERSION_SALT;
   for (let i = 0; i < payload.length; i++) {
     const idx = CRED_ALPHABET.indexOf(payload[i]);
     if (idx < 0) return null;
-    sum += idx * CHECK_WEIGHTS[i];
+    acc ^= gf32Mul(idx, CHECK_WEIGHTS[i]);
   }
-  return CRED_ALPHABET[sum % 32];
+  return CRED_ALPHABET[acc & 31];
 }
 
 export function formatCredentialCode(compact) {
@@ -147,3 +160,116 @@ export function recordAuthFailure(map, keys, now = Date.now()) {
 export function clearAuthFailures(map, keys) {
   for (const key of keys) map.delete(key);
 }
+
+/* ── G4-K09：X25519 密钥持有证明 + 无状态 HMAC-SHA256 Session Token ─── */
+
+export const AUTH_CHALLENGE_TTL_MS = 60 * 1000;         // 挑战有效期 60 秒，单次使用即删
+export const SESSION_TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 会话令牌有效期 12 小时
+
+function bytesToHex(bytes) {
+  return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function bytesToB64url(bytes) {
+  let bin = '';
+  for (const b of new Uint8Array(bytes)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64urlToBytes(str) {
+  const norm = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = norm + '='.repeat((4 - (norm.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export async function generateEphemeralX25519() {
+  const kp = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+  const privJwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const pubJwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
+  return { privJwk, pubX: pubJwk.x };
+}
+
+/**
+ * 与桌面端 `crypto:shared` 及移动端 `MobileNet` 逐字节一致：
+ * `sharedKey = SHA-256(X25519(myPrivJwk, peerPubX))`（32 字节）。
+ */
+export async function deriveSharedKeyBytes(myPrivJwk, peerPubX) {
+  const priv = await crypto.subtle.importKey('jwk', myPrivJwk, { name: 'X25519' }, false, ['deriveBits']);
+  const pub = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'X25519', x: String(peerPubX) }, { name: 'X25519' }, false, []);
+  const bits = await crypto.subtle.deriveBits({ name: 'X25519', public: pub }, priv, 256);
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', bits));
+}
+
+export async function computeAuthProof(sharedKeyBytes, { challengeId, code, deviceId = '', nonce }) {
+  const key = await crypto.subtle.importKey(
+    'raw', sharedKeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+  );
+  const message = `cfw-auth-v1:${String(challengeId)}:${String(code)}:${String(deviceId || '')}:${String(nonce)}`;
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return bytesToHex(sig);
+}
+
+export function verifyAuthProofConstantTime(actualHex, expectedHex) {
+  return timingSafeEqualStr(String(actualHex || '').toLowerCase(), String(expectedHex || '').toLowerCase());
+}
+
+async function hmacSha256B64url(secret, dataStr) {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(String(secret)),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(dataStr));
+  return bytesToB64url(sig);
+}
+
+export async function signSessionToken({ code, fp, deviceId = null }, secret, now = Date.now(), ttlMs = SESSION_TOKEN_TTL_MS) {
+  if (!secret) throw new Error('SESSION_SECRET is required to sign session token');
+  const payload = {
+    v: 1,
+    code: String(code),
+    fp: String(fp),
+    deviceId: deviceId ? String(deviceId) : null,
+    iat: now,
+    exp: now + ttlMs
+  };
+  const encoded = bytesToB64url(new TextEncoder().encode(JSON.stringify(payload)));
+  const signingInput = `v1.${encoded}`;
+  const sig = await hmacSha256B64url(secret, signingInput);
+  return { token: `${signingInput}.${sig}`, expiresAt: payload.exp, payload };
+}
+
+export async function verifySessionToken(token, secret, now = Date.now()) {
+  if (!secret) return { ok: false, reason: 'unconfigured' };
+  if (typeof token !== 'string' || !token) return { ok: false, reason: 'missing' };
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') return { ok: false, reason: 'format' };
+  const signingInput = `${parts[0]}.${parts[1]}`;
+  const expectedSig = await hmacSha256B64url(secret, signingInput);
+  if (!timingSafeEqualStr(parts[2], expectedSig)) return { ok: false, reason: 'signature' };
+  let payload;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[1])));
+  } catch {
+    return { ok: false, reason: 'format' };
+  }
+  if (!payload || payload.v !== 1 || !payload.code || !payload.fp || !Number.isFinite(payload.exp)) {
+    return { ok: false, reason: 'format' };
+  }
+  if (payload.exp <= now) return { ok: false, reason: 'expired' };
+  return { ok: true, session: payload };
+}
+
+export function extractSessionToken(request) {
+  const auth = String(request.headers.get('authorization') || '').trim();
+  if (/^bearer\s+/i.test(auth)) return auth.replace(/^bearer\s+/i, '').trim();
+  try {
+    const url = new URL(request.url);
+    const q = url.searchParams.get('token');
+    if (q) return String(q).trim();
+  } catch { /* ignore */ }
+  return '';
+}
+
