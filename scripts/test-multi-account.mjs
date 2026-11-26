@@ -53,9 +53,12 @@ const idA2 = await MobileNet.ensureIdentity();
 assert.equal(idA2.fp, idA.fp, 'Switching back to Account A must restore exact fp');
 assert.equal(idA2.privateJwk.d, idA.privateJwk.d, 'Switching back to Account A must restore exact private key');
 
-// Verify separate Keystore keys were used
+// Verify separate Keystore keys were used and match Android MainActivity validName([A-Za-z0-9._-]{1,64})
 assert.ok(nativeSecrets.has('cfw-mobile-identity-v1'), 'default account uses legacy Keystore slot');
-assert.ok(nativeSecrets.has('cfw-mobile-identity-v1::acct-work'), 'second account uses isolated Keystore slot');
+assert.ok(nativeSecrets.has('cfw-mobile-identity-v1.acct-work'), 'second account uses isolated Keystore slot');
+for (const k of nativeSecrets.keys()) {
+  assert.match(k, /^[A-Za-z0-9._-]{1,64}$/, `Keystore slot ${k} must pass Android validName()`);
+}
 
 // 2. Verify mobile/app.js isolates STATE_KEY, FP_KEY, and ATTACH_DB by activeAccountId
 const mobileApp = fs.readFileSync(path.join(root, 'mobile', 'app.js'), 'utf8');

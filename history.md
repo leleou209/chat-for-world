@@ -6,6 +6,10 @@
 
 ### 2026-11-26
 
+- **建构 132 · G3-A07 Android 原生下载落盘桥接（`MediaStore.Downloads`）与多账户 Keystore 槽位命名对齐**（局部验证）
+  - Android 壳（`MainActivity.java`）：`CfwNative` 新增 `saveDownload(filename, mimeType, base64)`，在 Android 10–16（API 29+）通过 `MediaStore.Downloads` 免危险权限直接落盘至 `Downloads/chat-for-world/`（旧系统回退应用私有下载目录）；移动端导出 `.cfwbackup.json` 本地迁移包优先走原生落盘。
+  - Keystore 槽位对齐：`mobile/net.js` 多账户槽位分隔符由 `::` 改为 `.`（`cfw-mobile-identity-v1.<id>`），严格匹配 `MainActivity.validName([A-Za-z0-9._-]{1,64})`；`scripts/test-multi-account.mjs` 增加正则断言。
+
 - **建构 131 · G3-I06 双端本地多账户隔离（移动端独立 Keystore 槽位/状态库/IndexedDB 附件库）**（局部验证）
   - 移动端：`mobile/net.js` 新增 `setAccountScope(scopeId)` 动态隔离 `ID_KEY`（兼容默认账户老槽位，新账户自动使用 `cfw-mobile-identity-v1::<id>`，同时隔离 `CfwNative` Keystore 与 `localStorage`）；`mobile/app.js` 落地 `cfw-mobile-accounts-v1` 账户注册表，按账户隔离 `STATE_KEY`、`FP_KEY` 与 `ATTACH_DB` IndexedDB，升级「切换账号」弹窗支持新建独立本地账户与无损切换。
   - 验证：`scripts/test-multi-account.mjs` 验证双账户生成独立 X25519 密钥对与 `fp`、切回原账户完整还原、Keystore 槽位与状态/附件库隔离及桌面便携版重启守卫全绿；`node --check`、`check-plan`、`check-terminology` 全绿。

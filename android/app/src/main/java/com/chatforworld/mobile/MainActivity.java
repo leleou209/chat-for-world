@@ -227,6 +227,43 @@ public final class MainActivity extends Activity {
             return removed;
         }
 
+        @JavascriptInterface
+        public String saveDownload(String filename, String mimeType, String base64Payload) {
+            if (filename == null || base64Payload == null || base64Payload.isEmpty()) return "";
+            String safeName = filename.replaceAll("[^A-Za-z0-9._\\u4e00-\\u9fa5-]", "_");
+            if (safeName.isEmpty()) safeName = "cfw-file.bin";
+            String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "application/octet-stream" : mimeType.trim();
+            try {
+                byte[] bytes = Base64.decode(base64Payload, Base64.DEFAULT);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    values.put(android.provider.MediaStore.Downloads.MIME_TYPE, safeMime);
+                    values.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/chat-for-world");
+                    ContentResolver resolver = context.getContentResolver();
+                    Uri uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) return "";
+                    try (OutputStream out = resolver.openOutputStream(uri)) {
+                        if (out == null) return "";
+                        out.write(bytes);
+                        out.flush();
+                    }
+                    return "Downloads/chat-for-world/" + safeName;
+                }
+                java.io.File dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (dir == null) dir = context.getFilesDir();
+                java.io.File outFile = new java.io.File(dir, safeName);
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                return outFile.getAbsolutePath();
+            } catch (Exception error) {
+                Log.w("CfwNative", "saveDownload failed: " + error.getMessage());
+                return "";
+            }
+        }
+
         private static boolean validName(String name) {
             return name != null && name.matches("[A-Za-z0-9._-]{1,64}");
         }

@@ -894,6 +894,11 @@ async function exportMobileLocalBackup(event){
     const pkg=await MobileNet.exportLocalBackup(pwd,extra);
     const json=JSON.stringify(pkg,null,2);
     const filename=`cfw-backup-${(state.me.name||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
+    if(window.CfwNative&&typeof window.CfwNative.saveDownload==='function'){
+      const b64=btoa(unescape(encodeURIComponent(json)));
+      const savedPath=window.CfwNative.saveDownload(filename,'application/json',b64);
+      if(savedPath){closeModal();showToast(`迁移包已保存到 ${savedPath}`);return}
+    }
     const blob=new Blob([json],{type:'application/json'});
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=url;a.download=filename;a.click();

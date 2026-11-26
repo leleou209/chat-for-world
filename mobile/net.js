@@ -159,8 +159,8 @@
     localStorage.removeItem(ID_KEY);
   }
   NET.setAccountScope = function (scopeId) {
-    const clean = String(scopeId || 'default').trim().replace(/[^a-zA-Z0-9_-]/g, '') || 'default';
-    ID_KEY = clean === 'default' ? 'cfw-mobile-identity-v1' : ('cfw-mobile-identity-v1::' + clean);
+    const clean = String(scopeId || 'default').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+    ID_KEY = clean === 'default' ? 'cfw-mobile-identity-v1' : ('cfw-mobile-identity-v1.' + clean);
     NET.identity = null;
     NET.sessionToken = null;
     NET.sessionExpiresAt = 0;
