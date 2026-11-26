@@ -1,0 +1,16 @@
+[Unit]
+Description=Chat For World Linux Micro-Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/cfw-server
+EnvironmentFile=/opt/cfw-server/cfw.env
+ExecStart=/usr/bin/node /opt/cfw-server/node-server.mjs
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

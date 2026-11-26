@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+// chat for world · Linux 独立微服务器运行时（零第三方依赖，直接运行 server/src/worker.js + 6 DO）
+//
+// 环境变量：
+//   PORT=8787  HOST=0.0.0.0  DATA_DIR=./data
+//   CFW_NODE_ID=bj-hub  CFW_ROLE=center|worker  CFW_MODULES=center,federation  CFW_UNIT_TYPE=linux-3core
+//   CFW_INIT_CORES=3  CFW_ENV=production
+//   ADMIN_RESET_TOKEN=<secret>  SESSION_SECRET=<secret>
+//   CFW_PEERS=sg-edge=http://1.2.3.4:8787 (可选，启动时自动登记初始直连邻居)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import worker from './src/worker.js';
+import { RegistryDO, SignalDO, RelayDO } from './src/dos.js';
+import { AdminDO } from './src/admin-do.js';
+import { NickIndexDO } from './src/nick-index-do.js';
+import { AliasDO } from './src/alias-do.js';
+import { hasModule, nodeCapabilities } from './src/modules.js';
+import { persistentNamespaceFor, upgradeHttpToWebSocket } from './node-storage.mjs';
+
+const PORT = Number(process.env.PORT || 8787);
+const HOST = String(process.env.HOST || '0.0.0.0');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, 'data'));
+const INIT_CORES = Math.max(0, Number(process.env.CFW_INIT_CORES || 1));
+
+// 若未显式传入令牌，首次启动自动生成并持久化在 DATA_DIR/secrets.json（绝不写进仓库）
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const secretFile = path.join(DATA_DIR, 'secrets.json');
+let persistedSecrets = {};
+try {
+  if (fs.existsSync(secretFile)) persistedSecrets = JSON.parse(fs.readFileSync(secretFile, 'utf8'));
+} catch { /* ignore */ }
+
+const ADMIN_RESET_TOKEN = process.env.ADMIN_RESET_TOKEN || persistedSecrets.ADMIN_RESET_TOKEN || crypto.randomBytes(24).toString('hex');
+const SESSION_SECRET = process.env.SESSION_SECRET || persistedSecrets.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+if (!persistedSecrets.ADMIN_RESET_TOKEN || !persistedSecrets.SESSION_SECRET) {
+  fs.writeFileSync(secretFile, JSON.stringify({ ADMIN_RESET_TOKEN, SESSION_SECRET }, null, 2), { mode: 0o600 });
+}
+
+const env = {
+  ADMIN_RESET_TOKEN,
+  SESSION_SECRET,
+  CFW_ENV: process.env.CFW_ENV || 'production',
+  CFW_NODE_ID: process.env.CFW_NODE_ID || 'linux-unit',
+  CFW_ROLE: process.env.CFW_ROLE || 'center',
+  CFW_MODULES: process.env.CFW_MODULES || (process.env.CFW_ROLE === 'worker' ? '' : 'center,federation'),
+  CFW_UNIT_TYPE: process.env.CFW_UNIT_TYPE || (INIT_CORES > 1 ? `linux-${INIT_CORES}core` : 'linux-solo')
+};
+
+const namespaces = [
+  ['REGISTRY', RegistryDO],
+  ['ADMIN', AdminDO],
+  ['NICKINDEX', NickIndexDO],
+  ['ALIAS', AliasDO],
+  ['SIGNAL', SignalDO],
+  ['RELAY', RelayDO]
+];
+for (const [name, Cls] of namespaces) {
+  env[name] = persistentNamespaceFor(Cls, name, DATA_DIR, env);
+}
+
+// 兼容 Cloudflare Workers 全局 WebSocketPair：在 HTTP upgrade 时按请求临时注入当前升级后的 socket
+let activeUpgradeSocket = null;
+globalThis.WebSocketPair = class NodeWebSocketPair {
+  constructor() {
+    const ws = activeUpgradeSocket;
+    activeUpgradeSocket = null;
+    this[0] = ws; // client side placeholder
+    this[1] = ws; // server side consumed by RouterDO
+  }
+};
+
+// 首次启动且为 center 角色时，若成员表为空则按 CFW_INIT_CORES 初始化分片
+if (hasModule(env, 'center') && INIT_CORES > 0) {
+  const admin = env.ADMIN.instantiate('global');
+  const curRes = await admin.fetch(new Request('https://do/admin/cluster', {
+    method: 'GET',
+    headers: { 'x-internal-admin': ADMIN_RESET_TOKEN }
+  }));
+  const cur = await curRes.json().catch(() => null);
+  if (cur && cur.ok && Array.isArray(cur.servers) && cur.servers.length === 0) {
+    for (let r = 1; r <= INIT_CORES; r++) {
+      await admin.fetch(new Request('https://do/admin/cluster/join', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-internal-admin': ADMIN_RESET_TOKEN },
+        body: JSON.stringify({ rank: r })
+      }));
+    }
+  }
+}
+
+// 启动时按 CFW_PEERS=id=http://host:port,... 登记初始直连邻居
+if (hasModule(env, 'federation') && process.env.CFW_PEERS) {
+  for (const raw of String(process.env.CFW_PEERS).split(',')) {
+    const idx = raw.indexOf('=');
+    if (idx <= 0) continue;
+    const peerId = raw.slice(0, idx).trim();
+    const endpoint = raw.slice(idx + 1).trim();
+    if (!peerId || !endpoint) continue;
+    await worker.fetch(new Request(`http://127.0.0.1:${PORT}/federation/peers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_RESET_TOKEN },
+      body: JSON.stringify({ action: 'upsert', peerId, endpoint })
+    }), env);
+  }
+}
+
+// 读取静态管理台（若存在）
+const consolePath = path.resolve(import.meta.dirname, '..', 'admin-console', 'unit.html');
+const fallbackConsolePath = path.resolve(import.meta.dirname, 'console.html');
+let consoleHtml = null;
+if (fs.existsSync(consolePath)) consoleHtml = fs.readFileSync(consolePath, 'utf8');
+else if (fs.existsSync(fallbackConsolePath)) consoleHtml = fs.readFileSync(fallbackConsolePath, 'utf8');
+
+function clientIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
+  return (req.socket && req.socket.remoteAddress) || '127.0.0.1';
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || ('127.0.0.1:' + PORT)}`);
+
+  if (url.pathname === '/console' || url.pathname === '/console/') {
+    if (!hasModule(env, 'center') || !consoleHtml) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'console not enabled on this node' }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(consoleHtml);
+    return;
+  }
+
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const bodyBuf = Buffer.concat(chunks);
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
+  }
+  headers.set('cf-connecting-ip', clientIp(req));
+
+  try {
+    const workerRes = await worker.fetch(new Request(url.toString(), {
+      method: req.method,
+      headers,
+      body: ['GET', 'HEAD'].includes(req.method) ? undefined : bodyBuf
+    }), env);
+    res.writeHead(workerRes.status, Object.fromEntries(workerRes.headers.entries()));
+    res.end(Buffer.from(await workerRes.arrayBuffer()));
+  } catch (err) {
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: String(err && err.message || err) }));
+  }
+});
+
+// 真实 WebSocket 升级（/signal/ws 与 /relay/ws）
+server.on('upgrade', async (req, socket) => {
+  const url = new URL(req.url, `http://${req.headers.host || ('127.0.0.1:' + PORT)}`);
+  if (!url.pathname.startsWith('/signal/ws') && !url.pathname.startsWith('/relay/ws')) {
+    socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  const ws = upgradeHttpToWebSocket(req, socket);
+  if (!ws) return;
+  activeUpgradeSocket = ws;
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
+  }
+  headers.set('upgrade', 'websocket');
+  headers.set('cf-connecting-ip', clientIp(req));
+  try {
+    const resp = await worker.fetch(new Request(url.toString(), { method: 'GET', headers }), env);
+    if (resp.status !== 101 && resp.status !== 200) {
+      ws.close(1008, 'rejected');
+    }
+  } catch {
+    ws.close(1011, 'internal error');
+  } finally {
+    activeUpgradeSocket = null;
+  }
+});
+
+function shutdown() {
+  for (const [name] of namespaces) env[name].flushAll();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+server.listen(PORT, HOST, () => {
+  console.log('CFW_LINUX_SERVER_READY', JSON.stringify({
+    listen: `http://${HOST}:${PORT}`,
+    dataDir: DATA_DIR,
+    ...nodeCapabilities(env)
+  }));
+});

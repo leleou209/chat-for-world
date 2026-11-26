@@ -7,13 +7,20 @@
   "main": "main.js",
   "scripts": {
     "dev": "electron .",
-    "dist": "electron-builder --win nsis portable"
+    "dist": "electron-builder --win nsis portable",
+    "dist:linux": "electron-builder --linux AppImage deb"
   },
   "build": {
     "appId": "world.chatfor.app",
     "productName": "chat for world",
     "directories": { "output": "dist" },
     "files": ["main.js", "preload.js", "identity.js", "local-backup.js", "appstore.js", "attachments.js", "profiles.js", "build/**/*", "renderer/**/*"],
+    "linux": {
+      "target": [{ "target": "AppImage", "arch": ["x64"] }, { "target": "deb", "arch": ["x64"] }],
+      "category": "Network",
+      "icon": "build/icon-v2.png",
+      "artifactName": "chat-for-world-linux-${version}.${ext}"
+    },
     "win": {
       "target": [{ "target": "zip", "arch": ["x64"] }],
       "icon": "build/icon-v2.ico",
