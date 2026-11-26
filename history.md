@@ -6,6 +6,14 @@
 
 ### 2026-11-26
 
+- **建构 125 · 真机双端联测（Windows Electron + Android 16 ↔ Cloudflare Staging）暴露并修复移动端 2 处鉴权接线缺陷**（双设备通过 · 联调验证）
+  - 问题定位（真机实测暴露）：
+    1. `mobile/app.js` 在首启/切换自定义服务地址时未同步调用 `MobileNet.setApi(API)`，导致注册阶段的 `MobileNet.authenticate(true)` 误打向官方默认网关而非目标 Staging 服务；
+    2. `mobile/app.js` 内 `startMobileNetwork()`（带 `code` 的 `/registry/identity`）、`/registry/heartbeat`、`/registry/devices*`、`/signal/notify-add`、`/registry/bootstrap`、`/registry/unbootstrap`、`saveRecovery` 共 9 处 `fetch()` 未携带 X25519 Session `Authorization: Bearer` 头，在开启 `SESSION_SECRET` 的真实 Cloudflare Staging 上触发 401。
+  - 修复：在 `mobile/app.js` 落地统一鉴权请求封装 `mobFetch()`（自动同步 `MobileNet.setApi(API)`、附加 `MobileNet.authHeaders()`、遇到 401 自动触发 `MobileNet.authenticate(true)` 重试一次）并覆盖全部 9 处受保护端点。
+  - 真机双端实测（Windows Electron `--cfw-profile` + 已连接 Android 16 真机 `iPA2575` WebView ↔ 线上 `chat-for-world-server-staging.leleou209.workers.dev`，**12/12 全通过**）：双端注册与分组路由号/`12 位 CFW 身份码凭证`展示、X25519 握手签发 Session Token、4 条 WebSocket（双端 Signal + Relay）同时在线、昵称+验证码加好友（G4-K11）实时推送、双向 E2E 加密消息中继收发、**WebRTC P2P DataChannel 直连建立（`status: direct`, `ice: connected`, `dc: open`）与 P2P 直连 E2E 消息送达**、桌面端可视化 `/login`（`submitDesktopCredLogin`）拦截错字 12 位身份码凭证并成功以正确 12 位身份码凭证接入移动端账号。
+  - 边界：Android 设备弹出系统 USB 安装拦截窗未自动覆写已装 APK，联测过程在真机 WebView 会话内以等效 `mobFetch` 拦截验证，修复代码已落盘并重建 Debug APK；Staging 仅用于联测，未动 `production`。
+
 - **建构 124 · 双端 12 位身份码凭证 UI、桌面端可视化 `/login` 表单与 `displayRouteId` 分组接入**（局部验证）
   - 桌面端（`client/renderer/index.html`、`client/renderer/js/app.js`）：设置页「身份与设备」新增 12 位 `CFW` 身份码凭证只读框 + 一键复制、可视化「使用 12 位身份码凭证接入已有云端身份」表单（`submitDesktopCredLogin`，彻底补齐 `A-015` UI 入口）；首启向导与设置页路由号统一走 `displayRouteId()` 按 `服务器号 3+3` 分组渲染，并持久化服务端签发的 `credentialCode`。
   - 移动端（`mobile/app.js`）：账号抽屉展示分组后的路由号与「12 位身份码凭证」一键复制项；注册链路在 `/identity` 之后自动完成 `MobileNet.authenticate()` 握手并带 Bearer Token 调 `/bootstrap`，适配开启 `SESSION_SECRET` 的 Staging/Production 集群。

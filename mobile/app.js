@@ -188,6 +188,18 @@ function markMobileAttachmentFailed(fileId){
 }
 let API=localStorage.getItem(API_KEY)||DEFAULT_API;
 if(API===LEGACY_API){API=DEFAULT_API;localStorage.setItem(API_KEY,API)}
+if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);
+async function mobFetch(url,opts={}){
+  if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);
+  const auth=window.MobileNet&&MobileNet.authHeaders?MobileNet.authHeaders():{};
+  let res=await fetch(url,{...opts,headers:{...(opts.headers||{}),...auth}});
+  if(res.status===401&&window.MobileNet&&state.me&&state.me.code&&MobileNet.authenticate){
+    MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,deviceId:state.me.deviceId});
+    const tok=await MobileNet.authenticate(true).catch(()=>null);
+    if(tok)res=await fetch(url,{...opts,headers:{...(opts.headers||{}),authorization:'Bearer '+tok}});
+  }
+  return res;
+}
 
 function friend(id){return state.friends.find(f=>f.id===id)}
 function showToast(message,error=false){const root=document.getElementById('toastRoot'),el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;root.appendChild(el);setTimeout(()=>el.remove(),2400)}
@@ -408,7 +420,7 @@ function updateHeader(){
 }
 let mobileHeartbeatTimer=null;
 function sendMobileHeartbeat(){
-  if(state.me.code&&state.me.bootstrapped)fetch(`${API}/registry/heartbeat`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'})}).catch(()=>{});
+  if(state.me.code&&state.me.bootstrapped)mobFetch(`${API}/registry/heartbeat`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'})}).catch(()=>{});
 }
 function restartMobileHeartbeat(){
   clearInterval(mobileHeartbeatTimer);
@@ -417,7 +429,7 @@ function restartMobileHeartbeat(){
 function mobileFriendByFp(fp){return state.friends.find(f=>f.real&&f.fp===fp)}
 async function syncOwnDeviceSessions(){
   if(!state.me||!state.me.code||!window.MobileNet)return;
-  const response=await fetch(`${API}/registry/devices?code=${encodeURIComponent(state.me.code)}`);
+  const response=await mobFetch(`${API}/registry/devices?code=${encodeURIComponent(state.me.code)}`);
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data||!data.ok)throw new Error(data&&data.error||`HTTP ${response.status}`);
   const devices=Array.isArray(data.devices)?data.devices:[],seen=new Set();
@@ -559,7 +571,7 @@ async function startMobileNetwork(){
   try{
     const id=await MobileNet.ensureIdentity();
     state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
-    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    const identityResponse=await mobFetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
     const identity=await identityResponse.json();
     if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
     if(identity.previousCode)await applyMobileRouteChange(identity,{reconnect:false});
@@ -778,7 +790,7 @@ function renderMobileDevices(devices){
 async function refreshMobileDevices(){
   const box=document.getElementById('mobileDeviceList');if(!box||!state.me.code)return;
   box.innerHTML='<div class="empty">正在读取设备…</div>';
-  try{const response=await fetch(`${API}/registry/devices?code=${encodeURIComponent(state.me.code)}`),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);renderMobileDevices(Array.isArray(data.devices)?data.devices:[])}catch(error){box.innerHTML='<div class="empty">读取设备失败：'+esc(error.message)+'</div>'}
+  try{const response=await mobFetch(`${API}/registry/devices?code=${encodeURIComponent(state.me.code)}`),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);renderMobileDevices(Array.isArray(data.devices)?data.devices:[])}catch(error){box.innerHTML='<div class="empty">读取设备失败：'+esc(error.message)+'</div>'}
 }
 function openDevices(){
   openModal(`<div class="modal-top"><h2>设备管理</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>同一账号最多登录 2 台 Windows 和 2 台 Android。撤销后设备下次上线需要重新登记。</p><div id="mobileDeviceList" class="device-list-mobile"><div class="empty">正在读取设备…</div></div><button class="modal-secondary" type="button" data-action="refresh-devices">刷新设备</button>`);
@@ -787,12 +799,12 @@ function openDevices(){
 async function renameMobileDevice(id){
   const next=window.prompt('设备名称','我的设备');if(next===null)return;
   const label=next.trim();if(!label){showToast('设备名称不能为空',true);return}
-  try{const response=await fetch(`${API}/registry/devices/rename`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:id,deviceLabel:label})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);await refreshMobileDevices();await syncOwnDeviceSessions();showToast('设备名称已更新')}catch(error){showToast(`设备重命名失败：${error.message}`,true)}
+  try{const response=await mobFetch(`${API}/registry/devices/rename`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:id,deviceLabel:label})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);await refreshMobileDevices();await syncOwnDeviceSessions();showToast('设备名称已更新')}catch(error){showToast(`设备重命名失败：${error.message}`,true)}
 }
 async function revokeMobileDevice(id){
   if(id===state.me.deviceId){showToast('当前设备不能在本机撤销',true);return}
   if(!window.confirm('撤销此设备？它下次上线需要重新登记。'))return;
-  try{const response=await fetch(`${API}/registry/devices/revoke`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:id})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);await refreshMobileDevices();await syncOwnDeviceSessions();showToast('设备已撤销')}catch(error){showToast(`设备撤销失败：${error.message}`,true)}
+  try{const response=await mobFetch(`${API}/registry/devices/revoke`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:id})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);await refreshMobileDevices();await syncOwnDeviceSessions();showToast('设备已撤销')}catch(error){showToast(`设备撤销失败：${error.message}`,true)}
 }
 function socketState(socket){return !socket?'未启动':(['CONNECTING','OPEN','CLOSING','CLOSED'][socket.readyState]||'未知')}
 function openDiagnostics(){
@@ -808,7 +820,7 @@ async function saveRecovery(event){
   if(password.length<8||password!==confirm){showToast(password!==confirm?'两次输入的密码不一致':'登录密码至少需要 8 位',true);return}
   button.disabled=true;button.textContent='正在加密保存…';
   try{
-    const recovery=await MobileNet.createRecovery(password),response=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,password,recovery,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'})}),data=await response.json();
+    const recovery=await MobileNet.createRecovery(password),response=await mobFetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,password,recovery,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'})}),data=await response.json();
     if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);
     if(data.previousCode)await applyMobileRouteChange(data);
     closeModal();showToast('登录密码已更新，可用于新设备恢复','ok');
@@ -838,7 +850,7 @@ async function setupAccount(event){
     const identity=await identityResponse.json();
     if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
     if(identity.previousCode)await applyMobileRouteChange(identity,{reconnect:false});
-    if(window.MobileNet){MobileNet.setMe({code:identity.code,fp:state.me.fp,pub:state.me.pub,deviceId:localIdentity.deviceId});await MobileNet.authenticate(true).catch(()=>null);}
+    if(window.MobileNet){MobileNet.setApi(API);MobileNet.setMe({code:identity.code,fp:state.me.fp,pub:state.me.pub,deviceId:localIdentity.deviceId});await MobileNet.authenticate(true).catch(()=>null);}
     const bootAuth=window.MobileNet&&MobileNet.authHeaders?MobileNet.authHeaders():{};
     const bootstrapResponse=await fetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json',...bootAuth},body:JSON.stringify({code:identity.code,nick,vc})});
     const bootstrap=await bootstrapResponse.json();
@@ -858,7 +870,7 @@ async function loginAccount(event){
     if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);
     const id=isCred?await MobileNet.ensureIdentity():await MobileNet.restoreRecovery(data.recovery,password,data.fp);
     if(data.previousCode)await applyMobileRouteChange(data,{reconnect:false});
-    if(window.MobileNet){MobileNet.setMe({code:data.code,fp:id.fp,pub:id.pub,deviceId:id.deviceId});await MobileNet.authenticate(true).catch(()=>null);}
+    if(window.MobileNet){MobileNet.setApi(API);MobileNet.setMe({code:data.code,fp:id.fp,pub:id.pub,deviceId:id.deviceId});await MobileNet.authenticate(true).catch(()=>null);}
     const authHdr=window.MobileNet&&MobileNet.authHeaders?MobileNet.authHeaders():{};
     const deviceResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json',...authHdr},body:JSON.stringify({code:data.code||undefined,fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
     const deviceData=await deviceResponse.json();
@@ -888,7 +900,7 @@ async function sendFriendRequest(event){
     const verified=await verifyResponse.json();
     if(!verifyResponse.ok||!verified.ok)throw new Error(verified.error||`HTTP ${verifyResponse.status}`);
     status.textContent='验证码正确，正在发送好友请求…';
-    const notifyResponse=await fetch(`${API}/signal/notify-add`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fromFp:state.me.fp,fromCode:state.me.code||null,fromNick:state.me.name,fromPub:state.me.pub||null,toNick:r.nick,vc})});
+    const notifyResponse=await mobFetch(`${API}/signal/notify-add`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fromFp:state.me.fp,fromCode:state.me.code||null,fromNick:state.me.name,fromPub:state.me.pub||null,toNick:r.nick,vc})});
     const notified=await notifyResponse.json();
     if(!notifyResponse.ok||!notified.ok)throw new Error(notified.error||`HTTP ${notifyResponse.status}`);
     const id=`remote-${r.fp.replace(/[^A-Z0-9]/gi,'').slice(0,20)}`;
@@ -903,9 +915,9 @@ async function saveBootstrap(event){
   if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return}
   if(!state.me.code){showToast('当前身份尚未注册，请先完成首次注册',true);return}
   button.disabled=true;button.textContent='正在保存…';
-  try{const response=await fetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,nick,vc})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);state.me.name=nick;state.me.vc=vc||null;state.me.bootstrapped=true;persist();closeModal();render();showToast('公开资料已同步到服务器')}catch(error){button.disabled=false;button.textContent='保存自举状态';showToast(error.message==='nick already in use'?'这个昵称已被占用，请换一个':`保存失败：${error.message}`,true)}}
+  try{const response=await mobFetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,nick,vc})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);state.me.name=nick;state.me.vc=vc||null;state.me.bootstrapped=true;persist();closeModal();render();showToast('公开资料已同步到服务器')}catch(error){button.disabled=false;button.textContent='保存自举状态';showToast(error.message==='nick already in use'?'这个昵称已被占用，请换一个':`保存失败：${error.message}`,true)}}
 async function cancelBootstrap(){
-  if(state.me.code){try{await fetch(`${API}/registry/unbootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code})})}catch(e){}}
+  if(state.me.code){try{await mobFetch(`${API}/registry/unbootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code})})}catch(e){}}
   state.me.bootstrapped=false;persist();closeModal();render();showToast('已取消公开自举')
 }
 function saveSpace(){const nick=document.getElementById('spaceNick').value.trim(),sign=document.getElementById('spaceSign').value.trim();if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return}state.me.name=nick;state.me.sign=sign||'未设置签名';localStorage.setItem('cfw-mobile-nick',nick);persist();render();showToast('空间资料已保存')}
@@ -973,7 +985,7 @@ function handleAction(target){
   if(action==='account-switch')return openAccountSwitch();
   if(action==='reset-local')return resetLocalData();
   if(action==='cancel-bootstrap')return cancelBootstrap();
-  if(action==='reset-api'){API=DEFAULT_API;localStorage.removeItem(API_KEY);closeModal();render();return showToast('已恢复官方服务')}
+  if(action==='reset-api'){API=DEFAULT_API;localStorage.removeItem(API_KEY);if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);closeModal();render();return showToast('已恢复官方服务')}
   if(action==='chat-back'){state.chatId=null;renderChat();return}
   if(action==='pick-file'){document.getElementById('mobileFileInput').click();return}
   if(action==='save-space')return saveSpace();
@@ -990,7 +1002,7 @@ document.addEventListener('click',event=>{
   if(target.dataset.contactFilter){state.contactFilter=target.dataset.contactFilter;renderContacts();return}
   handleAction(target);
 });
- document.addEventListener('submit',event=>{if(event.target.id==='composer')sendMessage(event);if(event.target.id==='setupForm')setupAccount(event);if(event.target.id==='loginForm')loginAccount(event);if(event.target.id==='recoveryForm')saveRecovery(event);if(event.target.id==='bootstrapForm')saveBootstrap(event);if(event.target.id==='friendAddForm')sendFriendRequest(event);if(event.target.id==='searchForm'){event.preventDefault();searchServer()}if(event.target.id==='settingsForm'){event.preventDefault();const value=document.getElementById('apiInput').value.trim().replace(/\/$/,'');if(!/^https?:\/\//i.test(value)){showToast('服务地址需要以 http:// 或 https:// 开头',true);return}API=value;localStorage.setItem(API_KEY,API);closeModal();render();showToast('服务地址已保存')}});
+ document.addEventListener('submit',event=>{if(event.target.id==='composer')sendMessage(event);if(event.target.id==='setupForm')setupAccount(event);if(event.target.id==='loginForm')loginAccount(event);if(event.target.id==='recoveryForm')saveRecovery(event);if(event.target.id==='bootstrapForm')saveBootstrap(event);if(event.target.id==='friendAddForm')sendFriendRequest(event);if(event.target.id==='searchForm'){event.preventDefault();searchServer()}if(event.target.id==='settingsForm'){event.preventDefault();const value=document.getElementById('apiInput').value.trim().replace(/\/$/,'');if(!/^https?:\/\//i.test(value)){showToast('服务地址需要以 http:// 或 https:// 开头',true);return}API=value;localStorage.setItem(API_KEY,API);if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);closeModal();render();showToast('服务地址已保存')}});
  document.getElementById('serverStatus').addEventListener('click',openSettings);
  document.getElementById('accountButton').addEventListener('click',openAccountDrawer);
 document.getElementById('modalRoot').addEventListener('click',event=>{if(event.target===event.currentTarget)closeModal()});
