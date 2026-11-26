@@ -230,7 +230,7 @@ G3 包含两个相互关联的工作流：
 | G3-A05 | 前台/后台、锁屏、进程重启、网络变化监听和连接恢复 | 局部验证 | `MainActivity.java` 系统 `NetworkCallback` → WebView 恢复通知；`scripts/preflight.ps1` 已加入 ADB 前后台恢复检查，证据见 `output/verification/G5/20260902-plan-check/result.json`；20260911 实机已验证锁屏/切后台 65s 后信令自动恢复与补收、飞行模式断网恢复；进程回收、换网仍待补 |
 | G3-A06 | FCM 仅接入视频电话等紧急控制请求和安全提醒 | 未开始 | 通知白名单、无文字正文负向测试 |
 | G3-A07 | 系统分享、相册权限、文件选择器、下载管理和本地附件目录 | 局部验证 | `scripts/test-android-file-chooser.mjs`、`scripts/test-mobile-file-share.mjs`、`output/verification/G3/20260902-android-file-chooser/result.json`、`output/verification/G3/20260902-mobile-file-share/result.json`；原生文件选择器、`content://` 读取授权、取消/替换/销毁回调和已落盘附件的 Web Share API 入口已做静态与构建检查；真实分享面板、下载管理、运行时媒体权限和本地附件目录仍待补 |
-| G3-A08 | 生成签名 release APK/AAB，Debug APK 保留为联调产物 | 未开始 | 签名校验、安装器信息和 SHA-256 |
+| G3-A08 | 生成签名 release APK/AAB，Debug APK 保留为联调产物 | 局部验证 | **建构 133 落地**：本机仓库外生成 2048 位 RSA 正式签名密钥库（`~/.cfw-keys/cfw-release.jks`，`android/keystore.properties` 已入 `.gitignore`），`android/app/build.gradle` 接入 `signingConfigs.release`，`scripts/build-all.ps1` 同步输出 `release/latest/android/chat-for-world-mobile-release.apk` 并纳入 `verify-release.ps1` SHA-256 清单校验。干净真机安装验收仍待补 |
 
 ### 5.4 G3 出口检查
 

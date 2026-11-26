@@ -6,6 +6,11 @@
 
 ### 2026-11-26
 
+- **建构 133 · G3-A08 Android 正式签名 Release APK + Cloudflare `production` 集群上线与实网 10/10 验收**（局部验证）
+  - Android 签名发布链（`G3-A08`）：仓库外生成 2048 位 RSA 正式签名密钥库（`~/.cfw-keys/cfw-release.jks`），`.gitignore` 屏蔽 `android/keystore.properties` 与 `*.jks`/`*.keystore`；`android/app/build.gradle` 接入条件签名配置；`scripts/build-all.ps1` 自动构建并输出签名版 `release/latest/android/chat-for-world-mobile-release.apk`。
+  - Cloudflare `production` 集群上线：`chat-for-world-server`（`https://chat-for-world-server.leleou209.workers.dev`，Version `7aa0d443-5b80-495f-89d8-b2898b24a6e9`）已完成 6 个 SQLite DO 迁移（`v1–v4`）并配置 `SESSION_SECRET` 与 `ADMIN_RESET_TOKEN`；实网通过 `LIVE-01..LIVE-09` 全链路验收（3 台分片 rank 1/2/3、无密码注册与 12 位身份码凭证、X25519 Session Token 401/403 门禁、1 路昵称搜索与 `notify-add`、第二台设备登录、脱敏审计零泄露）并实测验证生产防误删守卫（`x-admin-confirm: reset-production`），验后清理 2 个测试账号并保留 rank 1/2/3 生产就绪态。
+  - 统一产物：`release/latest/` 重新构建全部 6 个产物（Windows Setup/Portable/Launcher + Android Debug/Release APK + Backend ZIP）并通过 `verify-release.ps1` 全量 SHA-256 校验（`sourceDirty: false`）。
+
 - **建构 132 · G3-A07 Android 原生下载落盘桥接（`MediaStore.Downloads`）与多账户 Keystore 槽位命名对齐**（局部验证）
   - Android 壳（`MainActivity.java`）：`CfwNative` 新增 `saveDownload(filename, mimeType, base64)`，在 Android 10–16（API 29+）通过 `MediaStore.Downloads` 免危险权限直接落盘至 `Downloads/chat-for-world/`（旧系统回退应用私有下载目录）；移动端导出 `.cfwbackup.json` 本地迁移包优先走原生落盘。
   - Keystore 槽位对齐：`mobile/net.js` 多账户槽位分隔符由 `::` 改为 `.`（`cfw-mobile-identity-v1.<id>`），严格匹配 `MainActivity.validName([A-Za-z0-9._-]{1,64})`；`scripts/test-multi-account.mjs` 增加正则断言。

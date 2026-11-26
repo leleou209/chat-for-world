@@ -145,6 +145,16 @@ if (-not $SkipAndroid) {
   $apkCopy = Join-Path $androidOutput 'chat-for-world-mobile-debug.apk'
   Copy-Item -LiteralPath $apk -Destination $apkCopy -Force
   Add-Artifact $apkCopy 'android' 'debug-apk'
+  $keystoreProps = Join-Path $androidRoot 'keystore.properties'
+  if (Test-Path -LiteralPath $keystoreProps) {
+    Invoke-Checked -File $gradle -Arguments @('assembleRelease', '--quiet') -WorkingDirectory $androidRoot
+    $relApk = Join-Path $androidRoot 'app/build/outputs/apk/release/app-release.apk'
+    if (Test-Path -LiteralPath $relApk) {
+      $relCopy = Join-Path $androidOutput 'chat-for-world-mobile-release.apk'
+      Copy-Item -LiteralPath $relApk -Destination $relCopy -Force
+      Add-Artifact $relCopy 'android' 'release-apk'
+    }
+  }
 }
 
 if (-not $SkipBackend) {
