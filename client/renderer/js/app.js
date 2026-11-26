@@ -1594,9 +1594,9 @@ async function connectServer(i){
       if(hb.nick)s.cloudNick=hb.nick;
     }catch(e){}
     if(window.NET&&me.code){
-      NET.stop&&NET.stop();
       NET.setMe({code:me.code,fp:me.fp,nick:s.cloudNick||me.localNick||me.nick,pub:me.pub,deviceId:me.deviceId});
-      NET.init({code:me.code,fp:me.fp,deviceId:me.deviceId});
+      if(NET.switchServerTransport)NET.switchServerTransport({api:API,code:me.code,fp:me.fp,deviceId:me.deviceId});
+      else NET.init({code:me.code,fp:me.fp,deviceId:me.deviceId});
       syncOwnDeviceSessions().catch(()=>{});
     }
     closeModal('m-settings');renderIdentity();renderServers();persistState();

@@ -9,7 +9,8 @@
     sessionToken: null,
     sessionExpiresAt: 0,
     signalWs: null, relayWs: null,
-    peers: {},      // fp -> {pc, dc, status}
+    serverConns: {}, // wsId -> { wsId, api, code, deviceId, sessionToken, sessionExpiresAt, signalWs, relayWs, started }
+    peers: {},      // fp -> {pc, dc, status}（本地直连层，独立于任何云端服务器连接）
     peerCodes: {},  // fp -> 对方路由号（路由用）
     peerDeviceIds: {}, // fp -> 设备级路由目标（自有设备会话使用）
     peerPubs: {},   // fp -> 对方 X25519 公钥（ECDH 用）
@@ -106,10 +107,84 @@
     });
     Object.keys(NET.peerCodes).forEach(fp => NET.connectPeer(fp));
   };
-  NET.stop = function () {
-    NET.started = false;
+  NET.stopServerOnly = function () {
     [NET.signalWs, NET.relayWs].forEach(ws => { try { ws?._cfwRetry && clearTimeout(ws._cfwRetry); if (ws) ws.close(); } catch (e) { } });
     NET.signalWs = NET.relayWs = null;
+    NET.sessionToken = null;
+    NET.sessionExpiresAt = 0;
+  };
+  NET.switchServerTransport = function ({ api, code, fp, deviceId }) {
+    // 切换云端服务器时仅重建云端 WS，绝不关闭已建立的本地 P2P 直连（NET.peers）
+    NET.stopServerOnly();
+    if (api) NET.setApi(api);
+    if (code) NET.init({ code, fp: fp || NET.me.fp, deviceId: deviceId || NET.me.deviceId });
+  };
+  NET.connectCloudWorkspace = function (wsId, { api, code, deviceId } = {}) {
+    if (!wsId || !api || !code) return null;
+    NET.disconnectCloudWorkspace(wsId);
+    const norm = normalizeApi(api);
+    const conn = {
+      wsId, api: norm, code: String(code), deviceId: deviceId || NET.me.deviceId || null,
+      sessionToken: null, sessionExpiresAt: 0, signalWs: null, relayWs: null, started: true
+    };
+    NET.serverConns[wsId] = conn;
+    const openWs = (kind) => {
+      const dev = conn.deviceId ? '&deviceId=' + encodeURIComponent(conn.deviceId) : '';
+      const tok = conn.sessionToken ? '&token=' + encodeURIComponent(conn.sessionToken) : '';
+      const ws = new WebSocket(conn.api.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(conn.code) + dev + tok);
+      ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.from === '__server__') return; m._wsId = wsId; route(m); } catch (err) { } };
+      ws.onerror = () => { try { ws.close(); } catch (e) { } };
+      return ws;
+    };
+    const authAndOpen = async () => {
+      if (window.cfw && window.cfw.crypto && window.cfw.crypto.shared) {
+        try {
+          const chRes = await fetch(conn.api + '/registry/auth/challenge', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ code: conn.code, deviceId: conn.deviceId })
+          });
+          const ch = await chRes.json().catch(() => null);
+          if (chRes.ok && ch && ch.ok) {
+            const sharedB64 = await window.cfw.crypto.shared(ch.serverEphemPub);
+            const proof = await computeAuthProofHex(sharedB64, { challengeId: ch.challengeId, code: ch.code, deviceId: conn.deviceId, nonce: ch.nonce });
+            const vRes = await fetch(conn.api + '/registry/auth/verify', {
+              method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: conn.deviceId, proof })
+            });
+            const v = await vRes.json().catch(() => null);
+            if (vRes.ok && v && v.ok && v.token) {
+              conn.sessionToken = v.token;
+              conn.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
+            }
+          }
+        } catch (e) { }
+      }
+      if (!conn.started || NET.serverConns[wsId] !== conn) return;
+      conn.signalWs = openWs('signal');
+      conn.relayWs = openWs('relay');
+    };
+    authAndOpen();
+    return conn;
+  };
+  NET.disconnectCloudWorkspace = function (wsId) {
+    const conn = NET.serverConns[wsId];
+    if (!conn) return;
+    conn.started = false;
+    [conn.signalWs, conn.relayWs].forEach(ws => { try { ws && ws.close(); } catch (e) { } });
+    delete NET.serverConns[wsId];
+  };
+  NET.listCloudConnections = function () {
+    return Object.values(NET.serverConns).map(c => ({
+      wsId: c.wsId, api: c.api, code: c.code,
+      authenticated: !!c.sessionToken,
+      signalOpen: !!(c.signalWs && c.signalWs.readyState === 1),
+      relayOpen: !!(c.relayWs && c.relayWs.readyState === 1)
+    }));
+  };
+  NET.stop = function () {
+    NET.started = false;
+    NET.stopServerOnly();
+    Object.keys(NET.serverConns).forEach(wsId => NET.disconnectCloudWorkspace(wsId));
     Object.keys(NET.peers).forEach(fp => { try { NET.peers[fp].pc && NET.peers[fp].pc.close(); } catch (e) { } });
     NET.peers = {};
   };

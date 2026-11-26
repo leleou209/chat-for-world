@@ -6,6 +6,10 @@
 
 ### 2026-11-26
 
+- **建构 137 · 网络层解耦：独立本地 P2P 直连层（切服不断 P2P）+ 多云端账户连接池（`serverConns`）**（局部验证）
+  - 双端网络层（`client/renderer/js/net.js`、`mobile/net.js`）：拆分 `stopServerOnly()` 与 `switchServerTransport()`，切服务器仅重建云端 WS，完整保留已建立的本地 P2P `peers`；新增 `connectCloudWorkspace()` / `disconnectCloudWorkspace()` / `listCloudConnections()` 多云端账户并发连接池（各自维护独立 `api`/`code`/`sessionToken`/`signalWs`/`relayWs`）；桌面端 `connectServer()` 改走 `switchServerTransport()`。
+  - 验证：`scripts/test-multi-server-pool.mjs` 在桌面与移动双端均通过（切服不断 P2P、多云端独立连接与独立断开），`node --check`、`check-plan`、`check-terminology` 全绿。
+
 - **建构 136 · `(1 本地 + n 云端)` 同构账户工作区状态模型与本地全局文件视图**（局部验证）
   - 固化裁决（`appeal.md`）：记录用户手绘架构——`1 本地账户 1:n 对应 n 云端服务器账户`，所有账户各自拥有独立的 `空间 + 联系人 + 会话记录`；文件管理由本地账户统一总览本机全部账户文件，云端账户仅看各自文件。
   - 新增 `client/renderer/js/workspaces.js`（并在 `client/renderer/index.html` 引入）：提供同构工作区存储、无损迁移、`switchWorkspace()`、`promoteToLocal()`（云→本升级不混聊天记录）、`visibleFiles()`（本地全量 / 云端隔离）与未读统计。

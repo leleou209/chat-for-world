@@ -17,6 +17,7 @@
     hooks: {},
     signalWs: null,
     relayWs: null,
+    serverConns: {},
     started: false,
     paused: false,
     network: { online: typeof navigator === 'undefined' ? true : navigator.onLine, transport: 'browser' }
@@ -158,6 +159,42 @@
     }
     localStorage.removeItem(ID_KEY);
   }
+  NET.stopServerOnly = function () {
+    [NET.signalWs, NET.relayWs].forEach(socket => {
+      try { socket && socket._cfwRetry && clearTimeout(socket._cfwRetry); socket && socket.close(); } catch (e) {}
+    });
+    NET.signalWs = NET.relayWs = null;
+    NET.sessionToken = null;
+    NET.sessionExpiresAt = 0;
+  };
+  NET.switchServerTransport = function ({ api, code, fp, deviceId }) {
+    NET.stopServerOnly();
+    if (api) NET.setApi(api);
+    if (code) NET.init({ code, fp: fp || NET.me.fp, deviceId: deviceId || NET.me.deviceId });
+  };
+  NET.connectCloudWorkspace = function (wsId, { api, code, deviceId } = {}) {
+    if (!wsId || !api || !code) return null;
+    NET.disconnectCloudWorkspace(wsId);
+    const norm = normalizeApi(api);
+    const conn = { wsId, api: norm, code: String(code), deviceId: deviceId || NET.me.deviceId || null, sessionToken: null, signalWs: null, relayWs: null, started: true };
+    NET.serverConns[wsId] = conn;
+    const dev = conn.deviceId ? '&deviceId=' + encodeURIComponent(conn.deviceId) : '';
+    const openWs = (kind) => {
+      const ws = new WebSocket(conn.api.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(conn.code) + dev);
+      ws.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.from !== '__server__') { m._wsId = wsId; route(m); } } catch (e) {} };
+      return ws;
+    };
+    conn.signalWs = openWs('signal');
+    conn.relayWs = openWs('relay');
+    return conn;
+  };
+  NET.disconnectCloudWorkspace = function (wsId) {
+    const conn = NET.serverConns[wsId];
+    if (!conn) return;
+    conn.started = false;
+    [conn.signalWs, conn.relayWs].forEach(ws => { try { ws && ws.close(); } catch (e) {} });
+    delete NET.serverConns[wsId];
+  };
   NET.setAccountScope = function (scopeId) {
     const clean = String(scopeId || 'default').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
     ID_KEY = clean === 'default' ? 'cfw-mobile-identity-v1' : ('cfw-mobile-identity-v1.' + clean);
