@@ -1,12 +1,18 @@
 package com.chatforworld.mobile;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -24,6 +30,7 @@ import android.view.Window;
 import android.webkit.CookieManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -32,10 +39,17 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -44,11 +58,17 @@ import javax.crypto.spec.GCMParameterSpec;
 
 public final class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 1001;
+    private static final int MEDIA_PERMISSION_REQUEST = 1002;
+    private static final int NOTIFY_PERMISSION_REQUEST = 1003;
     private static final String APP_ASSET_HOST = "appassets.androidplatform.net";
     private static final String KEYSTORE_ALIAS = "cfw.identity.v1";
     private static final String SECRET_PREFS = "cfw-native-secrets";
+    private static final String CHANNEL_MSG = "cfw_msg_v1";
+    private static final String CHANNEL_CALL = "cfw_call_v1";
+    private static final AtomicInteger NOTIFY_ID = new AtomicInteger(2000);
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private PermissionRequest pendingWebPermission;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
 
@@ -74,10 +94,12 @@ public final class MainActivity extends Activity {
         // The system picker returns content:// URIs. Keep content access enabled so
         // WebView can stream the selected file; the picker still grants one URI only.
         settings.setAllowContentAccess(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setTextZoom(100);
         CookieManager.getInstance().setAcceptCookie(true);
+        ensureNotificationChannels();
         webView.addJavascriptInterface(new NativeSecretBridge(this), "CfwNative");
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         registerNetworkCallback();
@@ -111,6 +133,11 @@ public final class MainActivity extends Activity {
                     return false;
                 }
                 return true;
+            }
+
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> handleWebPermissionRequest(request));
             }
 
             @Override
@@ -268,6 +295,99 @@ public final class MainActivity extends Activity {
             return name != null && name.matches("[A-Za-z0-9._-]{1,64}");
         }
 
+        private File vaultDir() {
+            File dir = new File(context.getFilesDir(), "cfw-vault");
+            if (!dir.exists()) dir.mkdirs();
+            return dir;
+        }
+
+        /**
+         * 原生 Keystore AES-256-GCM 加密持久化底座（独立于 WebView localStorage/IndexedDB）。
+         * 避免 Android 存储紧张或 WebView 升级时驱逐账号、凭证、好友和消息账本。
+         */
+        @JavascriptInterface
+        public boolean vaultSet(String key, String clearJson) {
+            if (!validName(key) || clearJson == null || clearJson.length() > 16 * 1024 * 1024) return false;
+            try {
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
+                byte[] encrypted = cipher.doFinal(clearJson.getBytes(StandardCharsets.UTF_8));
+                byte[] packed = new byte[12 + encrypted.length];
+                System.arraycopy(cipher.getIV(), 0, packed, 0, 12);
+                System.arraycopy(encrypted, 0, packed, 12, encrypted.length);
+                File target = new File(vaultDir(), key + ".enc");
+                File tmp = new File(vaultDir(), key + ".enc.tmp");
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    fos.write(packed);
+                    fos.flush();
+                }
+                if (target.exists()) target.delete();
+                return tmp.renameTo(target);
+            } catch (Exception error) {
+                Log.w("CfwNative", "vaultSet failed: " + error.getMessage());
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String vaultGet(String key) {
+            if (!validName(key)) return "";
+            File target = new File(vaultDir(), key + ".enc");
+            if (!target.exists() || !target.isFile()) return "";
+            try (FileInputStream fis = new FileInputStream(target);
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+                byte[] value = bos.toByteArray();
+                if (value.length <= 12) return "";
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(),
+                        new GCMParameterSpec(128, value, 0, 12));
+                return new String(cipher.doFinal(value, 12, value.length - 12), StandardCharsets.UTF_8);
+            } catch (Exception error) {
+                Log.w("CfwNative", "vaultGet failed: " + error.getMessage());
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean vaultDelete(String key) {
+            if (!validName(key)) return false;
+            File target = new File(vaultDir(), key + ".enc");
+            return !target.exists() || target.delete();
+        }
+
+        @JavascriptInterface
+        public boolean notify(String title, String body, String kind) {
+            try {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    return false;
+                }
+                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm == null) return false;
+                String channelId = "call".equals(kind) ? CHANNEL_CALL : CHANNEL_MSG;
+                Intent launch = new Intent(context, MainActivity.class);
+                launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+                PendingIntent pi = PendingIntent.getActivity(context, 0, launch, piFlags);
+                Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? new Notification.Builder(context, channelId)
+                        : new Notification.Builder(context);
+                builder.setSmallIcon(context.getApplicationInfo().icon)
+                        .setContentTitle(title == null || title.isEmpty() ? "chat for world" : title)
+                        .setContentText(body == null ? "" : body)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi);
+                nm.notify(NOTIFY_ID.incrementAndGet(), builder.build());
+                return true;
+            } catch (Exception error) {
+                Log.w("CfwNative", "notify failed: " + error.getMessage());
+                return false;
+            }
+        }
+
         private SecretKey getOrCreateKey() throws Exception {
             KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
             keyStore.load(null);
@@ -282,6 +402,66 @@ public final class MainActivity extends Activity {
                     .setRandomizedEncryptionRequired(true)
                     .build());
             return generator.generateKey();
+        }
+    }
+
+    private void ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                NotificationChannel msgCh = new NotificationChannel(CHANNEL_MSG, "聊天消息", NotificationManager.IMPORTANCE_DEFAULT);
+                NotificationChannel callCh = new NotificationChannel(CHANNEL_CALL, "语音与视频通话", NotificationManager.IMPORTANCE_HIGH);
+                nm.createNotificationChannel(msgCh);
+                nm.createNotificationChannel(callCh);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, NOTIFY_PERMISSION_REQUEST);
+        }
+    }
+
+    private void handleWebPermissionRequest(PermissionRequest request) {
+        if (pendingWebPermission != null) {
+            try { pendingWebPermission.deny(); } catch (Exception ignored) {}
+            pendingWebPermission = null;
+        }
+        List<String> needed = new ArrayList<>();
+        for (String res : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    needed.add(Manifest.permission.CAMERA);
+                }
+            } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    needed.add(Manifest.permission.RECORD_AUDIO);
+                }
+            }
+        }
+        if (needed.isEmpty()) {
+            request.grant(request.getResources());
+            return;
+        }
+        pendingWebPermission = request;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            requestPermissions(needed.toArray(new String[0]), MEDIA_PERMISSION_REQUEST);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == MEDIA_PERMISSION_REQUEST && pendingWebPermission != null) {
+            PermissionRequest req = pendingWebPermission;
+            pendingWebPermission = null;
+            boolean allGranted = grantResults.length > 0;
+            for (int r : grantResults) {
+                if (r != PackageManager.PERMISSION_GRANTED) { allGranted = false; break; }
+            }
+            if (allGranted) req.grant(req.getResources());
+            else req.deny();
         }
     }
 

@@ -239,11 +239,23 @@
     const fp = routePeerKey(m.from, m.fromDeviceId), d = m.data || {};
     if (d.t === 'friend-add') { NET.hooks.onFriendAdd && NET.hooks.onFriendAdd(fp, d.from); return; }
     if (d.t === 'relay') { handleEnvelope(fp, d.env, 'relay'); return; }
+    if (d.t && String(d.t).startsWith('call-')) {
+      if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) return;
+      NET.hooks.onCallSignal && NET.hooks.onCallSignal(fp, d);
+      return;
+    }
     if (d.t === 'sdp' || d.t === 'sdp-a' || d.t === 'ice' || d.t === 'ice-batch') { handleSignal(fp, d); return; }
     if (d.t === 'space') { NET.hooks.onSpace && NET.hooks.onSpace(fp, d.space); return; }
     if (d.t === 'space-req') { NET.hooks.onSpaceReq && NET.hooks.onSpaceReq(fp); return; }
     if (d.t === 'msg' || d.t === 'read' || d.t === 'delivered' || d.t === 'typing') { handleEnvelope(fp, d, 'direct'); return; }
   }
+  NET.canP2PCall = function (fp) {
+    return !!(NET.peerAllowP2P[fp] || String(fp || '').startsWith('self:'));
+  };
+  NET.sendCallSignal = function (fp, data) {
+    if (!NET.canP2PCall(fp)) return Promise.reject(new Error('仅本地信任好友与自有设备支持 P2P 音视频通话'));
+    return signalSend(fp, data);
+  };
 
   /* ---------- E2E 加密（B9） ---------- */
   function b64ToBuf(b) { const s = b.replace(/-/g, '+').replace(/_/g, '/'); const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }

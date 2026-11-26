@@ -6,6 +6,12 @@
 
 ### 2026-11-27
 
+- **建构 146 · 双端 P2P 端到端加密语音/视频通话 + QQ/Telegram 高频消息交互 + 安卓原生 Keystore 加密持久化底座与本地通知**（局部验证）
+  - **安卓原生壳加固（`android/app/src/main/AndroidManifest.xml`、`MainActivity.java`）**：新增硬件级 Keystore AES-256-GCM 加密文件库 `CfwNative.vaultSet/vaultGet/vaultDelete`（落盘 `filesDir/cfw-vault/`，彻底脱离易被系统驱逐的 WebView `localStorage`），新增 WebRTC 摄像头/麦克风运行时权限桥接（`onPermissionRequest` + `setMediaPlaybackRequiresUserGesture(false)`）与原生系统通知栏（`CfwNative.notify`，含消息与来电双通道，不依赖谷歌 FCM）。
+  - **双端 P2P 流式语音/视频通话（`client/renderer/js/call.js`、`mobile/call.js`、`net.js`）**：独立 `RTCPeerConnection` 承载 DTLS-SRTP 加密音视频轨，严格遵守本地信任好友与自有设备 P2P 隐私硬闸门；桌面端支持静音/开关摄像头/屏幕共享，移动端支持静音/开关摄像头/前后镜头翻转，挂断自动写入通话摘要记录。
+  - **双端 QQ/Telegram 高频消息交互与能力对齐（`client/renderer/js/app.js`、`mobile/app.js`）**：补齐引用回复（`replyTo`）、端到端同步撤回（`msg-recall`）、消息编辑（`msg-edit`）、表情回应（`msg-react`）、语音消息录制播放（`audio/webm`）、桌面 `Ctrl+V` 贴图发送与当前会话搜索、移动端左边缘右滑手势与服务器 `/health` 能力/延迟/零留存信任探测。
+  - **Linux 独立微服务器与新加坡 HTTPS 节点（`server/node-server.mjs`、`server/node-storage.mjs`、`scripts/test-stability-live.mjs`）**：零第三方依赖 Linux 微服务器运行时（JSON 原子落盘 + RFC 6455 WebSocket + Node `status:101` 兼容修复），完成 Cloudflare + 新加坡 Linux 3 核 HTTPS (`:5076`) 5 维度公网稳定性压测全通；`scripts/test-call-and-ux.mjs` 及全部 9 组回归与规范门禁全绿。
+
 - **建构 144–145 · G4-C04 配额 50%/75%/90% 分级告警 + G4-C09 威胁模型 + 图形化集群管理台与本地集群实验室**（局部验证）
   - 服务端（`server/src/admin-do.js`）：`quotaView()` 增加 `ratio`、`alertLevel`（`ok`/`warn_50`/`high_75`/`critical_90`/`exhausted`）与 `thresholds: [0.5, 0.75, 0.9]`，`/admin/quota` 与 `/admin/cluster` 实时回传告警水位。
   - 威胁模型（`docs/threat-model.md`）：完整沉淀 8 类威胁面与已落地防线对照表。

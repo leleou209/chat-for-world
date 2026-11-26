@@ -504,8 +504,19 @@
     const data = message.data || {};
     if (data.t === 'friend-add') return NET.hooks.onFriendAdd && NET.hooks.onFriendAdd(fp, data.from);
     if (data.t === 'relay') return handleEnvelope(fp, data.env, 'relay');
+    if (data.t && String(data.t).startsWith('call-')) {
+      if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) return;
+      return NET.hooks.onCallSignal && NET.hooks.onCallSignal(fp, data);
+    }
     if (data.t === 'sdp' || data.t === 'sdp-a' || data.t === 'ice' || data.t === 'ice-batch') return handleSignal(fp, data);
   }
+  NET.canP2PCall = function (fp) {
+    return !!(NET.peerAllowP2P[fp] || String(fp || '').startsWith('self:'));
+  };
+  NET.sendCallSignal = function (fp, data) {
+    if (!NET.canP2PCall(fp)) return Promise.reject(new Error('仅本地信任好友与自有设备支持 P2P 音视频通话'));
+    return signalSend(fp, data);
+  };
   async function keyFor(fp) {
     if (NET.keys[fp]) return NET.keys[fp];
     const peer = NET.peerPubs[fp];

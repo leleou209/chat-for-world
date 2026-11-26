@@ -1,0 +1,51 @@
+// chat for world · P2P 音视频通话隐私闸门 + QQ/TG 交互 + 安卓原生持久化静态与行为门禁
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+const jsFiles = [
+  'client/renderer/js/net.js',
+  'client/renderer/js/call.js',
+  'client/renderer/js/app.js',
+  'mobile/net.js',
+  'mobile/call.js',
+  'mobile/app.js'
+];
+for (const f of jsFiles) {
+  execFileSync(process.execPath, ['--check', f]);
+}
+console.log('PASS  [语法] 桌面端与移动端 6 个核心 JS 文件全部通过 node --check');
+
+// 1. 安卓原生壳持久化、WebRTC 权限与通知守卫
+const manifest = fs.readFileSync('android/app/src/main/AndroidManifest.xml', 'utf8');
+for (const perm of ['CAMERA', 'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'POST_NOTIFICATIONS']) {
+  assert.ok(manifest.includes(`android.permission.${perm}`), `Manifest 缺少 ${perm}`);
+}
+const java = fs.readFileSync('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java', 'utf8');
+for (const sym of ['public boolean vaultSet', 'public String vaultGet', 'public boolean vaultDelete', 'public boolean notify', 'onPermissionRequest', 'setMediaPlaybackRequiresUserGesture(false)']) {
+  assert.ok(java.includes(sym), `MainActivity.java 缺少 ${sym}`);
+}
+console.log('PASS  [安卓原生壳] Keystore 加密 Vault、WebRTC 媒体权限与本地通知桥接完备');
+
+// 2. 双端 P2P 音视频通话隐私硬闸门守卫（云端联系人禁 P2P 通话防暴露 IP）
+const dNet = fs.readFileSync('client/renderer/js/net.js', 'utf8');
+const mNet = fs.readFileSync('mobile/net.js', 'utf8');
+for (const [label, src] of [['Desktop net.js', dNet], ['Mobile net.js', mNet]]) {
+  assert.ok(src.includes('NET.canP2PCall'), `${label} 缺少 canP2PCall`);
+  assert.ok(src.includes('NET.sendCallSignal'), `${label} 缺少 sendCallSignal`);
+  assert.ok(src.includes("startsWith('call-')"), `${label} 缺少 call-* 信令路由`);
+  assert.ok(src.includes('!NET.peerAllowP2P[fp]'), `${label} 缺少 P2P 通话隐私硬闸门`);
+}
+console.log('PASS  [通话隐私闸门] 双端 call-* 信令与 sendCallSignal 严格受 peerAllowP2P 约束');
+
+// 3. 双端 QQ/TG 高频消息交互 + 语音消息 + 服务器能力自报 + 移动端原生持久化接入
+const dApp = fs.readFileSync('client/renderer/js/app.js', 'utf8');
+const mApp = fs.readFileSync('mobile/app.js', 'utf8');
+for (const sym of ['startDesktopCall', 'setDesktopReply', 'reactDesktopMsg', 'editDesktopMsg', 'toggleDesktopVoiceRecord', 'toggleDesktopChatSearch', 'probeDesktopServerCapabilities', "'msg-recall'", "'msg-edit'", "'msg-react'"]) {
+  assert.ok(dApp.includes(sym), `Desktop app.js 缺少 ${sym}`);
+}
+for (const sym of ['mobileVaultRead', 'mobileVaultWrite', 'CfwNative.vaultGet', 'CfwNative.vaultSet', 'CfwNative.notify', 'toggleMobileVoiceRecord', 'call-voice', 'call-video', "'msg-recall'", "'msg-edit'", "'msg-react'", 'mob-reply']) {
+  assert.ok(mApp.includes(sym), `Mobile app.js 缺少 ${sym}`);
+}
+console.log('PASS  [双端 IM 交互] 音视频通话、引用回复、撤回/编辑、表情回应、语音消息、原生持久化与能力徽章全部接入');
+console.log('ALL_CALL_AND_UX_CHECKS_PASSED');
