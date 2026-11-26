@@ -1000,6 +1000,11 @@ async function identityNewAccount(request, env, raw) {
     let parsed = null;
     try { parsed = JSON.parse(text); } catch { /* 原样回传 */ }
     if (!(parsed && parsed.reason === 'server-full')) {
+      if (upstream.status === 200 && parsed && parsed.ok && !parsed.existed) {
+        await admin.fetch(new Request('https://internal/admin/consume', {
+          method: 'POST', headers: internalHeaders(env)
+        }));
+      }
       return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
     }
     lastStatus = upstream.status;

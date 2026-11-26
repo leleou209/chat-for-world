@@ -49,7 +49,7 @@ async function seedUsers(count) {
     const kp = crypto.generateKeyPairSync('x25519');
     const pubX = kp.publicKey.export({ format: 'jwk' }).x;
     const fp = crypto.createHash('sha256').update(Buffer.from(pubX, 'base64url')).digest('hex').slice(0, 16).toUpperCase().match(/../g).join(':');
-    const deviceId = 'lab:' + crypto.randomBytes(6).toString('hex');
+    const deviceId = 'win:' + crypto.randomBytes(6).toString('hex');
     const reg = await worker.fetch(new Request('http://127.0.0.1/registry/identity', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': `198.51.100.${(seedSeq % 200) + 1}` },
@@ -60,9 +60,15 @@ async function seedUsers(count) {
       if (created.length === 0) throw new Error(body.error || ('HTTP ' + reg.status));
       break;
     }
+    const nick = `LabUser-${String(seedSeq).padStart(2, '0')}`;
+    await worker.fetch(new Request('http://127.0.0.1/registry/bootstrap', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': `198.51.100.${(seedSeq % 200) + 1}` },
+      body: JSON.stringify({ code: body.code, nick, vc: '2468' })
+    }), env);
     const rank = Number(String(body.code).slice(0, -6));
     ranks.add(rank);
-    created.push({ code: body.code, fp, rank });
+    created.push({ code: body.code, fp, rank, nick });
     seedSeq++;
   }
   return { ok: true, created: created.length, ranks: [...ranks].sort((a, b) => a - b) };
