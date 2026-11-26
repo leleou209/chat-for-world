@@ -6,6 +6,10 @@
 
 ### 2026-11-26
 
+- **建构 127 · 固定统一产物出口 `release/latest/` 与工作区整理**（局部验证）
+  - 更新 `scripts/build-all.ps1`：每次统一构建除输出带版本号的 `release/chat-for-world-<version>/` 外，自动同步到固定无版本号出口 `release/latest/`（`windows/chat-for-world-portable.exe`、`windows/chat-for-world-setup.exe`、`windows/chat-for-world-launcher.exe`、`android/chat-for-world-mobile-debug.apk`、`backend/chat-for-world-backend.zip`、`manifest.json`），消除在 `client/dist`、`android/app/build` 与版本号目录间找包的问题。
+  - 整理工作区：恢复 `scripts/preflight.ps1` 意外 BOM 差异，清理联测产生的临时 `--cfw-profile=staging-*` 目录，并重新执行全平台统一打包（`sourceDirty: false`）。
+
 - **建构 126 · 修复桌面端切服 401（旧服路由号串服）与便携版切换账户重启崩溃**（局部验证）
   - 切服 401（`client/renderer/js/app.js` `connectServer()`）：从旧服务器切到新服务器（如 Staging）时误把旧服 `me.code` 带给新服 `/identity`，触发新服 `requireSessionAuth` 401；修复为仅传递目标服务器自有的 `s.code || undefined`，切服前清空旧 `NET.sessionToken`，注册后持久化 `s.credentialCode` 并在 `/heartbeat` 前完成新服 X25519 握手。
   - 便携版切账号退出不重启（`client/main.js` `profile:switch`）：`electron-builder` 便携版在 `%TEMP%` 临时解压运行，`app.relaunch()` 默认重启 `process.execPath` 会在退出后被便携壳清理导致直接退死；修复为检测到 `process.env.PORTABLE_EXECUTABLE_FILE` 时显式指定 `execPath` 重启外层便携版 exe。

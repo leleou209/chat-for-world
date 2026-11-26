@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [switch]$SkipWindows,
   [switch]$SkipAndroid,
@@ -222,5 +222,27 @@ $manifest = [ordered]@{
 }
 $manifestPath = Join-Path $output 'manifest.json'
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+
+# 固定统一产物出口：release/latest/（固定文件名，避免每次在 client/dist、android/build 与版本号目录间找包）
+$latestRoot = Assert-Within (Join-Path $releaseRoot 'latest') $releaseRoot
+$latestDirs = @('windows', 'android', 'backend')
+foreach ($sub in $latestDirs) {
+  New-Item -ItemType Directory -Force -Path (Join-Path $latestRoot $sub) | Out-Null
+}
+$latestCopies = @(
+  @{ src = (Join-Path $output "windows/chat-for-world-portable-$version.exe"); dst = (Join-Path $latestRoot 'windows/chat-for-world-portable.exe') },
+  @{ src = (Join-Path $output "windows/chat-for-world-setup-$version.exe"); dst = (Join-Path $latestRoot 'windows/chat-for-world-setup.exe') },
+  @{ src = (Join-Path $output 'windows/chat-for-world-launcher.exe'); dst = (Join-Path $latestRoot 'windows/chat-for-world-launcher.exe') },
+  @{ src = (Join-Path $output "android/chat-for-world-mobile-debug-$version.apk"); dst = (Join-Path $latestRoot 'android/chat-for-world-mobile-debug.apk') },
+  @{ src = (Join-Path $output "backend/chat-for-world-backend-$version.zip"); dst = (Join-Path $latestRoot 'backend/chat-for-world-backend.zip') },
+  @{ src = $manifestPath; dst = (Join-Path $latestRoot 'manifest.json') }
+)
+foreach ($item in $latestCopies) {
+  if (Test-Path -LiteralPath $item.src) {
+    Copy-Item -LiteralPath $item.src -Destination $item.dst -Force
+  }
+}
+
 Write-Host "统一构建完成：$output" -ForegroundColor Green
+Write-Host "固定出口：$latestRoot" -ForegroundColor Green
 Write-Host "Manifest：$manifestPath" -ForegroundColor Green
