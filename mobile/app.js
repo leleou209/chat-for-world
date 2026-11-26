@@ -503,8 +503,22 @@ function onMobileAttachmentProgress(fp,tx){
   if(state.page==='chat'&&state.chatId===task?.sessionId)renderChat();
   renderFiles();
 }
+function sendMobileLocalIdExchange(fp,reply=true){
+  if(!window.MobileNet||!state.me||!state.me.fp)return;
+  MobileNet.sendTo(fp,{t:'id-exchange',localNick:state.me.localNick||state.me.name||'',fp:state.me.fp,cloudNick:state.me.name||'',serverUrl:API,reply:!!reply}).catch(()=>{});
+}
 async function onMobileMessage(fp,object){
   const f=mobileFriendByFp(fp);if(!f)return;
+  if(object.t==='id-exchange'){
+    if(!object.fp||object.fp!==fp)return;
+    if(object.localNick)f.localNick=String(object.localNick).slice(0,32);
+    if(object.cloudNick)f.cloudNick=String(object.cloudNick).slice(0,32);
+    if(object.serverUrl)f.serverUrl=String(object.serverUrl).slice(0,120);
+    f.localExchanged=true;
+    persist();render();
+    if(object.reply)sendMobileLocalIdExchange(fp,false);
+    return;
+  }
   const s=state.sessions[f.id]||(state.sessions[f.id]={unread:0,messages:[]});
   if(object.t==='msg'){
     const attachment=object.attachment||null;
@@ -561,9 +575,9 @@ function onMobileAttachmentError(fp,object){
 function onMobileFriendAdd(fp,from){
   if(!from||!from.code||!from.pub||mobileFriendByFp(fp))return;
   const id='remote-'+String(fp).replace(/[^A-Z0-9]/gi,'').slice(0,20);
-  const f={id,name:from.nick||'新联系人',online:true,mode:'连接中…',sign:'已通过验证码建立连接',fp,code:from.code,pub:from.pub,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
+  const f={id,name:from.nick||'新联系人',localNick:null,cloudNick:from.nick||'新联系人',serverUrl:API,localExchanged:false,online:true,mode:'连接中…',sign:'已通过验证码建立连接',fp,code:from.code,pub:from.pub,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
   state.friends.push(f);state.sessions[id]={unread:0,last:'已添加好友，等待消息',time:nowTime(),messages:[]};
-  MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:f.name});MobileNet.connectPeer(fp);persist();render();showToast(`收到「${f.name}」的好友请求`);
+  MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:f.name});MobileNet.connectPeer(fp);sendMobileLocalIdExchange(fp,true);persist();render();showToast(`收到「${f.name}」的好友请求`);
 }
 function onMobileSpace(fp,space){const f=mobileFriendByFp(fp);if(!f||!space)return;f.space={...(f.space||{}),...space};persist();}
 function onMobileSpaceReq(fp){if(!MobileNet||!state.me.code)return;MobileNet.sendTo(fp,{t:'space',space:{sign:state.me.sign||'未设置签名',posts:[]}}).catch(()=>{});}
@@ -720,7 +734,7 @@ function renderContacts(){
   if(selected)state.contactId=selected.id;
   root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>通讯录</h1><p>管理好友、群聊和联系人资料</p></div><button class="head-action" type="button" data-action="add-contact">＋ 添加</button></div><div class="filter-row">${[['all','全部 '+state.friends.length],['friends','好友 '+people.length],['groups','群聊 '+groups.length]].map(([k,t])=>`<button class="filter ${state.contactFilter===k?'active':''}" type="button" data-contact-filter="${k}">${t}</button>`).join('')}</div><div class="contact-list">${list.map(f=>`<button class="contact-card ${selected&&selected.id===f.id?'selected':''}" type="button" data-contact="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.name)}</span><span class="item-sub">${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.sign||f.mode||'联系人')}</span></span><span class="online-dot ${f.online?'on':''}"></span><span class="item-chevron">›</span></button>`).join('')||'<div class="card empty">还没有联系人</div>'}</div>${selected?contactDetail(selected):''}`;
 }
-function contactDetail(f){const s=state.sessions[f.id],posts=f.space?.posts||[];return `<div class="section-label">选中联系人</div><article class="card detail-card"><div class="profile-hero">${avatar(f)}<div><h2>${esc(f.name)}</h2><p>${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.online?f.mode:'离线')}</p></div></div><div class="detail-actions">${s?'<button class="detail-button dark" type="button" data-chat="'+f.id+'">发消息</button>':''}${!f.group?'<button class="detail-button" type="button" data-space="'+f.id+'">查看空间</button>':''}${s?'<button class="detail-button" type="button" data-file-session="'+f.id+'">会话文件</button>':''}</div>${f.group?'<div class="section-label">群成员</div><div class="info-list">'+(f.members||[]).map(m=>'<div class="info-row"><span>'+esc(m)+'</span><span>群成员</span></div>').join('')+'</div>':'<div class="info-list"><div class="info-row"><span>在线状态</span><span>'+esc(f.online?f.mode:'离线')+'</span></div><div class="info-row"><span>标记 key</span><span>'+esc(f.fp||'未交换')+'</span></div></div><div class="section-label">空间动态</div>'+(posts.length?posts.map(p=>'<div class="post">'+esc(p.text||'')+'<small>'+esc(p.t||'')+'</small></div>').join(''):'<div class="empty">还没有动态</div>')}</article>`}
+function contactDetail(f){const s=state.sessions[f.id],posts=f.space?.posts||[];return `<div class="section-label">选中联系人</div><article class="card detail-card"><div class="profile-hero">${avatar(f)}<div><h2>${esc(f.localNick||f.name)}</h2><p>${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.online?f.mode:'离线')}</p></div></div><div class="detail-actions">${s?'<button class="detail-button dark" type="button" data-chat="'+f.id+'">发消息</button>':''}${!f.group?'<button class="detail-button" type="button" data-space="'+f.id+'">查看空间</button>':''}${s?'<button class="detail-button" type="button" data-file-session="'+f.id+'">会话文件</button>':''}</div>${f.group?'<div class="section-label">群成员</div><div class="info-list">'+(f.members||[]).map(m=>'<div class="info-row"><span>'+esc(m)+'</span><span>群成员</span></div>').join('')+'</div>':'<div class="section-label">本地身份层</div><div class="info-list"><div class="info-row"><span>本地自称</span><span>'+esc(f.localNick||f.name)+(f.localExchanged?' · 已交换 ✓':' · 待交换')+'</span></div><div class="info-row"><span>本地指纹（fp）</span><span>'+esc(f.fp||'未交换')+'</span></div></div><div class="section-label">云端绑定层</div><div class="info-list"><div class="info-row"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="info-row"><span>所属服务器</span><span>'+esc(f.serverUrl||API)+'</span></div><div class="info-row"><span>在线状态</span><span>'+esc(f.online?f.mode:'离线')+'</span></div></div><div class="section-label">空间动态</div>'+(posts.length?posts.map(p=>'<div class="post">'+esc(p.text||'')+'<small>'+esc(p.t||'')+'</small></div>').join(''):'<div class="empty">还没有动态</div>')}</article>`}
 function renderSpace(){
   const root=document.getElementById('view-space'),people=state.friends.filter(f=>!f.group),selected=state.spaceId==='me'?state.me:friend(state.spaceId)||state.me,isMe=state.spaceId==='me';
   root.innerHTML=`<div class="page-head"><div class="head-copy"><h1>空间</h1><p>左侧选择自己或联系人，右侧查看空间资料</p></div></div><div class="section-label">自己与联系人</div><div class="space-list"><button class="space-card ${isMe?'selected':''}" type="button" data-space="me">${avatar(state.me,'me')}<span class="item-main"><span class="item-title">${esc(state.me.name)}（我）</span><span class="item-sub">本机资料 · 可编辑</span></span><span class="item-chevron">›</span></button>${people.map(f=>`<button class="space-card ${!isMe&&selected.id===f.id?'selected':''}" type="button" data-space="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.name)}</span><span class="item-sub">${f.online?'在线':'离线'} · 空间</span></span><span class="item-chevron">›</span></button>`).join('')}</div><div class="section-label">${isMe?'我的资料':'联系人资料'}</div>${isMe?`<article class="card detail-card space-editor"><div class="field"><label>昵称</label><input id="spaceNick" value="${esc(state.me.name)}" maxlength="16"></div><div class="field"><label>签名</label><textarea id="spaceSign" maxlength="80">${esc(state.me.sign||'')}</textarea></div><div class="field"><label>说明</label><p style="margin:0;color:var(--muted);font-size:11px;line-height:1.55">试用版资料保存在当前浏览器。原生 Android 版会接入正式身份密钥和端到端空间同步。</p></div><button class="save-button" type="button" data-action="save-space">保存资料</button></article>`:spaceDetail(selected)}`;

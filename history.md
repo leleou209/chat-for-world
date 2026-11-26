@@ -6,6 +6,11 @@
 
 ### 2026-11-26
 
+- **建构 130 · G3-I04 & G3-I05 「本-云-云-本」本地身份交换协议与好友档案两层展示**（局部验证）
+  - 协议与逻辑：桌面端（`client/renderer/js/app.js`）与移动端（`mobile/app.js`）在加好友与建链后自动在 E2E 加密通道发送 `id-exchange`（核验 `obj.fp === fp`、单次应答防循环），落盘对方的 `localNick`/`cloudNick`/`serverUrl`/`localExchanged`。
+  - UI 两层展示：双端联系人详情页均拆分渲染「本地身份层（本地自称 + 本地指纹 `fp` + 交换状态）」与「云端绑定层（云端昵称 + 所属服务器 + 在线状态）」。
+  - 验证：`scripts/test-two-layer-friends.mjs` **2/2**、`node --check`、`check-plan`、`check-terminology` 全绿。
+
 - **建构 129 · G3-I03 跨服务器昵称穿梭（同 `fp` 多服独立云端昵称与好友保留）**（局部验证）
   - 桌面端（`client/renderer/js/app.js`）：分离 `me.localNick` 与各服务器自有的 `s.cloudNick`/`s.code`/`s.credentialCode`/`s.vc`；自举弹窗与服务器列表按目标服读写各自云端昵称，切服时不再覆盖本地自称，也不丢失以 `fp` 为主键的本地好友库。
   - 移动端（`mobile/app.js`）：新增 `state.servers` 持久化与 `switchMobileServer()`，设置弹窗展示已接入服务器列表与各自云端昵称，支持一键跨服穿梭并保留好友库。

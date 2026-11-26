@@ -414,7 +414,7 @@ function renderContactsPage(){
       ${!f.group?'<button class="btn-mini" type="button" onclick="viewSpaceInPage(\''+esc(key)+'\')"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>':''}
       ${canChat?'<button class="btn-mini" type="button" onclick="filesFilter=\''+esc(key)+'\';showPage(\'files\')"><svg class="ic"><use href="#i-folder"/></svg>会话文件</button>':''}
     </div>
-    ${f.group?'<div class="detail-section-title">群成员</div><div class="detail-members">'+['我'].concat(f.members||[]).map(m=>{const sp=avatarOf(m);return '<div class="detail-member"><div class="avatar">'+avatarHTML(sp)+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span></div>'}).join('')+'</div>':'<div class="detail-section-title">资料</div><div class="detail-kv"><span>在线状态</span><span>'+esc(status)+'</span></div><div class="detail-kv"><span>标记 key</span><span class="v" title="点击复制" onclick="copyText(\''+esc(f.fp||'')+'\')">'+esc(f.fp||'未交换')+'</span></div><div class="detail-kv"><span>最近在线</span><span>'+esc(f.online?'现在在线':f.lastSeen||'未知')+'</span></div>'}
+    ${f.group?'<div class="detail-section-title">群成员</div><div class="detail-members">'+['我'].concat(f.members||[]).map(m=>{const sp=avatarOf(m);return '<div class="detail-member"><div class="avatar">'+avatarHTML(sp)+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span></div>'}).join('')+'</div>':'<div class="detail-section-title">本地身份层</div><div class="detail-kv"><span>本地自称</span><span>'+esc(f.localNick||f.name)+(f.localExchanged?' · 已交换 ✓':' · 待交换')+'</span></div><div class="detail-kv"><span>本地指纹（fp）</span><span class="v" title="点击复制" onclick="copyText(\''+esc(f.fp||'')+'\')">'+esc(f.fp||'未交换')+'</span></div><div class="detail-section-title">云端绑定层</div><div class="detail-kv"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="detail-kv"><span>所属服务器</span><span class="v">'+esc(f.serverUrl||API)+'</span></div><div class="detail-kv"><span>在线状态</span><span>'+esc(status)+'</span></div><div class="detail-kv"><span>最近在线</span><span>'+esc(f.online?'现在在线':f.lastSeen||'未知')+'</span></div>'}
     <div class="detail-section-title">${f.group?'群说明':'TA 的空间动态'}</div>
     ${f.group?'<div class="hint mut">群聊不是空间联系人，文件和消息请从对应会话进入。</div>':posts.length?posts.slice(0,3).map(p=>'<div class="post"><div class="pt">'+esc(typeof p==='string'?p:p.text||'')+'<div class="ptm">'+esc(typeof p==='string'?'历史':p.t||'')+'</div></div></div>').join(''):'<div class="hint mut">还没有动态</div>'}
   </div>`;
@@ -1121,7 +1121,7 @@ async function verifyPick(){
   await step('验证码正确 ✓');
   await step('交换公钥，校验标记 key '+r.fp.slice(0,11)+'… ✓');
   if(friends.find(f=>f.real&&f.fp===r.fp)){ closeModal('m-find'); toast('该用户已经是好友',''); return; }
-  const fNew={name:r.name,fp:r.fp,ip:null,code:d.code,pub:d.pub,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space,real:true};
+  const fNew={name:r.name,localNick:null,cloudNick:r.name,serverUrl:API,localExchanged:false,fp:r.fp,ip:null,code:d.code,pub:d.pub,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space,real:true};
   fNew.sid=friendId(fNew);
   friends.push(fNew);
   sessions[fNew.sid]={unread:0,lastT:Date.now(),msgs:[]};
@@ -1947,8 +1947,24 @@ function netOnAttachmentProgress(fp,tx){
   if(current===task?.sessionId)renderMessages();
   if(currentPage==='files')renderFilesPage();
 }
+function sendLocalIdExchange(fp,reply=true){
+  if(!window.NET||!me||!me.fp)return;
+  const s=curSrv();
+  NET.sendTo(fp,{t:'id-exchange',localNick:me.localNick||me.nick||'',fp:me.fp,cloudNick:(s&&s.cloudNick)||me.nick||'',serverUrl:(s&&s.url)||API,reply:!!reply}).catch(()=>{});
+}
 async function netOnMessage(fp,obj){
   const name=fpToSession(fp);if(!name)return;
+  if(obj.t==='id-exchange'){
+    const f=friends.find(x=>x.fp===fp);
+    if(!f||!obj.fp||obj.fp!==fp)return;
+    if(obj.localNick)f.localNick=String(obj.localNick).slice(0,32);
+    if(obj.cloudNick)f.cloudNick=String(obj.cloudNick).slice(0,32);
+    if(obj.serverUrl)f.serverUrl=String(obj.serverUrl).slice(0,120);
+    f.localExchanged=true;
+    persistState();renderSessions();if(currentPage==='contacts')renderContactsPage();
+    if(obj.reply)sendLocalIdExchange(fp,false);
+    return;
+  }
   if(obj.t==='msg'){
     const attachment=obj.attachment||null;
     if(attachment&&NET.noteAttachmentMeta&&(obj.img||obj.fileData||attachment.kind==='file'))NET.noteAttachmentMeta(fp,attachment);
@@ -2037,17 +2053,18 @@ function netOnStatus(fp,st){
   else if(st==='relay'){f.online=true;f.mode='relay';f.lastSeen='现在在线';}
   else if(st==='offline'){f.online=false;f.lastSeen='刚才';}
   else if(st==='connecting'){f.lastSeen='连接中…';}
-  if(st==='direct'||st==='relay'){flushOutbox(fp,false);retryWaitingPullsFor(fp);}
+  if(st==='direct'||st==='relay'){flushOutbox(fp,false);retryWaitingPullsFor(fp);if(!f.localExchanged&&!f.selfDevice)sendLocalIdExchange(fp,true);}
   if(current===friendId(f)){renderBadge();if(f.online)openSessionState();}
   renderSessions();
 }
 function netOnFriendAdd(fp,from){
   if(!from||friends.find(x=>x.fp===fp))return;
   const name=from.nick||('好友-'+fp.slice(0,5));
-  const fNew={name:name,fp:fp,code:from.code,pub:from.pub,ip:null,lastSeen:'现在在线',online:true,mode:'direct',avatar:'whale',space:{avatar:'whale',sign:'（对方未设置）',since:'—',posts:[]},real:true};
+  const fNew={name:name,localNick:null,cloudNick:name,serverUrl:API,localExchanged:false,fp:fp,code:from.code,pub:from.pub,ip:null,lastSeen:'现在在线',online:true,mode:'direct',avatar:'whale',space:{avatar:'whale',sign:'（对方未设置）',since:'—',posts:[]},real:true};
   fNew.sid=friendId(fNew);friends.push(fNew);
   sessions[fNew.sid]={unread:0,lastT:Date.now(),msgs:[]};
   NET.registerPeer(fp,{code:from.code,pub:from.pub,name:name});
+  sendLocalIdExchange(fp,true);
   renderSessions();
   toast('「'+name+'」通过验证码添加了你','ok');
 }
