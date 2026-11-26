@@ -226,6 +226,74 @@
     persistStoredIdentity(JSON.stringify({ privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, fp, deviceId }));
     return NET.identity;
   };
+  // G3-I01：端侧本地密码加密迁移包（cfw-local-backup-v1，与桌面端 client/local-backup.js 逐字节互通）
+  NET.exportLocalBackup = async function (password, extra = {}) {
+    if (typeof password !== 'string' || password.length < 8) throw new Error('本地密码至少需要 8 位');
+    const id = await NET.ensureIdentity();
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await passwordKey(password, salt, ['encrypt']);
+    const payload = {
+      v: 1,
+      privateJwk: { kty: 'OKP', crv: 'X25519', x: id.publicJwk.x, d: id.privateJwk.d },
+      publicJwk: { kty: 'OKP', crv: 'X25519', x: id.publicJwk.x },
+      fp: id.fp,
+      localNick: typeof extra.localNick === 'string' ? extra.localNick : '',
+      friends: Array.isArray(extra.friends) ? extra.friends : [],
+      servers: Array.isArray(extra.servers) ? extra.servers : []
+    };
+    const clear = new TextEncoder().encode(JSON.stringify(payload));
+    const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, clear);
+    return {
+      format: 'cfw-local-backup-v1',
+      kdf: 'PBKDF2-SHA256',
+      iterations: 210000,
+      cipher: 'AES-256-GCM',
+      exportedAt: new Date().toISOString(),
+      fp: id.fp,
+      salt: bufToB64(salt),
+      iv: bufToB64(iv),
+      ct: bufToB64(cipher)
+    };
+  };
+  NET.importLocalBackup = async function (backup, password) {
+    if (typeof password !== 'string' || password.length < 8) throw new Error('本地密码至少需要 8 位');
+    const obj = typeof backup === 'string' ? JSON.parse(backup) : backup;
+    if (!obj || obj.format !== 'cfw-local-backup-v1' || !obj.salt || !obj.iv || !obj.ct) {
+      throw new Error('不是有效的 chat for world 本地迁移包（cfw-local-backup-v1）');
+    }
+    const iterations = Number(obj.iterations) || 210000;
+    const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: b64ToBuf(obj.salt), iterations, hash: 'SHA-256' }, material, 256);
+    const key = await crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['decrypt']);
+    let parsed;
+    try {
+      const clear = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBuf(obj.iv) }, key, b64ToBuf(obj.ct));
+      parsed = JSON.parse(new TextDecoder().decode(clear));
+    } catch (e) { throw new Error('本地密码不正确或迁移包已被篡改'); }
+    if (!parsed || !parsed.publicJwk || !parsed.privateJwk || parsed.publicJwk.crv !== 'X25519' || !parsed.publicJwk.x || !parsed.privateJwk.d) {
+      throw new Error('迁移包内缺少有效的 X25519 密钥对');
+    }
+    const fp = await fingerprint(parsed.publicJwk.x);
+    if ((obj.fp && obj.fp !== fp) || (parsed.fp && parsed.fp !== fp)) {
+      throw new Error('迁移包身份指纹校验失败，已拒绝导入');
+    }
+    const deviceId = NET.identity?.deviceId || newDeviceId();
+    NET.identity = {
+      privateJwk: { kty: 'OKP', crv: 'X25519', x: parsed.publicJwk.x, d: parsed.privateJwk.d },
+      publicJwk: { kty: 'OKP', crv: 'X25519', x: parsed.publicJwk.x },
+      pub: { x25519: parsed.publicJwk.x },
+      fp,
+      deviceId
+    };
+    persistStoredIdentity(JSON.stringify({ privateJwk: NET.identity.privateJwk, publicJwk: NET.identity.publicJwk, fp, deviceId }));
+    return {
+      identity: NET.identity,
+      localNick: typeof parsed.localNick === 'string' ? parsed.localNick : '',
+      friends: Array.isArray(parsed.friends) ? parsed.friends : [],
+      servers: Array.isArray(parsed.servers) ? parsed.servers : []
+    };
+  };
   NET.getDeviceInfo = async function () {
     const identity = await NET.ensureIdentity();
     return { deviceId: identity.deviceId, platform: 'android', deviceLabel: '我的手机' };

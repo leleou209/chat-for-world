@@ -6,6 +6,12 @@
 
 ### 2026-11-26
 
+- **建构 128 · G3-I01 本地身份与云端身份彻底分离 + 跨端本地密码加密迁移包（`cfw-local-backup-v1`）**（局部验证）
+  - 剥离密码上云：桌面端（`client/renderer/js/app.js` `wzFinish()`）与移动端（`mobile/app.js` `setupAccount()`）新注册不再调用 `createRecovery` 也不再向 `/registry/identity` 发送 `password`/`recovery`，服务器仅收公钥与设备信息并签发路由号 + 12 位 `CFW` 身份码凭证。
+  - 跨端离线迁移包：新增 `client/local-backup.js`（Node crypto）并在 `client/identity.js`、`client/main.js`、`client/preload.js` 与 `mobile/net.js`（WebCrypto）落地统一 `cfw-local-backup-v1` 格式（PBKDF2-SHA256 210,000 次 + AES-256-GCM，私钥不出主进程/端侧），支持 Windows ↔ Android 离线导出与导入还原 X25519 私钥、`fp`、本地昵称、好友与服务器清单。
+  - UI 接线：桌面端设置「数据」页与移动端账号抽屉新增「本地密码迁移包」导出/导入入口。
+  - 验证：`scripts/test-local-backup.mjs` **4/4**（B-01..B-04：Win→Mob / Mob→Win 双向逐字节还原、错密码与篡改密文 GCM 拦截、双端注册零密码静态守卫）；`check-plan`、`check-terminology` 全绿。
+
 - **建构 127 · 固定统一产物出口 `release/latest/` 与工作区整理**（局部验证）
   - 更新 `scripts/build-all.ps1`：每次统一构建除输出带版本号的 `release/chat-for-world-<version>/` 外，自动同步到固定无版本号出口 `release/latest/`（`windows/chat-for-world-portable.exe`、`windows/chat-for-world-setup.exe`、`windows/chat-for-world-launcher.exe`、`android/chat-for-world-mobile-debug.apk`、`backend/chat-for-world-backend.zip`、`manifest.json`），消除在 `client/dist`、`android/app/build` 与版本号目录间找包的问题。
   - 整理工作区：恢复 `scripts/preflight.ps1` 意外 BOM 差异，清理联测产生的临时 `--cfw-profile=staging-*` 目录，并重新执行全平台统一打包（`sourceDirty: false`）。

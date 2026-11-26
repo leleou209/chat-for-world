@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage } = require('electr
 const path = require('path');
 const crypto = require('crypto');
 const identity = require('./identity');
+const localBackup = require('./local-backup');
 const appstore = require('./appstore');
 const attachments = require('./attachments');
 const profiles = require('./profiles');
@@ -129,6 +130,36 @@ app.whenReady().then(() => {
     }), 'utf8');
     const ct = Buffer.concat([cipher.update(clear), cipher.final(), cipher.getAuthTag()]);
     return { salt: salt.toString('base64'), iv: iv.toString('base64'), ct: ct.toString('base64') };
+  });
+  // G3-I01：端侧本地密码加密迁移包导出/导入（私钥不出主进程，密码永不发往服务器）
+  ipcMain.handle('identity:export-backup', (e, { password, extra } = {}) => {
+    const id = identity.get();
+    return localBackup.sealLocalBackup({
+      privateJwk: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub, d: id.x25519.priv },
+      publicJwk: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub },
+      fp: id.fp,
+      localNick: (extra && extra.localNick) || id.nick || '',
+      friends: (extra && extra.friends) || [],
+      servers: (extra && extra.servers) || []
+    }, password);
+  });
+  ipcMain.handle('identity:import-backup', (e, { backup, password } = {}) => {
+    const restored = localBackup.openLocalBackup(backup, password);
+    const info = identity.restoreFromX25519({
+      x: restored.publicJwk.x,
+      d: restored.privateJwk.d,
+      nick: restored.localNick || null
+    });
+    if (restored.localNick) {
+      profiles.ensure(activeProfileId, { nick: restored.localNick });
+    }
+    return {
+      ok: true,
+      identity: info,
+      localNick: restored.localNick,
+      friends: restored.friends,
+      servers: restored.servers
+    };
   });
   ipcMain.handle('profile:list', () => profiles.list(activeProfileId));
   ipcMain.handle('profile:create', (e, label) => {

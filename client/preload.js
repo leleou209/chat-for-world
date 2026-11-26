@@ -8,7 +8,9 @@ contextBridge.exposeInMainWorld('cfw', {
     get: () => ipcRenderer.invoke('identity:get'),
     reset: () => ipcRenderer.invoke('identity:reset'),
     set: (patch) => ipcRenderer.invoke('identity:set', patch),
-    createRecovery: (password) => ipcRenderer.invoke('identity:create-recovery', password)
+    createRecovery: (password) => ipcRenderer.invoke('identity:create-recovery', password),
+    exportBackup: (password, extra) => ipcRenderer.invoke('identity:export-backup', { password, extra }),
+    importBackup: (backup, password) => ipcRenderer.invoke('identity:import-backup', { backup, password })
   },
   profiles: {
     list: () => ipcRenderer.invoke('profile:list'),

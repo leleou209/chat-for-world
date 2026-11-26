@@ -258,10 +258,8 @@ async function wzFinish(skipped){
     $('wz4Title').textContent='连接 '+target.name+'…';
     me.cur=0;
     try{
-      // 双端统一：注册携带登录密码与加密恢复包，服务器不保存明文密码或私钥
-      let recovery=null;
-      try{ recovery=await window.cfw.identity.createRecovery(password); }catch(e){ throw new Error('生成恢复包失败：'+e.message); }
-      const d=await api('/identity',{method:'POST',body:JSON.stringify({code:me.code||undefined,fp:me.fp,pub:realPub,password,recovery,...devicePayload(realDevice)})});
+      // G3-I01：本地密码绝不发往服务器；仅上报公钥与设备信息，领取路由号与 12 位 CFW 身份码凭证
+      const d=await api('/identity',{method:'POST',body:JSON.stringify({code:me.code||undefined,fp:me.fp,pub:realPub,...devicePayload(realDevice)})});
       me.code=d.code;
       target.code=d.code;
       if(d.credentialCode){me.credentialCode=d.credentialCode;target.credentialCode=d.credentialCode;}
@@ -1610,6 +1608,58 @@ function addServer(){
   me.servers.push({name:'自建服务器 #'+me.servers.length,url:u,bootstrapped:false});
   $('newSrv').value='';renderServers();
   toast('已添加，点「连接」切换过去');
+}
+async function exportDesktopLocalBackup(){
+  const pwd=$('backupExportPwd')?$('backupExportPwd').value:'';
+  if(pwd.length<8){toast('请输入至少 8 位的本地密码','err');return}
+  try{
+    const extra={
+      localNick:me.nick||'',
+      friends:(friends||[]).filter(f=>f&&f.real&&!f.selfDevice).map(f=>({name:f.name,fp:f.fp,code:f.code,pub:f.pub,sign:f.space&&f.space.sign||''})),
+      servers:(me.servers||[]).map(s=>({name:s.name,url:s.url,code:s.code||null,credentialCode:s.credentialCode||null}))
+    };
+    const pkg=await window.cfw.identity.exportBackup(pwd,extra);
+    const blob=new Blob([JSON.stringify(pkg,null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download=`cfw-backup-${(me.nick||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
+    a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    if($('backupExportPwd'))$('backupExportPwd').value='';
+    toast('本地加密迁移包已导出（密码未离开本机）','ok');
+  }catch(err){toast('导出失败：'+err.message,'err');}
+}
+async function importDesktopLocalBackup(){
+  const fileEl=$('backupImportFile'),pwdEl=$('backupImportPwd');
+  const file=fileEl&&fileEl.files&&fileEl.files[0];
+  const pwd=pwdEl?pwdEl.value:'';
+  if(!file){toast('请先选择 .cfwbackup.json 迁移包文件','err');return}
+  if(pwd.length<8){toast('请输入至少 8 位的本地密码','err');return}
+  try{
+    const text=await file.text();
+    const res=await window.cfw.identity.importBackup(text,pwd);
+    if(!res||!res.ok)throw new Error('导入失败');
+    me.fp=res.identity.fp;me.pub=res.identity.pub;window.__myPub=res.identity.pub;
+    if(res.localNick)me.nick=res.localNick;
+    if(Array.isArray(res.servers)&&res.servers.length){
+      res.servers.forEach(sv=>{
+        if(!sv||!sv.url)return;
+        const hit=me.servers.find(x=>normalizeApi(x.url)===normalizeApi(sv.url));
+        if(hit){if(sv.code)hit.code=sv.code;if(sv.credentialCode)hit.credentialCode=sv.credentialCode;}
+        else me.servers.push({name:sv.name||'导入服务器',url:sv.url,code:sv.code||null,credentialCode:sv.credentialCode||null,bootstrapped:false});
+      });
+    }
+    if(Array.isArray(res.friends)){
+      res.friends.forEach(fr=>{
+        if(!fr||!fr.fp||friends.some(x=>x.fp===fr.fp))return;
+        const fObj={name:fr.name||'好友',fp:fr.fp,code:fr.code||null,pub:fr.pub||null,online:false,mode:'relay',avatar:'whale',space:{avatar:'whale',sign:fr.sign||'（对方未设置）',posts:[]},real:true};
+        fObj.sid=friendId(fObj);friends.push(fObj);
+        if(!sessions[fObj.sid])sessions[fObj.sid]={msgs:[],unread:0,pinned:false,lastT:Date.now()};
+      });
+    }
+    if(pwdEl)pwdEl.value='';if(fileEl)fileEl.value='';
+    renderIdentity();renderServers();renderSessions();persistState();
+    toast('已离线还原本地身份（指纹 '+me.fp+'）','ok');
+  }catch(err){toast('导入失败：'+err.message,'err');}
 }
 let clearArm=false,clearTimer=null;
 async function clearDemo(btn){

@@ -777,7 +777,7 @@ function openAccountDrawer(){
   root.classList.add('drawer-root');root.classList.remove('hidden');root.setAttribute('aria-hidden','false');setModalScrollLock(true);
   const routeText=state.me.code?('路由号 '+displayRouteId(state.me.code)):'尚未注册';
   const credButton=state.me.credentialCode?`<button type="button" data-action="copy-cred-code"><span class="drawer-icon">🔑</span><span><b>12 位身份码凭证</b><small>${esc(state.me.credentialCode)} · 点此复制</small></span><i>⧉</i></button>`:'';
-  root.innerHTML=`<aside class="drawer" role="dialog" aria-modal="true"><div class="drawer-head">${avatar(state.me,'drawer-avatar')}<div><strong>${esc(state.me.name||'未登录')}</strong><span>${esc(routeText)}</span></div><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="drawer-list">${state.authenticated?`${credButton}<button type="button" data-action="open-bootstrap"><span class="drawer-icon">✎</span><span><b>修改昵称与自举</b><small>管理服务器上的公开身份</small></span><i>›</i></button><button type="button" data-action="open-recovery"><span class="drawer-icon">🔐</span><span><b>设置登录密码</b><small>在新设备恢复此账号</small></span><i>›</i></button><button type="button" data-action="open-devices"><span class="drawer-icon">▣</span><span><b>设备管理</b><small>查看、重命名或撤销登录设备</small></span><i>›</i></button><button type="button" data-action="open-diagnostics"><span class="drawer-icon">⌁</span><span><b>连接诊断</b><small>查看信令、P2P 和中转状态</small></span><i>›</i></button>`:''}<button type="button" data-action="open-settings"><span class="drawer-icon">⚙</span><span><b>服务器设置</b><small>切换官方或自建服务</small></span><i>›</i></button><button type="button" data-action="account-switch"><span class="drawer-icon">⇄</span><span><b>切换账号</b><small>清除本机后重新注册其他身份</small></span><i>›</i></button></div><div class="drawer-foot"><button class="drawer-danger" type="button" data-action="reset-local">清除本机数据并重新注册</button><p>只会清理此设备的本地记录，不会删除服务器账号。</p></div></aside>`;
+  root.innerHTML=`<aside class="drawer" role="dialog" aria-modal="true"><div class="drawer-head">${avatar(state.me,'drawer-avatar')}<div><strong>${esc(state.me.name||'未登录')}</strong><span>${esc(routeText)}</span></div><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="drawer-list">${state.authenticated?`${credButton}<button type="button" data-action="open-bootstrap"><span class="drawer-icon">✎</span><span><b>修改昵称与自举</b><small>管理服务器上的公开身份</small></span><i>›</i></button><button type="button" data-action="open-local-backup"><span class="drawer-icon">📦</span><span><b>本地密码迁移包</b><small>离线导出或导入本机密钥与好友</small></span><i>›</i></button><button type="button" data-action="open-devices"><span class="drawer-icon">▣</span><span><b>设备管理</b><small>查看、重命名或撤销登录设备</small></span><i>›</i></button><button type="button" data-action="open-diagnostics"><span class="drawer-icon">⌁</span><span><b>连接诊断</b><small>查看信令、P2P 和中转状态</small></span><i>›</i></button>`:''}<button type="button" data-action="open-settings"><span class="drawer-icon">⚙</span><span><b>服务器设置</b><small>切换官方或自建服务</small></span><i>›</i></button><button type="button" data-action="account-switch"><span class="drawer-icon">⇄</span><span><b>切换账号</b><small>清除本机后重新注册其他身份</small></span><i>›</i></button></div><div class="drawer-foot"><button class="drawer-danger" type="button" data-action="reset-local">清除本机数据并重新注册</button><p>只会清理此设备的本地记录，不会删除服务器账号。</p></div></aside>`;
 }
 function deviceSeenText(value){const stamp=Number(value||0);if(!stamp)return '未上报';const age=Math.max(0,Date.now()-stamp);if(age<65000)return '现在在线';if(age<3600000)return Math.floor(age/60000)+' 分钟前';if(age<86400000)return Math.floor(age/3600000)+' 小时前';return Math.floor(age/86400000)+' 天前'}
 function renderMobileDevices(devices){
@@ -810,6 +810,51 @@ function socketState(socket){return !socket?'未启动':(['CONNECTING','OPEN','C
 function openDiagnostics(){
   const peers=Object.entries(window.MobileNet?.peers||{}),signal=socketState(window.MobileNet?.signalWs),relay=socketState(window.MobileNet?.relayWs);
   openModal(`<div class="modal-top"><h2>连接诊断</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>用于真机联测排查。消息仍保持端到端加密，下面只显示连接状态。</p><div class="info-list"><div class="info-row"><span>信令 WebSocket</span><span>${esc(signal)}</span></div><div class="info-row"><span>中转 WebSocket</span><span>${esc(relay)}</span></div><div class="info-row"><span>网络</span><span>${navigator.onLine?'在线':'离线'}</span></div></div><div class="section-label">联系人连接</div>${peers.length?`<div class="info-list">${peers.map(([fp,p])=>`<div class="info-row"><span>${esc(fp)}</span><span>${esc(p.dc?.readyState==='open'?'P2P 直连':p.status==='relay'?'服务器中转':p.pc?.connectionState||p.status||'等待')}</span></div>`).join('')}</div>`:'<div class="empty">还没有建立联系人连接</div>'}<button class="modal-primary" type="button" data-action="resume-network">重新连接</button>`);
+}
+function openLocalBackup(){
+  openModal(`<div class="modal-top"><h2>本地密码迁移包</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>本地密码绝不发往服务器。导出文件含 X25519 私钥、指纹与好友列表，可在 Windows 与 Android 之间离线互导。</p><form class="modal-form" id="mobileBackupExportForm"><label>导出加密密码（至少 8 位）</label><input id="mobBackupExportPwd" type="password" minlength="8" placeholder="输入本地密码" required><button class="modal-primary" type="submit">导出迁移包（.cfwbackup.json）</button></form><hr style="border:none;border-top:1px solid var(--line);margin:14px 0"><form class="modal-form" id="mobileBackupImportForm"><label>导入迁移包文件</label><input id="mobBackupImportFile" type="file" accept=".json,.cfwbackup,application/json" required><label>导出时的本地密码</label><input id="mobBackupImportPwd" type="password" minlength="8" placeholder="输入本地密码" required><button class="modal-secondary" type="submit">离线导入并还原身份</button></form>`);
+}
+async function exportMobileLocalBackup(event){
+  event.preventDefault();
+  const pwd=document.getElementById('mobBackupExportPwd')?.value||'';
+  if(pwd.length<8){showToast('本地密码至少需要 8 位',true);return}
+  try{
+    const extra={
+      localNick:state.me.name||'',
+      friends:(state.friends||[]).filter(f=>f&&f.real&&!f.selfDevice).map(f=>({name:f.name,fp:f.fp,code:f.code,pub:f.pub,sign:f.sign||''})),
+      servers:[{name:'当前服务',url:API,code:state.me.code||null,credentialCode:state.me.credentialCode||null}]
+    };
+    const pkg=await MobileNet.exportLocalBackup(pwd,extra);
+    const json=JSON.stringify(pkg,null,2);
+    const filename=`cfw-backup-${(state.me.name||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
+    const blob=new Blob([json],{type:'application/json'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=url;a.download=filename;a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    closeModal();showToast('本地加密迁移包已导出（密码未离开本机）');
+  }catch(error){showToast(`导出失败：${error.message}`,true)}
+}
+async function importMobileLocalBackup(event){
+  event.preventDefault();
+  const file=document.getElementById('mobBackupImportFile')?.files?.[0];
+  const pwd=document.getElementById('mobBackupImportPwd')?.value||'';
+  if(!file){showToast('请先选择迁移包文件',true);return}
+  if(pwd.length<8){showToast('本地密码至少需要 8 位',true);return}
+  try{
+    const text=await file.text();
+    const res=await MobileNet.importLocalBackup(text,pwd);
+    state.me={...state.me,fp:res.identity.fp,pub:res.identity.pub,deviceId:res.identity.deviceId,name:res.localNick||state.me.name};
+    if(Array.isArray(res.friends)){
+      res.friends.forEach(fr=>{
+        if(!fr||!fr.fp||state.friends.some(x=>x.fp===fr.fp))return;
+        const id='remote-'+String(fr.fp).replace(/[^A-Z0-9]/gi,'').slice(0,20);
+        state.friends.push({id,name:fr.name||'好友',online:false,mode:'等待对方上线',sign:fr.sign||'已从本地迁移包还原',fp:fr.fp,code:fr.code||null,pub:fr.pub||null,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}});
+        if(!state.sessions[id])state.sessions[id]={unread:0,last:'已从迁移包还原',time:nowTime(),messages:[]};
+      });
+    }
+    persist();closeModal();render();
+    showToast(`已离线还原本地身份（指纹 ${state.me.fp}）`);
+  }catch(error){showToast(`导入失败：${error.message}`,true)}
 }
 function openRecovery(){
   openModal(`<div class="modal-top"><h2>设置登录密码</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>密码用于在新设备解密恢复身份密钥。服务器只保存加密资料，忘记密码无法恢复历史消息。</p><form class="modal-form" id="recoveryForm"><label>新密码</label><input id="recoveryPassword" type="password" minlength="8" placeholder="至少 8 位" required autocomplete="new-password"><label>确认密码</label><input id="recoveryConfirm" type="password" minlength="8" placeholder="再次输入" required autocomplete="new-password"><button class="modal-primary" type="submit">保存恢复密码</button></form>`);
@@ -844,9 +889,9 @@ async function setupAccount(event){
   button.disabled=true;button.textContent='正在注册…';
   try{
     const localIdentity=await MobileNet.ensureIdentity();
-    const recovery=await MobileNet.createRecovery(password);
     state.me={...state.me,fp:localIdentity.fp,pub:localIdentity.pub,deviceId:localIdentity.deviceId};
-    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,password,recovery,deviceId:localIdentity.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    // G3-I01：本地密码绝不发往服务器；仅上报公钥与设备信息，由服务器签发路由号与 12 位 CFW 身份码凭证
+    const identityResponse=await fetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code||undefined,fp:state.me.fp,pub:state.me.pub,deviceId:localIdentity.deviceId,platform:'android',deviceLabel:'我的手机'})});
     const identity=await identityResponse.json();
     if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
     if(identity.previousCode)await applyMobileRouteChange(identity,{reconnect:false});
@@ -968,6 +1013,7 @@ function handleAction(target){
     if(state.me.credentialCode){navigator.clipboard?.writeText?.(state.me.credentialCode).catch(()=>{});showToast('已复制 12 位身份码凭证');}
     return;
   }
+  if(action==='open-local-backup')return openLocalBackup();
   if(action==='open-recovery')return openRecovery();
   if(action==='open-devices')return openDevices();
   if(action==='refresh-devices')return refreshMobileDevices();
@@ -1002,7 +1048,7 @@ document.addEventListener('click',event=>{
   if(target.dataset.contactFilter){state.contactFilter=target.dataset.contactFilter;renderContacts();return}
   handleAction(target);
 });
- document.addEventListener('submit',event=>{if(event.target.id==='composer')sendMessage(event);if(event.target.id==='setupForm')setupAccount(event);if(event.target.id==='loginForm')loginAccount(event);if(event.target.id==='recoveryForm')saveRecovery(event);if(event.target.id==='bootstrapForm')saveBootstrap(event);if(event.target.id==='friendAddForm')sendFriendRequest(event);if(event.target.id==='searchForm'){event.preventDefault();searchServer()}if(event.target.id==='settingsForm'){event.preventDefault();const value=document.getElementById('apiInput').value.trim().replace(/\/$/,'');if(!/^https?:\/\//i.test(value)){showToast('服务地址需要以 http:// 或 https:// 开头',true);return}API=value;localStorage.setItem(API_KEY,API);if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);closeModal();render();showToast('服务地址已保存')}});
+ document.addEventListener('submit',event=>{if(event.target.id==='composer')sendMessage(event);if(event.target.id==='setupForm')setupAccount(event);if(event.target.id==='loginForm')loginAccount(event);if(event.target.id==='recoveryForm')saveRecovery(event);if(event.target.id==='mobileBackupExportForm')exportMobileLocalBackup(event);if(event.target.id==='mobileBackupImportForm')importMobileLocalBackup(event);if(event.target.id==='bootstrapForm')saveBootstrap(event);if(event.target.id==='friendAddForm')sendFriendRequest(event);if(event.target.id==='searchForm'){event.preventDefault();searchServer()}if(event.target.id==='settingsForm'){event.preventDefault();const value=document.getElementById('apiInput').value.trim().replace(/\/$/,'');if(!/^https?:\/\//i.test(value)){showToast('服务地址需要以 http:// 或 https:// 开头',true);return}API=value;localStorage.setItem(API_KEY,API);if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);closeModal();render();showToast('服务地址已保存')}});
  document.getElementById('serverStatus').addEventListener('click',openSettings);
  document.getElementById('accountButton').addEventListener('click',openAccountDrawer);
 document.getElementById('modalRoot').addEventListener('click',event=>{if(event.target===event.currentTarget)closeModal()});

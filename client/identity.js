@@ -105,4 +105,30 @@ function setFields(patch) {
   return publicInfo();
 }
 
-module.exports = { init, get, reset, publicInfo, setFields, storePath };
+// G3-I01：从端侧本地密码迁移包还原 X25519 密钥对与指纹（私钥不出主进程）
+function restoreFromX25519({ x, d, nick }) {
+  const rawPub = Buffer.from(String(x || ''), 'base64url');
+  if (rawPub.length !== 32 || !d) throw new Error('无效的 X25519 密钥材料');
+  const fp = crypto.createHash('sha256').update(rawPub).digest('hex')
+    .slice(0, 16).toUpperCase().match(/../g).join(':');
+  const cur = get();
+  const e = cur.ed25519 && cur.ed25519.pub && cur.ed25519.priv ? cur.ed25519 : rawPair(crypto.generateKeyPairSync('ed25519'));
+  cache = {
+    v: 1,
+    createdAt: cur.createdAt || new Date().toISOString(),
+    fp,
+    deviceId: cur.deviceId || ('win:' + crypto.randomBytes(12).toString('hex')),
+    platform: 'windows',
+    deviceLabel: cur.deviceLabel || '我的电脑',
+    x25519: { pub: x, priv: d },
+    ed25519: e,
+    code: null,
+    credentialCode: null,
+    nick: nick || cur.nick || null,
+    vc: null
+  };
+  persist();
+  return publicInfo();
+}
+
+module.exports = { init, get, reset, publicInfo, setFields, restoreFromX25519, storePath };
