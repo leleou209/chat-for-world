@@ -6,6 +6,11 @@
 
 ### 2026-11-26
 
+- **建构 136 · `(1 本地 + n 云端)` 同构账户工作区状态模型与本地全局文件视图**（局部验证）
+  - 固化裁决（`appeal.md`）：记录用户手绘架构——`1 本地账户 1:n 对应 n 云端服务器账户`，所有账户各自拥有独立的 `空间 + 联系人 + 会话记录`；文件管理由本地账户统一总览本机全部账户文件，云端账户仅看各自文件。
+  - 新增 `client/renderer/js/workspaces.js`（并在 `client/renderer/index.html` 引入）：提供同构工作区存储、无损迁移、`switchWorkspace()`、`promoteToLocal()`（云→本升级不混聊天记录）、`visibleFiles()`（本地全量 / 云端隔离）与未读统计。
+  - 验证：`scripts/test-workspaces.mjs` 全部断言通过，`check-plan`、`check-terminology` 全绿。
+
 - **建构 135 · 切换双端默认官方服务地址至正式集群 Worker（`chat-for-world-server.leleou209.workers.dev`）并修复移动端旧地址反写**（局部验证）
   - 根因：`cfw-mobile-gateway.pages.dev` 在当前网络下直连超时（`UND_ERR_CONNECT_TIMEOUT`），且 `mobile/app.js` 遗留 `if (API === LEGACY_API)` 将 `chat-for-world-server.leleou209.workers.dev` 强制改回 `pages.dev`，导致手机端注册与登录卡死/超时。
   - 修复：将 `client/renderer/js/app.js`、`client/renderer/js/net.js`、`mobile/app.js`、`mobile/net.js` 的默认 `DEFAULT_API` 统一指向已上线的正式集群 Worker `https://chat-for-world-server.leleou209.workers.dev`，并反转 `mobile/app.js` 迁移逻辑将旧 `cfw-mobile-gateway.pages.dev` 自动迁至正式 Worker；重编正式签名版 APK 同步至 `release/latest/android/chat-for-world-mobile-release.apk`。
