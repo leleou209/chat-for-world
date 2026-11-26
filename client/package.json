@@ -13,7 +13,7 @@
     "appId": "world.chatfor.app",
     "productName": "chat for world",
     "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "identity.js", "appstore.js", "attachments.js", "profiles.js", "build/**/*", "renderer/**/*"],
+    "files": ["main.js", "preload.js", "identity.js", "local-backup.js", "appstore.js", "attachments.js", "profiles.js", "build/**/*", "renderer/**/*"],
     "win": {
       "target": [{ "target": "zip", "arch": ["x64"] }],
       "icon": "build/icon-v2.ico",

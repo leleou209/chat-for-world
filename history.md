@@ -6,6 +6,9 @@
 
 ### 2026-11-26
 
+- **建构 134 · 修复 Windows 打包清单漏列 `local-backup.js` 导致主进程启动报 `Cannot find module './local-backup'`**（局部验证）
+  - 在 `client/package.json` 的 `build.files` 补入 `"local-backup.js"`，重新打包 `release/latest/windows/chat-for-world-portable.exe` 与 `chat-for-world-setup.exe` 并更新 `manifest.json` 校验通过。
+
 - **建构 133 · G3-A08 Android 正式签名 Release APK + Cloudflare `production` 集群上线与实网 10/10 验收**（局部验证）
   - Android 签名发布链（`G3-A08`）：仓库外生成 2048 位 RSA 正式签名密钥库（`~/.cfw-keys/cfw-release.jks`），`.gitignore` 屏蔽 `android/keystore.properties` 与 `*.jks`/`*.keystore`；`android/app/build.gradle` 接入条件签名配置；`scripts/build-all.ps1` 自动构建并输出签名版 `release/latest/android/chat-for-world-mobile-release.apk`。
   - Cloudflare `production` 集群上线：`chat-for-world-server`（`https://chat-for-world-server.leleou209.workers.dev`，Version `7aa0d443-5b80-495f-89d8-b2898b24a6e9`）已完成 6 个 SQLite DO 迁移（`v1–v4`）并配置 `SESSION_SECRET` 与 `ADMIN_RESET_TOKEN`；实网通过 `LIVE-01..LIVE-09` 全链路验收（3 台分片 rank 1/2/3、无密码注册与 12 位身份码凭证、X25519 Session Token 401/403 门禁、1 路昵称搜索与 `notify-add`、第二台设备登录、脱敏审计零泄露）并实测验证生产防误删守卫（`x-admin-confirm: reset-production`），验后清理 2 个测试账号并保留 rank 1/2/3 生产就绪态。
