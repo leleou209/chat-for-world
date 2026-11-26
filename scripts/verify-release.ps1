@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [string]$ManifestPath,
   [switch]$AllowDirty
@@ -18,8 +18,7 @@ function Resolve-UnderRoot {
 }
 
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
-  $clientPackage = Get-Content -Raw -LiteralPath (Join-Path $root 'client/package.json') | ConvertFrom-Json
-  $ManifestPath = Join-Path $root ("release/chat-for-world-{0}/manifest.json" -f $clientPackage.version)
+  $ManifestPath = Join-Path $root 'release/latest/manifest.json'
 } elseif (-not [IO.Path]::IsPathRooted($ManifestPath)) {
   $ManifestPath = Join-Path $root $ManifestPath
 }

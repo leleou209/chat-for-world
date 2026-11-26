@@ -50,7 +50,7 @@ $version = [string]$clientPackage.version
 if ([string]::IsNullOrWhiteSpace($version)) { throw '客户端版本号为空' }
 
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
-  $OutputRoot = Join-Path $releaseRoot "chat-for-world-$version"
+  $OutputRoot = Join-Path $releaseRoot 'latest'
 }
 $output = Assert-Within $OutputRoot $releaseRoot
 if (Test-Path -LiteralPath $output) {
@@ -116,20 +116,23 @@ if (-not $SkipWindows) {
   New-Item -ItemType Directory -Force -Path $windowsOutput | Out-Null
   $setup = Join-Path $clientRoot "dist/chat-for-world-setup-$version.exe"
   $portable = Join-Path $clientRoot "dist/chat-for-world-portable-$version.exe"
-  Copy-Item -LiteralPath $setup -Destination (Join-Path $windowsOutput (Split-Path $setup -Leaf)) -Force
-  Copy-Item -LiteralPath $portable -Destination (Join-Path $windowsOutput (Split-Path $portable -Leaf)) -Force
+  $setupOut = Join-Path $windowsOutput 'chat-for-world-setup.exe'
+  $portableOut = Join-Path $windowsOutput 'chat-for-world-portable.exe'
+  Copy-Item -LiteralPath $setup -Destination $setupOut -Force
+  Copy-Item -LiteralPath $portable -Destination $portableOut -Force
   $launcherScript = Join-Path $clientRoot 'launcher/build-launcher.ps1'
   if (Test-Path -LiteralPath $launcherScript) {
     Invoke-Checked -File $powershell.Source -Arguments @('-ExecutionPolicy', 'Bypass', '-File', $launcherScript) -WorkingDirectory $clientRoot
     $launcher = Join-Path $clientRoot 'dist/chat-for-world-launcher.exe'
     if (Test-Path -LiteralPath $launcher) {
-      Copy-Item -LiteralPath $launcher -Destination (Join-Path $windowsOutput (Split-Path $launcher -Leaf)) -Force
+      Copy-Item -LiteralPath $launcher -Destination (Join-Path $windowsOutput 'chat-for-world-launcher.exe') -Force
     }
   }
-  Add-Artifact (Join-Path $windowsOutput (Split-Path $setup -Leaf)) 'windows' 'nsis'
-  Add-Artifact (Join-Path $windowsOutput (Split-Path $portable -Leaf)) 'windows' 'portable'
+  Add-Artifact $setupOut 'windows' 'nsis'
+  Add-Artifact $portableOut 'windows' 'portable'
   $launcherCopy = Join-Path $windowsOutput 'chat-for-world-launcher.exe'
   if (Test-Path -LiteralPath $launcherCopy) { Add-Artifact $launcherCopy 'windows' 'launcher' }
+  Remove-Item -LiteralPath (Join-Path $clientRoot 'dist') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 if (-not $SkipAndroid) {
@@ -139,7 +142,7 @@ if (-not $SkipAndroid) {
   $androidOutput = Join-Path $output 'android'
   New-Item -ItemType Directory -Force -Path $androidOutput | Out-Null
   $apk = Join-Path $androidRoot 'app/build/outputs/apk/debug/app-debug.apk'
-  $apkCopy = Join-Path $androidOutput "chat-for-world-mobile-debug-$version.apk"
+  $apkCopy = Join-Path $androidOutput 'chat-for-world-mobile-debug.apk'
   Copy-Item -LiteralPath $apk -Destination $apkCopy -Force
   Add-Artifact $apkCopy 'android' 'debug-apk'
 }
@@ -150,9 +153,10 @@ if (-not $SkipBackend) {
   $backendOutput = Join-Path $output 'backend'
   New-Item -ItemType Directory -Force -Path $backendOutput | Out-Null
   $backendZip = Join-Path $serverRoot "dist/chat-for-world-backend-$version.zip"
-  $backendCopy = Join-Path $backendOutput "chat-for-world-backend-$version.zip"
+  $backendCopy = Join-Path $backendOutput 'chat-for-world-backend.zip'
   Copy-Item -LiteralPath $backendZip -Destination $backendCopy -Force
   Add-Artifact $backendCopy 'server' 'worker-source-zip'
+  Remove-Item -LiteralPath (Join-Path $serverRoot 'dist') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $commit = $null
@@ -222,27 +226,5 @@ $manifest = [ordered]@{
 }
 $manifestPath = Join-Path $output 'manifest.json'
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-
-# 固定统一产物出口：release/latest/（固定文件名，避免每次在 client/dist、android/build 与版本号目录间找包）
-$latestRoot = Assert-Within (Join-Path $releaseRoot 'latest') $releaseRoot
-$latestDirs = @('windows', 'android', 'backend')
-foreach ($sub in $latestDirs) {
-  New-Item -ItemType Directory -Force -Path (Join-Path $latestRoot $sub) | Out-Null
-}
-$latestCopies = @(
-  @{ src = (Join-Path $output "windows/chat-for-world-portable-$version.exe"); dst = (Join-Path $latestRoot 'windows/chat-for-world-portable.exe') },
-  @{ src = (Join-Path $output "windows/chat-for-world-setup-$version.exe"); dst = (Join-Path $latestRoot 'windows/chat-for-world-setup.exe') },
-  @{ src = (Join-Path $output 'windows/chat-for-world-launcher.exe'); dst = (Join-Path $latestRoot 'windows/chat-for-world-launcher.exe') },
-  @{ src = (Join-Path $output "android/chat-for-world-mobile-debug-$version.apk"); dst = (Join-Path $latestRoot 'android/chat-for-world-mobile-debug.apk') },
-  @{ src = (Join-Path $output "backend/chat-for-world-backend-$version.zip"); dst = (Join-Path $latestRoot 'backend/chat-for-world-backend.zip') },
-  @{ src = $manifestPath; dst = (Join-Path $latestRoot 'manifest.json') }
-)
-foreach ($item in $latestCopies) {
-  if (Test-Path -LiteralPath $item.src) {
-    Copy-Item -LiteralPath $item.src -Destination $item.dst -Force
-  }
-}
-
 Write-Host "统一构建完成：$output" -ForegroundColor Green
-Write-Host "固定出口：$latestRoot" -ForegroundColor Green
 Write-Host "Manifest：$manifestPath" -ForegroundColor Green
