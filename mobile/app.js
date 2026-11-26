@@ -484,10 +484,13 @@ function render(){
   updateHeader();
 }
 function updateHeader(){
-  const status=document.getElementById('serverStatus'),label=document.getElementById('serverStatusText');label.textContent=API===DEFAULT_API?'官方服务 · 移动网关':'自定义服务';status.classList.toggle('connected',API===DEFAULT_API);
+  const status=document.getElementById('serverStatus'),label=document.getElementById('serverStatusText');
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  if(label)label.textContent=cur&&cur.kind==='local'?'本地账户 · 仅 P2P 直连':(`${(cur&&cur.serverUrl||API).replace(/^https?:\/\//,'').slice(0,18)} · 仅中继`);
+  if(status)status.classList.toggle('connected',true);
   const account=document.getElementById('accountName'),avatarEl=document.getElementById('accountAvatar');
-  if(account)account.textContent=state.authenticated?(state.me.name||'未命名'):'登录 / 注册';
-  if(avatarEl)avatarEl.textContent=state.authenticated?initials(state.me.name):'·';
+  if(account)account.textContent=state.authenticated?(cur&&cur.kind==='local'?(state.me.localNick||state.me.name||'本地账户'):(cur&&cur.cloudNick||state.me.name||'云端账户')):'登录 / 注册';
+  if(avatarEl)avatarEl.textContent=state.authenticated?(cur&&cur.kind==='local'?'🐳':initials(cur&&cur.cloudNick||state.me.name)):'🐳';
 }
 let mobileHeartbeatTimer=null;
 function sendMobileHeartbeat(){
@@ -891,12 +894,25 @@ function displayRouteId(code){
   }
   return String(code||'');
 }
+function openCurrentAccountSettings(){
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  const routeText=state.me.code?('路由号 '+displayRouteId(state.me.code)):'仅本地身份（未连云端）';
+  const credButton=state.me.credentialCode?`<button class="modal-secondary" type="button" data-action="copy-cred-code">🔑 复制 12 位身份码凭证：${esc(state.me.credentialCode)}</button>`:'';
+  openModal(`<div class="modal-top"><h2>${cur.kind==='local'?'本地账户设置':'当前云端账户设置'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${esc(routeText)} · 指纹 ${esc(state.me.fp||'—')}</p><div style="display:flex;flex-direction:column;gap:8px">${credButton}${cur.kind==='cloud'?'<button class="modal-secondary" type="button" data-action="open-bootstrap">✎ 修改云端昵称与自举验证码</button><button class="modal-secondary" type="button" data-action="open-devices">▣ 设备管理（2+2 槽位）</button><button class="modal-secondary" type="button" data-action="open-diagnostics">⌁ 连接诊断</button>':''}<button class="modal-secondary" type="button" data-action="open-local-backup">📦 本地密码迁移包（导出 / 离线导入）</button><button class="modal-secondary" type="button" data-action="account-switch">⇄ 本机多本地账户隔离</button></div>`);
+}
 function openAccountDrawer(){
   const root=document.getElementById('modalRoot');
-  root.classList.add('drawer-root');root.classList.remove('hidden');root.setAttribute('aria-hidden','false');setModalScrollLock(true);
-  const routeText=state.me.code?('路由号 '+displayRouteId(state.me.code)):'尚未注册';
-  const credButton=state.me.credentialCode?`<button type="button" data-action="copy-cred-code"><span class="drawer-icon">🔑</span><span><b>12 位身份码凭证</b><small>${esc(state.me.credentialCode)} · 点此复制</small></span><i>⧉</i></button>`:'';
-  root.innerHTML=`<aside class="drawer" role="dialog" aria-modal="true"><div class="drawer-head">${avatar(state.me,'drawer-avatar')}<div><strong>${esc(state.me.name||'未登录')}</strong><span>${esc(routeText)}</span></div><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="drawer-list">${state.authenticated?`${credButton}<button type="button" data-action="open-bootstrap"><span class="drawer-icon">✎</span><span><b>修改昵称与自举</b><small>管理服务器上的公开身份</small></span><i>›</i></button><button type="button" data-action="open-local-backup"><span class="drawer-icon">📦</span><span><b>本地密码迁移包</b><small>离线导出或导入本机密钥与好友</small></span><i>›</i></button><button type="button" data-action="open-devices"><span class="drawer-icon">▣</span><span><b>设备管理</b><small>查看、重命名或撤销登录设备</small></span><i>›</i></button><button type="button" data-action="open-diagnostics"><span class="drawer-icon">⌁</span><span><b>连接诊断</b><small>查看信令、P2P 和中转状态</small></span><i>›</i></button>`:''}<button type="button" data-action="open-settings"><span class="drawer-icon">⚙</span><span><b>服务器设置</b><small>切换官方或自建服务</small></span><i>›</i></button><button type="button" data-action="account-switch"><span class="drawer-icon">⇄</span><span><b>切换账号</b><small>清除本机后重新注册其他身份</small></span><i>›</i></button></div><div class="drawer-foot"><button class="drawer-danger" type="button" data-action="reset-local">清除本机数据并重新注册</button><p>只会清理此设备的本地记录，不会删除服务器账号。</p></div></aside>`;
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  const others=Object.values(wss).filter(w=>w.id!==state.activeWsId);
+  root.classList.add('drawer-root','left-slide');root.classList.remove('hidden');root.setAttribute('aria-hidden','false');setModalScrollLock(true);
+  const curName=cur.kind==='local'?(state.me.localNick||state.me.name||'我的本地账户'):(cur.cloudNick||cur.serverUrl);
+  const curSub=cur.kind==='local'?'当前账号 · 点击进入本地账户设置':'当前云端账号 · 点击进入账户设置';
+  const otherRows=others.map(w=>{
+    const name=w.kind==='local'?(state.me.localNick||state.me.name||'我的本地账户'):(w.cloudNick||w.serverUrl.replace(/^https?:\/\//,'').slice(0,22));
+    const sub=w.kind==='local'?'本地账户 · 仅 P2P 直连 · 全机文件':'云端账户 · 仅中继 · 点击切换';
+    return `<button class="sidebar-other-card" type="button" data-action="switch-ws" data-ws-id="${esc(w.id)}"><span class="mobile-av-lg">${w.kind==='local'?'🐳':esc(initials(name))}</span><span class="mobile-head-meta"><strong>${esc(name)}</strong><small>${esc(sub)}</small></span></button>`;
+  }).join('');
+  root.innerHTML=`<aside class="drawer left-sidebar" role="dialog" aria-modal="true"><div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:13px;color:var(--muted)">当前账号（点击进设置）</strong><button class="modal-close" type="button" data-action="close-modal">×</button></div><button class="sidebar-cur-card" type="button" data-action="open-cur-acct-settings"><span class="mobile-av-lg">${cur.kind==='local'?'🐳':esc(initials(curName))}</span><span class="mobile-head-meta"><strong>${esc(curName)}</strong><small>${esc(curSub)}</small></span></button><div class="sidebar-sep"></div><strong style="font-size:13px;color:var(--muted)">其它账号（点击快速切换）</strong><div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px">${otherRows||'<div class="empty">暂无其它云端账号</div>'}<button class="modal-secondary" type="button" data-action="open-settings">＋ 接入新服务器注册云端账号</button></div></aside>`;
 }
 function deviceSeenText(value){const stamp=Number(value||0);if(!stamp)return '未上报';const age=Math.max(0,Date.now()-stamp);if(age<65000)return '现在在线';if(age<3600000)return Math.floor(age/60000)+' 分钟前';if(age<86400000)return Math.floor(age/3600000)+' 小时前';return Math.floor(age/86400000)+' 天前'}
 function renderMobileDevices(devices){
@@ -1176,7 +1192,8 @@ function handleAction(target){
   if(action==='save-lightbox-image')return saveMobileLightboxImage();
   if(action==='preview-image')return showMobileImageLightbox(target.getAttribute('src'));
   if(action==='share-file')return shareMobileAttachment(target.dataset.fileId);
-  if(action==='switch-ws')return switchMobileWorkspace(target.dataset.wsId);
+  if(action==='switch-ws'){closeModal();return switchMobileWorkspace(target.dataset.wsId);}
+  if(action==='open-cur-acct-settings')return openCurrentAccountSettings();
   if(action==='promote-to-local')return promoteMobileFriendToLocal(target.dataset.fp);
   if(action==='account-switch')return openAccountSwitch();
   if(action==='switch-local-account')return switchMobileAccount(target.dataset.accountId);

@@ -6,6 +6,12 @@
 
 ### 2026-11-27
 
+- **建构 141 · 移动端 B-v3 布局重构（左上头像进左侧边栏 + 顶卡进当前账号设置 + 下方其它账号切换 + 右上全局设置齿轮）**（局部验证）
+  - 按用户手绘图重构 `mobile/index.html`、`mobile/styles.css`、`mobile/app.js`：顶栏左侧大圆头像+名称+状态（点头像呼出左侧滑出边栏），右上角齿轮为全局设置入口（不论账号）；左侧边栏顶部固定「当前账号」卡（点击进当前账号专属设置），下方列出「其它账号」点击秒切。
+
+- **建构 140 · 桌面端 B-v3 布局重构（全高左侧账户轨 + 嵌套账户顶栏 + 账户/全局设置分离）**（局部验证）
+  - 按用户手绘架构图重构 `client/renderer/index.html`、`client/renderer/css/app.css`、`client/renderer/js/app.js`：最左侧 `64px` 账户轨贯穿窗口全高（上方云端圆图标 + `＋`，底部固定本地账户头像方块），右侧顶栏完全嵌套于左侧轨之内（左为当前账户头像+名称+状态胶囊，点头像进当前账户设置；中右为 4 导航菜单；最右上角齿轮按钮为全局设置入口，不论账号）。
+
 - **建构 139 · P2P 隐私硬边界（云端严格禁 P2P 防漏 IP，仅本地信任好友启用 P2P）+ 首启 Local-First 入口**（局部验证）
   - 网络层（`client/renderer/js/net.js`、`mobile/net.js`）：新增 `peerAllowP2P` 与 `setPeerP2PAllowed()`，云端联系人默认禁止创建 `RTCPeerConnection` 与收集 ICE，且 `handleSignal()` 直接丢弃非本地授权联系人的 SDP/ICE；仅当好友升入「本地账户」（`promoteFriendToLocal` / `promoteMobileFriendToLocal`）或自有设备时才开放 P2P 直连。
   - 首启向导（`client/renderer/index.html`）：第一步提供「仅建本地身份（暂不连云端）」直入本地账户，不强制注册远端服务器。

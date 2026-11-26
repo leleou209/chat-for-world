@@ -13,23 +13,19 @@
 <body>
   <div class="app-shell">
     <header class="mobile-header">
-      <div class="brand">
-        <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸">
-        <div>
-          <strong>chat for world</strong>
-          <span>移动端轻量试用</span>
-        </div>
-      </div>
+      <button class="account-button mobile-acct-trigger" id="accountButton" type="button" aria-label="打开账户侧边栏">
+        <span class="account-avatar mobile-av-lg" id="accountAvatar">🐳</span>
+        <span class="mobile-head-meta">
+          <strong id="accountName">登录 / 注册</strong>
+          <small id="serverStatusText">本地账户 · 仅 P2P</small>
+        </span>
+      </button>
       <div class="header-actions">
-        <button class="server-status" id="serverStatus" type="button" aria-label="服务器设置">
-          <span class="status-dot"></span><span id="serverStatusText">官方服务 · 移动网关</span>
-        </button>
-        <button class="account-button" id="accountButton" type="button" aria-label="账号与设置">
-          <span class="account-avatar" id="accountAvatar">·</span><span id="accountName">登录 / 注册</span><span class="account-chevron">⌄</span>
+        <button class="server-status mobile-global-gear" id="serverStatus" type="button" aria-label="全局设置" title="全局设置（不论账号）">
+          <span class="status-dot"></span><span>⚙</span>
         </button>
       </div>
     </header>
-    <div id="mobileWsBar" class="ws-bar hidden" aria-label="本地与云端账户切换"></div>
 
     <main id="main" class="main-content">
       <section class="view active" data-view="chat" id="view-chat"></section>

@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chat for world · 本地/云端嵌套工作区 UI 方案对比（A / B / C）</title>
+<style>
+  :root {
+    --bg: #f4f6f3;
+    --surface: #ffffff;
+    --surface-2: #f8faf8;
+    --ink: #182026;
+    --muted: #64748b;
+    --line: #e4e8e3;
+    --local-accent: #0f766e;
+    --local-soft: #ecfdf5;
+    --local-border: #99f6e4;
+    --cloud-accent: #2563eb;
+    --cloud-soft: #eff6ff;
+    --cloud-border: #bfdbfe;
+    --danger: #dc2626;
+    --radius: 16px;
+    --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font); background: #eaece8; color: var(--ink); min-height: 100vh; display: flex; flex-direction: column; }
+
+  /* 顶部方案切换条 */
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(255,255,255,0.92); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .topbar-title { display: flex; align-items: center; gap: 10px; }
+  .topbar-title strong { font-size: 15px; }
+  .topbar-title span { font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; background: #eef1ed; padding: 4px; border-radius: 12px; gap: 4px; }
+  .seg button {
+    border: 0; background: transparent; padding: 7px 14px; border-radius: 9px;
+    font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; transition: all .15s;
+  }
+  .seg button.active { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(0,0,0,.07); }
+
+  /* 方案说明条 */
+  .summary {
+    max-width: 1180px; width: 100%; margin: 16px auto 0; padding: 0 20px;
+  }
+  .summary-card {
+    background: #fff; border: 1px solid var(--line); border-radius: 14px;
+    padding: 14px 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .summary-card h2 { margin: 0 0 4px; font-size: 15px; }
+  .summary-card p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tag { font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
+  .tag.local { background: var(--local-soft); color: var(--local-accent); border: 1px solid var(--local-border); }
+  .tag.cloud { background: var(--cloud-soft); color: var(--cloud-accent); border: 1px solid var(--cloud-border); }
+
+  /* 画布区 */
+  .stage {
+    flex: 1; max-width: 1180px; width: 100%; margin: 18px auto 32px; padding: 0 20px;
+    display: flex; align-items: flex-start; justify-content: center;
+  }
+
+  /* 桌面模拟框 */
+  .desktop-frame {
+    width: 100%; max-width: 1040px; height: 640px;
+    background: var(--surface); border-radius: 18px; border: 1px solid #d7dcd5;
+    box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column;
+  }
+  .win-chrome {
+    height: 44px; flex: 0 0 44px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 16px;
+    background: var(--surface-2);
+  }
+  .win-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; }
+  .win-nav { display: flex; gap: 6px; }
+  .win-nav button {
+    border: 0; background: transparent; padding: 6px 12px; border-radius: 8px;
+    font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer;
+  }
+  .win-nav button.active { background: #e8eef6; color: var(--ink); }
+  .win-nav button.active.local-mode { background: var(--local-soft); color: var(--local-accent); }
+  .win-nav button.active.cloud-mode { background: var(--cloud-soft); color: var(--cloud-accent); }
+  .win-body { flex: 1; display: flex; min-height: 0; position: relative; }
+
+  /* 手机模拟框 */
+  .phone-frame {
+    width: 390px; height: 780px;
+    background: var(--surface); border-radius: 36px; border: 10px solid #1e293b;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); overflow: hidden;
+    display: flex; flex-direction: column; position: relative;
+  }
+  .phone-notch { height: 22px; background: #1e293b; display: flex; align-items: center; justify-content: center; }
+  .phone-notch span { width: 76px; height: 5px; border-radius: 99px; background: #334155; }
+  .phone-header {
+    padding: 10px 14px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff;
+  }
+  .phone-main { flex: 1; overflow-y: auto; background: var(--bg); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .phone-bnav {
+    height: 58px; flex: 0 0 58px; border-top: 1px solid var(--line); background: #fff;
+    display: grid; grid-template-columns: repeat(4, 1fr);
+  }
+  .phone-bnav button {
+    border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; font-size: 11px; color: var(--muted); cursor: pointer; font-weight: 600;
+  }
+  .phone-bnav button.active.local-mode { color: var(--local-accent); }
+  .phone-bnav button.active.cloud-mode { color: var(--cloud-accent); }
+
+  /* 通用内部组件 */
+  .sidebar { width: 268px; flex: 0 0 268px; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: #fafbf9; }
+  .side-head { padding: 12px 14px 8px; display: flex; align-items: center; justify-content: space-between; }
+  .side-head h3 { margin: 0; font-size: 14px; }
+  .side-list { flex: 1; overflow-y: auto; padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .chat-item {
+    display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px;
+    border: 1px solid transparent; background: #fff; cursor: pointer; text-align: left; width: 100%;
+  }
+  .chat-item:hover { border-color: var(--line); }
+  .chat-item.active { border-color: var(--cloud-border); background: var(--cloud-soft); }
+  .chat-item.active.local-mode { border-color: var(--local-border); background: var(--local-soft); }
+  .av {
+    width: 36px; height: 36px; border-radius: 12px; flex: 0 0 36px;
+    display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px;
+    background: #e2e8f0; color: #334155;
+  }
+  .av.local { background: var(--local-soft); color: var(--local-accent); border: 1px solid var(--local-border); }
+  .av.cloud { background: var(--cloud-soft); color: var(--cloud-accent); border: 1px solid var(--cloud-border); }
+  .item-meta { min-width: 0; flex: 1; }
+  .item-meta b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item-meta small { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 左下角固定本地底座方块 */
+  .local-dock {
+    margin: 8px 10px 10px; padding: 11px 12px; border-radius: 14px;
+    border: 1.5px solid var(--local-border); background: linear-gradient(135deg, #f0fdfa, #ffffff);
+    display: flex; align-items: center; gap: 10px; cursor: pointer; transition: all .15s; text-align: left;
+  }
+  .local-dock:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(15,118,110,.12); }
+  .local-dock.active { background: var(--local-accent); color: #fff; border-color: var(--local-accent); }
+  .local-dock.active small { color: rgba(255,255,255,0.82); }
+  .local-dock.active .av.local { background: rgba(255,255,255,0.18); color: #fff; border-color: rgba(255,255,255,0.3); }
+
+  /* 方案 B 左侧双轨 */
+  .rail {
+    width: 66px; flex: 0 0 66px; border-right: 1px solid var(--line); background: #f1f4f0;
+    display: flex; flex-direction: column; align-items: center; padding: 12px 6px; gap: 10px;
+  }
+  .rail-top { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; overflow-y: auto; width: 100%; }
+  .rail-btn {
+    width: 44px; height: 44px; border-radius: 14px; border: 1px solid var(--line); background: #fff;
+    font-size: 13px; font-weight: 700; color: var(--ink); cursor: pointer; position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .rail-btn.active.cloud { background: var(--cloud-accent); color: #fff; border-color: var(--cloud-accent); }
+  .rail-btn.local-anchor {
+    width: 48px; height: 48px; border-radius: 16px; border: 1.5px solid var(--local-border);
+    background: var(--local-soft); color: var(--local-accent);
+  }
+  .rail-btn.local-anchor.active { background: var(--local-accent); color: #fff; border-color: var(--local-accent); }
+  .dot-unread { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; border-radius: 99px; background: #ef4444; color: #fff; font-size: 10px; line-height: 16px; padding: 0 4px; }
+
+  /* 主内容区 */
+  .main-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #fff; }
+  .privacy-banner {
+    padding: 9px 16px; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .privacy-banner.local { background: var(--local-soft); color: var(--local-accent); border-bottom: 1px solid var(--local-border); }
+  .privacy-banner.cloud { background: var(--cloud-soft); color: var(--cloud-accent); border-bottom: 1px solid var(--cloud-border); }
+  .pane-content { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+
+  /* 卡片与按钮 */
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  .btn {
+    border: 1px solid var(--line); background: #fff; color: var(--ink);
+    padding: 8px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary-local { background: var(--local-accent); color: #fff; border-color: var(--local-accent); }
+  .btn.primary-cloud { background: var(--cloud-accent); color: #fff; border-color: var(--cloud-accent); }
+  .bubble { max-width: 78%; padding: 10px 13px; border-radius: 14px; font-size: 13px; line-height: 1.5; }
+  .bubble.them { background: #f1f5f9; align-self: flex-start; border-bottom-left-radius: 4px; }
+  .bubble.me-local { background: var(--local-accent); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+  .bubble.me-cloud { background: var(--cloud-accent); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+
+  /* 移动端抽屉 / 弹层 */
+  .sheet-backdrop {
+    position: absolute; inset: 0; background: rgba(15,23,42,0.42); z-index: 30;
+    display: flex; align-items: flex-end;
+  }
+  .sheet-backdrop.left { align-items: stretch; justify-content: flex-start; }
+  .sheet {
+    width: 100%; background: #fff; border-radius: 22px 22px 0 0; padding: 16px;
+    max-height: 78%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  }
+  .drawer-left {
+    width: 78%; height: 100%; background: #f8faf8; padding: 16px 12px;
+    display: flex; flex-direction: column; gap: 10px; box-shadow: 8px 0 30px rgba(0,0,0,.18);
+  }
+  .pill-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px;
+    font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid var(--line); background: #fff;
+  }
+  .pill-btn.local { background: var(--local-soft); color: var(--local-accent); border-color: var(--local-border); }
+  .pill-btn.cloud { background: var(--cloud-soft); color: var(--cloud-accent); border-color: var(--cloud-border); }
+
+  .empty-box {
+    border: 1.5px dashed var(--local-border); background: #f7fdfa; border-radius: 16px;
+    padding: 18px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; width: 100%; }
+  .mini-card {
+    border: 1px solid var(--line); background: #fff; border-radius: 12px; padding: 10px; text-align: left; cursor: pointer;
+  }
+  .mini-card:hover { border-color: var(--local-accent); }
+  .mini-card b { display: block; font-size: 12.5px; margin-bottom: 3px; }
+  .mini-card span { font-size: 11px; color: var(--muted); }
+
+  .cloud-strip {
+    display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; border-bottom: 1px solid var(--line); background: #fff;
+  }
+  .cloud-chip {
+    flex: 0 0 auto; border: 1px solid var(--line); background: #f8fafc; color: var(--ink);
+    padding: 5px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .cloud-chip.active { background: var(--cloud-accent); color: #fff; border-color: var(--cloud-accent); }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-title">
+    <strong>chat for world · 界面重构提案</strong>
+    <span>点击切换方案与设备，所有按钮均可真实交互体验</span>
+  </div>
+  <div class="seg" id="planSeg">
+    <button class="active" onclick="setPlan('A')">方案 A · 底座锚点 + 半屏抽屉</button>
+    <button onclick="setPlan('B')">方案 B · 左侧双轨 + 左滑边栏</button>
+    <button onclick="setPlan('C')">方案 C · 身份总台卡片式</button>
+  </div>
+  <div class="seg" id="devSeg">
+    <button class="active" onclick="setDevice('mobile')">📱 移动端预览</button>
+    <button onclick="setDevice('desktop')">💻 桌面端预览</button>
+  </div>
+</div>
+
+<div class="summary">
+  <div class="summary-card">
+    <div>
+      <h2 id="sumTitle"></h2>
+      <p id="sumDesc"></p>
+    </div>
+    <div class="badges">
+      <span class="tag local">🔒 本地账户：仅 P2P 直连 · 首启不连远端 · 全机文件总库</span>
+      <span class="tag cloud">☁ 云端账户：仅服务器中继（绝不漏 IP）· 独立昵称与空间</span>
+    </div>
+  </div>
+</div>
+
+<div class="stage" id="stage"></div>
+
+<script>
+const STATE = {
+  plan: 'A',
+  device: 'mobile',
+  ws: 'local', // 'local' | 'cloud-1' | 'cloud-2' | 'hub'
+  tab: 'chat', // 'chat' | 'contacts' | 'space' | 'files'
+  sheetOpen: false,
+  hasLocalFriend: false,
+  registerCloudOpen: false
+};
+
+const PLANS = {
+  A: {
+    title: '方案 A · 底座锚点 + 半屏穿梭抽屉（极简克制，最像原生精装应用）',
+    desc: '桌面端：取消突兀窄轨，左侧栏底部是「本地身份固定底座方块」，上方轻盈横排云端服务器芯片。移动端：顶部左侧「身份胶囊」点开优雅半屏抽屉，底部 4-Tab 干净不打架。'
+  },
+  B: {
+    title: '方案 B · 桌面双轨容器 + 手机左滑空间抽屉（内外分层感最强，类似 Discord 但本地锚定左下）',
+    desc: '桌面端：最左侧 66px 独立容器轨，上方放云端小聊天器，最左下角牢牢固定大号「本地身份底座方块」。移动端：左上角「☰ 空间」滑出左侧抽屉，底部固定本地底座，色彩一眼区分本地(翡翠绿)与云端(晴空蓝)。'
+  },
+  C: {
+    title: '方案 C · 身份总台卡片式（零学习成本，像「外层总台 + 点进各独立小聊天器」）',
+    desc: '特别适合手机单手与多马甲管理：打开即见「身份总台」（顶部大卡片是本地账户，下方是各云端账户卡片 + 接入新服务器），点进任意一张卡片即进入该账户专属的完整小聊天器，随时一键回总台。'
+  }
+};
+
+const WORKSPACES = {
+  local: {
+    id: 'local', kind: 'local', name: '我的本地身份', nick: '阿鲸(本机)', fp: '7A:16:63:98:5E:33',
+    banner: '🔒 本地直连通道（P2P）· 仅信任好友 · 不经过任何服务器',
+    spaceSign: '这是我的本机真身空间，只对已交换本地身份的朋友可见。',
+    friends: [{ name: '林深 (已升入本地)', fp: '9B:22:C4:11', mode: 'P2P 直连 · 12ms', last: '直连传图很快，完全没走服务器' }]
+  },
+  'cloud-1': {
+    id: 'cloud-1', kind: 'cloud', name: '正式服', nick: 'Work_Niki', server: 'chat-for-world-server.workers.dev', unread: 2,
+    banner: '☁ 云端中继模式 · 已禁用 P2P，对方无法获取你的真实 IP',
+    spaceSign: '正式服上的工作马甲，与本机身份完全隔离。',
+    friends: [
+      { name: '产品组-小陈', fp: '云端身份 · 未交换本地', mode: '服务器加密中继', last: '明天评审的文档我发到云端群里了' },
+      { name: '设计师-Mia', fp: '云端身份 · 未交换本地', mode: '服务器加密中继', last: '这版配色挺舒服的！' }
+    ]
+  },
+  'cloud-2': {
+    id: 'cloud-2', kind: 'cloud', name: '自建游戏服', nick: 'NightOwl', server: 'guild.myserver.workers.dev', unread: 1,
+    banner: '☁ 云端中继模式 · 已禁用 P2P，对方无法获取你的真实 IP',
+    spaceSign: '只在这里聊游戏，绝不关联工作和本机。',
+    friends: [{ name: '老K', fp: '云端身份 · 未交换本地', mode: '服务器加密中继', last: '今晚十点开黑？' }]
+  }
+};
+
+const ALL_FILES = [
+  { name: '本机直连-合影原图.jpg', size: '2.4 MB', owner: 'local', ownerLabel: '本地账户' },
+  { name: '需求评审-v3.pdf', size: '860 KB', owner: 'cloud-1', ownerLabel: '正式服 · Work_Niki' },
+  { name: '游戏录像剪辑.mp4', size: '6.1 MB', owner: 'cloud-2', ownerLabel: '自建游戏服 · NightOwl' }
+];
+
+function setPlan(p) {
+  STATE.plan = p;
+  STATE.sheetOpen = false;
+  STATE.registerCloudOpen = false;
+  if (p === 'C' && STATE.device === 'mobile') STATE.ws = 'hub';
+  else if (STATE.ws === 'hub') STATE.ws = 'local';
+  renderAll();
+}
+function setDevice(d) {
+  STATE.device = d;
+  STATE.sheetOpen = false;
+  if (STATE.plan === 'C' && d === 'mobile') STATE.ws = 'hub';
+  else if (STATE.ws === 'hub') STATE.ws = 'local';
+  renderAll();
+}
+function setWs(id) { STATE.ws = id; STATE.sheetOpen = false; STATE.registerCloudOpen = false; renderAll(); }
+function setTab(t) { STATE.tab = t; renderAll(); }
+function toggleSheet() { STATE.sheetOpen = !STATE.sheetOpen; renderAll(); }
+function toggleLocalFriend() { STATE.hasLocalFriend = !STATE.hasLocalFriend; renderAll(); }
+function openRegisterCloud() { STATE.registerCloudOpen = true; STATE.sheetOpen = false; renderAll(); }
+function closeRegisterCloud() { STATE.registerCloudOpen = false; renderAll(); }
+
+function renderRegisterCloudModal() {
+  return `<div class="sheet-backdrop" onclick="if(event.target===this)closeRegisterCloud()">
+    <div class="sheet">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong style="font-size:15px">☁ 注册新的云端身份</strong>
+        <button class="btn" style="padding:4px 10px" onclick="closeRegisterCloud()">✕</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.5">
+        此云端身份与你的「本地账户」完全独立：<b>不会上传本地密码</b>，仅在该服务器生成独立的云端昵称、路由号与 12 位身份码凭证；云端聊天<b>默认禁 P2P</b>，保护你的真实 IP。
+      </div>
+      <input style="padding:10px;border:1px solid var(--line);border-radius:10px;font-size:13px" value="https://chat-for-world-server.leleou209.workers.dev" placeholder="服务器地址">
+      <input style="padding:10px;border:1px solid var(--line);border-radius:10px;font-size:13px" placeholder="为这个服务器起一个专属云端昵称（马甲）">
+      <input style="padding:10px;border:1px solid var(--line);border-radius:10px;font-size:13px" placeholder="加好友验证码（选填）">
+      <button class="btn primary-cloud" onclick="setWs('cloud-1')">创建独立云端身份并进入</button>
+    </div>
+  </div>`;
+}
+
+function renderInnerContent(w, isMobile) {
+  const isLocal = w.kind === 'local';
+  if (STATE.tab === 'files') {
+    const rows = isLocal ? ALL_FILES : ALL_FILES.filter(f => f.owner === w.id);
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong style="font-size:14px">${isLocal ? '📁 本机全部文件总库' : '📁 当前云端账户文件'}</strong>
+        <span class="tag ${isLocal ? 'local' : 'cloud'}">${isLocal ? '汇总本机所有账户 (' + rows.length + ')' : '仅本云端 (' + rows.length + ')'}</span>
+      </div>
+      ${rows.map(f => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:11px 13px">
+        <div><b style="font-size:13px">${f.name}</b><div style="font-size:11px;color:var(--muted)">${f.size} · 来源：${f.ownerLabel}</div></div>
+        <button class="btn" style="padding:5px 10px;font-size:11.5px">打开</button>
+      </div>`).join('')}
+    `;
+  }
+  if (STATE.tab === 'space') {
+    return `
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+          <div class="av ${w.kind}">${isLocal ? '🐳' : w.nick.slice(0,1)}</div>
+          <div><b style="font-size:15px">${w.nick}</b><div style="font-size:11.5px;color:var(--muted)">${isLocal ? '本地身份空间 · 仅本地好友可见' : '云端独立空间 · ' + w.name}</div></div>
+        </div>
+        <p style="margin:0;font-size:13px;color:var(--ink);line-height:1.6">${w.spaceSign}</p>
+      </div>
+    `;
+  }
+  if (STATE.tab === 'contacts') {
+    if (isLocal && !STATE.hasLocalFriend) {
+      return renderLocalEmptyChannels();
+    }
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong style="font-size:14px">${isLocal ? '本地信任好友（允许 P2P）' : w.name + ' 联系人（仅中继）'}</strong>
+        ${isLocal ? `<button class="btn" style="padding:5px 10px;font-size:11.5px" onclick="toggleLocalFriend()">切换空状态演示</button>` : `<button class="btn primary-cloud" style="padding:5px 10px;font-size:11.5px">＋ 搜索云端成员</button>`}
+      </div>
+      ${w.friends.map(f => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <div class="av ${w.kind}">${f.name.slice(0,1)}</div>
+          <div><b style="font-size:13px">${f.name}</b><div style="font-size:11px;color:var(--muted)">${f.mode} · ${f.fp}</div></div>
+        </div>
+        ${!isLocal ? `<button class="btn primary-local" style="padding:6px 10px;font-size:11px" onclick="STATE.hasLocalFriend=true;setWs('local')">信任并升入本地</button>` : `<span class="tag local">P2P 已授权</span>`}
+      </div>`).join('')}
+    `;
+  }
+
+  // chat tab
+  if (isLocal && !STATE.hasLocalFriend) {
+    return renderLocalEmptyChannels();
+  }
+  const peer = w.friends[0];
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div><strong style="font-size:14px">${peer.name}</strong> <span style="font-size:11px;color:var(--muted)">· ${peer.mode}</span></div>
+      ${isLocal ? `<button class="btn" style="padding:4px 9px;font-size:11px" onclick="toggleLocalFriend()">看首启无好友态</button>` : `<button class="btn" style="padding:4px 9px;font-size:11px;color:var(--local-accent);border-color:var(--local-border)" onclick="STATE.hasLocalFriend=true;setWs('local')">信任 → 升入本地 P2P</button>`}
+    </div>
+    <div class="bubble them">${peer.last}</div>
+    <div class="bubble ${isLocal ? 'me-local' : 'me-cloud'}">${isLocal ? '收到！现在是本机 P2P 直连，不经过任何服务器。' : '好的！这里只走云端加密中继，不会暴露我的真实 IP。'}</div>
+  `;
+}
+
+function renderLocalEmptyChannels() {
+  return `
+    <div class="empty-box">
+      <div class="av local" style="width:46px;height:46px;font-size:20px">🐳</div>
+      <div>
+        <strong style="font-size:14px;display:block;margin-bottom:4px">当前为纯粹的「本地身份」· 尚未联网注册</strong>
+        <span style="font-size:12px;color:var(--muted);line-height:1.5">本地账户只与你信任的联系人建立 P2P 直连。你可以通过以下 3 种方式添加第一位本地朋友：</span>
+      </div>
+      <div class="grid-2">
+        <div class="mini-card" onclick="toggleLocalFriend()">
+          <b>📷 面对面扫码 / 离线名片</b>
+          <span>局域网或离线交换公钥与直连码，全程零服务器</span>
+        </div>
+        <div class="mini-card" onclick="openRegisterCloud()">
+          <b>☁ 进入云端认识新朋友</b>
+          <span>在云端以独立马甲中继聊天，信任后再升入本地 P2P</span>
+        </div>
+      </div>
+      <button class="btn primary-local" style="font-size:12px" onclick="toggleLocalFriend()">模拟已有 1 位本地 P2P 好友</button>
+    </div>
+  `;
+}
+
+function renderDesktop() {
+  const w = WORKSPACES[STATE.ws] || WORKSPACES.local;
+  const modeCls = w.kind === 'local' ? 'local-mode' : 'cloud-mode';
+
+  const leftArea = STATE.plan === 'B' ? `
+    <div class="rail">
+      <div class="rail-top">
+        <button class="rail-btn ${STATE.ws==='cloud-1'?'active cloud':''}" title="正式服 · Work_Niki" onclick="setWs('cloud-1')">正<span class="dot-unread">2</span></button>
+        <button class="rail-btn ${STATE.ws==='cloud-2'?'active cloud':''}" title="自建游戏服 · NightOwl" onclick="setWs('cloud-2')">游<span class="dot-unread">1</span></button>
+        <button class="rail-btn" style="border-style:dashed;color:var(--muted)" title="接入新云端服务器" onclick="openRegisterCloud()">＋</button>
+      </div>
+      <button class="rail-btn local-anchor ${STATE.ws==='local'?'active':''}" title="回到我的本地账户（仅 P2P 直连）" onclick="setWs('local')">🐳</button>
+    </div>
+  ` : '';
+
+  const sideTopCloud = STATE.plan === 'A' ? `
+    <div class="cloud-strip">
+      <button class="cloud-chip ${STATE.ws==='cloud-1'?'active':''}" onclick="setWs('cloud-1')">☁ 正式服 (2)</button>
+      <button class="cloud-chip ${STATE.ws==='cloud-2'?'active':''}" onclick="setWs('cloud-2')">☁ 游戏服 (1)</button>
+      <button class="cloud-chip" style="border-style:dashed" onclick="openRegisterCloud()">＋ 云端</button>
+    </div>
+  ` : STATE.plan === 'C' ? `
+    <div style="padding:8px 10px;border-bottom:1px solid var(--line);background:#fff">
+      <button class="btn" style="width:100%;display:flex;justify-content:space-between;align-items:center" onclick="toggleSheet()">
+        <span>${w.kind==='local' ? '🐳 本地账户' : '☁ ' + w.name + ' · ' + w.nick}</span>
+        <span style="font-size:11px;color:var(--muted)">切换身份 ⌄</span>
+      </button>
+    </div>
+  ` : '';
+
+  const localDockHtml = STATE.plan !== 'B' ? `
+    <button class="local-dock ${STATE.ws==='local'?'active':''}" onclick="setWs('local')">
+      <div class="av local">🐳</div>
+      <div class="item-meta">
+        <b>我的本地账户 · 阿鲸</b>
+        <small>${STATE.ws==='local' ? '当前所在 · 仅 P2P 直连' : '点击直回本地账户'}</small>
+      </div>
+    </button>
+  ` : `
+    <div style="padding:10px 12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);background:#fff">
+      当前身份：<b>${w.nick}</b>（${w.kind==='local'?'本地':'云端'}）
+    </div>
+  `;
+
+  return `
+    <div class="desktop-frame">
+      <div class="win-chrome">
+        <div class="win-brand">🐳 chat for world <span class="tag ${w.kind}" style="margin-left:6px">${w.kind==='local'?'本地账户':'云端 · ' + w.name}</span></div>
+        <div class="win-nav">
+          ${[['chat','聊天'],['contacts','通讯录'],['space','空间'],['files','文件']].map(([k,t]) =>
+            `<button class="${STATE.tab===k?'active '+modeCls:''}" onclick="setTab('${k}')">${t}</button>`
+          ).join('')}
+        </div>
+        <div style="font-size:12px;color:var(--muted)">${w.kind==='local'?'离线可用 · P2P':'已连 ' + w.name}</div>
+      </div>
+      <div class="win-body">
+        ${leftArea}
+        <aside class="sidebar">
+          ${sideTopCloud}
+          <div class="side-head">
+            <h3>${w.kind==='local'?'本地直连会话':w.name + ' 会话'}</h3>
+            <span style="font-size:11px;color:var(--muted)">${w.kind==='local'?(STATE.hasLocalFriend?'1':'0'):w.friends.length}</span>
+          </div>
+          <div class="side-list">
+            ${(w.kind==='local' && !STATE.hasLocalFriend)
+              ? `<div style="padding:18px 10px;text-align:center;font-size:12px;color:var(--muted)">暂无本地好友<br>右侧扫码或从云端信任升入</div>`
+              : w.friends.map((f,i) => `<button class="chat-item ${i===0?'active '+modeCls:''}" onclick="setTab('chat')">
+                  <div class="av ${w.kind}">${f.name.slice(0,1)}</div>
+                  <div class="item-meta"><b>${f.name}</b><small>${f.last}</small></div>
+                </button>`).join('')
+            }
+          </div>
+          ${localDockHtml}
+        </aside>
+        <section class="main-pane">
+          <div class="privacy-banner ${w.kind}">
+            <span>${w.banner}</span>
+            <span style="font-size:11px;opacity:.85">${w.kind==='local'?'指纹 ' + w.fp : '马甲：' + w.nick}</span>
+          </div>
+          <div class="pane-content">${renderInnerContent(w, false)}</div>
+        </section>
+        ${STATE.plan==='C' && STATE.sheetOpen ? renderDesktopHubOverlay() : ''}
+        ${STATE.registerCloudOpen ? renderRegisterCloudModal() : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderDesktopHubOverlay() {
+  return `<div class="sheet-backdrop" style="align-items:center;justify-content:center" onclick="if(event.target===this)toggleSheet()">
+    <div class="card" style="width:520px;max-width:92%;padding:18px;display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>身份总台（1 本地 + n 云端）</strong>
+        <button class="btn" style="padding:4px 10px" onclick="toggleSheet()">✕</button>
+      </div>
+      <div class="local-dock ${STATE.ws==='local'?'active':''}" style="margin:0" onclick="setWs('local')">
+        <div class="av local">🐳</div>
+        <div class="item-meta"><b>本地账户 · 阿鲸（仅 P2P 直连）</b><small>拥有独立本地空间/联系人，以及本机全部文件总库</small></div>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:var(--muted)">云端服务器账户（各自独立 · 禁 P2P 防漏 IP）</div>
+      <div class="grid-2">
+        <div class="mini-card" onclick="setWs('cloud-1')"><b>☁ 正式服 · Work_Niki</b><span>2 条未读 · 服务器中继</span></div>
+        <div class="mini-card" onclick="setWs('cloud-2')"><b>☁ 游戏服 · NightOwl</b><span>1 条未读 · 服务器中继</span></div>
+      </div>
+      <button class="btn primary-cloud" onclick="openRegisterCloud()">＋ 接入新服务器并注册云端身份</button>
+    </div>
+  </div>`;
+}
+
+function renderMobile() {
+  if (STATE.plan === 'C' && STATE.ws === 'hub') {
+    return `
+      <div class="phone-frame">
+        <div class="phone-notch"><span></span></div>
+        <div class="phone-header">
+          <strong style="font-size:15px">🐳 身份总台</strong>
+          <button class="pill-btn cloud" onclick="openRegisterCloud()">＋ 接入云端</button>
+        </div>
+        <div class="phone-main">
+          <div style="font-size:11.5px;font-weight:700;color:var(--muted)">本机根身份（外层）</div>
+          <div class="local-dock" style="margin:0" onclick="setWs('local')">
+            <div class="av local">🐳</div>
+            <div class="item-meta">
+              <b>本地账户 · 阿鲸</b>
+              <small>仅 P2P 直连 · 本机全文件总库 · 离线可用</small>
+            </div>
+            <span style="font-size:16px;color:var(--local-accent)">›</span>
+          </div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-top:6px">云端服务器账户（内层 · 各自独立 · 禁 P2P）</div>
+          ${['cloud-1','cloud-2'].map(id => {
+            const cw = WORKSPACES[id];
+            return `<div class="card" style="display:flex;align-items:center;gap:10px;cursor:pointer" onclick="setWs('${id}')">
+              <div class="av cloud">☁</div>
+              <div class="item-meta"><b>${cw.name} · ${cw.nick}</b><small>${cw.server} · ${cw.unread} 条未读</small></div>
+              <span class="tag cloud">进入 ›</span>
+            </div>`;
+          }).join('')}
+          <button class="btn" style="border-style:dashed;color:var(--muted)" onclick="openRegisterCloud()">＋ 在新服务器注册独立云端身份</button>
+        </div>
+        ${STATE.registerCloudOpen ? renderRegisterCloudModal() : ''}
+      </div>
+    `;
+  }
+
+  const w = WORKSPACES[STATE.ws] || WORKSPACES.local;
+  const modeCls = w.kind === 'local' ? 'local-mode' : 'cloud-mode';
+
+  const headerLeft = STATE.plan === 'A'
+    ? `<button class="pill-btn ${w.kind}" onclick="toggleSheet()">${w.kind==='local'?'🐳 本地账户':'☁ '+w.name} ⌄</button>`
+    : STATE.plan === 'B'
+      ? `<button class="pill-btn ${w.kind}" onclick="toggleSheet()">☰ ${w.kind==='local'?'本地':'云端 · '+w.name}</button>`
+      : `<button class="pill-btn" onclick="setWs('hub')">← 总台</button><strong style="font-size:13.5px">${w.kind==='local'?'本地账户':w.name}</strong>`;
+
+  const sheetHtml = STATE.sheetOpen ? (STATE.plan === 'A' ? `
+    <div class="sheet-backdrop" onclick="if(event.target===this)toggleSheet()">
+      <div class="sheet">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:14px">切换账户空间（1 本地 + n 云端）</strong>
+          <button class="btn" style="padding:3px 9px" onclick="toggleSheet()">✕</button>
+        </div>
+        <button class="local-dock ${STATE.ws==='local'?'active':''}" style="margin:0" onclick="setWs('local')">
+          <div class="av local">🐳</div>
+          <div class="item-meta"><b>本地账户 · 阿鲸</b><small>仅 P2P 直连 · 本机全部文件总库</small></div>
+        </button>
+        <div style="font-size:11.5px;font-weight:700;color:var(--muted)">我的云端身份（仅中继 · 不暴露 IP）</div>
+        <div class="grid-2">
+          <div class="mini-card" onclick="setWs('cloud-1')"><b>☁ 正式服</b><span>Work_Niki · 2 未读</span></div>
+          <div class="mini-card" onclick="setWs('cloud-2')"><b>☁ 游戏服</b><span>NightOwl · 1 未读</span></div>
+        </div>
+        <button class="btn primary-cloud" onclick="openRegisterCloud()">＋ 接入新服务器注册云端身份</button>
+      </div>
+    </div>
+  ` : `
+    <div class="sheet-backdrop left" onclick="if(event.target===this)toggleSheet()">
+      <div class="drawer-left">
+        <strong style="font-size:14px;padding:4px">云端服务器小聊天器</strong>
+        <div style="flex:1;display:flex;flex-direction:column;gap:8px;overflow-y:auto">
+          <div class="card" style="cursor:pointer;${STATE.ws==='cloud-1'?'border-color:var(--cloud-accent);background:var(--cloud-soft)':''}" onclick="setWs('cloud-1')">
+            <b style="font-size:13px">☁ 正式服</b><div style="font-size:11px;color:var(--muted)">Work_Niki · 2 未读 · 中继</div>
+          </div>
+          <div class="card" style="cursor:pointer;${STATE.ws==='cloud-2'?'border-color:var(--cloud-accent);background:var(--cloud-soft)':''}" onclick="setWs('cloud-2')">
+            <b style="font-size:13px">☁ 自建游戏服</b><div style="font-size:11px;color:var(--muted)">NightOwl · 1 未读 · 中继</div>
+          </div>
+          <button class="btn" style="border-style:dashed;color:var(--muted)" onclick="openRegisterCloud()">＋ 注册新云端身份</button>
+        </div>
+        <button class="local-dock ${STATE.ws==='local'?'active':''}" style="margin:0" onclick="setWs('local')">
+          <div class="av local">🐳</div>
+          <div class="item-meta"><b>我的本地账户</b><small>点击回本地 P2P</small></div>
+        </button>
+      </div>
+    </div>
+  `) : '';
+
+  return `
+    <div class="phone-frame">
+      <div class="phone-notch"><span></span></div>
+      <div class="phone-header">
+        <div style="display:flex;align-items:center;gap:8px">${headerLeft}</div>
+        <span style="font-size:11.5px;color:var(--muted)">${w.nick}</span>
+      </div>
+      <div class="privacy-banner ${w.kind}" style="font-size:11px;padding:7px 12px">${w.banner}</div>
+      <div class="phone-main">${renderInnerContent(w, true)}</div>
+      <nav class="phone-bnav">
+        ${[['chat','💬','聊天'],['contacts','👥','通讯录'],['space','✨','空间'],['files','📁','文件']].map(([k,ic,t]) =>
+          `<button class="${STATE.tab===k?'active '+modeCls:''}" onclick="setTab('${k}')"><span>${ic}</span><span>${t}</span></button>`
+        ).join('')}
+      </nav>
+      ${sheetHtml}
+      ${STATE.registerCloudOpen ? renderRegisterCloudModal() : ''}
+    </div>
+  `;
+}
+
+function renderAll() {
+  document.querySelectorAll('#planSeg button').forEach((b, i) => b.classList.toggle('active', ['A','B','C'][i] === STATE.plan));
+  document.querySelectorAll('#devSeg button').forEach((b, i) => b.classList.toggle('active', ['mobile','desktop'][i] === STATE.device));
+  document.getElementById('sumTitle').textContent = PLANS[STATE.plan].title;
+  document.getElementById('sumDesc').textContent = PLANS[STATE.plan].desc;
+  document.getElementById('stage').innerHTML = STATE.device === 'desktop' ? renderDesktop() : renderMobile();
+}
+
+renderAll();
+</script>
+</body>
+</html>

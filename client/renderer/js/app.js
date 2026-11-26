@@ -210,21 +210,40 @@ function snapshotActiveWorkspace(){
   active.sessions=sessions;
   if(me&&me.space)active.space=me.space;
 }
+function openAccountSettings(){
+  openSettings();
+  setTab('id');
+}
+function openGlobalSettings(){
+  openSettings();
+  setTab('look');
+}
 function renderWorkspaceRail(){
   const rail=$('wsRail');if(!rail||!me)return;
   const st=ensureWsStore();if(!st)return;
   const list=CFWWorkspaces.listWorkspaces(st);
-  rail.innerHTML=list.map(w=>{
+  const localWs=list.find(w=>w.kind==='local');
+  const clouds=list.filter(w=>w.kind==='cloud');
+  const cloudHtml=clouds.map(w=>{
     const active=st.activeId===w.id?' active':'';
     const unread=CFWWorkspaces.unreadCount(w);
     const badge=unread?`<span class="ws-badge">${unread>99?'99+':unread}</span>`:'';
-    if(w.kind==='local'){
-      return `<button class="ws-btn local${active}" title="本地账户（本地直连 + 本机全部文件）" onclick="switchDesktopWorkspace('local')">本${badge}</button><div class="ws-sep"></div>`;
-    }
     const label=(w.cloudNick||w.serverName||'云').slice(0,2);
     const tip=`云端账户：${w.serverName}${w.cloudNick?' · '+w.cloudNick:''}\n${w.serverUrl}`;
-    return `<button class="ws-btn${active}" title="${esc(tip)}" onclick="switchDesktopWorkspace('${esc(w.id)}')">${esc(label)}${badge}</button>`;
-  }).join('')+`<button class="ws-btn add" title="添加新的云端服务器账户" onclick="openSettings();setTab('srv')">＋</button>`;
+    return `<button class="ws-btn round${active}" title="${esc(tip)}" onclick="switchDesktopWorkspace('${esc(w.id)}')">${esc(label)}${badge}</button>`;
+  }).join('')+`<button class="ws-btn round add" title="添加新的云端服务器账户" onclick="openSettings();setTab('srv')">＋</button>`;
+  const localUnread=localWs?CFWWorkspaces.unreadCount(localWs):0;
+  const localBadge=localUnread?`<span class="ws-badge">${localUnread>99?'99+':localUnread}</span>`:'';
+  const localActive=st.activeId==='local'?' active':'';
+  rail.innerHTML=`<div class="ws-rail-clouds">${cloudHtml}</div><div class="ws-sep"></div><button class="ws-btn local-anchor${localActive}" title="我的本地账户（仅 P2P 直连 + 本机全部文件）" onclick="switchDesktopWorkspace('local')">本${localBadge}</button>`;
+  const activeWs=CFWWorkspaces.getActive(st);
+  const nameEl=$('chromeAcctName'),metaEl=$('chromeMeta');
+  if(nameEl&&activeWs){
+    nameEl.textContent=activeWs.kind==='local'?(me.localNick||me.nick||'本地账户'):(activeWs.cloudNick||activeWs.serverName||'云端账户');
+  }
+  if(metaEl&&activeWs){
+    metaEl.textContent=activeWs.kind==='local'?'本地账户 · 仅 P2P 直连':`${activeWs.serverName} · 仅中继防漏 IP`;
+  }
 }
 function switchDesktopWorkspace(targetId){
   const st=ensureWsStore();if(!st||!st.workspaces[targetId])return;

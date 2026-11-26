@@ -14,8 +14,11 @@
 <!-- 自定义窗口标题栏：替代 Electron 原生标题栏，保留拖拽区与窗口控制 -->
 <header id="window-chrome" class="window-chrome">
   <div class="chrome-brand">
-    <span class="chrome-logo" aria-label="泡泡鲸"><img src="../build/brand/mascot-bubble-whale.png" alt=""></span>
-    <span class="chrome-title">chat <em>for</em> world</span>
+    <button type="button" id="chromeAcctBtn" class="chrome-acct-btn" onclick="openAccountSettings()" title="当前账户设置">
+      <span class="chrome-logo" id="chromeAcctAv" aria-label="当前账户头像"><img src="../build/brand/mascot-bubble-whale.png" alt=""></span>
+      <span class="chrome-title" id="chromeAcctName">chat <em>for</em> world</span>
+    </button>
+    <div class="chrome-status"><span class="chrome-status-dot"></span><span id="chromeMeta">本地账户 · 仅 P2P</span></div>
   </div>
   <nav class="chrome-tabs" aria-label="主导航">
     <button class="chrome-tab active" type="button" data-page="chat"><svg class="ic"><use href="#i-chat"/></svg>聊天</button>
@@ -23,8 +26,8 @@
     <button class="chrome-tab" type="button" data-page="space"><svg class="ic"><use href="#i-card"/></svg>空间</button>
     <button class="chrome-tab" type="button" data-page="files"><svg class="ic"><use href="#i-folder"/></svg>文件管理</button>
   </nav>
-  <div class="chrome-status"><span class="chrome-status-dot"></span><span id="chromeMeta">本地加密 · P2P 优先</span></div>
   <div class="chrome-actions">
+    <button type="button" class="chrome-control chrome-global-gear" id="chromeGlobalSettings" onclick="openGlobalSettings()" title="全局设置（不论账号）" aria-label="全局设置"><svg class="ic"><use href="#i-sliders"/></svg></button>
     <button type="button" class="chrome-control" data-window-action="minimize" aria-label="最小化"><svg class="ic"><use href="#i-minimize"/></svg></button>
     <button type="button" class="chrome-control" data-window-action="maximize" aria-label="最大化"><svg class="ic"><use href="#i-maximize"/></svg></button>
     <button type="button" class="chrome-control close" data-window-action="close" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
