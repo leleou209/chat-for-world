@@ -79,3 +79,17 @@ button{border:0;cursor:pointer;color:inherit;background:transparent}
 .sidebar-cur-card{width:100%;border:1.5px solid var(--accent);background:var(--surface);border-radius:16px;padding:12px;display:flex;align-items:center;gap:10px;cursor:pointer;text-align:left}
 .sidebar-other-card{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;text-align:left}
 .sidebar-sep{height:1px;background:var(--line);margin:2px 0}
+
+/* 建构 142：QQ 风格极简扁平列表与去废话高密度排版 */
+.qq-search-bar{display:flex;align-items:center;gap:8px;padding:8px 12px 6px;background:var(--surface)}
+.qq-search-pill{flex:1;height:34px;border:0;border-radius:999px;background:var(--bg);color:var(--muted);font-size:13px;text-align:center;cursor:pointer}
+.qq-add-btn{width:34px;height:34px;border:0;border-radius:50%;background:var(--bg);color:var(--ink);font-size:20px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.qq-tabs{background:var(--surface);padding:4px 12px 0;margin:0;border-bottom:1px solid var(--line);gap:16px}
+.qq-tabs .filter{border:0;border-radius:0;background:transparent;padding:8px 2px;border-bottom:2px solid transparent;color:var(--muted);font-weight:600}
+.qq-tabs .filter.active{color:var(--accent);border-bottom-color:var(--accent);background:transparent}
+.qq-flat-list{display:flex;flex-direction:column;gap:0;background:var(--surface)}
+.qq-row{border:0 !important;border-radius:0 !important;box-shadow:none !important;margin:0 !important;padding:11px 14px !important;background:var(--surface) !important;border-bottom:1px solid var(--line) !important}
+.qq-row .avatar{width:44px;height:44px;border-radius:50%}
+.qq-row-right{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:0 0 auto}
+.qq-empty{padding:96px 0;display:flex;align-items:center;justify-content:center}
+.qq-empty img{width:64px;height:64px;opacity:.2;filter:grayscale(100%)}

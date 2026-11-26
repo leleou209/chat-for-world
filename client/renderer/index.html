@@ -207,9 +207,7 @@
   <main id="chat" class="anchor">
     <span class="dev-tag">L2 · 传输状态 · L3 · 消息协议</span>
     <div id="chatEmpty" class="empty-chat">
-      <img class="empty-mascot" src="../build/brand/mascot-bubble-whale.png" alt="泡泡鲸">
-      <div class="ec-t">泡泡鲸在这里等你开聊</div>
-      <div style="font-size:12px">选择一个会话，或「搜索」加好友</div>
+      <img class="empty-mascot" src="../build/brand/mascot-bubble-whale.png" alt="泡泡鲸" style="opacity:.22;filter:grayscale(100%);width:76px;height:76px">
     </div>
     <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
       <div class="chat-head anchor">
@@ -217,7 +215,7 @@
         <div class="name" id="peerName" onclick="togglePeerCard()" style="cursor:pointer">—</div>
         <span class="badge" id="peerBadge">—</span>
         <span class="ch-sign" id="peerSign"></span>
-        <span class="e2e"><svg class="ic"><use href="#i-lock"/></svg>端到端加密 · 服务器只见密文</span>
+        <span class="e2e" title="端到端加密"><svg class="ic"><use href="#i-lock"/></svg></span>
       </div>
       <div id="connLog" class="hidden"></div>
       <div id="messages"></div>
@@ -234,30 +232,25 @@
   <section id="space-page" class="space-page hidden">
     <div class="space-page-head">
       <div>
-        <div class="space-page-kicker" id="spacePageKicker">空间目录 · 选择左侧联系人</div>
         <h2><svg class="ic"><use href="#i-card"/></svg><span id="spacePageTitle">空间</span></h2>
-        <div class="space-page-sub" id="spacePageSub">左侧列出自己和所有联系人；群聊不作为空间联系人。</div>
       </div>
-      <button class="btn-ghost" type="button" onclick="showPage('chat')"><svg class="ic"><use href="#i-back"/></svg>返回聊天</button>
+      <button class="btn-ghost" type="button" onclick="showPage('chat')"><svg class="ic"><use href="#i-back"/></svg>返回</button>
     </div>
     <div id="spacePageBody" class="space-page-body"></div>
   </section>
   <section id="contacts-page" class="workspace-page hidden">
     <div class="workspace-head">
       <div>
-        <div class="space-page-kicker">本机好友 · 加密档案</div>
         <h2><svg class="ic"><use href="#i-contacts"/></svg>通讯录</h2>
-        <div class="space-page-sub">左侧管理好友与群聊，右侧查看选中联系人的资料和空间入口。</div>
       </div>
-      <button class="btn-primary" type="button" onclick="openAddContact()"><svg class="ic"><use href="#i-contacts"/></svg>添加联系人</button>
+      <button class="btn-primary" type="button" onclick="openAddContact()"><svg class="ic"><use href="#i-contacts"/></svg>添加</button>
     </div>
     <div id="contactsPageBody" class="workspace-body"></div>
   </section>
   <section id="files-page" class="workspace-page hidden">
     <div class="workspace-head">
       <div>
-        <div class="space-page-kicker">本机文件 · P2P 端到端传输</div>
-        <h2><svg class="ic"><use href="#i-folder"/></svg>文件管理</h2>
+        <h2><svg class="ic"><use href="#i-folder"/></svg>文件</h2>
         <div class="space-page-sub">左侧选择会话，右侧查看历史下载和“我的共享”任务；文件本体只保存在本机。</div>
       </div>
       <button class="btn-ghost" type="button" onclick="showPage('chat')"><svg class="ic"><use href="#i-back"/></svg>返回聊天</button>
