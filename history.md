@@ -4,6 +4,13 @@
 >
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 
+### 2026-11-27
+
+- **建构 139 · P2P 隐私硬边界（云端严格禁 P2P 防漏 IP，仅本地信任好友启用 P2P）+ 首启 Local-First 入口**（局部验证）
+  - 网络层（`client/renderer/js/net.js`、`mobile/net.js`）：新增 `peerAllowP2P` 与 `setPeerP2PAllowed()`，云端联系人默认禁止创建 `RTCPeerConnection` 与收集 ICE，且 `handleSignal()` 直接丢弃非本地授权联系人的 SDP/ICE；仅当好友升入「本地账户」（`promoteFriendToLocal` / `promoteMobileFriendToLocal`）或自有设备时才开放 P2P 直连。
+  - 首启向导（`client/renderer/index.html`）：第一步提供「仅建本地身份（暂不连云端）」直入本地账户，不强制注册远端服务器。
+  - 验证：`scripts/test-p2p-privacy-gate.mjs` 在桌面与移动双端均通过，`node --check`、`check-plan`、`check-terminology` 全绿。
+
 ### 2026-11-26
 
 - **建构 138 · 双端 `(1 本地 + n 云端)` 账户快速切换 UI 与「云 → 本」升级入口**（局部验证）

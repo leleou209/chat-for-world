@@ -471,9 +471,10 @@ function promoteMobileFriendToLocal(fp){
   if(!dst.friends.some(x=>x&&x.fp===fp)){
     const copy={...f,name:f.localNick||f.name,localExchanged:true};
     dst.friends.push(copy);
-    if(!dst.sessions[copy.id])dst.sessions[copy.id]={unread:0,last:'已加入本地账户（本地直连）',time:nowTime(),messages:[]};
+    if(!dst.sessions[copy.id])dst.sessions[copy.id]={unread:0,last:'已加入本地账户（已开启本地 P2P 直连）',time:nowTime(),messages:[]};
   }
-  persist();showToast(`已将「${f.localNick||f.name}」加入本地账户`);
+  if(window.MobileNet&&MobileNet.setPeerP2PAllowed){MobileNet.setPeerP2PAllowed(fp,true);MobileNet.connectPeer(fp);}
+  persist();showToast(`已将「${f.localNick||f.name}」加入本地账户并开启 P2P 直连`);
 }
 function render(){
   const nav=document.querySelector('.bottom-nav');

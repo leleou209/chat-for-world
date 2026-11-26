@@ -12,6 +12,7 @@
     peerCodes: {},
     peerDeviceIds: {},
     peerPubs: {},
+    peerAllowP2P: {},
     keys: {},
     chunks: {},
     hooks: {},
@@ -356,7 +357,16 @@
     if (data && data.code) NET.peerCodes[fp] = data.code;
     if (data && data.deviceId) NET.peerDeviceIds[fp] = data.deviceId;
     if (data && data.pub) NET.peerPubs[fp] = data.pub;
+    if (data && typeof data.allowP2P === 'boolean') NET.peerAllowP2P[fp] = data.allowP2P;
     delete NET.keys[fp];
+  };
+  NET.setPeerP2PAllowed = function (fp, allowed) {
+    NET.peerAllowP2P[fp] = !!allowed;
+    if (!allowed && NET.peers[fp]) {
+      try { NET.peers[fp].pc && NET.peers[fp].pc.close(); } catch (e) {}
+      delete NET.peers[fp];
+      NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+    }
   };
   NET.authHeaders = function () {
     return NET.sessionToken ? { authorization: 'Bearer ' + NET.sessionToken } : {};
@@ -745,6 +755,10 @@
     return peer;
   }
   function connectPeer(fp) {
+    if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) {
+      NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+      return;
+    }
     if (!NET.started || NET.paused || !NET.peerCodes[fp] || typeof RTCPeerConnection === 'undefined') return;
     const peer = ensurePeerConnection(fp);
     if (peer.dc && ['open', 'connecting'].includes(peer.dc.readyState)) return;
@@ -769,6 +783,7 @@
   }
   NET.connectPeer = connectPeer;
   function handleSignal(fp, data) {
+    if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) return;
     const peer = ensurePeerConnection(fp), pc = peer.pc;
     if (data.t === 'ice' || data.t === 'ice-batch') {
       const candidates = data.t === 'ice-batch' && Array.isArray(data.c) ? data.c : [data.c];

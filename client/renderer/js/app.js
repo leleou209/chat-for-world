@@ -252,8 +252,9 @@ function promoteFriendToLocal(fp){
   snapshotActiveWorkspace();
   try{
     const promoted=CFWWorkspaces.promoteToLocal(st,st.activeId,fp);
+    if(window.NET&&NET.setPeerP2PAllowed){NET.setPeerP2PAllowed(fp,true);NET.connectPeer(fp);}
     persistState();renderWorkspaceRail();
-    toast(`已将「${promoted.name}」加入本地账户（原云端记录保留）`,'ok');
+    toast(`已将「${promoted.name}」加入本地账户并开启 P2P 直连（原云端记录保留）`,'ok');
   }catch(e){toast('加入本地账户失败：'+e.message,'err');}
 }
 function rcpt(m){if(m.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收">✓×</span>';if(m.read||m.receipt==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';return '<span class="receipt sent" title="对方已接收，尚未阅读">✓</span>'}

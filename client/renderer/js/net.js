@@ -15,6 +15,7 @@
     peerDeviceIds: {}, // fp -> 设备级路由目标（自有设备会话使用）
     peerPubs: {},   // fp -> 对方 X25519 公钥（ECDH 用）
     peerNames: {},  // fp -> 昵称
+    peerAllowP2P: {}, // fp -> boolean（仅本地账户信任好友与自有设备允许 P2P；云端联系人禁 P2P 防暴露 IP）
     keys: {},       // fp -> CryptoKey
     hooks: {},      // onFriendAdd / onMessage / onStatus / onSpace
     started: false
@@ -189,12 +190,21 @@
     NET.peers = {};
   };
 
-  NET.registerPeer = function (fp, { code, pub, name, deviceId }) {
+  NET.registerPeer = function (fp, { code, pub, name, deviceId, allowP2P }) {
     if (code) NET.peerCodes[fp] = code;
     if (deviceId) NET.peerDeviceIds[fp] = deviceId;
     if (pub) NET.peerPubs[fp] = pub;
     if (name) NET.peerNames[fp] = name;
+    if (typeof allowP2P === 'boolean') NET.peerAllowP2P[fp] = allowP2P;
     delete NET.keys[fp]; // 公钥变更时重派生
+  };
+  NET.setPeerP2PAllowed = function (fp, allowed) {
+    NET.peerAllowP2P[fp] = !!allowed;
+    if (!allowed && NET.peers[fp]) {
+      try { NET.peers[fp].pc && NET.peers[fp].pc.close(); } catch (e) { }
+      delete NET.peers[fp];
+      NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+    }
   };
 
   async function signalSend(toFp, data) {
@@ -283,6 +293,12 @@
     return p;
   }
   NET.connectPeer = function (fp) {
+    // 隐私硬边界（2026-11-27 裁决）：仅已升入本地账户的信任好友与自有设备允许建立 P2P 直连；
+    // 云端账户联系人严格禁 P2P（不创建 RTCPeerConnection、不收集 ICE），只走服务器加密中继防暴露真实 IP。
+    if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) {
+      NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+      return;
+    }
     // 与移动端保持确定性的单向发起规则，避免双方同时 createOffer 造成 glare，
     // 进而出现“公钥已交换但一直连接中”的半连接状态。
     const remoteDeviceId = NET.peerDeviceIds[fp];
@@ -307,6 +323,7 @@
       .catch(err => NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline', err));
   };
   function handleSignal(fp, d) {
+    if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) return;
     const p = ensurePC(fp);
     if (d.t === 'sdp') {
       p.pc.setRemoteDescription(new RTCSessionDescription(d.s))

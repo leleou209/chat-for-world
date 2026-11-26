@@ -108,7 +108,8 @@
       <input id="wzPasswordConfirm" type="password" placeholder="确认登录密码" oninput="wz1Check()" style="margin-top:8px">
       <div class="hint mut" id="wzPasswordHint">本地密码仅用于本机身份保护与加密迁移包导出，绝不上传到服务器</div>
       <div class="wz-btns">
-        <button class="btn-primary" id="wz1Next" disabled onclick="wzGo(2)">下一步</button>
+        <button class="btn-ghost" id="wz1LocalOnly" onclick="wzFinish(true)">仅建本地身份（暂不连云端）</button>
+        <button class="btn-primary" id="wz1Next" disabled onclick="wzGo(2)">下一步（连接云端）</button>
       </div>
     </div>
 
