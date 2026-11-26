@@ -1,6 +1,6 @@
 // chat for world · 移动端网络层：X25519/AES-GCM + WebRTC 优先 + Relay 兜底
 (function () {
-  const ID_KEY = 'cfw-mobile-identity-v1';
+  let ID_KEY = 'cfw-mobile-identity-v1';
   const DEFAULT_API = 'https://cfw-mobile-gateway.pages.dev';
   const NET = {
     api: DEFAULT_API,
@@ -158,6 +158,14 @@
     }
     localStorage.removeItem(ID_KEY);
   }
+  NET.setAccountScope = function (scopeId) {
+    const clean = String(scopeId || 'default').trim().replace(/[^a-zA-Z0-9_-]/g, '') || 'default';
+    ID_KEY = clean === 'default' ? 'cfw-mobile-identity-v1' : ('cfw-mobile-identity-v1::' + clean);
+    NET.identity = null;
+    NET.sessionToken = null;
+    NET.sessionExpiresAt = 0;
+    return ID_KEY;
+  };
   NET.clearIdentityStorage = function () {
     clearStoredIdentity();
     NET.identity = null;

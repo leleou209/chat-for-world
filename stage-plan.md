@@ -217,7 +217,7 @@ G3 包含两个相互关联的工作流：
 | G3-I03 | 跨服务器昵称穿梭：同一本地身份可在不同服务器以不同云端昵称注册；好友库基于本地 fp 通用 | 局部验证 | **建构 129 落地**：桌面端 `me.localNick` 与 `me.servers[i].cloudNick/code/credentialCode/vc` 解耦、移动端新增 `state.servers` 与 `switchMobileServer()` 跨服穿梭；切服保留本地 `fp`、本地自称与好友库并自动恢复目标服独立云端昵称与凭证；`scripts/test-cross-server-shuttle.mjs` 验证双独立集群 `Alice_A`/`Alice_B` 穿梭与切回续连通过。真机双服务器实测仍待补 |
 | G3-I04 | 交友流程「本-云-云-本」：云相识→加好友→确认转 P2P→经服务器中转交换本地身份 | 局部验证 | **建构 130 落地**：双端加好友与建链后自动在加密通道发送 `id-exchange`（携带 `localNick`/`fp`/`cloudNick`/`serverUrl`，严格核验 `obj.fp === fp` 防冒充，单次应答防循环），完成「云相识→加好友→交换本地身份」闭环；`scripts/test-two-layer-friends.mjs` 通过。真机跨端实测仍待补 |
 | G3-I05 | 好友档案两层展示：本地身份层（fp+自称）+ 云端绑定层（服务器+云端昵称） | 局部验证 | **建构 130 落地**：桌面端 `renderContactsPage()` 与移动端 `contactDetail()` 均按「本地身份层（本地自称 + `fp` + 交换状态）」与「云端绑定层（云端昵称 + 所属服务器 + 在线状态）」两层渲染；`scripts/test-two-layer-friends.mjs` 通过 |
-| G3-I06 | 本地多账户隔离：一机可多本地账户，各账户好友、消息、附件和空间独立存储 | 未开始 | 分库 schema、账户切换不串数据的回归测试 |
+| G3-I06 | 本地多账户隔离：一机可多本地账户，各账户好友、消息、附件和空间独立存储 | 局部验证 | **建构 131 落地**：桌面端已有独立 `userData` profile 隔离并已修复便携版重启（建构 126）；移动端 `mobile/net.js` 新增 `setAccountScope()` 隔离 Android Keystore 槽位，`mobile/app.js` 按账户隔离 `STATE_KEY`、`FP_KEY` 与 `ATTACH_DB` IndexedDB，升级「本机多账户隔离」弹窗支持新建/无损切换；`scripts/test-multi-account.mjs` 回归通过。真机多账户切换验收仍待补 |
 
 ### 5.3 Android 正式壳任务
 

@@ -7,13 +7,25 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;
 const initials=name=>String(name||'?').trim().slice(0,1).toUpperCase();
 const avatar=(person,cls='')=>person&&person.whale?`<div class="avatar ${cls}"><img src="${mascot}" alt="泡泡鲸"></div>`:`<div class="avatar ${person&&person.group?'group ':''}${cls}">${esc(initials(person&&person.name))}</div>`;
 const nowTime=()=>new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+const ACCOUNTS_KEY='cfw-mobile-accounts-v1';
+function readAccountRegistry(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(ACCOUNTS_KEY)||'null');
+    if(raw&&Array.isArray(raw.accounts)&&raw.accounts.length)return raw;
+  }catch(e){}
+  return {activeId:'default',accounts:[{id:'default',label:'默认账户',nick:'',fp:''}]};
+}
+function saveAccountRegistry(reg){localStorage.setItem(ACCOUNTS_KEY,JSON.stringify(reg))}
+const activeAccountId=readAccountRegistry().activeId||'default';
+const STATE_KEY=activeAccountId==='default'?'cfw-mobile-state':('cfw-mobile-state::'+activeAccountId);
+const FP_KEY=activeAccountId==='default'?'cfw-mobile-fp':('cfw-mobile-fp::'+activeAccountId);
+if(window.MobileNet&&MobileNet.setAccountScope)MobileNet.setAccountScope(activeAccountId);
 function localFingerprint(){
-  const key='cfw-mobile-fp';
-  let fp=localStorage.getItem(key);
+  let fp=localStorage.getItem(FP_KEY);
   if(fp)return fp;
   const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
   fp=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join(':').toUpperCase();
-  localStorage.setItem(key,fp);
+  localStorage.setItem(FP_KEY,fp);
   return fp;
 }
 
@@ -26,7 +38,7 @@ const state={
   friends:[], sessions:{}, files:[], outbox:[]
 };
 const mobileAttachmentProgressLast={};
-const ATTACH_DB='cfw-mobile-attachments-v1';
+const ATTACH_DB=activeAccountId==='default'?'cfw-mobile-attachments-v1':('cfw-mobile-attachments-v1::'+activeAccountId);
 let shareConcurrency=1,activeAttachmentTransfers=0;
 const attachmentSlotWaiters=[];
 function normalizeMobileShareConcurrency(value){const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:1}
@@ -393,7 +405,13 @@ function persist(){
   const sessions=JSON.parse(JSON.stringify(state.sessions,(key,value)=>(key==='img'||key==='fileData'||key==='dataUrl')?undefined:value));
   const files=state.files.map(file=>{const copy={...file};delete copy.data;return copy});
   const outbox=state.outbox.map(task=>({id:task.id,kind:task.kind,sessionId:task.sessionId,fp:task.fp,mid:task.mid,fileId:task.fileId||null,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()}));
-  localStorage.setItem('cfw-mobile-state',JSON.stringify({version:3,me:state.me,friends:state.friends.filter(f=>f.real),sessions,files,outbox}));
+  localStorage.setItem(STATE_KEY,JSON.stringify({version:3,me:state.me,servers:state.servers||[],friends:state.friends.filter(f=>f.real),sessions,files,outbox}));
+  const reg=readAccountRegistry();
+  let cur=reg.accounts.find(a=>a.id===activeAccountId);
+  if(!cur){cur={id:activeAccountId,label:activeAccountId==='default'?'默认账户':activeAccountId,nick:'',fp:''};reg.accounts.push(cur);}
+  if(state.me.localNick||state.me.name)cur.nick=state.me.localNick||state.me.name;
+  if(state.me.fp)cur.fp=state.me.fp;
+  saveAccountRegistry(reg);
 }
 async function hydrateMobileAttachments(){
   const jobs=[];
@@ -404,7 +422,7 @@ async function hydrateMobileAttachments(){
   state.files.forEach(file=>{if(!file.fileId||file.data)return;jobs.push(readMobileAttachment(file.fileId).then(record=>{if(record)file.data=record.dataUrl}).catch(()=>{}))});
   await Promise.all(jobs);render();
 }
-function loadPersisted(){try{const saved=JSON.parse(localStorage.getItem('cfw-mobile-state')||'null');if(!saved||![2,3].includes(saved.version))return;if(saved.me)state.me={...state.me,...saved.me,fp:saved.me.fp||state.me.fp};state.authenticated=!!(state.me.name&&state.me.code);if(Array.isArray(saved.friends))state.friends=saved.friends.filter(f=>f&&f.real);if(saved.sessions)state.sessions=saved.sessions;if(Array.isArray(saved.files))state.files=saved.files;if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&& (task.kind==='message'||task.kind==='attachment') && task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}))}catch(e){localStorage.removeItem('cfw-mobile-state')}}
+function loadPersisted(){try{const saved=JSON.parse(localStorage.getItem(STATE_KEY)||'null');if(!saved||![2,3].includes(saved.version))return;if(saved.me)state.me={...state.me,...saved.me,fp:saved.me.fp||state.me.fp};if(Array.isArray(saved.servers))state.servers=saved.servers;state.authenticated=!!(state.me.name&&state.me.code);if(Array.isArray(saved.friends))state.friends=saved.friends.filter(f=>f&&f.real);if(saved.sessions)state.sessions=saved.sessions;if(Array.isArray(saved.files))state.files=saved.files;if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&& (task.kind==='message'||task.kind==='attachment') && task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}))}catch(e){localStorage.removeItem(STATE_KEY)}}
 function setPage(page){state.page=page;if(page!=='chat')state.chatId=null;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));render();window.scrollTo({top:0,behavior:'smooth'})}
 function render(){
   const nav=document.querySelector('.bottom-nav');
@@ -923,11 +941,35 @@ async function saveRecovery(event){
 function resetLocalData(){
   window.MobileNet?.stop?.();
   window.MobileNet?.clearIdentityStorage?.();
-  localStorage.removeItem('cfw-mobile-state');localStorage.removeItem('cfw-mobile-nick');localStorage.removeItem('cfw-mobile-fp');
-  state.authenticated=false;state.me={name:'',sign:'',code:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()};state.friends=[];state.sessions={};state.files=[];closeModal();render();showToast('本机数据已清除，请重新注册');
+  localStorage.removeItem(STATE_KEY);localStorage.removeItem(FP_KEY);
+  state.authenticated=false;state.me={name:'',localNick:'',sign:'',code:null,credentialCode:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()};state.servers=[];state.friends=[];state.sessions={};state.files=[];closeModal();render();showToast('当前本地账户数据已清除，请重新注册');
+}
+function switchMobileAccount(targetId){
+  const reg=readAccountRegistry();
+  if(!reg.accounts.some(a=>a.id===targetId))return;
+  persist();
+  window.MobileNet?.stop?.();
+  reg.activeId=targetId;
+  saveAccountRegistry(reg);
+  location.reload();
+}
+function createMobileAccount(){
+  const label=window.prompt('新本地账户名称（例如：工作号）','账户 '+(readAccountRegistry().accounts.length+1));
+  if(label===null)return;
+  const clean=label.trim()||'新账户';
+  const id='acct-'+Date.now().toString(36);
+  persist();
+  window.MobileNet?.stop?.();
+  const reg=readAccountRegistry();
+  reg.accounts.push({id,label:clean,nick:'',fp:''});
+  reg.activeId=id;
+  saveAccountRegistry(reg);
+  location.reload();
 }
 function openAccountSwitch(){
-  openModal(`<div class="modal-top"><h2>切换账号</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>移动端当前只保留一个活动身份。切换前请先清除本机数据，再使用新的昵称注册；服务器账号不会被删除。</p><button class="modal-primary" type="button" data-action="reset-local">清除本机并重新注册</button>`);
+  const reg=readAccountRegistry();
+  const rows=reg.accounts.map(a=>`<div class="info-row"><span><b>${esc(a.nick||a.label||a.id)}</b><br><small>${esc(a.fp||'尚未初始化密钥')}</small></span>${a.id===activeAccountId?'<span>当前</span>':`<button class="modal-secondary" type="button" data-action="switch-local-account" data-account-id="${esc(a.id)}" style="width:auto;padding:4px 10px">切换</button>`}</div>`).join('');
+  openModal(`<div class="modal-top"><h2>本机多账户隔离</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>每个本地账户拥有独立的 X25519 密钥、好友库、聊天记录与附件库，切换不删旧数据、互不串号。</p><div class="info-list">${rows}</div><button class="modal-primary" type="button" data-action="create-local-account">新建本地独立账户</button><button class="modal-secondary" type="button" data-action="reset-local">仅清除当前账户并重注册</button>`);
 }
 async function setupAccount(event){
   event.preventDefault();
@@ -1078,6 +1120,8 @@ function handleAction(target){
   if(action==='preview-image')return showMobileImageLightbox(target.getAttribute('src'));
   if(action==='share-file')return shareMobileAttachment(target.dataset.fileId);
   if(action==='account-switch')return openAccountSwitch();
+  if(action==='switch-local-account')return switchMobileAccount(target.dataset.accountId);
+  if(action==='create-local-account')return createMobileAccount();
   if(action==='reset-local')return resetLocalData();
   if(action==='cancel-bootstrap')return cancelBootstrap();
   if(action==='switch-server'){try{switchMobileServer(target.dataset.serverUrl);closeModal();render();return showToast('已切换服务器，本地好友库已保留')}catch(e){return showToast(e.message,true)}}

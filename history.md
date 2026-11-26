@@ -6,6 +6,10 @@
 
 ### 2026-11-26
 
+- **建构 131 · G3-I06 双端本地多账户隔离（移动端独立 Keystore 槽位/状态库/IndexedDB 附件库）**（局部验证）
+  - 移动端：`mobile/net.js` 新增 `setAccountScope(scopeId)` 动态隔离 `ID_KEY`（兼容默认账户老槽位，新账户自动使用 `cfw-mobile-identity-v1::<id>`，同时隔离 `CfwNative` Keystore 与 `localStorage`）；`mobile/app.js` 落地 `cfw-mobile-accounts-v1` 账户注册表，按账户隔离 `STATE_KEY`、`FP_KEY` 与 `ATTACH_DB` IndexedDB，升级「切换账号」弹窗支持新建独立本地账户与无损切换。
+  - 验证：`scripts/test-multi-account.mjs` 验证双账户生成独立 X25519 密钥对与 `fp`、切回原账户完整还原、Keystore 槽位与状态/附件库隔离及桌面便携版重启守卫全绿；`node --check`、`check-plan`、`check-terminology` 全绿。
+
 - **建构 130 · G3-I04 & G3-I05 「本-云-云-本」本地身份交换协议与好友档案两层展示**（局部验证）
   - 协议与逻辑：桌面端（`client/renderer/js/app.js`）与移动端（`mobile/app.js`）在加好友与建链后自动在 E2E 加密通道发送 `id-exchange`（核验 `obj.fp === fp`、单次应答防循环），落盘对方的 `localNick`/`cloudNick`/`serverUrl`/`localExchanged`。
   - UI 两层展示：双端联系人详情页均拆分渲染「本地身份层（本地自称 + 本地指纹 `fp` + 交换状态）」与「云端绑定层（云端昵称 + 所属服务器 + 在线状态）」。
