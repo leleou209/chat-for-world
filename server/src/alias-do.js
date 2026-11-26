@@ -29,7 +29,8 @@ export class AliasDO {
   }
 
   shardBucket() {
-    const id = String(this.state && this.state.id || '');
+    const raw = (this.state && this.state.id && this.state.id.name) || (this.state && this.state.id) || '';
+    const id = String(raw);
     return id.startsWith('alias-') ? id.slice('alias-'.length) : null;
   }
 

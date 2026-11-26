@@ -6,6 +6,14 @@
 
 ### 2026-11-26
 
+- **建构 122 · Cloudflare Staging 实网上云验收（10/10）与两项真实云端缺陷修复**（局部验证）
+  - 起因：Wrangler 已登录，将建构 104–121 累积的全部集群与安全改造首次部署至隔离的 Cloudflare `staging` 环境（`chat-for-world-server-staging.leleou209.workers.dev`），执行真实云端 10 项全链路验收。
+  - **实网抓出的两项内存单测无法暴露的缺陷**：
+    1. `server/wrangler.toml` 的 `v2/v3/v4`（`AdminDO`/`NickIndexDO`/`AliasDO`）原写 `new_classes`，在 Cloudflare Free Plan 报 `code 10097`；已全部改为 `new_sqlite_classes` 并成功应用迁移。
+    2. **最关键一击**：真实 Cloudflare Workers 上 `idFromName('user-1')` 的 `state.id.toString()` 是 64 位 hex 哈希，原始实例名位于 `state.id.name`；原代码直接 `String(this.state.id)` 导致 `RegistryDO.serverRank()`、`NickIndexDO.shardBucket()`、`AliasDO.shardBucket()` 在实网全部误判为空，注册当场报 `503`。已修复三处 DO 优先读取 `this.state.id.name` 并兼容字符串回退。
+  - 验证：写入随机 `ADMIN_RESET_TOKEN` 与 `SESSION_SECRET` 后运行 `scripts/verify-live-staging.mjs` **10/10 全绿**（管理面无令牌 401、3 台分片建台、无密码注册落不同 rank、无 Token 401、真实 X25519 握手换 Token、自举/搜索/裸 fp 400/加好友 200、跨账号冒充 403 与认证投递 200、12 位身份码 GF(32) 错字 400 与第二台设备无密码登录 200、管理面与脱敏审计零凭证泄露、staging 清理归零），证据归档于 `output/verification/G4/20261126-staging-live/result.md`。
+  - 边界：仅部署并验证了隔离的 `staging` 环境，未触碰 `production`；双端客户端尚未重建上真机验收。
+
 - **建构 121 · G4-K09 X25519 密钥持有证明 + 无状态 Session Token 与端到端实景实验**（局部验证）
   - 起因：封堵最后一项服务端 P0（`A-009`：公开路由号即可冒充连接/发消息/改资料），并补齐桌面/移动端自动握手与 12 位身份码接入。
   - 实现：`server/src/auth.js` 新增 X25519 临时密钥对生成、与桌面 `crypto:shared` / 移动 RFC 7748 逐字节一致的 `SHA-256(X25519)` 共享密钥派生、`HMAC-SHA256` 证明校验、以及 12 小时无状态 `v1.<payload>.<sig>` Session Token 签发/验签；`server/src/dos.js` 新增 `POST /registry/auth/challenge`（60s 内存态）与 `POST /registry/auth/verify`（严格单次消费防重放）；`server/src/worker.js` 在 `/ws`、`/send`、`/notify-add`、`/bootstrap`、`/unbootstrap`、`/heartbeat`、`/devices*` 与带 `code` 的 `/identity` 入口强制验签并校验路由号/发送方归属（生产环境缺 `SESSION_SECRET` fail-closed 503，均零 DO 调用）；桌面端（`client/identity.js`、`client/renderer/js/net.js`、`client/renderer/js/app.js`）与移动端（`mobile/net.js`、`mobile/app.js`）接入自动 X25519 握手、Bearer/`?token=` 附带、12 位身份码持久化与桌面 `loginWithCredential`（解 A-015）/`displayRouteId`。

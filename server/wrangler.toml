@@ -23,19 +23,19 @@ new_sqlite_classes = ["RegistryDO", "SignalDO", "RelayDO"]
 # 部署时需要 wrangler migration apply（会新建表），属于生产变更，须人工执行。
 [[migrations]]
 tag = "v2"
-new_classes = ["AdminDO"]
+new_sqlite_classes = ["AdminDO"]
 
 # NickIndexDO 是 G4-K05 新增的类，同理另开 tag。**这条迁移没跑之前不能部署本 Worker**：
 # 昵称锁在 K04a 之后是注册路径的硬依赖（缺绑定时代码 fail-closed 返回 503，不会静默放行重名），
 # 所以「配置写了、迁移没跑」的表现是注册整条不可用——比静默失败更响，是故意的。
 [[migrations]]
 tag = "v3"
-new_classes = ["NickIndexDO"]
+new_sqlite_classes = ["NickIndexDO"]
 
 # AliasDO 是 G4-K04c 新增的换号别名目录。同样必须另开 tag；未跑迁移前换号会 fail-closed。
 [[migrations]]
 tag = "v4"
-new_classes = ["AliasDO"]
+new_sqlite_classes = ["AliasDO"]
 
 # 本地开发端口
 [dev]

@@ -572,7 +572,10 @@ export class RegistryDO {
   // 台号从实例名认：`user-<rank>` 是本台，`global` 是分片之前的旧实例（只读存量，不再发放新号）。
   // 这是唯一一处把实例名和台号对上的地方，而且它只做**解释**不做拼接——拼接仍归 shard.js。
   serverRank() {
-    const matched = /^user-(\d+)$/.exec(String(this.state.id || ''));
+    // Cloudflare Workers 上 idFromName('user-1') 的 state.id.toString() 是 64 位 hex 哈希，
+    // 原始实例名在 state.id.name；内存单测则直接传字符串 state.id。两者兼容读取。
+    const raw = (this.state && this.state.id && this.state.id.name) || (this.state && this.state.id) || '';
+    const matched = /^user-(\d+)$/.exec(String(raw));
     if (!matched) return null;
     const rank = Number(matched[1]);
     return Number.isInteger(rank) && rank >= 1 ? rank : null;

@@ -36,7 +36,8 @@ export class NickIndexDO {
    * 同一个昵称落在两个桶里，唯一性锁当场失效，而这种损坏是查不出来的（每个桶都说自己没冲突）。
    */
   shardBucket() {
-    const id = String(this.state && this.state.id || '');
+    const raw = (this.state && this.state.id && this.state.id.name) || (this.state && this.state.id) || '';
+    const id = String(raw);
     return id.startsWith('nick-') ? id.slice('nick-'.length) : null;
   }
 
