@@ -14,12 +14,9 @@ const AUDIT_PREFIX = 'audit:';
 const AUDIT_SEQ_KEY = 'audit:seq';
 const MAX_AUDIT_ENTRIES = 500;
 const AUDIT_TS_CEILING = 9999999999999;
-// active = 可以接受新注册；sealed = 人工摘除（不再接受，但现任用户不受影响）；
-// full = **该台自己报告**住满了（G4-K04b）。三者都不能复用台号、都不删数据。
-// 为什么要单独一个 full：容量真值住在 UserDO（§14.3），AdminDO 不可能自己知道谁满了；
-// 但如果只靠轮转游标跳过，一个满台会被反复选中、反复 507，注册就在那一台上打转。
-// 反过来也要清楚它的代价：full 是单向的——那台清退到 100 以下时 AdminDO 不会自动知道，
-// 解除只能靠人工把状态改回 active。这是刻意的保守（宁可少用一台，不可超卖一格）。
+// 轻量化池化回池水位：当自然满员（full）的分片因清退/注销降至此人数以下时，自动回到 active 池。
+// 人工封台（sealed）永远不会自动回池。
+export const REOPEN_WATERMARK = 80;
 const MEMBER_STATUSES = new Set(['active', 'sealed', 'full']);
 
 function rankKey(rank) {
@@ -50,9 +47,10 @@ export class AdminDO {
       if (sub === '/cluster/seal' && request.method === 'POST') return await this.seal(await request.json());
       if (sub === '/allocate' && request.method === 'POST') return await this.allocate();
       if (sub === '/report-full' && request.method === 'POST') return await this.reportFull(await request.json());
+      if (sub === '/sync-load' && request.method === 'POST') return await this.syncLoad(await request.json());
       if (sub === '/lock' && request.method === 'POST') return await this.setLock(await request.json());
       if (sub === '/quota' && request.method === 'POST') return await this.setQuota(await request.json());
-      if (sub === '/consume' && request.method === 'POST') return await this.consumeQuota();
+      if (sub === '/consume' && request.method === 'POST') return await this.consumeQuota(await request.json().catch(() => ({})));
       if (sub === '/block' && request.method === 'POST') return await this.setBlock(await request.json());
       return j({ ok: false, error: 'unknown admin endpoint', sub }, 404);
     } catch (error) {
@@ -78,9 +76,16 @@ export class AdminDO {
       ok: true,
       locked: await this.state.storage.get('cluster:locked') === true,
       rankWidth: highest > 0 ? String(highest).length : 1,
-      servers: list.map(({ rank, status, createdAt, sealedAt, fullAt }) => ({
-        rank, status, createdAt, sealedAt: sealedAt || null, fullAt: fullAt || null
+      servers: list.map(({ rank, status, createdAt, sealedAt, fullAt, reopenedAt, approxUsed }) => ({
+        rank,
+        status,
+        createdAt,
+        sealedAt: sealedAt || null,
+        fullAt: fullAt || null,
+        reopenedAt: reopenedAt || null,
+        approxUsed: Number.isInteger(approxUsed) ? approxUsed : 0
       })),
+      pooling: { strategy: 'least-loaded', reopenWatermark: REOPEN_WATERMARK },
       counts: {
         total: list.length,
         active: countOf('active'),
@@ -134,19 +139,30 @@ export class AdminDO {
 
     const list = await this.members();
     const active = list.filter(item => item.status === 'active');
-    if (active.length) {
+    if (active.length === 1) {
+      return j({ ok: true, rank: active[0].rank, joinedNew: false, activeServers: 1, strategy: 'solo-fastpath' });
+    }
+    if (active.length > 1) {
+      // 轻量化池化调度：优先挑 approxUsed 最小的活跃分片；负载相同时按轮转游标打散，0 额外跨节点 RPC。
+      let minUsed = Infinity;
+      for (const item of active) {
+        const u = Number.isInteger(item.approxUsed) ? item.approxUsed : 0;
+        if (u < minUsed) minUsed = u;
+      }
+      const leastLoaded = active.filter(item => (Number.isInteger(item.approxUsed) ? item.approxUsed : 0) === minUsed);
       const cursor = Number(await this.state.storage.get(CURSOR_KEY));
-      const index = Number.isInteger(cursor) && cursor >= 0 ? cursor % active.length : 0;
-      await this.state.storage.put(CURSOR_KEY, (index + 1) % active.length);
-      return j({ ok: true, rank: active[index].rank, joinedNew: false, activeServers: active.length });
+      const index = Number.isInteger(cursor) && cursor >= 0 ? cursor % leastLoaded.length : 0;
+      const chosen = leastLoaded[index];
+      await this.state.storage.put(CURSOR_KEY, (index + 1) % leastLoaded.length);
+      return j({ ok: true, rank: chosen.rank, joinedNew: false, activeServers: active.length, strategy: 'least-loaded' });
     }
 
     const highest = list.length ? list[list.length - 1].rank : 0;
     if (highest >= MAX_SERVER_NUMBER) return j({ ok: false, error: 'cluster is at rank capacity', rank: highest, max: MAX_SERVER_NUMBER }, 507);
     const rank = highest + 1;
-    await this.state.storage.put(rankKey(rank), { rank, status: 'active', createdAt: Date.now() });
+    await this.state.storage.put(rankKey(rank), { rank, status: 'active', approxUsed: 0, createdAt: Date.now() });
     await this.state.storage.put(CURSOR_KEY, 0);
-    return j({ ok: true, rank, joinedNew: true, activeServers: 1 });
+    return j({ ok: true, rank, joinedNew: true, activeServers: 1, strategy: 'auto-expand' });
   }
 
   /**
@@ -161,9 +177,36 @@ export class AdminDO {
     const member = await this.state.storage.get(key);
     if (!member) return j({ ok: false, error: 'unknown rank' }, 404);
     if (member.status !== 'active') return j({ ok: true, rank: next, status: member.status, changed: false });
-    await this.state.storage.put(key, { ...member, status: 'full', fullAt: Date.now() });
+    await this.state.storage.put(key, { ...member, status: 'full', approxUsed: 100, fullAt: Date.now() });
     await this.state.storage.put(CURSOR_KEY, 0);
     return j({ ok: true, rank: next, status: 'full', changed: true });
+  }
+
+  /**
+   * 轻量化池化校准与自动回池：同步分片真实占用数；
+   * 若自然满员（full）的分片因清退/注销降至 REOPEN_WATERMARK 以下，自动恢复为 active 回池。
+   * 人工封台（sealed）永远不受自动回池影响。
+   */
+  async syncLoad({ updates = [] } = {}) {
+    if (!Array.isArray(updates)) return j({ ok: false, error: 'updates array required' }, 400);
+    const reopened = [];
+    for (const item of updates) {
+      const rank = Number(item && item.rank);
+      const used = Number(item && item.used);
+      if (!Number.isInteger(rank) || rank < 1 || !Number.isInteger(used) || used < 0) continue;
+      const key = rankKey(rank);
+      const member = await this.state.storage.get(key);
+      if (!member) continue;
+      const next = { ...member, approxUsed: used };
+      if (member.status === 'full' && used < REOPEN_WATERMARK) {
+        next.status = 'active';
+        next.fullAt = null;
+        next.reopenedAt = Date.now();
+        reopened.push(rank);
+      }
+      await this.state.storage.put(key, next);
+    }
+    return j({ ok: true, synced: updates.length, reopened });
   }
 
   async setLock({ locked } = {}) {
@@ -269,7 +312,16 @@ export class AdminDO {
     return { daily, used, remaining, ratio, alertLevel, thresholds: [0.5, 0.75, 0.9] };
   }
 
-  async consumeQuota() {
+  async consumeQuota(body = {}) {
+    const rank = Number(body && body.rank);
+    if (Number.isInteger(rank) && rank >= 1) {
+      const key = rankKey(rank);
+      const member = await this.state.storage.get(key);
+      if (member) {
+        const cur = Number.isInteger(member.approxUsed) ? member.approxUsed : 0;
+        await this.state.storage.put(key, { ...member, approxUsed: cur + 1 });
+      }
+    }
     const quota = await this.quotaView();
     if (quota.remaining === null) return j({ ok: true, unlimited: true });
     if (quota.remaining <= 0) return j({ ok: false, error: 'daily registration quota exhausted', ...quota }, 429);

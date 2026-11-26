@@ -8,6 +8,8 @@ import {
   validateCredentialCode, checkAuthCooldown, recordAuthFailure, clearAuthFailures,
   verifySessionToken, extractSessionToken
 } from './auth.js';
+import { hasModule, nodeCapabilities } from './modules.js';
+import { handleFederation } from './federation.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -1002,7 +1004,9 @@ async function identityNewAccount(request, env, raw) {
     if (!(parsed && parsed.reason === 'server-full')) {
       if (upstream.status === 200 && parsed && parsed.ok && !parsed.existed) {
         await admin.fetch(new Request('https://internal/admin/consume', {
-          method: 'POST', headers: internalHeaders(env)
+          method: 'POST',
+          headers: internalHeaders(env),
+          body: JSON.stringify({ rank: allocated.rank })
         }));
       }
       return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
@@ -1102,10 +1106,28 @@ export default {
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'content-type,authorization',
+        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from',
         'access-control-expose-headers': 'retry-after'
       }
     });
+
+    // 节点能力自报：声明角色（center/worker）与挂载的外挂块，向后兼容老客户端。
+    if (path === '/health' && request.method === 'GET') {
+      return json(nodeCapabilities(env), 200);
+    }
+
+    // 外挂块隔离守卫：纯运作器（CFW_ROLE=worker，未挂 center 块）彻底关闭 /admin/*，返回 404。
+    if (path.startsWith('/admin/') && !hasModule(env, 'center')) {
+      return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+
+    // 外挂块：federation（去中心化服务器集群 · 本地邻居交接与多跳转发）
+    if (path.startsWith('/federation/')) {
+      if (!hasModule(env, 'federation')) {
+        return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+      }
+      return await handleFederation(request, env, { requireExternalAdmin });
+    }
 
     // B7 / G4-K11：加好友通知——以昵称+验证码为入口，经 NickIndexDO 解析到目标那一台校验验证码，再转发目标 SignalDO
     if (path === '/signal/notify-add' && request.method === 'POST') {
@@ -1267,6 +1289,27 @@ export default {
       }));
       data.servers = enriched;
       data.totalUsers = countsAvailable ? totalUsers : null;
+      // 顺路把各分片真实人数同步回中心池化器，并触发低水位 full 分片自动回池。
+      const loadUpdates = enriched
+        .filter(s => Number.isInteger(s.used))
+        .map(s => ({ rank: s.rank, used: s.used }));
+      if (loadUpdates.length) {
+        const syncRes = await admin.fetch(new Request('https://internal/admin/sync-load', {
+          method: 'POST',
+          headers: internalHeaders(env),
+          body: JSON.stringify({ updates: loadUpdates })
+        }));
+        const syncData = await syncRes.json().catch(() => null);
+        if (syncData && Array.isArray(syncData.reopened) && syncData.reopened.length) {
+          for (const s of data.servers) {
+            if (syncData.reopened.includes(s.rank)) {
+              s.status = 'active';
+              s.fullAt = null;
+            }
+          }
+          data.reopenedRanks = syncData.reopened;
+        }
+      }
       await recordAdminAudit(env, request, { action: 'cluster.read', status: 200, ok: true });
       return json(data, 200);
     }

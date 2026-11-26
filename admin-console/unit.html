@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>CFW 单元管理台 · 本地视角</title>
+<style>
+  :root {
+    --bg: #f6f8fb; --card: #ffffff; --line: #e5eaf2; --text: #1b2430; --muted: #64748b;
+    --accent: #2563eb; --ok: #16a34a; --warn: #d97706; --high: #ea580c; --crit: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; background: var(--bg); color: var(--text); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 18px 20px 40px; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .title { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+  .badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: #eff6ff; color: var(--accent); font-weight: 600; }
+  .badge.ok { background: #ecfdf5; color: var(--ok); }
+  .badge.warn { background: #fffbeb; color: var(--warn); }
+  .badge.sealed { background: #f1f5f9; color: #475569; }
+  .badge.full { background: #fef2f2; color: var(--crit); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { border: 1px solid var(--line); background: #fff; color: var(--text); padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.danger { color: var(--crit); border-color: #fecaca; }
+  button:hover { opacity: .92; }
+  input, select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 13px; background: #fff; }
+  .shards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .shard { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #fbfcfe; }
+  .bar { height: 6px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin: 8px 0; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .bar.ok > i { background: var(--ok); }
+  .bar.warn_50 > i { background: var(--warn); }
+  .bar.high_75 > i { background: var(--high); }
+  .bar.critical_90 > i, .bar.exhausted > i { background: var(--crit); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .log { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="title">
+      <span id="unitTitle">加载中...</span>
+      <span id="unitTypeBadge" class="badge">unit</span>
+      <span id="modulesBadge" class="badge ok">modules</span>
+    </div>
+    <div class="row">
+      <a href="http://127.0.0.1:8800/" style="font-size:13px;color:var(--accent);text-decoration:none;">← 返回 8 单元导航</a>
+      <button onclick="refreshAll()">刷新</button>
+    </div>
+  </div>
+
+  <div class="grid" style="margin-bottom:14px;">
+    <div class="card">
+      <h2>
+        <span>本单元分片池（最小负载优先）</span>
+        <span id="poolMeta" class="muted"></span>
+      </h2>
+      <div class="row" style="margin-bottom:10px;">
+        <button class="primary" onclick="joinShard()">+ 增台</button>
+        <button onclick="seedUsers(10)">模拟注册 +10</button>
+        <button onclick="seedUsers(25)">模拟注册 +25</button>
+      </div>
+      <div id="shardsBox" class="shards"></div>
+    </div>
+
+    <div class="card">
+      <h2>
+        <span>直连邻居交接表（仅局部视角）</span>
+        <span id="fedStats" class="muted"></span>
+      </h2>
+      <table>
+        <thead>
+          <tr><th>直连邻居</th><th>状态</th><th>转发 tx / 接收 rx</th><th>操作</th></tr>
+        </thead>
+        <tbody id="peersBody"></tbody>
+      </table>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);">
+        <div class="muted" style="margin-bottom:6px;">发起去中心化密文信封转发（本单元只交直连邻居，逐跳到达目标）</div>
+        <div class="row">
+          <select id="targetNode">
+            <option value="cluster-6">cluster-6 (6核)</option>
+            <option value="cluster-3a">cluster-3a (3核)</option>
+            <option value="cluster-3b">cluster-3b (3核)</option>
+            <option value="solo-1">solo-1 (单核)</option>
+            <option value="solo-2">solo-2 (单核)</option>
+            <option value="solo-3">solo-3 (单核)</option>
+            <option value="solo-4">solo-4 (单核)</option>
+            <option value="solo-5">solo-5 (单核)</option>
+          </select>
+          <input id="cipherInput" value="E2E_CIPHER_DEMO_PACKET" style="flex:1;min-width:140px;" />
+          <button class="primary" onclick="sendForward()">转发</button>
+        </div>
+        <div id="forwardResult" class="log" style="margin-top:8px;display:none;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>本单元签收的跨服密文信封（不解密，仅元数据）</span>
+      <span id="inboxCount" class="muted">0 条</span>
+    </h2>
+    <table>
+      <thead>
+        <tr><th>msgId</th><th>来源单元</th><th>跳数</th><th>实际路径</th><th>密文摘要</th></tr>
+      </thead>
+      <tbody id="inboxBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const TOKEN = 'mesh-lab-admin-token';
+const H = { 'x-admin-token': TOKEN, 'content-type': 'application/json' };
+let myNodeId = '';
+
+async function api(path, method = 'GET', body) {
+  const res = await fetch(path, { method, headers: H, body: body ? JSON.stringify(body) : undefined });
+  return { status: res.status, data: await res.json().catch(() => null) };
+}
+
+async function refreshAll() {
+  const [health, cluster, peers, inbox] = await Promise.all([
+    api('/health'),
+    api('/admin/cluster'),
+    api('/federation/peers'),
+    api('/federation/inbox')
+  ]);
+  if (health.data) {
+    myNodeId = health.data.nodeId;
+    document.getElementById('unitTitle').textContent = health.data.nodeId;
+    document.getElementById('unitTypeBadge').textContent = health.data.unitType;
+    document.getElementById('modulesBadge').textContent = '外挂: ' + (health.data.modules || []).join(', ');
+  }
+  if (cluster.data && cluster.data.ok) {
+    const c = cluster.data;
+    document.getElementById('poolMeta').textContent = `总账号 ${c.totalUsers ?? 0} · ${c.servers.length} 核 · 策略 ${c.pooling?.strategy || 'least-loaded'}`;
+    document.getElementById('shardsBox').innerHTML = c.servers.map(s => {
+      const pct = Math.min(100, Math.round(((s.used || 0) / (s.limit || 100)) * 100));
+      return `<div class="shard">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>#${s.rank}</strong>
+          <span class="badge ${s.status === 'active' ? 'ok' : s.status}">${s.status}</span>
+        </div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div class="row" style="justify-content:space-between;">
+          <span class="mono">${s.used ?? 0}/${s.limit ?? 100}</span>
+          ${s.status === 'active' ? `<button class="danger" style="padding:2px 7px;font-size:11px;" onclick="sealShard(${s.rank})">封台</button>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+  }
+  if (peers.data && peers.data.ok) {
+    const st = peers.data.stats;
+    document.getElementById('fedStats').textContent = `转发 ${st.forwarded} · 签收 ${st.delivered} · 防环丢弃 ${st.droppedLoop}`;
+    document.getElementById('peersBody').innerHTML = peers.data.peers.map(p => `<tr>
+      <td><strong>${p.peerId}</strong> <span class="muted">${p.label || ''}</span></td>
+      <td><span class="badge ${p.enabled ? 'ok' : 'sealed'}">${p.enabled ? '直连中' : '已断开'}</span></td>
+      <td class="mono">tx:${p.tx} / rx:${p.rx}</td>
+      <td>
+        <button style="padding:3px 8px;font-size:12px;" onclick="togglePeer('${p.peerId}', ${!p.enabled})">${p.enabled ? '断开' : '恢复'}</button>
+        <a href="${p.endpoint}/console" target="_blank" style="font-size:12px;margin-left:6px;color:var(--accent);">打开邻居</a>
+      </td>
+    </tr>`).join('');
+  }
+  if (inbox.data && inbox.data.ok) {
+    const items = inbox.data.items || [];
+    document.getElementById('inboxCount').textContent = items.length + ' 条';
+    document.getElementById('inboxBody').innerHTML = items.length ? items.map(it => `<tr>
+      <td class="mono">${it.msgId}</td>
+      <td>${it.originNode}</td>
+      <td class="mono">${it.hops} 跳</td>
+      <td class="mono">${(it.path || []).join(' → ')}</td>
+      <td class="mono">${it.ciphertextPreview}... (${it.ciphertextBytes}B)</td>
+    </tr>`).join('') : '<tr><td colspan="5" class="muted">暂无跨服签收信封</td></tr>';
+  }
+}
+
+async function joinShard() { await api('/admin/cluster', 'POST', { action: 'join' }); refreshAll(); }
+async function sealShard(rank) { await api('/admin/cluster', 'POST', { action: 'seal', rank }); refreshAll(); }
+async function seedUsers(n) { await api('/lab/seed?count=' + n, 'POST'); refreshAll(); }
+async function togglePeer(peerId, enabled) {
+  await api('/federation/peers', 'POST', { action: 'toggle', peerId, enabled });
+  refreshAll();
+}
+async function sendForward() {
+  const targetNode = document.getElementById('targetNode').value;
+  const ciphertext = document.getElementById('cipherInput').value || 'CIPHER';
+  const msgId = 'msg-' + Math.random().toString(36).slice(2, 10);
+  const res = await api('/federation/forward', 'POST', { msgId, originNode: myNodeId, targetNode, ttl: 6, ciphertext });
+  const box = document.getElementById('forwardResult');
+  box.style.display = 'block';
+  box.textContent = JSON.stringify(res.data, null, 2);
+  refreshAll();
+}
+
+refreshAll();
+</script>
+</body>
+</html>
