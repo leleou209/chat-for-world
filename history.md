@@ -6,6 +6,17 @@
 
 ### 2026-11-27
 
+- **建构 151 · 跨服务器双向联邦连通根治（Cloudflare ↔ 新加坡 `AdminDO` 跨 PoP 持久化联邦）+ 服务端重置后客户端旧号自愈 + 手机/平板/桌面三端视觉美化精修**（局部验证）
+  - **服务器间双向连通根治（`server/wrangler.toml`、`server/src/admin-do.js`、`server/src/federation.js`）**：
+    - 定位并修复 Cloudflare 官方集群缺失 `federation` 模块（此前 `/federation/*` 全量 404、`nodeId: "local-unit"`）且原有 `WeakMap` 内存状态无法在 Cloudflare 多 PoP Isolate 间持久化的根因：`AdminDO` 新增内部 `/admin/federation/state` KV 持久化端点（复用已迁移的 `v2` DO，零新增迁移），`federation.js` 支持 `CFW_PEERS` 环境变量种子邻居 + `AdminDO` 读写持久化 + `sync-routes` 返回逐节点 RTT 与状态诊断；生产配置 `[env.production.vars]` 正式启用 `CFW_NODE_ID=cf-official`、`CFW_MODULES=center,federation`、`CFW_PEERS=sg-edge=https://cfw-sg.47.79.233.21.sslip.io:5076` 并完成线上发布（Version `973257f6-99e8-4efb-bd28-44a35c3b39d7`）。
+    - 公网实测 Cloudflare (`cf-official`) ↔ 新加坡 Linux 3 核 (`sg-edge`) 双向 Gossip 路由同步与端到端 X25519+AES-256-GCM 跨服加密投递双通（`CF→SG` 543ms、`SG→CF` 1801ms，`errors: 0`，端侧解密逐字一致）。
+  - **客户端旧号自愈与语音持久化（`mobile/net.js`、`mobile/app.js`、`client/renderer/js/net.js`、`client/renderer/js/app.js`）**：
+    - `authenticate()` 记录 `lastAuthStatus`；当服务器重置/清退导致本地留存 `code` 返回 `404 unknown code` 时，双端自动无旧 `code` 重新注册、完成 X25519 鉴权并按原云端马甲自动重自举，彻底消除重启后卡死「连接中…」与 `session authentication required`；移除移动端 1500ms 覆盖顶栏状态的定时器，改为仅在 WS 真实连通时拼接真实延迟；语音消息（`audio/webm`）落盘 IndexedDB 附件库避免重启退化为纯文本 `[语音]`。
+  - **三端视觉美化与平板响应精修（`mobile/styles.css`、`mobile/app.js`、`client/renderer/css/app.css`）**：
+    - **手机 & 平板**：修复自己发出的气泡底部 `↩`/`👍`/`撤回` 胶囊浅灰隐身问题（改为高对比白色描边胶囊 + 红色撤回）；图片/视频独立气泡改用无框阴影圆角（消除粗黑框）；升级通话/录音/发送控件为统一矢量 SVG、渐变深海气泡、高对比引用块与无重复卡片的「空间」编辑页；新增 `>=700px` 平板居中最大 `760px` 版心约束，消除平板端超宽白条与空态荒原感。
+    - **Windows 桌面端**：修复「空间」页内层滚动条悬空与底部裁切问题（滚动容器全宽 + 内容区 `720px` + `48px` 底距）；精修侧栏/聊天窗描边、渐变发送气泡与输入框聚焦光环。
+  - **全量回归**：语法检查、`check-plan`、`check-terminology`（0 违规）、全部 6 组单元/协议单测及真实无头浏览器移动/桌面 E2E 全绿。
+
 - **建构 150 · 三端真实联机实操（vivo 手机 + vivo 平板 + Windows Electron 真实窗口）全量跨端协议与 UI 问题收口**（局部验证）
   - **跨端 P0 协议级根治（`client/renderer/js/net.js`、`mobile/net.js`、`workspaces.js`、`app.js`）**：
     - **根治 90s WS `stale` 断线与 30s 退避死锁**：双端 `net.js` 新增 30s 应用层 `{"t":"ping"}` 保活心跳（触发服务端 `message` 事件刷新 `lastSeen`，彻底消除 Linux+Caddy 节点 90s 踢线与重连闪烁），并修正 `onopen` 未重置闭包重连计数 `attempt = 0` 的退避死锁。

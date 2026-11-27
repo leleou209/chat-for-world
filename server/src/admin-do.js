@@ -52,6 +52,18 @@ export class AdminDO {
       if (sub === '/quota' && request.method === 'POST') return await this.setQuota(await request.json());
       if (sub === '/consume' && request.method === 'POST') return await this.consumeQuota(await request.json().catch(() => ({})));
       if (sub === '/block' && request.method === 'POST') return await this.setBlock(await request.json());
+      if (sub === '/federation/state' && request.method === 'GET') {
+        const fed = await this.state.storage.get('fed:state');
+        return j({ ok: true, state: fed || null });
+      }
+      if (sub === '/federation/state' && request.method === 'POST') {
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body.state !== 'object' || body.state === null) {
+          return j({ ok: false, error: 'state object required' }, 400);
+        }
+        await this.state.storage.put('fed:state', body.state);
+        return j({ ok: true });
+      }
       return j({ ok: false, error: 'unknown admin endpoint', sub }, 404);
     } catch (error) {
       return j({ ok: false, error: String(error && error.message || error) }, 400);

@@ -2009,17 +2009,29 @@ async function connectServer(i){
   try{
     setActiveServer(s);
     const info=await window.cfw.identity.get();
+    let reuseCode=s.code;
     if(window.NET){
       NET.sessionToken=null;NET.sessionExpiresAt=0;
       NET.setApi(normalizeApi(s.url));
       NET.setMe({code:s.code,fp:info.fp,nick:s.cloudNick||'',pub:info.pub,deviceId:info.deviceId});
-      await NET.authenticate(true).catch(()=>null);
+      const tok=await NET.authenticate(true).catch(()=>null);
+      if(!tok&&NET.lastAuthStatus===404){reuseCode=undefined;}
     }
-    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:s.code,fp:info.fp,pub:info.pub,...devicePayload(info)})});
+    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:reuseCode,fp:info.fp,pub:info.pub,...devicePayload(info)})});
+    const reissued=!reuseCode&&!!s.code&&d.code!==s.code;
     s.code=d.code;me.code=d.code;me.fp=info.fp;me.pub=info.pub;me.deviceId=info.deviceId;me.deviceLabel=info.deviceLabel||'我的电脑';me.cur=i;
     if(d.credentialCode){s.credentialCode=d.credentialCode;me.credentialCode=d.credentialCode;}
     else{me.credentialCode=s.credentialCode||null;}
     if(d.previousCode)await applyRouteIdChange(d,{reconnect:false});
+    if(reissued&&window.NET){
+      NET.setApi(normalizeApi(s.url));
+      NET.setMe({code:s.code,fp:info.fp,nick:s.cloudNick||'',pub:info.pub,deviceId:info.deviceId});
+      await NET.authenticate(true).catch(()=>null);
+      if(s.cloudNick){
+        await api('/bootstrap',{method:'POST',body:JSON.stringify({code:s.code,nick:s.cloudNick,vc:s.vc||''})}).then(()=>{s.bootstrapped=true;me.bootstrapped=true;}).catch(()=>{});
+      }
+      toast('服务器原路由号已失效，已自动重新接入 '+s.name,'ok');
+    }
     const st=ensureWsStore();
     let ws=st?CFWWorkspaces.listWorkspaces(st).find(w=>w.kind==='cloud'&&normalizeApi(w.serverUrl)===normalizeApi(s.url)):null;
     if(st&&!ws){

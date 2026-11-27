@@ -54,12 +54,14 @@
   }
 
   NET.authenticate = async function (force = false) {
+    NET.lastAuthStatus = 0;
     if (!NET.me.code || !(window.cfw && window.cfw.crypto && window.cfw.crypto.shared)) return null;
     if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
     const chRes = await timedFetch(API + '/registry/auth/challenge', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: NET.me.code, deviceId: NET.me.deviceId || null })
     });
+    NET.lastAuthStatus = chRes.status;
     const ch = await chRes.json().catch(() => null);
     if (!chRes.ok || !ch || !ch.ok) return null;
     const sharedB64 = await window.cfw.crypto.shared(ch.serverEphemPub);
@@ -70,6 +72,7 @@
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
     });
+    NET.lastAuthStatus = vRes.status;
     const v = await vRes.json().catch(() => null);
     if (!vRes.ok || !v || !v.ok || !v.token) return null;
     NET.sessionToken = v.token;
