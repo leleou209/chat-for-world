@@ -72,7 +72,11 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 body:not(.app-ready) .chrome-tabs{display:none}
 body:not(.app-ready) .chrome-actions{margin-left:auto}
 .btn-mini{white-space:nowrap;flex-shrink:0}
-.msg.me .t .msg-act,.msg.me .t .st{color:#cbd5e1;opacity:.88}
+.msg .t .msg-act{opacity:.38;transition:opacity var(--d1)}
+.msg:hover .t .msg-act{opacity:.95}
+.msg.me .t .msg-act,.msg.me .t .st{color:#cbd5e1}
+.mbub.media-only{padding:5px 6px 6px;border-radius:15px}
+.mbub.media-only .msg-img{max-width:250px;max-height:240px;margin:0;border-radius:11px}
 
 /* ===== 动效（3 时长 + 2 缓动）===== */
 @keyframes rise{from{opacity:0;transform:translateY(16px)}}

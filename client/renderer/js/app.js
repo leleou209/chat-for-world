@@ -997,10 +997,12 @@ function renderMessages(){
         if(pills)inner+='<div style="margin-top:4px;">'+pills+'</div>';
       }
     }
-    const quickActs=m.recall?'':('<span class="msg-act" title="引用回复" onclick="event.stopPropagation();setDesktopReply('+i+')" style="cursor:pointer;margin-left:5px;opacity:.75;">↩</span><span class="msg-act" title="点赞回应" onclick="event.stopPropagation();reactDesktopMsg('+i+',\'👍\')" style="cursor:pointer;margin-left:4px;opacity:.75;">👍</span>'+(m.who==='me'&&m.text&&!m.img&&!m.file&&!m.audio?'<span class="msg-act" title="编辑" onclick="event.stopPropagation();editDesktopMsg('+i+')" style="cursor:pointer;margin-left:4px;opacity:.75;">✎</span>':''));
+    const canCopyDesk=!!(!m.recall&&m.text&&m.text!=='[图片]'&&m.text!=='[视频]'&&m.text!=='[语音]');
+    const quickActs=m.recall?'':('<span class="msg-act" title="引用回复" onclick="event.stopPropagation();setDesktopReply('+i+')" style="cursor:pointer;margin-left:5px;">↩</span><span class="msg-act" title="点赞回应" onclick="event.stopPropagation();reactDesktopMsg('+i+',\'👍\')" style="cursor:pointer;margin-left:4px;">👍</span>'+(canCopyDesk?'<span class="msg-act" title="复制文字" onclick="event.stopPropagation();copyText(sessions[current]?.msgs?.['+i+']?.text||\'\')" style="cursor:pointer;margin-left:4px;">📋</span>':'')+(m.who==='me'&&m.text&&!m.img&&!m.file&&!m.audio?'<span class="msg-act" title="编辑" onclick="event.stopPropagation();editDesktopMsg('+i+')" style="cursor:pointer;margin-left:4px;">✎</span>':''));
     inner+='<span class="t">'+(m.t!=='—'?m.t:'')+(m.who==='me'?rcpt(m)+(m.recall?'':'<svg class="ic st" title="撤回" onclick="event.stopPropagation();recallMsg('+i+')"><use href="#i-trash"/></svg>'):'')+quickActs+'<svg class="ic st '+(m.star?'on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><use href="#i-star"/></svg></span>';
     const avTap=m.who==='me'?"openSpace('me')":"openPersonCard('"+(m.from||current)+"')";
-    d.innerHTML='<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+avTap+'">'+av+'</div><div class="mbub">'+inner+'</div>';
+    const isMediaOnly=!!(!m.recall&&!m.replyTo&&!m.file&&m.img&&(!m.text||m.text==='[图片]'));
+    d.innerHTML='<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+avTap+'">'+av+'</div><div class="mbub'+(isMediaOnly?' media-only':'')+'">'+inner+'</div>';
     box.appendChild(d);
   });
   const cnt=$('chatSearchCount'); if(cnt)cnt.textContent=q?(matched+' 条匹配'):'';
@@ -1855,9 +1857,25 @@ function setTab(t){
   document.querySelectorAll('.set-pane').forEach(el=>el.classList.toggle('hidden',el.id!=='sp-'+t));
   if(t==='id')refreshDevices();
 }
-let zoom=100;
-function setTheme(t){document.body.dataset.theme=t;renderLook();toast(t==='deep'?'已切换：深海 · 夜航':'已切换：纸白 · 日间','ok')}
-function setZoom(z){zoom=z;document.body.style.zoom=z/100;renderLook()}
+let zoom=Number(localStorage.getItem('cfw-zoom'))||100;
+function setTheme(t,{silent=false}={}){
+  const next=t==='deep'?'deep':'paper';
+  document.body.dataset.theme=next;
+  try{localStorage.setItem('cfw-theme',next);}catch(e){}
+  renderLook();
+  if(!silent)toast(next==='deep'?'已切换：深海 · 夜航':'已切换：纸白 · 日间','ok');
+}
+function setZoom(z,{silent=false}={}){
+  zoom=Number(z)||100;
+  document.body.style.zoom=zoom/100;
+  try{localStorage.setItem('cfw-zoom',String(zoom));}catch(e){}
+  renderLook();
+}
+try{
+  const savedTheme=localStorage.getItem('cfw-theme');
+  if(savedTheme==='deep'||savedTheme==='paper')document.body.dataset.theme=savedTheme;
+  if(zoom&&zoom!==100)document.body.style.zoom=zoom/100;
+}catch(e){}
 function renderLook(){
   const t=document.body.dataset.theme||'paper';
   document.querySelectorAll('.theme-card').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));

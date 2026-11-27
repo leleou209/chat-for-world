@@ -1,4 +1,16 @@
 const API_KEY='cfw-mobile-api';
+const THEME_KEY='cfw-mobile-theme';
+function getMobileTheme(){return localStorage.getItem(THEME_KEY)==='deep'?'deep':'paper'}
+function applyMobileTheme(theme,{silent=false}={}){
+  const next=theme==='deep'?'deep':'paper';
+  localStorage.setItem(THEME_KEY,next);
+  document.body.dataset.theme=next;
+  const meta=document.querySelector('meta[name="theme-color"]');
+  if(meta)meta.setAttribute('content',next==='deep'?'#0b1220':'#f4f8fb');
+  document.querySelectorAll('[data-action="set-theme"]').forEach(el=>el.classList.toggle('active',el.dataset.theme===next));
+  if(!silent)showToast(next==='deep'?'已切换：深海 · 夜航':'已切换：纸白 · 日间');
+}
+applyMobileTheme(getMobileTheme(),{silent:true});
 // 移动网络可能拦截 workers.dev；Pages 网关在边缘转发到同一 Worker/DO。
 const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev';
 const LEGACY_API='https://cfw-mobile-gateway.pages.dev';
@@ -743,13 +755,23 @@ async function refreshMobileContact(contactId){
     openFriendRequest(0,{refresh:true});
   }catch(err){showToast(`刷新失败：${formatNetworkError(err,API)}`,true);}
 }
+function updateUnreadBadges(){
+  const chatTab=document.querySelector('.nav-item[data-nav="chat"]');
+  if(!chatTab)return;
+  const total=Object.values(state.sessions||{}).reduce((sum,s)=>sum+(Number(s&&s.unread)||0),0);
+  let badge=chatTab.querySelector('.nav-badge');
+  if(total>0){
+    if(!badge){badge=document.createElement('span');badge.className='nav-badge';chatTab.appendChild(badge);}
+    badge.textContent=total>99?'99+':String(total);
+  }else if(badge){badge.remove();}
+}
 function render(){
   const nav=document.querySelector('.bottom-nav');
-  if(!state.authenticated){document.body.classList.remove('in-chat');renderWelcome();nav?.classList.add('hidden');updateHeader();return}
+  if(!state.authenticated){document.body.classList.remove('in-chat');renderWelcome();nav?.classList.add('hidden');updateHeader();updateUnreadBadges();return}
   document.body.classList.toggle('in-chat',!!(state.page==='chat'&&state.chatId));
   nav?.classList.remove('hidden');
   renderChat();renderContacts();renderSpace();renderFiles();
-  updateHeader();
+  updateHeader();updateUnreadBadges();
 }
 function updateHeader(){
   const status=document.getElementById('serverStatus'),label=document.getElementById('serverStatusText');
@@ -1120,7 +1142,29 @@ function isStandaloneMediaMessage(m){
 }
 function renderMessageBubbleHtml(f,m,idx){
   const mediaOnly=isStandaloneMediaMessage(m)&&!!(m.img||m.fileData||mobileAttachmentThumbnailData(m.attachment));
-  return `<div class="message ${m.who==='me'?'me':''}">${m.who!=='me'?avatar(f,'small'):''}<div class="message-content"><div class="message-bubble${mediaOnly?' media-only':''}">${renderMessageContent(m)}</div><div class="message-meta"><span>${esc(m.time||'')}</span>${m.who==='me'?mobileReceipt(m):''}${m.recall?'':`<span class="msg-act-pill" data-action="mob-reply" data-idx="${idx}" title="回复">↩</span><span class="msg-act-pill" data-action="mob-react" data-idx="${idx}" title="点赞">👍</span>${m.who==='me'?`<span class="msg-act-pill danger" data-action="mob-recall" data-idx="${idx}" title="撤回">撤回</span>`:''}`}</div></div></div>`;
+  const sheetAttr=m.recall?'':` data-msg-sheet="${idx}"`;
+  return `<div class="message ${m.who==='me'?'me':''}">${m.who!=='me'?avatar(f,'small'):''}<div class="message-content"><div class="message-bubble${mediaOnly?' media-only':''}"${sheetAttr}>${renderMessageContent(m)}</div><div class="message-meta"><span>${esc(m.time||'')}</span>${m.who==='me'?mobileReceipt(m):''}${m.recall?'':`<button class="msg-more-btn" type="button" data-action="mob-msg-sheet" data-idx="${idx}" aria-label="消息操作">···</button>`}</div></div></div>`;
+}
+function openMobileMsgSheet(idx){
+  const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(idx)];
+  if(!m||m.recall)return;
+  const preview=String(m.text||(m.img?'[图片]':m.audio?'[语音]':m.file?'[文件]':'消息')).slice(0,90);
+  const canCopy=!!(m.text&&m.text!=='[图片]'&&m.text!=='[语音]'&&!String(m.text).startsWith('[文件]'));
+  const canEdit=m.who==='me'&&canCopy&&!m.img&&!m.audio&&!m.file;
+  const emojiBar=[...SAFE_REACTIONS].map(em=>`<button class="msg-emoji-btn" type="button" data-action="mob-react-em" data-idx="${idx}" data-emoji="${esc(em)}">${esc(em)}</button>`).join('');
+  openModal(`<div class="modal-top"><h2>消息操作</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="msg-sheet-preview">${esc(preview)}</div><div class="msg-sheet-emojis">${emojiBar}</div><div class="msg-sheet-actions"><button class="msg-sheet-btn" type="button" data-action="mob-reply" data-idx="${idx}">↩ 引用回复</button>${canCopy?`<button class="msg-sheet-btn" type="button" data-action="mob-copy" data-idx="${idx}">📋 复制文字</button>`:''}${canEdit?`<button class="msg-sheet-btn" type="button" data-action="mob-edit" data-idx="${idx}">✎ 编辑消息</button>`:''}${m.who==='me'?`<button class="msg-sheet-btn danger" type="button" data-action="mob-recall" data-idx="${idx}">↺ 撤回消息</button>`:''}</div>`);
+}
+function toggleMobilePin(chatId){
+  const f=friend(chatId);if(!f)return;
+  const s=state.sessions[chatId]||(state.sessions[chatId]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+  s.pinned=!s.pinned;
+  persist();render();
+  showToast(s.pinned?`已置顶「${f.localNick||f.name}」`:'已取消置顶');
+}
+function openMobileChatInfoSheet(){
+  const f=friend(state.chatId);if(!f)return;
+  const s=state.sessions[state.chatId]||{};
+  openModal(`<div class="modal-top"><h2>${esc(f.localNick||f.name)}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${esc(f.online?(f.mode||'在线'):'离线')} · 端到端加密会话</p><div class="msg-sheet-actions"><button class="msg-sheet-btn" type="button" data-action="open-chat-contact" data-contact-id="${esc(f.id)}">👤 查看联系人档案</button><button class="msg-sheet-btn" type="button" data-action="toggle-pin" data-chat-id="${esc(f.id)}">📌 ${s.pinned?'取消置顶会话':'置顶此会话'}</button><button class="msg-sheet-btn danger" type="button" data-action="clear-chat-msgs" data-chat-id="${esc(f.id)}">🗑 清空本机聊天记录</button></div>`);
 }
 const MOB_SVG={
   phone:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.362 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.338 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>',
@@ -1137,14 +1181,15 @@ function renderChat(){
     const isCloudWs=state.activeWsId!=='local';
     const callDim=isCloudWs&&!(f&&f.selfDevice)?' dimmed':'';
     const replyBanner=window.__mobileReplyTo?`<div class="reply-banner"><span>回复 <b>${esc(window.__mobileReplyTo.nick)}</b>：${esc(window.__mobileReplyTo.preview)}</span><button type="button" data-action="mob-reply-clear" aria-label="取消回复">✕</button></div>`:'';
-    root.innerHTML=`<div class="chat-detail"><div class="sub-head"><button class="back" type="button" data-action="chat-back" aria-label="返回">‹</button>${avatar(f)}<div class="sub-head-meta"><h2>${esc(f?.name||'会话')}</h2><p><span class="online-dot ${f?.online?'on':''}"></span>${f?.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f?.mode||'端到端加密')}</p></div><div class="sub-head-actions"><button class="round-action call-btn${callDim}" type="button" data-action="call-voice" aria-label="语音通话" title="${callDim?'请先在资料页「加入本地账户」后开启 P2P 通话':'语音通话'}">${MOB_SVG.phone}</button><button class="round-action call-btn${callDim}" type="button" data-action="call-video" aria-label="视频通话" title="${callDim?'请先在资料页「加入本地账户」后开启 P2P 通话':'视频通话'}">${MOB_SVG.video}</button></div></div><div class="message-list">${(s.messages||[]).map((m,idx)=>renderMessageBubbleHtml(f,m,idx)).join('')||'<div class="empty">还没有消息，发一句打个招呼吧</div>'}</div>${replyBanner}<form class="composer" id="composer"><button class="round-action" type="button" data-action="pick-file" aria-label="发送图片或文件">${MOB_SVG.plus}</button><button class="round-action" type="button" data-action="mob-voice-rec" id="mobVoiceRecBtn" aria-label="语音消息">${MOB_SVG.mic}</button><input id="messageInput" autocomplete="off" placeholder="输入加密消息…"><button class="round-action send" type="submit" aria-label="发送">${MOB_SVG.send}</button></form></div>`;
+    root.innerHTML=`<div class="chat-detail"><div class="sub-head"><button class="back" type="button" data-action="chat-back" aria-label="返回">‹</button><button type="button" data-action="open-chat-info" style="display:flex;align-items:center;gap:9px;flex:1;min-width:0;text-align:left;padding:0">${avatar(f)}<div class="sub-head-meta"><h2>${esc((state.activeWsId==='local'?(f?.localNick||f?.name):(f?.cloudNick||f?.name))||'会话')}</h2><p><span class="online-dot ${f?.online?'on':''}"></span>${f?.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f?.mode||'端到端加密')}</p></div></button><div class="sub-head-actions"><button class="round-action call-btn${callDim}" type="button" data-action="call-voice" aria-label="语音通话" title="${callDim?'请先在资料页「加入本地账户」后开启 P2P 通话':'语音通话'}">${MOB_SVG.phone}</button><button class="round-action call-btn${callDim}" type="button" data-action="call-video" aria-label="视频通话" title="${callDim?'请先在资料页「加入本地账户」后开启 P2P 通话':'视频通话'}">${MOB_SVG.video}</button></div></div><div class="message-list">${(s.messages||[]).map((m,idx)=>renderMessageBubbleHtml(f,m,idx)).join('')||'<div class="empty">还没有消息，发一句打个招呼吧</div>'}</div>${replyBanner}<form class="composer" id="composer"><button class="round-action" type="button" data-action="pick-file" aria-label="发送图片或文件">${MOB_SVG.plus}</button><button class="round-action" type="button" data-action="mob-voice-rec" id="mobVoiceRecBtn" aria-label="语音消息">${MOB_SVG.mic}</button><input id="messageInput" autocomplete="off" placeholder="输入加密消息…"><button class="round-action send" type="submit" aria-label="发送">${MOB_SVG.send}</button></form></div>`;
     const ml=root.querySelector('.message-list'); if(ml)ml.scrollTop=ml.scrollHeight;
     return;
   }
-  const sessions=state.friends.filter(f=>state.sessions[f.id]).sort((a,b)=>Number(state.sessions[b.id]?.lastTs||0)-Number(state.sessions[a.id]?.lastTs||0));
+  const sessions=state.friends.filter(f=>state.sessions[f.id]).sort((a,b)=>((state.sessions[b.id]?.pinned?1:0)-(state.sessions[a.id]?.pinned?1:0))||(Number(state.sessions[b.id]?.lastTs||0)-Number(state.sessions[a.id]?.lastTs||0)));
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   const emptyTip=cur.kind==='local'?'当前为本地账户 · 仅 P2P 直连<br>点左上头像可接入云服，或从云端好友「加入本地账户」':'暂无会话 · 点击右上「＋」搜索或自举添加好友';
-  root.innerHTML=`<div class="qq-search-bar"><button class="qq-search-pill" type="button" data-action="open-search">🔍 搜索${cur.kind==='local'?'本地联系人':'当前服务器成员'}</button><button class="qq-add-btn" type="button" data-action="add-contact" aria-label="添加">＋</button></div>${sessions.length?`<div class="session-list qq-flat-list">${sessions.map(f=>{const s=state.sessions[f.id];return `<button class="session-card qq-row" type="button" data-chat="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.name)}${f.group?'<small class="badge">群</small>':''}</span><span class="item-sub">${esc(s.last||'')}</span></span><span class="qq-row-right"><span class="item-time">${esc(s.time||'')}</span>${s.unread?`<span class="unread">${s.unread}</span>`:''}</span></button>`}).join('')}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${emptyTip}</p></div>`}`;
+  const sessionTitle=f=>cur.kind==='local'?(f.localNick||f.name):(f.cloudNick||f.name);
+  root.innerHTML=`<div class="qq-search-bar"><button class="qq-search-pill" type="button" data-action="open-search">🔍 搜索${cur.kind==='local'?'本地联系人':'当前服务器成员'}</button><button class="qq-add-btn" type="button" data-action="add-contact" aria-label="添加">＋</button></div>${sessions.length?`<div class="session-list qq-flat-list">${sessions.map(f=>{const s=state.sessions[f.id];return `<button class="session-card qq-row${s.pinned?' pinned':''}" type="button" data-chat="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(sessionTitle(f))}${s.pinned?'<small class="pin-tag">置顶</small>':''}${f.group?'<small class="badge">群</small>':''}</span><span class="item-sub">${esc(s.last||'')}</span></span><span class="qq-row-right"><span class="item-time">${esc(s.time||'')}</span>${s.unread?`<span class="unread">${s.unread}</span>`:''}</span></button>`}).join('')}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${emptyTip}</p></div>`}`;
 }
 function renderMessageContent(message){
   if(message.recall)return '<i style="opacity:.65">此消息已撤回</i>';
@@ -1273,7 +1318,7 @@ function renderContacts(){
   const isLocal=state.activeWsId==='local';
   const displayNameOf=f=>isLocal?(f.localNick||f.name):(f.cloudNick||f.name);
   const emptyMsg=state.contactFilter==='groups'?'暂无群聊':(isLocal?'本地账户暂无好友 · 从云端好友资料页点「加入本地账户」即可直连':'暂无联系人 · 点击右上「＋」搜索或自举添加');
-  root.innerHTML=`<div class="qq-search-bar"><button class="qq-search-pill" type="button" data-action="open-search">🔍 搜索${isLocal?'本地联系人':'当前服务器成员'}</button><button class="qq-add-btn" type="button" data-action="add-contact" aria-label="添加">＋</button></div><div class="filter-row qq-tabs">${[['all','全部 '+state.friends.length],['friends','好友 '+people.length],['groups','群聊 '+groups.length]].map(([k,t])=>`<button class="filter ${state.contactFilter===k?'active':''}" type="button" data-contact-filter="${k}">${t}</button>`).join('')}</div>${list.length?`<div class="contact-list qq-flat-list">${list.map(f=>`<button class="contact-card qq-row ${selected&&selected.id===f.id?'selected':''}" type="button" data-contact="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(displayNameOf(f))}${f.selfDevice?'<small class="badge">自有设备</small>':''}</span><span class="item-sub"><span class="online-dot ${f.online?'on':''}" style="display:inline-block;vertical-align:middle;margin-right:4px"></span>${f.group?((f.members||[]).length+1)+' 人':esc(f.online?(f.mode||'在线'):'离线')}${f.sign?' · '+esc(f.sign):''}</span></span><span class="item-chevron">›</span></button>`).join('')}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${emptyMsg}</p></div>`}${selected?contactDetail(selected):''}`;
+  root.innerHTML=`<div class="qq-search-bar"><button class="qq-search-pill" type="button" data-action="open-search">🔍 搜索${isLocal?'本地联系人':'当前服务器成员'}</button><button class="qq-add-btn" type="button" data-action="add-contact" aria-label="添加">＋</button></div><div class="filter-row qq-tabs">${[['all','全部 '+state.friends.length],['friends','好友 '+people.length],['groups','群聊 '+groups.length]].map(([k,t])=>`<button class="filter ${state.contactFilter===k?'active':''}" type="button" data-contact-filter="${k}">${t}</button>`).join('')}</div>${list.length?`<div class="contacts-grid${selected?' has-detail':''}"><div class="contacts-list-col"><div class="contact-list qq-flat-list">${list.map(f=>`<button class="contact-card qq-row ${selected&&selected.id===f.id?'selected':''}" type="button" data-contact="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(displayNameOf(f))}${f.selfDevice?'<small class="badge">自有设备</small>':''}</span><span class="item-sub"><span class="online-dot ${f.online?'on':''}" style="display:inline-block;vertical-align:middle;margin-right:4px"></span>${f.group?((f.members||[]).length+1)+' 人':esc(f.online?(f.mode||'在线'):'离线')}${f.sign?' · '+esc(f.sign):''}</span></span><span class="item-chevron">›</span></button>`).join('')}</div></div>${selected?`<div class="contacts-detail-col">${contactDetail(selected)}</div>`:''}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${emptyMsg}</p></div>`}`;
 }
 function contactDetail(f){
   const posts=f.space?.posts||[];
@@ -1526,8 +1571,9 @@ function openSettings(){
     const isCur=state.activeWsId===cid;
     return `<div class="info-row"><span><b>${esc(s.cloudNick)}</b><br><small>${esc(friendlyServerLabel(s.url))}${s.bootstrapped?' · 已自举':''}</small></span>${isCur?'<span>当前</span>':`<button class="modal-secondary" type="button" data-action="switch-ws" data-ws-id="${esc(cid)}" style="width:auto;padding:4px 10px">切换</button>`}</div>`;
   }).join('');
+  const curTheme=getMobileTheme();
   // 铁律 3：新增云端服务器表单必须空白独立，绝不预填 localNick；国内直连推荐的新加坡 3核置首
-  openModal(`<div class="modal-top"><h2>服务器与全局设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div>${list?`<div class="info-list">${list}</div>`:''}<div style="display:flex;gap:6px;margin:10px 0 6px"><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(SINGAPORE_API)}" style="padding:7px 8px;font-size:11px;color:var(--accent-ink);font-weight:700">新加坡 3核（国内直连）</button><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(DEFAULT_API)}" style="padding:7px 8px;font-size:11px">官方服（需海外网）</button></div><form class="modal-form" id="settingsForm"><label>服务器地址（仅支持 https://）</label><input id="apiInput" value="" placeholder="https://..." inputmode="url" required><label>本服独立云端昵称（必填，不复用本地自称）</label><input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="为该服务器另起一个云端马甲" required><label>加好友验证码（新注册选填）</label><input id="cloudJoinVc" value="" placeholder="留空表示公开可添加"><label>12 位身份码凭证（仅登录已有账号时填写）</label><input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..."><button class="modal-primary" type="submit">注册 / 登录并接入此云服</button></form><div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><button class="modal-secondary" type="button" data-action="open-local-backup" style="font-size:11px">📦 本地迁移包</button><button class="modal-secondary" type="button" data-action="account-switch" style="font-size:11px">⇄ 多本地账户</button></div>`);
+  openModal(`<div class="modal-top"><h2>服务器与全局设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="theme-toggle-row"><button class="theme-pill-btn${curTheme==='paper'?' active':''}" type="button" data-action="set-theme" data-theme="paper">☀ 纸白 · 日间</button><button class="theme-pill-btn${curTheme==='deep'?' active':''}" type="button" data-action="set-theme" data-theme="deep">🌙 深海 · 夜航</button></div>${list?`<div class="info-list">${list}</div>`:''}<div style="display:flex;gap:6px;margin:10px 0 6px"><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(SINGAPORE_API)}" style="padding:7px 8px;font-size:11px;color:var(--accent-ink);font-weight:700">新加坡 3核（国内直连）</button><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(DEFAULT_API)}" style="padding:7px 8px;font-size:11px">官方服（需海外网）</button></div><form class="modal-form" id="settingsForm"><label>服务器地址（仅支持 https://）</label><input id="apiInput" value="" placeholder="https://..." inputmode="url" required><label>本服独立云端昵称（必填，不复用本地自称）</label><input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="为该服务器另起一个云端马甲" required><label>加好友验证码（新注册选填）</label><input id="cloudJoinVc" value="" placeholder="留空表示公开可添加"><label>12 位身份码凭证（仅登录已有账号时填写）</label><input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..."><button class="modal-primary" type="submit">注册 / 登录并接入此云服</button></form><div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><button class="modal-secondary" type="button" data-action="open-local-backup" style="font-size:11px">📦 本地迁移包</button><button class="modal-secondary" type="button" data-action="account-switch" style="font-size:11px">⇄ 多本地账户</button></div>`);
 }
 function displayRouteId(code){
   const digits=String(code||'').replace(/\s+/g,'');
@@ -1555,9 +1601,11 @@ function openAccountDrawer(){
   const otherRows=others.map(w=>{
     const name=w.kind==='local'?(state.me.localNick||state.me.name||'我的本地账户'):(w.cloudNick||friendlyServerLabel(w.serverUrl));
     const sub=w.kind==='local'?'本地账户 · 仅 P2P 直连 · 全机文件':`${friendlyServerLabel(w.serverUrl)} · 仅中继 · 点击切换`;
-    return `<button class="sidebar-other-card" type="button" data-action="switch-ws" data-ws-id="${esc(w.id)}"><span class="mobile-av-lg">${w.kind==='local'?'🐳':esc(initials(name))}</span><span class="mobile-head-meta"><strong>${esc(name)}</strong><small>${esc(sub)}</small></span></button>`;
+    const wsUnread=Object.values(w.sessions||{}).reduce((sum,s)=>sum+(Number(s&&s.unread)||0),0);
+    return `<button class="sidebar-other-card" type="button" data-action="switch-ws" data-ws-id="${esc(w.id)}"><span class="mobile-av-lg${w.kind==='cloud'?' cloud-av':''}">${w.kind==='local'?'🐳':esc(initials(name))}</span><span class="mobile-head-meta"><strong>${esc(name)}</strong><small>${esc(sub)}</small></span>${wsUnread?`<span class="ws-drawer-badge">${wsUnread>99?'99+':wsUnread}</span>`:''}</button>`;
   }).join('');
-  root.innerHTML=`<aside class="drawer left-sidebar" role="dialog" aria-modal="true"><div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:13px;color:var(--muted)">当前账号（点击进设置）</strong><button class="modal-close" type="button" data-action="close-modal">×</button></div><button class="sidebar-cur-card" type="button" data-action="open-cur-acct-settings"><span class="mobile-av-lg">${cur.kind==='local'?'🐳':esc(initials(curName))}</span><span class="mobile-head-meta"><strong>${esc(curName)}</strong><small>${esc(curSub)}</small></span></button><div class="sidebar-sep"></div><strong style="font-size:13px;color:var(--muted)">其它账号（点击快速切换）</strong><div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px">${otherRows||'<div class="empty">暂无其它云端账号</div>'}<button class="modal-secondary" type="button" data-action="open-settings">＋ 接入新服务器注册云端账号</button></div></aside>`;
+  const isDeep=getMobileTheme()==='deep';
+  root.innerHTML=`<aside class="drawer left-sidebar" role="dialog" aria-modal="true"><div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:13px;color:var(--muted)">当前账号（点击进设置）</strong><button class="modal-close" type="button" data-action="close-modal">×</button></div><button class="sidebar-cur-card" type="button" data-action="open-cur-acct-settings"><span class="mobile-av-lg${cur.kind==='cloud'?' cloud-av':''}">${cur.kind==='local'?'🐳':esc(initials(curName))}</span><span class="mobile-head-meta"><strong>${esc(curName)}</strong><small>${esc(curSub)}</small></span></button><div class="sidebar-sep"></div><strong style="font-size:13px;color:var(--muted)">其它账号（点击快速切换）</strong><div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px">${otherRows||'<div class="empty">暂无其它云端账号</div>'}<button class="modal-secondary" type="button" data-action="open-settings">＋ 接入新服务器注册云端账号</button></div><div class="sidebar-sep"></div><button class="modal-secondary" type="button" data-action="toggle-theme">${isDeep?'☀ 切换为纸白 · 日间主题':'🌙 切换为深海 · 夜航主题'}</button></aside>`;
 }
 function deviceSeenText(value){const stamp=Number(value||0);if(!stamp)return '未上报';const age=Math.max(0,Date.now()-stamp);if(age<65000)return '现在在线';if(age<3600000)return Math.floor(age/60000)+' 分钟前';if(age<86400000)return Math.floor(age/3600000)+' 小时前';return Math.floor(age/86400000)+' 天前'}
 function renderMobileDevices(devices){
@@ -1944,8 +1992,41 @@ function handleAction(target){
     if(!window.CFWCall)return showToast('通话引擎未就绪',true);
     return action==='call-video'?window.CFWCall.startVideo(f.fp):window.CFWCall.startVoice(f.fp);
   }
+  if(action==='set-theme'){applyMobileTheme(target.dataset.theme);return;}
+  if(action==='toggle-theme'){applyMobileTheme(getMobileTheme()==='deep'?'paper':'deep');closeModal();return;}
+  if(action==='open-chat-info')return openMobileChatInfoSheet();
+  if(action==='open-chat-contact'){closeModal();state.contactId=target.dataset.contactId;setPage('contacts');return;}
+  if(action==='toggle-pin'){closeModal();return toggleMobilePin(target.dataset.chatId);}
+  if(action==='clear-chat-msgs'){
+    const cid=target.dataset.chatId,s=state.sessions[cid];
+    if(!s)return closeModal();
+    if(!window.confirm('确定清空本机此会话的全部聊天记录？'))return;
+    s.messages=[];s.last='聊天记录已清空';s.time=nowTime();s.unread=0;
+    closeModal();persist();render();showToast('已清空本机聊天记录');return;
+  }
+  if(action==='mob-msg-sheet')return openMobileMsgSheet(Number(target.dataset.idx));
+  if(action==='mob-copy'){
+    const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(target.dataset.idx)];
+    closeModal();
+    if(m&&m.text){navigator.clipboard?.writeText?.(String(m.text)).catch(()=>{});showToast('已复制文字');}
+    return;
+  }
+  if(action==='mob-edit'){
+    const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(target.dataset.idx)], f=friend(state.chatId);
+    closeModal();
+    if(!m||m.who!=='me'||m.recall)return;
+    const next=window.prompt('编辑消息',String(m.text||''));
+    if(next===null)return;
+    const clean=next.trim().slice(0,4000);
+    if(!clean||clean===m.text)return;
+    m.text=clean;m.edited=true;
+    if(s.messages[s.messages.length-1]===m)s.last=clean;
+    if(f?.real&&window.MobileNet&&m.mid)MobileNet.sendTo(f.fp,{t:'msg-edit',id:m.mid,text:clean}).catch(()=>{});
+    persist();renderChat();showToast('已编辑消息');return;
+  }
   if(action==='mob-reply'){
     const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(target.dataset.idx)], f=friend(state.chatId);
+    closeModal();
     if(!m||m.recall)return;
     const wss=ensureMobileWorkspaces(), cur=wss[state.activeWsId];
     const myReplyNick=(cur&&cur.kind==='cloud')?(cur.cloudNick||'我'):(state.me.localNick||'我');
@@ -1953,17 +2034,20 @@ function handleAction(target){
     renderChat(); document.getElementById('messageInput')?.focus(); return;
   }
   if(action==='mob-reply-clear'){window.__mobileReplyTo=null;renderChat();return;}
-  if(action==='mob-react'){
+  if(action==='mob-react'||action==='mob-react-em'){
     const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(target.dataset.idx)], f=friend(state.chatId);
+    const em=safeReactionEmoji(target.dataset.emoji||'👍')||'👍';
+    closeModal();
     if(!m||m.recall)return;
-    m.reactions=m.reactions||{}; const arr=m.reactions['👍']||(m.reactions['👍']=[]);
+    m.reactions=m.reactions||{}; const arr=m.reactions[em]||(m.reactions[em]=[]);
     const actor=String(state.me.fp||'me'), idx=arr.indexOf(actor);
     if(idx>=0)arr.splice(idx,1);else arr.push(actor);
-    if(f?.real&&window.MobileNet&&m.mid)MobileNet.sendTo(f.fp,{t:'msg-react',id:m.mid,emoji:'👍'}).catch(()=>{});
+    if(f?.real&&window.MobileNet&&m.mid)MobileNet.sendTo(f.fp,{t:'msg-react',id:m.mid,emoji:em}).catch(()=>{});
     persist(); renderChat(); return;
   }
   if(action==='mob-recall'){
     const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(target.dataset.idx)], f=friend(state.chatId);
+    closeModal();
     if(!m||m.who!=='me'||m.recall)return;
     m.recall=true; m.text=''; m.img=null; m.audio=null; m.file=null; m.fileData=null; m.attachment=null; s.last='此消息已撤回';
     if(f?.real&&window.MobileNet&&m.mid)MobileNet.sendTo(f.fp,{t:'msg-recall',id:m.mid}).catch(()=>{});
@@ -1974,8 +2058,12 @@ function handleAction(target){
   if(action==='save-space')return saveSpace();
 }
 document.addEventListener('click',event=>{
-  const target=event.target.closest('[data-action],[data-nav],[data-chat],[data-contact],[data-space],[data-file-filter],[data-contact-filter],[data-file-session]');
+  const target=event.target.closest('[data-action],[data-nav],[data-chat],[data-contact],[data-space],[data-file-filter],[data-contact-filter],[data-file-session],[data-msg-sheet]');
   if(!target)return;
+  if(target.dataset.msgSheet!==undefined){
+    if(event.target.closest('img,video,audio,a,button,[data-action]'))return;
+    return openMobileMsgSheet(Number(target.dataset.msgSheet));
+  }
   if(target.dataset.nav){if(!state.authenticated)return showToast('请先注册或登录',true);return setPage(target.dataset.nav)}
   if(target.dataset.chat){
     if(target.closest('#modalRoot'))closeModal();
