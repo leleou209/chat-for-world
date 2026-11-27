@@ -6,6 +6,17 @@
 
 ### 2026-11-27
 
+- **建构 155 · 移动端 UI 框架全面重构：Framework7 v8 + Vue 3 + Lucide 矢量图标体系（零侵入复用 E2E 底层与工作区隔离，手机/平板成品级 iOS/Telegram 质感）**（局部验证）
+  - **独立前端工程与离线静态打包（`mobile-ui/` → `mobile/ui/f7-ui.js`、`mobile/ui/f7-ui.css`）**：
+    - 新建 `mobile-ui/`（Vue 3.5 + Framework7 v8 + `framework7-vue` + `lucide-vue-next` + Vite 6），离线打包成零外部 CDN 依赖的单文件产物输出至 `mobile/ui/`，自动随 `android/app/build.gradle` `assets.srcDirs` 打入 Android WebView APK，并同步更新 `mobile/index.html` 与 `mobile/sw.js`（`v6`）。
+  - **零复制引擎桥接（`mobile/app.js`、`mobile-ui/src/store.js`）**：
+    - 100% 复用既有 `mobile/net.js`、`mobile/call.js`、`mobile/stickers.js` 及 `mobile/app.js` 的 X25519+AES-256-GCM 加密、WebRTC P2P 隐私闸门、工作区隔离、IndexedDB 附件缓存与 Keystore Vault 逻辑；通过 `window.CFWEngine` 与 `window.__cfwF7Sync` 响应式桥接，彻底告别手写 HTML 字符串拼接。
+  - **全套 Framework7 + Vue 3 成品级页面组件（`mobile-ui/src/components/`）**：
+    - 统一替换零散 Emoji 控件为高一致度 Lucide 矢量图标，重构顶部磨砂导航栏、底部 iOS Tabbar（含红点未读聚合）、左侧账户切换抽屉（`AccountDrawer.vue`）、全量底部弹窗/ActionSheet/灯箱（`ModalsLayer.vue`），以及 5 大核心页面：`WelcomeView.vue`、`ChatView.vue`（手机全屏推入 + 平板 `>=820px` 真双栏主从分屏、Telegram 气泡、实时 `typing`、日期分组线、会话搜索、表情包抽屉）、`ContactsView.vue`（iOS 分段控件 + 两层身份档案 + 平板双栏）、`SpaceView.vue`（空间资料 + 图文动态编辑器与隔离同步）、`FilesView.vue`（文件名搜索 + 列表/网格切换 + 自定义文件夹管理 + 铁律 6 跨工作区汇总）。
+    - 针对 Framework7 全局样式与 Vue 3.5 计算属性缓存完成首轮视觉/交互精修：消除 `button { width: 100% }` 拉伸、修复 `.view` 层级遮挡 Toast 与文件行 `box-sizing` 裁切、修复 `activeFriend` / `selected` 原地变更响应。
+  - **全本地端到端与多视口视觉验收**：
+    - `check-plan`、`check-terminology`（0 违规）、全部 4 组单元/协议单测、`scripts/test-mobile-contacts-local.mjs`（5/5）及 `scripts/test-mobile-polish-local.mjs`（5/5）在全新 Framework7 界面上 100% 全绿通过，6 张手机/平板多视口截图逐帧视觉复核达标。
+
 - **建构 154 · 本地打磨第二轮：移动端聊天增强 + 双端互通表情包系统 + 空间发图文动态与隔离同步 + 文件/文件夹管理器**（局部验证）
   - **移动端聊天增强 & 平板双栏聊天（`mobile/app.js`、`mobile/styles.css`、`mobile/index.html`）**：
     - 新增会话内关键词搜索条（`🔍` 按钮，实时过滤并显示匹配条数）、实时输入状态收发（`typing` → 顶栏展示「正在输入…」）、按自然日自动插入日期分组线（`今天`/`昨天`/`M月D日`）与多文件批量选取（`multiple`）。

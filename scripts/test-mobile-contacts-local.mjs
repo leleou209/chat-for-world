@@ -334,6 +334,7 @@ try {
     await new Promise(r => setTimeout(r, 150));
     const jumpedToLocalChat = state.activeWsId === 'local' && !!state.chatId;
     document.querySelector('[data-action="chat-back"]').click();
+    await new Promise(r => setTimeout(r, 60));
     document.querySelector('[data-action="open-search"]').click();
     await new Promise(r => setTimeout(r, 120));
     document.querySelector('#localSearchList [data-chat]').click();
