@@ -256,7 +256,12 @@ function switchDesktopWorkspace(targetId){
   current=null;selectedContact=null;
   if(next.kind==='cloud'){
     const idx=(me.servers||[]).findIndex(s=>normalizeApi(s.url)===normalizeApi(next.serverUrl));
-    if(idx>=0&&idx!==me.cur)connectServer(idx);
+    const targetSrv=idx>=0?me.servers[idx]:null;
+    if(targetSrv&&targetSrv.code&&idx!==me.cur){
+      connectServer(idx);
+    }else if(targetSrv&&!targetSrv.code){
+      toast(`尚未在「${targetSrv.name}」注册云端身份，请在「设置 → 服务器」中手动注册或登录`);
+    }
   }
   renderWorkspaceRail();renderIdentity();renderSessions();
   if(currentPage==='contacts'){renderContactsSidebar();renderContactsPage();}
@@ -320,7 +325,7 @@ async function wzFinish(skipped){
   let realFp=null,realPub=null,realDevice=null;
   try{ const info=await window.cfw.identity.get(); realFp=info.fp; realPub=info.pub; realDevice=info; }catch(e){}
   window.__myPub=realPub;
-  me={nick,fp:realFp||genFp(),pub:realPub,deviceId:realDevice&&realDevice.deviceId||null,deviceLabel:realDevice&&realDevice.deviceLabel||'我的电脑',code:null,vc:'',cur:-1,bootstrapped:false,servers:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
+  me={nick,localNick:nick,fp:realFp||genFp(),pub:realPub,deviceId:realDevice&&realDevice.deviceId||null,deviceLabel:realDevice&&realDevice.deviceLabel||'我的电脑',code:null,vc:'',cur:-1,bootstrapped:false,servers:skipped?[]:[{name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false}],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
   let target=null;
   if(!skipped){
     if(wiz.server==='custom'){
@@ -1682,13 +1687,28 @@ function renderLook(){
   document.querySelectorAll('.theme-card').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
   document.querySelectorAll('.zoom-btn').forEach(el=>el.classList.toggle('sel',+el.dataset.z===zoom));
 }
+function addOfficialServer(){
+  if(!me.servers.some(s=>normalizeApi(s.url)===normalizeApi(OFFICIAL.url))){
+    me.servers.unshift({name:OFFICIAL.name,url:OFFICIAL.url,bootstrapped:false});
+    if(wsStore&&window.CFWWorkspaces){CFWWorkspaces.addCloudWorkspace(wsStore,{serverName:OFFICIAL.name,serverUrl:OFFICIAL.url});renderWorkspaceRail();}
+    persistState();renderServers();
+    toast('已加入列表，点击「注册并连接」才会创建云端身份');
+  }
+}
 function renderServers(){
   const box=$('srvList');box.innerHTML='';
+  if(!me.servers.length){
+    const empty=document.createElement('div');empty.className='srvrow';
+    empty.innerHTML='<div><div>尚未添加任何云端服务器</div><div class="su">当前为纯本地账户（仅 P2P 直连）</div></div><div><button class="btn-mini acc" onclick="addOfficialServer()">+ 官方服务</button></div>';
+    box.appendChild(empty);
+    return;
+  }
   me.servers.forEach((s,i)=>{
     const d=document.createElement('div');d.className='srvrow';
     const cloudTag=s.cloudNick?(' · 云端昵称 '+esc(s.cloudNick)):'';
-    d.innerHTML=`<div><div>${esc(s.name)} ${i===me.cur?'<span class="cur">· 当前</span>':''}</div><div class="su">${esc(s.url)}${cloudTag}${s.bootstrapped?' · 已自举':''}</div></div>
-      <div>${i===me.cur?'<button class="btn-mini" disabled>当前</button>':'<button class="btn-mini acc" onclick="connectServer('+i+')">连接</button>'}</div>`;
+    const actionLabel=s.code?'连接':'注册并连接';
+    d.innerHTML=`<div><div>${esc(s.name)} ${i===me.cur?'<span class="cur">· 当前</span>':''}</div><div class="su">${esc(s.url)}${cloudTag}${s.bootstrapped?' · 已自举':(s.code?'':' · 未注册')}</div></div>
+      <div>${i===me.cur?'<button class="btn-mini" disabled>当前</button>':'<button class="btn-mini acc" onclick="connectServer('+i+')">'+actionLabel+'</button>'}</div>`;
     box.appendChild(d);
   });
 }
