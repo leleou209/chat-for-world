@@ -486,8 +486,14 @@ function loadPersisted(){
     if(Array.isArray(saved.servers))state.servers=saved.servers;
     state.authenticated=!!(state.me.localNick||state.me.name);
     if(saved.workspaces&&saved.workspaces.local){
-      state.workspaces=saved.workspaces;
-      state.activeWsId=(saved.activeWsId&&saved.workspaces[saved.activeWsId])?saved.activeWsId:'local';
+      // 清理旧版遗留的“无独立云端昵称”幽灵云端工作区（避免升级覆盖安装后凭空冒出未命名的默认官方服）
+      const cleaned={local:saved.workspaces.local};
+      Object.entries(saved.workspaces).forEach(([id,w])=>{
+        if(id==='local'||!w)return;
+        if(w.kind==='cloud'&&w.cloudNick&&w.code)cleaned[id]=w;
+      });
+      state.workspaces=cleaned;
+      state.activeWsId=(saved.activeWsId&&cleaned[saved.activeWsId])?saved.activeWsId:'local';
       const active=state.workspaces[state.activeWsId];
       state.friends=Array.isArray(active.friends)?active.friends.filter(f=>f&&f.real):[];
       state.sessions=active.sessions||{};
@@ -504,6 +510,11 @@ function loadPersisted(){
         state.me.code=null;state.me.credentialCode=null;state.me.bootstrapped=false;
       }
     }else{
+      // 旧版（version < 4）升级迁移：保留本地账户与本地好友，默认落回 local 工作区，绝不从旧默认 API 凭空生成云端账号
+      if(!state.me.localNick&&state.me.name)state.me.localNick=state.me.name;
+      state.me.code=null;state.me.credentialCode=null;state.me.bootstrapped=false;
+      state.activeWsId='local';
+      state.servers=(state.servers||[]).filter(s=>s&&s.url&&s.code&&s.cloudNick);
       if(Array.isArray(saved.friends))state.friends=saved.friends.filter(f=>f&&f.real);
       if(saved.sessions)state.sessions=saved.sessions;
     }
@@ -512,29 +523,50 @@ function loadPersisted(){
   }catch(e){mobileVaultDelete(STATE_KEY)}
 }
 function setPage(page){state.page=page;if(page!=='chat')state.chatId=null;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));render();window.scrollTo({top:0,behavior:'smooth'})}
+function friendlyServerLabel(url){
+  const u=normServerKey(url);
+  if(!u)return '云端服务';
+  if(u===normServerKey(DEFAULT_API))return '官方 Cloudflare 服';
+  if(u.includes('cfw-sg.47.79.233.21.sslip.io'))return '新加坡 3 核';
+  return String(url||'').replace(/^https?:\/\//i,'').replace(/\/.*$/,'').slice(0,22)||'云端服务';
+}
 function ensureMobileWorkspaces(){
   if(state.workspaces&&state.workspaces.local)return state.workspaces;
-  // 铁律 1：云端工作区绝不继承本地自称（localNick）或本地签名/空间
-  const localWs={id:'local',kind:'local',name:state.me.localNick||'本地账户',space:{sign:state.me.code?'':(state.me.sign||''),posts:[]},friends:state.me.code?[]:(state.friends||[]),sessions:state.me.code?{}:(state.sessions||{})};
+  // 铁律 1+2：默认仅建 local 工作区，绝不从旧默认 API 静默伪造云端账户
+  const localWs={id:'local',kind:'local',name:state.me.localNick||state.me.name||'本地账户',space:{sign:state.me.sign||'',posts:[]},friends:state.friends||[],sessions:state.sessions||{}};
   const wss={local:localWs};
   const list=Array.isArray(state.servers)?state.servers:[];
   list.forEach(s=>{
-    if(!s||!s.url)return;
+    if(!s||!s.url||!s.code||!s.cloudNick)return;
     const cid='cloud:'+normServerKey(s.url);
-    const isCur=!!state.me.code&&normServerKey(s.url)===normServerKey(API);
-    wss[cid]={id:cid,kind:'cloud',serverUrl:s.url,cloudNick:s.cloudNick||'',code:s.code||(isCur?state.me.code:null)||null,credentialCode:s.credentialCode||(isCur?state.me.credentialCode:null)||null,vc:s.vc||null,bootstrapped:!!s.bootstrapped,space:{sign:'',posts:[]},friends:isCur?(state.friends||[]):[],sessions:isCur?(state.sessions||{}):{}};
+    wss[cid]={id:cid,kind:'cloud',serverUrl:s.url,cloudNick:s.cloudNick,code:s.code,credentialCode:s.credentialCode||null,vc:s.vc||null,bootstrapped:!!s.bootstrapped,space:{sign:'',posts:[]},friends:[],sessions:{}};
   });
-  if(state.me.code){
-    const curCid='cloud:'+normServerKey(API);
-    if(!wss[curCid]){
-      wss[curCid]={id:curCid,kind:'cloud',serverUrl:API,cloudNick:state.me.name||'',code:state.me.code,credentialCode:state.me.credentialCode||null,vc:state.me.vc||null,bootstrapped:!!state.me.bootstrapped,space:{sign:'',posts:[]},friends:state.friends||[],sessions:state.sessions||{}};
-    }
-    state.activeWsId=curCid;
-  }else if(!wss[state.activeWsId]){
-    state.activeWsId='local';
-  }
+  if(!wss[state.activeWsId])state.activeWsId='local';
   state.workspaces=wss;
   return state.workspaces;
+}
+function removeMobileCloudWorkspace(wsId){
+  const wss=ensureMobileWorkspaces();
+  const target=wss[wsId];
+  if(!target||target.kind!=='cloud')return;
+  if(!window.confirm(`确定移除云端账户「${target.cloudNick||friendlyServerLabel(target.serverUrl)}」？（不影响本地账户与其他服务器）`))return;
+  const targetKey=normServerKey(target.serverUrl);
+  delete wss[wsId];
+  state.servers=(state.servers||[]).filter(s=>normServerKey(s&&s.url)!==targetKey);
+  if(state.activeWsId===wsId){
+    state.activeWsId='local';
+    const local=wss.local;
+    state.friends=local.friends||[];
+    state.sessions=local.sessions||{};
+    state.me.sign=(local.space&&local.space.sign)||'';
+    state.me.name=state.me.localNick||local.name||'本地账户';
+    state.me.code=null;state.me.credentialCode=null;state.me.vc=null;state.me.bootstrapped=false;
+    if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
+    if(window.MobileNet&&MobileNet.stopServerOnly)MobileNet.stopServerOnly();
+    syncMobileWorkspacePeers();
+  }
+  persist();closeModal();render();
+  showToast('已移除该云端账户，已切回本地账户');
 }
 function syncMobileWorkspacePeers(){
   if(!window.MobileNet)return;
@@ -1189,7 +1221,8 @@ function openCurrentAccountSettings(){
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   const routeText=state.me.code?('路由号 '+displayRouteId(state.me.code)):'仅本地身份（未连云端）';
   const credButton=state.me.credentialCode?`<button class="modal-secondary" type="button" data-action="copy-cred-code">🔑 复制 12 位身份码凭证：${esc(state.me.credentialCode)}</button>`:'';
-  openModal(`<div class="modal-top"><h2>${cur.kind==='local'?'本地账户设置':'当前云端账户设置'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${esc(routeText)} · 指纹 ${esc(state.me.fp||'—')}</p><div style="display:flex;flex-direction:column;gap:8px">${credButton}${cur.kind==='cloud'?'<button class="modal-secondary" type="button" data-action="open-bootstrap">✎ 修改云端昵称与自举验证码</button><button class="modal-secondary" type="button" data-action="open-devices">▣ 设备管理（2+2 槽位）</button><button class="modal-secondary" type="button" data-action="open-diagnostics">⌁ 连接诊断</button>':''}<button class="modal-secondary" type="button" data-action="open-local-backup">📦 本地密码迁移包（导出 / 离线导入）</button><button class="modal-secondary" type="button" data-action="account-switch">⇄ 本机多本地账户隔离</button></div>`);
+  const removeCloudBtn=cur.kind==='cloud'?`<button class="modal-secondary" type="button" data-action="remove-cloud-ws" data-ws-id="${esc(cur.id)}" style="color:var(--danger)">🗑 移除此云端服务器账户</button>`:'';
+  openModal(`<div class="modal-top"><h2>${cur.kind==='local'?'本地账户设置':'当前云端账户设置'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${esc(routeText)} · 指纹 ${esc(state.me.fp||'—')}</p><div style="display:flex;flex-direction:column;gap:8px">${credButton}${cur.kind==='cloud'?'<button class="modal-secondary" type="button" data-action="open-bootstrap">✎ 修改云端昵称与自举验证码</button><button class="modal-secondary" type="button" data-action="open-devices">▣ 设备管理（2+2 槽位）</button><button class="modal-secondary" type="button" data-action="open-diagnostics">⌁ 连接诊断</button>':''}${removeCloudBtn}<button class="modal-secondary" type="button" data-action="open-local-backup">📦 本地密码迁移包（导出 / 离线导入）</button><button class="modal-secondary" type="button" data-action="account-switch">⇄ 本机多本地账户隔离</button></div>`);
 }
 function openAccountDrawer(){
   if(!state.authenticated){showToast('请先创建或导入本地身份');return;}
@@ -1197,11 +1230,11 @@ function openAccountDrawer(){
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   const others=Object.values(wss).filter(w=>w.id!==state.activeWsId);
   root.classList.add('drawer-root','left-slide');root.classList.remove('hidden');root.setAttribute('aria-hidden','false');setModalScrollLock(true);
-  const curName=cur.kind==='local'?(state.me.localNick||state.me.name||'我的本地账户'):(cur.cloudNick||cur.serverUrl);
-  const curSub=cur.kind==='local'?'当前账号 · 点击进入本地账户设置':'当前云端账号 · 点击进入账户设置';
+  const curName=cur.kind==='local'?(state.me.localNick||state.me.name||'我的本地账户'):(cur.cloudNick||friendlyServerLabel(cur.serverUrl));
+  const curSub=cur.kind==='local'?'当前本地账号 · 点击进入设置':`${friendlyServerLabel(cur.serverUrl)} · 点击进入设置`;
   const otherRows=others.map(w=>{
-    const name=w.kind==='local'?(state.me.localNick||state.me.name||'我的本地账户'):(w.cloudNick||w.serverUrl.replace(/^https?:\/\//,'').slice(0,22));
-    const sub=w.kind==='local'?'本地账户 · 仅 P2P 直连 · 全机文件':'云端账户 · 仅中继 · 点击切换';
+    const name=w.kind==='local'?(state.me.localNick||state.me.name||'我的本地账户'):(w.cloudNick||friendlyServerLabel(w.serverUrl));
+    const sub=w.kind==='local'?'本地账户 · 仅 P2P 直连 · 全机文件':`${friendlyServerLabel(w.serverUrl)} · 仅中继 · 点击切换`;
     return `<button class="sidebar-other-card" type="button" data-action="switch-ws" data-ws-id="${esc(w.id)}"><span class="mobile-av-lg">${w.kind==='local'?'🐳':esc(initials(name))}</span><span class="mobile-head-meta"><strong>${esc(name)}</strong><small>${esc(sub)}</small></span></button>`;
   }).join('');
   root.innerHTML=`<aside class="drawer left-sidebar" role="dialog" aria-modal="true"><div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:13px;color:var(--muted)">当前账号（点击进设置）</strong><button class="modal-close" type="button" data-action="close-modal">×</button></div><button class="sidebar-cur-card" type="button" data-action="open-cur-acct-settings"><span class="mobile-av-lg">${cur.kind==='local'?'🐳':esc(initials(curName))}</span><span class="mobile-head-meta"><strong>${esc(curName)}</strong><small>${esc(curSub)}</small></span></button><div class="sidebar-sep"></div><strong style="font-size:13px;color:var(--muted)">其它账号（点击快速切换）</strong><div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px">${otherRows||'<div class="empty">暂无其它云端账号</div>'}<button class="modal-secondary" type="button" data-action="open-settings">＋ 接入新服务器注册云端账号</button></div></aside>`;
@@ -1518,6 +1551,7 @@ function handleAction(target){
   if(action==='preview-image')return showMobileImageLightbox(target.getAttribute('src'));
   if(action==='share-file')return shareMobileAttachment(target.dataset.fileId);
   if(action==='switch-ws'){closeModal();return switchMobileWorkspace(target.dataset.wsId);}
+  if(action==='remove-cloud-ws')return removeMobileCloudWorkspace(target.dataset.wsId);
   if(action==='open-cur-acct-settings')return openCurrentAccountSettings();
   if(action==='promote-to-local')return promoteMobileFriendToLocal(target.dataset.fp);
   if(action==='account-switch')return openAccountSwitch();

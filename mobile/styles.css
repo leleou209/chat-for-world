@@ -70,9 +70,9 @@ button{border:0;cursor:pointer;color:inherit;background:transparent}
 /* 建构 141：移动端 B-v3（左上头像进左侧边栏 + 顶卡进当前账号设置 + 下方其它账号切换 + 右上全局设置齿轮） */
 .mobile-acct-trigger{display:inline-flex;align-items:center;gap:10px;border:0;background:transparent;padding:2px 4px;text-align:left;cursor:pointer}
 .mobile-av-lg{width:38px;height:38px;border-radius:50%;font-size:16px;display:inline-flex;align-items:center;justify-content:center;background:#ecfdf5;color:#0f766e;border:1.5px solid #99f6e4;flex:0 0 38px}
-.mobile-head-meta{display:flex;flex-direction:column;min-width:0}
-.mobile-head-meta strong{font-size:15px;line-height:1.2;color:var(--ink)}
-.mobile-head-meta small{font-size:11px;color:var(--muted);line-height:1.25}
+.mobile-head-meta{display:flex;flex-direction:column;flex:1;min-width:0;overflow:hidden}
+.mobile-head-meta strong{font-size:15px;line-height:1.25;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mobile-head-meta small{font-size:11px;color:var(--muted);line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mobile-global-gear{width:38px;height:38px;border-radius:50%;padding:0;justify-content:center;font-size:17px}
 .drawer-root.left-slide{justify-content:flex-start;align-items:stretch}
 .drawer.left-sidebar{width:80%;max-width:310px;height:100%;border-radius:0 20px 20px 0;margin:0;display:flex;flex-direction:column;padding:16px 14px;gap:12px}
