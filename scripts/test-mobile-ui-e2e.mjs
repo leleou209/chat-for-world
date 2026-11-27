@@ -92,16 +92,17 @@ try {
   await send('Page.enable');
   await new Promise(r => setTimeout(r, 800));
 
-  // 1) 首启创建纯本地账户（不连云端）
+  // 1) 首启创建纯本地账户（不连云端，零远端请求）
   const step1 = await evalJs(`(async () => {
-    document.getElementById('setupNick').value = 'MobTester';
+    document.getElementById('setupNick').value = 'LocalPrivateNick';
     document.getElementById('setupPassword').value = 'password123';
     document.getElementById('setupPasswordConfirm').value = 'password123';
-    document.querySelector('[data-action="setup-local-only"]').click();
+    document.getElementById('setupForm').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise(r => setTimeout(r, 500));
     return {
       authenticated: state.authenticated,
       activeWsId: state.activeWsId,
+      localNick: state.me.localNick,
       code: state.me.code,
       header: document.getElementById('serverStatusText').textContent,
       navHidden: document.querySelector('.bottom-nav').classList.contains('hidden')
@@ -109,6 +110,7 @@ try {
   })()`);
   assert.equal(step1.authenticated, true, '本地账户应完成登录');
   assert.equal(step1.activeWsId, 'local', '应处于 local 工作区');
+  assert.equal(step1.localNick, 'LocalPrivateNick', '本地昵称应正确保存');
   assert.equal(step1.code, null, '纯本地账户不得偷偷注册云端路由号');
   assert.equal(step1.navHidden, false, '底部导航栏应显示');
   console.log('PASS  [Step 1 纯本地登录]', JSON.stringify(step1));
@@ -123,35 +125,46 @@ try {
     hasWelcome: !!document.getElementById('setupForm')
   })`);
   assert.equal(step2.authenticated, true, '刷新后纯本地账户必须保持登录态');
+  assert.equal(step2.localNick, 'LocalPrivateNick', '刷新后本地昵称必须保留');
   assert.equal(step2.hasWelcome, false, '刷新后不得退回欢迎页');
   console.log('PASS  [Step 2 刷新持久恢复]', JSON.stringify(step2));
 
-  // 3) 打开设置并切换到新加坡真实 HTTPS 服务器
+  // 3) 打开云端服务器管理弹窗：严格断言云端昵称输入框为空白（绝不预填 localNick），并用独立马甲注册新加坡服
   const step3 = await evalJs(`(async () => {
     document.getElementById('serverStatus').click();
     await new Promise(r => setTimeout(r, 150));
+    const initialCloudNickValue = document.getElementById('cloudJoinNick').value;
     document.getElementById('apiInput').value = 'https://cfw-sg.47.79.233.21.sslip.io:5076';
+    document.getElementById('cloudJoinNick').value = 'SgMaskOne';
+    document.getElementById('cloudJoinVc').value = '123456';
     document.getElementById('settingsForm').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    for (let i = 0; i < 30; i++) {
-      if (state.me.code) break;
+    for (let i = 0; i < 40; i++) {
+      if (state.me.code && state.me.bootstrapped) break;
       await new Promise(r => setTimeout(r, 250));
     }
     return {
+      initialCloudNickValue,
       api: API,
       code: state.me.code,
       cred: !!state.me.credentialCode,
+      bootstrapped: state.me.bootstrapped,
+      cloudNick: state.me.name,
+      localNick: state.me.localNick,
       activeWsId: state.activeWsId,
       header: document.getElementById('serverStatusText').textContent,
       wsKeys: Object.keys(ensureMobileWorkspaces())
     };
   })()`);
+  assert.equal(step3.initialCloudNickValue, '', '铁律 1+3：新增云端表单的昵称输入框必须为空白，绝不得预填 localNick');
   assert.equal(step3.api, 'https://cfw-sg.47.79.233.21.sslip.io:5076');
   assert.ok(step3.code && /^\d{7,}$/.test(step3.code), `应从新加坡服领取真实路由号，实际=${step3.code}`);
   assert.equal(step3.cred, true, '应签发 12 位身份码凭证');
+  assert.equal(step3.cloudNick, 'SgMaskOne', '新加坡云端马甲应独立生效');
+  assert.equal(step3.localNick, 'LocalPrivateNick', '注册云端马甲绝不得覆盖 localNick');
   assert.ok(step3.header.includes('cfw-sg'), `顶栏应更新为新加坡服，实际=${step3.header}`);
-  console.log('PASS  [Step 3 切换新加坡服]', JSON.stringify(step3));
+  console.log('PASS  [Step 3 独立空白表单注册新加坡服]', JSON.stringify(step3));
 
-  // 4) 打开左侧抽屉切回本地账户，再切到 Cloudflare 官方服
+  // 4) 左侧抽屉切回本地账户，再以另一个独立马甲接入 Cloudflare 官方服，并验证刷新后 3 个工作区全部持久化保留
   const step4 = await evalJs(`(async () => {
     document.getElementById('accountButton').click();
     await new Promise(r => setTimeout(r, 150));
@@ -159,32 +172,60 @@ try {
     const hasLocalBtn = !!localBtn;
     if (localBtn) localBtn.click();
     await new Promise(r => setTimeout(r, 150));
-    const afterLocal = { activeWsId: state.activeWsId, header: document.getElementById('serverStatusText').textContent };
+    const afterLocal = {
+      activeWsId: state.activeWsId,
+      displayName: state.me.name,
+      header: document.getElementById('serverStatusText').textContent
+    };
 
     document.getElementById('serverStatus').click();
     await new Promise(r => setTimeout(r, 150));
-    document.querySelector('[data-action="reset-api"]').click();
-    for (let i = 0; i < 30; i++) {
-      if (state.me.code && API.includes('workers.dev')) break;
+    const secondInitialNick = document.getElementById('cloudJoinNick').value;
+    document.querySelector('[data-action="preset-server"][data-server-url*="workers.dev"]').click();
+    document.getElementById('cloudJoinNick').value = 'CfMaskTwo';
+    document.getElementById('settingsForm').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    for (let i = 0; i < 40; i++) {
+      if (state.me.code && API.includes('workers.dev') && state.me.bootstrapped) break;
       await new Promise(r => setTimeout(r, 250));
     }
     return {
       hasLocalBtn,
       afterLocal,
+      secondInitialNick,
       cfApi: API,
       cfCode: state.me.code,
+      cfNick: state.me.name,
+      localNick: state.me.localNick,
       wsKeys: Object.keys(ensureMobileWorkspaces()),
       header: document.getElementById('serverStatusText').textContent
     };
   })()`);
   assert.equal(step4.hasLocalBtn, true, '左侧抽屉应显示本地账户切换入口');
   assert.equal(step4.afterLocal.activeWsId, 'local', '点击抽屉应切回本地账户');
-  assert.ok(step4.cfCode && /^\d{7,}$/.test(step4.cfCode), `切回官方服应领取真实路由号，实际=${step4.cfCode}`);
+  assert.equal(step4.afterLocal.displayName, 'LocalPrivateNick', '切回本地账户应恢复显示 localNick');
+  assert.equal(step4.secondInitialNick, '', '再次打开新增云端表单仍必须空白');
+  assert.ok(step4.cfCode && /^\d{7,}$/.test(step4.cfCode), `接入官方服应领取真实路由号，实际=${step4.cfCode}`);
+  assert.equal(step4.cfNick, 'CfMaskTwo', '官方服应使用独立马甲');
+  assert.equal(step4.localNick, 'LocalPrivateNick', '本地昵称仍必须完好无损');
   assert.equal(step4.wsKeys.length, 3, `应同时存在 Local + SG + CF 三个工作区，实际=${JSON.stringify(step4.wsKeys)}`);
-  assert.equal(pageErrors.length, 0, `页面存在未捕获 JS 异常: ${JSON.stringify(pageErrors)}`);
-  console.log('PASS  [Step 4 多服与本地工作区切换]', JSON.stringify(step4));
+  console.log('PASS  [Step 4 多服隔离马甲与本地切换]', JSON.stringify(step4));
 
-  // 5) 清理测试在 SG & CF 上生成的临时账号，保持两台公网服干净
+  // 5) 刷新页面验证全部 3 个工作区（含各自独立 cloudNick、code）完整持久化不丢失
+  await send('Page.reload');
+  await new Promise(r => setTimeout(r, 800));
+  const step5 = await evalJs(`(() => {
+    const wss = ensureMobileWorkspaces();
+    const summary = Object.values(wss).map(w => ({ id: w.id, kind: w.kind, cloudNick: w.cloudNick || null, hasCode: !!w.code }));
+    return { activeWsId: state.activeWsId, localNick: state.me.localNick, summary };
+  })()`);
+  assert.equal(step5.localNick, 'LocalPrivateNick', '刷新后 localNick 必须不变');
+  assert.equal(step5.summary.length, 3, '铁律 5：刷新后 3 个工作区必须完整保留');
+  assert.ok(step5.summary.some(w => w.cloudNick === 'SgMaskOne' && w.hasCode), '新加坡工作区持久化完整');
+  assert.ok(step5.summary.some(w => w.cloudNick === 'CfMaskTwo' && w.hasCode), '官方服工作区持久化完整');
+  assert.equal(pageErrors.length, 0, `页面存在未捕获 JS 异常: ${JSON.stringify(pageErrors)}`);
+  console.log('PASS  [Step 5 刷新后多工作区全量持久化]', JSON.stringify(step5));
+
+  // 6) 清理测试在 SG & CF 上生成的临时账号，保持两台公网服干净
   const prodSec = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\prod-secrets.json', 'utf8'));
   const linuxSec = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\linux-nodes.json', 'utf8'));
   for (const [base, tok] of [
@@ -200,6 +241,8 @@ try {
 } finally {
   try { ws && ws.close(); } catch {}
   try { chrome.kill(); } catch {}
-  staticServer.close();
-  setTimeout(() => { try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {} }, 500);
+  try { staticServer.closeAllConnections?.(); } catch {}
+  try { staticServer.close(); } catch {}
+  try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {}
 }
+process.exit(0);

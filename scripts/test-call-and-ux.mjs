@@ -34,7 +34,8 @@ for (const [label, src] of [['Desktop net.js', dNet], ['Mobile net.js', mNet]]) 
   assert.ok(src.includes('NET.canP2PCall'), `${label} 缺少 canP2PCall`);
   assert.ok(src.includes('NET.sendCallSignal'), `${label} 缺少 sendCallSignal`);
   assert.ok(src.includes("startsWith('call-')"), `${label} 缺少 call-* 信令路由`);
-  assert.ok(src.includes('!NET.peerAllowP2P[fp]'), `${label} 缺少 P2P 通话隐私硬闸门`);
+  assert.ok(src.includes('NET.isP2PAllowed'), `${label} 缺少 P2P 通话隐私硬闸门 (isP2PAllowed)`);
+  assert.ok(src.includes('NET.knownOwnDevices'), `${label} 缺少自有设备白名单防 self: 伪造`);
 }
 console.log('PASS  [通话隐私闸门] 双端 call-* 信令与 sendCallSignal 严格受 peerAllowP2P 约束');
 

@@ -67,7 +67,7 @@
       const ws = makeCloudWorkspace(cid, {
         serverName: s.name || ('服务器 #' + (idx + 1)),
         serverUrl: s.url,
-        cloudNick: s.cloudNick || initial.localNick || '',
+        cloudNick: s.cloudNick || '',
         code: s.code || null,
         credentialCode: s.credentialCode || null,
         vc: s.vc || '',

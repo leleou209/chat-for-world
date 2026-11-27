@@ -190,11 +190,27 @@
     NET.peers = {};
   };
 
+  NET.knownOwnDevices = new Set();
+  NET.isP2PAllowed = function (fp) {
+    if (!fp) return false;
+    if (NET.peerAllowP2P[fp] === true) return true;
+    const s = String(fp);
+    return s.startsWith('self:') && NET.knownOwnDevices.has(s.slice(5));
+  };
+  NET.clearPeers = function () {
+    Object.values(NET.peers).forEach(p => { try { p && p.pc && p.pc.close(); } catch (e) {} });
+    NET.peers = {}; NET.peerCodes = {}; NET.peerDeviceIds = {}; NET.peerPubs = {}; NET.peerAllowP2P = {}; NET.keys = {};
+    NET.knownOwnDevices.clear();
+  };
   NET.registerPeer = function (fp, { code, pub, name, deviceId, allowP2P }) {
     if (code) NET.peerCodes[fp] = code;
     if (deviceId) NET.peerDeviceIds[fp] = deviceId;
     if (pub) NET.peerPubs[fp] = pub;
     if (name) NET.peerNames[fp] = name;
+    if (String(fp || '').startsWith('self:')) {
+      NET.knownOwnDevices.add(String(fp).slice(5));
+      if (allowP2P === undefined) NET.peerAllowP2P[fp] = true;
+    }
     if (typeof allowP2P === 'boolean') NET.peerAllowP2P[fp] = allowP2P;
     delete NET.keys[fp]; // 公钥变更时重派生
   };
@@ -240,7 +256,7 @@
     if (d.t === 'friend-add') { NET.hooks.onFriendAdd && NET.hooks.onFriendAdd(fp, d.from); return; }
     if (d.t === 'relay') { handleEnvelope(fp, d.env, 'relay'); return; }
     if (d.t && String(d.t).startsWith('call-')) {
-      if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) return;
+      if (!NET.isP2PAllowed(fp)) return;
       NET.hooks.onCallSignal && NET.hooks.onCallSignal(fp, d);
       return;
     }
@@ -250,7 +266,7 @@
     if (d.t === 'msg' || d.t === 'read' || d.t === 'delivered' || d.t === 'typing') { handleEnvelope(fp, d, 'direct'); return; }
   }
   NET.canP2PCall = function (fp) {
-    return !!(NET.peerAllowP2P[fp] || String(fp || '').startsWith('self:'));
+    return NET.isP2PAllowed(fp);
   };
   NET.sendCallSignal = function (fp, data) {
     if (!NET.canP2PCall(fp)) return Promise.reject(new Error('仅本地信任好友与自有设备支持 P2P 音视频通话'));
@@ -305,9 +321,9 @@
     return p;
   }
   NET.connectPeer = function (fp) {
-    // 隐私硬边界（2026-11-27 裁决）：仅已升入本地账户的信任好友与自有设备允许建立 P2P 直连；
-    // 云端账户联系人严格禁 P2P（不创建 RTCPeerConnection、不收集 ICE），只走服务器加密中继防暴露真实 IP。
-    if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) {
+    // 隐私硬边界（2026-11-27 裁决）：仅已升入本地账户的信任好友与已登记自有设备允许建立 P2P 直连；
+    // 云端账户联系人及未登记伪造 self: 严格禁 P2P（不创建 RTCPeerConnection、不收集 ICE），只走服务器加密中继防暴露真实 IP。
+    if (!NET.isP2PAllowed(fp)) {
       NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
       return;
     }
@@ -335,7 +351,7 @@
       .catch(err => NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline', err));
   };
   function handleSignal(fp, d) {
-    if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) return;
+    if (!NET.isP2PAllowed(fp)) return;
     const p = ensurePC(fp);
     if (d.t === 'sdp') {
       p.pc.setRemoteDescription(new RTCSessionDescription(d.s))

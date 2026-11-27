@@ -100,19 +100,22 @@ await check('B-03', '错误本地密码与篡改密文在双端一律被 GCM 校
   await assert.rejects(() => MobileNet.importLocalBackup(tampered, 'CorrectPassword123'), /密码不正确|篡改/);
 });
 
-// B-04: Static contract guard — registration paths on Desktop & Mobile NEVER send password or recovery to /registry/identity
-await check('B-04', '双端注册路径静态守卫：POST /identity 不再携带 password 或 recovery 上云', async () => {
+// B-04: Static contract guard — local onboarding makes ZERO cloud requests & cloud registration NEVER sends password/recovery
+await check('B-04', '双端本地首启与云端接入静态守卫：密码永不上云、首启零云端请求', async () => {
   const desktopApp = fs.readFileSync(path.join(root, 'client', 'renderer', 'js', 'app.js'), 'utf8');
   const wzFinishBlock = desktopApp.slice(desktopApp.indexOf('async function wzFinish'), desktopApp.indexOf('function enterApp'));
-  assert.ok(wzFinishBlock.includes("api('/identity'"), 'desktop wzFinish should call /identity');
+  assert.ok(!wzFinishBlock.includes("api('/identity'"), 'desktop wzFinish must be pure local-first (no /identity)');
   assert.ok(!wzFinishBlock.includes('createRecovery'), 'desktop wzFinish must NOT call createRecovery');
-  assert.ok(!/api\('\/identity'[^\n]*password/.test(wzFinishBlock), 'desktop wzFinish /identity must NOT send password');
+  const deskCloudBlock = desktopApp.slice(desktopApp.indexOf('async function submitCloudJoin'), desktopApp.indexOf('function addOfficialServer'));
+  assert.ok(deskCloudBlock.includes("api('/identity'"), 'desktop submitCloudJoin should call /identity');
+  assert.ok(!deskCloudBlock.includes('createRecovery'), 'desktop submitCloudJoin must NOT call createRecovery');
+  assert.ok(!/api\('\/identity'[^\n]*password/.test(deskCloudBlock), 'desktop submitCloudJoin /identity must NOT send password');
 
   const mobileApp = fs.readFileSync(path.join(root, 'mobile', 'app.js'), 'utf8');
-  const setupBlock = mobileApp.slice(mobileApp.indexOf('async function setupAccount'), mobileApp.indexOf('async function loginAccount'));
-  assert.ok(setupBlock.includes('/registry/identity'), 'mobile setupAccount should call /registry/identity');
-  assert.ok(!setupBlock.includes('createRecovery'), 'mobile setupAccount must NOT call createRecovery');
-  assert.ok(!/registry\/identity[^\n]*password/.test(setupBlock), 'mobile setupAccount /registry/identity must NOT send password');
+  const setupBlock = mobileApp.slice(mobileApp.indexOf('async function setupLocalOnlyAccount'), mobileApp.indexOf('async function loginAccount'));
+  assert.ok(!setupBlock.includes('/registry/identity'), 'mobile setup must be pure local-first (no /registry/identity)');
+  assert.ok(!setupBlock.includes('createRecovery'), 'mobile setup must NOT call createRecovery');
+  assert.ok(!/registry\/identity[^\n]*password/.test(mobileApp), 'mobile /registry/identity must NEVER send password');
 });
 
 console.log(JSON.stringify({ ok: true, total: results.length, passed: results.length, results }, null, 2));

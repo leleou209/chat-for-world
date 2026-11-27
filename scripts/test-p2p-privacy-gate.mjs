@@ -65,6 +65,12 @@ for (const [label, rel] of [['desktop', 'client/renderer/js/net.js'], ['mobile',
   // 3. 降权关闭 P2P -> 立即销毁连接并回退 relay
   net.setPeerP2PAllowed(localFp, false);
   assert.equal(net.peers[localFp], undefined, `${label}: revoking P2P must tear down peer connection`);
+
+  // 4. 伪造 self: 前缀的陌生人指纹必须被 isP2PAllowed 拒绝
+  const forgedSelf = 'self:attacker-fake-device';
+  assert.equal(net.isP2PAllowed(forgedSelf), false, `${label}: forged self: fp must NOT bypass P2P gate`);
+  net.knownOwnDevices.add('my-real-phone');
+  assert.equal(net.isP2PAllowed('self:my-real-phone'), true, `${label}: registered own device should allow P2P`);
 }
 
-console.log(JSON.stringify({ ok: true, verified: ['desktop', 'mobile'], checks: ['cloud-peer-zero-ice-no-ip-leak', 'local-peer-p2p-allowed', 'revoke-p2p-teardown'] }, null, 2));
+console.log(JSON.stringify({ ok: true, verified: ['desktop', 'mobile'], checks: ['cloud-peer-zero-ice-no-ip-leak', 'local-peer-p2p-allowed', 'revoke-p2p-teardown', 'forged-self-prefix-blocked'] }, null, 2));

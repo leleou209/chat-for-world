@@ -6,6 +6,19 @@
 
 ### 2026-11-27
 
+- **建构 147 · 设计根源大重构（本地→云端零串流隔离 + 双端纯本地首启 + 独立空白云端马甲表单 + 42 项全量隐患清剿 + 双端无头浏览器真实 E2E 全绿）**（局部验证）
+  - **6 条架构宪法落地（`appeal.md`、`client/renderer/js/workspaces.js`、`mobile/app.js`、`client/renderer/js/app.js`、`client/renderer/index.html`）**：
+    - 彻底斩断所有本地→云端资料串流路径（严禁 `cloudNick || localNick` 回退、严禁云端自举/空间/引用回复带出本地昵称与本地空间、移除遗留明文密码上云入口）。
+    - 双端首启统一改为「纯本地账户创建 + 离线迁移包导入」，零云端请求、不预挂官方服、绝不静默注册 `/registry/identity`。
+    - 新增/接入云端服务器统一使用独立空白表单（支持官方 Cloudflare / 新加坡 3 核预设、独立云端昵称、可选加好友验证码，或输入云端昵称 + 12 位身份码凭证登录已有号），且每次打开云端昵称输入框强制空白。
+    - 严格落实现有单向放行门禁：云端好友默认 `allowP2P: false` 仅走加密中继、绝不自动发送 `id-exchange`；仅用户显式执行「加入本地账户」后才发送 `id-exchange` 并在本地工作区启用 P2P 直连与 P2P 音视频通话。
+    - 双端全量持久化 `workspaces`（`local` + `cloud:*`）与 `activeWsId`/`activeId`（`version: 4`），并修复 `client/main.js` 与桌面启动恢复逻辑使纯本地账户重启永不退回向导；落实文件管理例外规则（云端只看本工作区文件，本地查看本机全部工作区文件）。
+  - **安卓原生壳、P2P 通话与安全/运行时缺陷清剿（`MainActivity.java`、`mobile/styles.css`、`net.js`、`call.js`、`app.js`）**：
+    - `MainActivity.java` 拆分独立 Keystore 别名 `cfw.vault.v1`（防 `removeSecret` 误毁全量本地库）、`vaultSet` 原子 `.tmp`+`.bak`+`fsync` 写入、`onRequestPermissionsResult` 防竞态异常、返回键优先挂断通话浮层；`mobile/styles.css` 补全 `--surface` 并修复 420px 窄屏齿轮图标隐藏。
+    - 双端 `net.js` 升级为 `NET.isP2PAllowed(fp)` + `NET.knownOwnDevices` 防伪造 `self:` 前缀绕过 P2P 隐私闸门，新增 `NET.clearPeers()` 防切工作区残留旧 peer，`mobile/net.js` `/relay/send` 补齐 `authHeaders()`。
+    - 双端 `call.js` 修复铃声无限循环、补齐 45s 响铃超时与 `accept-audio` 停止视频轨；修复桌面端 `onCallLog` 崩溃、心跳 `render()` 崩溃、以应用内弹窗 `#m-prompt` 替代 Electron 不支持的 `window.prompt()`、修复 `msg-react` XSS 与按需拉取媒体 MIME 覆盖。
+  - **双端真实无头浏览器 E2E 与全量回归**：`scripts/test-mobile-ui-e2e.mjs` 与 `scripts/test-desktop-ui-e2e.mjs` 在真实 Edge/Chrome Headless + 公网新加坡 3 核 / Cloudflare 节点完成「纯本地首启 → 刷新恢复 → 断言空白云端表单 → X25519 鉴权注册独立马甲 → 切换多服与本地 → 刷新全量持久化 → 文件管理例外校验 → 清理恢复零用户」全绿，且全部 10 组单测与规范门禁全绿。
+
 - **建构 146 · 双端 P2P 端到端加密语音/视频通话 + QQ/Telegram 高频消息交互 + 安卓原生 Keystore 加密持久化底座与本地通知**（局部验证）
   - **安卓原生壳加固（`android/app/src/main/AndroidManifest.xml`、`MainActivity.java`）**：新增硬件级 Keystore AES-256-GCM 加密文件库 `CfwNative.vaultSet/vaultGet/vaultDelete`（落盘 `filesDir/cfw-vault/`，彻底脱离易被系统驱逐的 WebView `localStorage`），新增 WebRTC 摄像头/麦克风运行时权限桥接（`onPermissionRequest` + `setMediaPlaybackRequiresUserGesture(false)`）与原生系统通知栏（`CfwNative.notify`，含消息与来电双通道，不依赖谷歌 FCM）。
   - **双端 P2P 流式语音/视频通话（`client/renderer/js/call.js`、`mobile/call.js`、`net.js`）**：独立 `RTCPeerConnection` 承载 DTLS-SRTP 加密音视频轨，严格遵守本地信任好友与自有设备 P2P 隐私硬闸门；桌面端支持静音/开关摄像头/屏幕共享，移动端支持静音/开关摄像头/前后镜头翻转，挂断自动写入通话摘要记录。

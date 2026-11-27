@@ -92,77 +92,26 @@
   <symbol id="av-sprout" viewBox="0 0 96 96"><use href="#av-base"/><path d="M49 32c0-5 2-8 5-10" stroke="#16A34A" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M54 21c5-3 10-2 12 2-4 3-9 3-12-2z" fill="#22C55E"/><path d="M49 30c-4-4-9-4-12 0 3 4 8 4 12 0z" fill="#4ADE80"/></symbol>
 </svg>
 
-<!-- 首启向导（三步 + 完成） -->
+<!-- 首启向导（纯本地账户创建 · 零远端请求） -->
 <div id="wizard" class="anchor">
-  <span class="dev-tag" style="top:16px;right:22px">本地账号向导 · 无中心密码</span>
-  <div class="float-card fc1"><span class="fc-t"><svg class="ic"><use href="#i-lock"/></svg>验证码</span>自举时设置 · 泄露就换<b>204 815</b></div>
+  <span class="dev-tag" style="top:16px;right:22px">本地账户向导 · 零云端串联</span>
+  <div class="float-card fc1"><span class="fc-t"><svg class="ic"><use href="#i-lock"/></svg>本地优先</span>首启仅建本地身份 · 绝不上传云端<b>Local-First</b></div>
   <div class="float-card fc2"><span class="fc-t"><span class="dot on" style="width:9px;height:9px"></span>P2P 直连</span>端到端加密 · 服务器只见密文<b>AES-256 · DTLS</b></div>
   <div class="wiz-card rise">
     <div class="brand"><img class="mark" src="../build/brand/mascot-bubble-whale.png" alt=""><div class="logo serif">chat <em>for</em> world</div></div>
-    <div class="logo-sub">隐 私 · 无 需 注 册 · 开 箱 即 用</div>
-    <div class="steps-dots"><span class="sd on" id="sd1"></span><span class="sd" id="sd2"></span><span class="sd" id="sd3"></span></div>
+    <div class="logo-sub">本 地 优 先 · 严 格 隔 离 · 端 到 端 加 密</div>
 
     <div id="wz1">
-      <div class="wz-title">给自己起一个昵称</div>
-      <div class="wz-sub">必填。之后「自举」时会默认用这个昵称在服务器上公开自己。</div>
-      <input id="wzNick" placeholder="昵称（2–16 个字符）" oninput="wz1Check()">
-      <div class="hint mut" id="wzNickHint">昵称发布到服务器时会绑定当前本机身份；已被占用的昵称不能重复使用</div>
-      <input id="wzPassword" type="password" placeholder="登录密码（至少 8 位）" oninput="wz1Check()" style="margin-top:10px">
-      <input id="wzPasswordConfirm" type="password" placeholder="确认登录密码" oninput="wz1Check()" style="margin-top:8px">
-      <div class="hint mut" id="wzPasswordHint">本地密码仅用于本机身份保护与加密迁移包导出，绝不上传到服务器</div>
+      <div class="wz-title">创建本机本地账户</div>
+      <div class="wz-sub">此步骤<b>不会连接任何云端服务器</b>。本地昵称与密码只保存在本机；进入后可在左侧随时按需接入独立的云端服务器马甲。</div>
+      <input id="wzNick" placeholder="本地昵称（2–16 个字符，仅用于本机与已引入本地的好友）" oninput="wz1Check()">
+      <div class="hint mut" id="wzNickHint">本地资料与云端服务器完全隔离，绝不会自动填入任何云端注册表</div>
+      <input id="wzPassword" type="password" placeholder="本地密码（至少 8 位）" oninput="wz1Check()" style="margin-top:10px">
+      <input id="wzPasswordConfirm" type="password" placeholder="确认本地密码" oninput="wz1Check()" style="margin-top:8px">
+      <div class="hint mut" id="wzPasswordHint">本地密码仅用于本机身份保护与加密迁移包导出，绝不发往服务器</div>
       <div class="wz-btns">
-        <button class="btn-ghost" id="wz1LocalOnly" onclick="wzFinish(true)">仅建本地身份（暂不连云端）</button>
-        <button class="btn-primary" id="wz1Next" disabled onclick="wzGo(2)">下一步（连接云端）</button>
-      </div>
-    </div>
-
-    <div id="wz2" class="hidden">
-      <div class="wz-title">选择目标服务器</div>
-      <div class="wz-sub">服务器负责名字公布与查找（注册表 / 信令 / 中继）。默认使用官方 Cloudflare 服务，也可填入自建服务器地址，或先跳过。</div>
-      <div class="radio-opt sel" data-v="official" onclick="wzPick(this)">
-        <span class="dot on" style="margin-top:6px"></span>
-        <div><div class="rt">官方服务（已内置 · 推荐）</div><div class="rd">https://cfw-mobile-gateway.pages.dev — Cloudflare Workers + Durable Objects（Pages 边缘网关，适配拦截 workers.dev 的网络），无需本机安装服务器</div></div>
-      </div>
-      <div class="radio-opt" data-v="custom" onclick="wzPick(this)">
-        <span class="dot" style="margin-top:6px"></span>
-        <div style="flex:1"><div class="rt">自建 / 其他服务器</div>
-          <div class="rd">填入服务器地址（任何部署了本项目的 Worker 实例）</div>
-          <input id="wzUrl" class="hidden" placeholder="wss://…" style="margin-top:9px;font-family:var(--mono);font-size:12px" onclick="event.stopPropagation()">
-          <div class="hint err hidden" id="wzUrlErr">地址需以 wss:// 或 ws:// 开头</div>
-        </div>
-      </div>
-      <div class="wz-btns">
-        <button class="btn-ghost" onclick="wzGo(1)"><svg class="ic"><use href="#i-back"/></svg>上一步</button>
-        <button class="btn-primary" onclick="wzGo(3)">下一步</button>
-        <span class="linkish uline" onclick="wzFinish(true)">跳过，稍后再连接服务器 →</span>
-      </div>
-    </div>
-
-    <div id="wz3" class="hidden">
-      <div class="wz-title">怎么加好友？</div>
-      <div class="wz-sub">进入主界面后有两个动作：<b style="color:var(--ink)">自举</b>＝填验证码把自己公布到服务器；<b style="color:var(--ink)">搜索</b>＝找到别的自举用户。</div>
-      <div class="tut">
-        <div><span class="no">壹</span><b>自举</b>：选填一个<b>加好友验证码</b>，随昵称一起发布；已公开时可在“添加联系人 → 管理自举”中取消或更新</div>
-        <div><span class="no">贰</span><b>互加</b>：把验证码发给朋友（它只出现在自举弹窗，不公示在界面）；加别人时搜其唯一昵称并填入对方告诉你的验证码。<b>路由号只面向服务器，无需外发</b></div>
-        <div><span class="no">叁</span>校验通过交换公钥、建立加密通道，即可聊天；之后凭 IP+标记 key 直连</div>
-      </div>
-      <div class="wz-btns">
-        <button class="btn-ghost" onclick="wzGo(2)"><svg class="ic"><use href="#i-back"/></svg>上一步</button>
-        <button class="btn-primary" onclick="wzFinish(false)">完成</button>
-      </div>
-    </div>
-
-    <div id="wz4" class="hidden">
-      <div class="wz-title" id="wz4Title">连接服务器…</div>
-      <div class="seq" id="wzSeq"></div>
-      <div id="wzCodeBox" class="hidden">
-        <div class="code-big" id="wzCode"></div>
-        <div class="wz-sub" style="text-align:center">这是服务器交付给你的<b style="color:var(--ink)">路由号</b>，与聊天记录一起本地持久化。<br><b style="color:var(--ink)">它仅面向服务器</b>——加好友用的是自举时设置的「验证码」，别把两者弄混。</div>
-      </div>
-      <div class="wz-btns">
-        <button class="btn-primary hidden" id="wzEnter" onclick="enterApp()">进入聊天</button>
-        <button class="btn-primary hidden" id="wzRetry" onclick="wzFinish(false)">重试连接</button>
-        <button class="btn-ghost hidden" id="wzLocalOnly" onclick="enterApp()">暂不连接，仅本地使用</button>
+        <button class="btn-ghost" type="button" onclick="openWizBackupImport()">离线导入迁移包</button>
+        <button class="btn-primary" id="wz1Next" disabled onclick="wzFinish(true)">创建本地账户并进入</button>
       </div>
     </div>
   </div>
@@ -307,8 +256,8 @@
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>自举</h3>
     <div class="sub">把昵称发布到当前服务器，让别人能搜到你。已经公开时可在本窗口取消或更新。验证码只出现在本弹窗、不公示在界面上——发给朋友，泄露了就换个码重新自举。</div>
     <div class="field">
-      <label>公布的昵称（默认用首启填的）</label>
-      <input id="bootNick" maxlength="16">
+      <label>本服公开云端昵称（独立马甲，勿与本地自称一致）</label>
+      <input id="bootNick" maxlength="16" placeholder="为该服务器填写独立昵称">
     </div>
     <div class="field">
       <label>加好友验证码（选填 · 本地保存 · 默认沿用上次）</label>
@@ -425,21 +374,20 @@
           </div>
         </div>
         <div class="set-pane hidden" id="sp-srv">
-          <label>已接入的服务器</label>
+          <label>已接入的云端服务器</label>
           <div id="srvList"></div>
-          <div class="row" style="margin-top:6px">
-            <input id="newSrv" placeholder="添加自建服务器 wss://…" style="font-family:var(--mono);font-size:12px">
-            <button class="btn-mini acc" onclick="addServer()">添加</button>
+          <div class="row" style="margin-top:10px">
+            <button class="btn-primary" type="button" style="width:100%" onclick="closeModal('m-settings');openCloudJoinModal()">＋ 接入云端服务器（创建独立马甲或 12 位身份码凭证登录）</button>
           </div>
-          <div class="hint err hidden" id="srvErr">地址需以 wss:// 或 ws:// 开头</div>
+          <div class="hint mut" style="margin-top:8px">每个云端服务器拥有独立马甲、联系人与空间；绝不读取或上传您的本地昵称、本地头像或本地好友。</div>
         </div>
         <div class="set-pane hidden" id="sp-id">
-          <label>路由号</label>
+          <label>当前工作区路由号</label>
           <div class="row">
             <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
             <button class="btn-mini" onclick="copyText(displayRouteId(me.code||''))"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
           </div>
-          <div class="hint mut">公开分片路由地址，仅面向服务器与集群寻址</div>
+          <div class="hint mut">公开分片路由地址，仅在云端工作区生效；本地账户无需云端路由号。</div>
           <label style="margin-top:16px">12 位身份码凭证（CFW）</label>
           <div class="row">
             <input id="setCredCode" readonly style="font-family:var(--mono);letter-spacing:1.5px">
@@ -448,14 +396,11 @@
           <div class="hint mut">用于新设备或重装后接入同一云端身份，已自动保存在本机，请勿泄露给陌生人。</div>
           <label style="margin-top:16px">使用 12 位身份码凭证登录已有云端身份</label>
           <div class="row"><input id="credLoginNick" minlength="2" maxlength="16" placeholder="云端昵称"><input id="credLoginCode" placeholder="12 位身份码凭证（如 CFW7-3K9M-2QX4）" style="font-family:var(--mono)"><button class="btn-mini acc" onclick="submitDesktopCredLogin()">接入云端</button></div>
-          <div class="hint mut">输入云端昵称与 12 位身份码凭证即可将本机接入已有云端身份并登记设备槽位。</div>
-          <label style="margin-top:16px">新设备登录密码</label>
-          <div class="row"><input id="recoveryPassword" type="password" minlength="8" placeholder="至少 8 位，用于恢复身份"><input id="recoveryConfirm" type="password" minlength="8" placeholder="确认密码"><button class="btn-mini acc" onclick="saveRecoveryPassword()">保存</button></div>
-          <div class="hint mut">密码只在本机派生加密恢复包；服务器不保存明文私钥。</div>
+          <div class="hint mut">输入云端昵称与 12 位身份码凭证即可将本机接入已有云端身份并登记设备槽位（不影响本地昵称）。</div>
           <label style="margin-top:16px">已登录设备</label>
-          <div id="deviceList" class="device-list"><div class="hint mut">切换到此页后读取当前账号的设备。</div></div>
+          <div id="deviceList" class="device-list"><div class="hint mut">切换到云端工作区后读取当前云端账号的设备。</div></div>
           <button class="btn-mini" style="margin-top:8px" onclick="refreshDevices()"><svg class="ic"><use href="#i-refresh"/></svg>刷新设备</button>
-          <div class="hint mut">每个账号最多 2 台 Windows 与 2 台 Android；可重命名或撤销其他设备。</div>
+          <div class="hint mut">每个云端账号最多 2 台 Windows 与 2 台 Android；可重命名或撤销其他设备。</div>
         </div>
         <div class="set-pane hidden" id="sp-data">
           <label>本地密码加密迁移包（跨设备离线迁移）</label>
@@ -476,6 +421,76 @@
           <button class="btn-mini" id="clearBtn" style="margin-top:10px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg>清除本机账号与数据并重启</button>
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- 独立云端服务器接入弹窗（严格空白表单，绝不预填 localNick） -->
+<div class="modal hidden" id="m-cloud-join">
+  <div class="dialog anchor" style="width:480px">
+    <button class="close" onclick="closeModal('m-cloud-join')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>接入云端服务器</h3>
+    <div class="sub">每个云端服务器拥有独立的云端马甲、联系人与空间，绝不复用本地昵称或本地资料。</div>
+    <div class="row" style="margin-bottom:10px;gap:6px">
+      <button class="btn-mini" type="button" onclick="fillCloudPreset('official')">填入官方 Cloudflare 服</button>
+      <button class="btn-mini" type="button" onclick="fillCloudPreset('singapore')">填入新加坡 Linux 3 核</button>
+    </div>
+    <div class="field">
+      <label>服务器名称（仅本机备注）</label>
+      <input id="cjServerName" maxlength="24" placeholder="例如：官方服务 / 新加坡节点">
+    </div>
+    <div class="field">
+      <label>服务器地址</label>
+      <input id="cjServerUrl" placeholder="https://… 或 wss://…" style="font-family:var(--mono);font-size:12px">
+    </div>
+    <div class="field">
+      <label>本服独立云端昵称（必填，绝不复用本地昵称）</label>
+      <input id="cjCloudNick" minlength="2" maxlength="16" placeholder="为该服务器另起一个独立昵称（2–16 字符）">
+    </div>
+    <div class="field">
+      <label>加好友验证码（新注册选填）</label>
+      <div class="row">
+        <input id="cjCloudVc" placeholder="留空表示任何人可添加" style="font-family:var(--mono)">
+        <button class="btn-mini" type="button" onclick="$('cjCloudVc').value=genCode()">随机</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>12 位身份码凭证（仅登录该服已有账号时填写；新注册请留空）</label>
+      <input id="cjCredCode" placeholder="例如 CFW7-3K9M-2QX4（新注册留空）" style="font-family:var(--mono)">
+    </div>
+    <div class="dialog-actions">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-cloud-join')">取消</button>
+      <button class="btn-primary" id="cjSubmitBtn" type="button" style="flex:1" onclick="submitCloudJoin()">注册 / 登录并接入此云服</button>
+    </div>
+  </div>
+</div>
+
+<!-- 应用内输入弹窗（替代 Electron 中不可用的 window.prompt） -->
+<div class="modal hidden" id="m-prompt">
+  <div class="dialog anchor" style="width:400px">
+    <button class="close" onclick="resolveInAppPrompt(null)"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3 id="promptTitle">请输入</h3>
+    <div class="field" style="margin-top:10px">
+      <input id="promptInput" onkeydown="if(event.key==='Enter')resolveInAppPrompt($('promptInput').value)">
+    </div>
+    <div class="dialog-actions">
+      <button class="btn-ghost" type="button" onclick="resolveInAppPrompt(null)">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="resolveInAppPrompt($('promptInput').value)">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 首启离线迁移包导入弹窗 -->
+<div class="modal hidden" id="m-wiz-import">
+  <div class="dialog anchor" style="width:440px">
+    <button class="close" onclick="closeModal('m-wiz-import')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3>离线导入本地迁移包</h3>
+    <div class="sub">使用原设备的本地密码离线解密 `.cfwbackup.json`，还原 X25519 私钥、本地身份与好友列表（不联网）。</div>
+    <div class="field"><label>选择迁移包文件</label><input id="wizImportFile" type="file" accept=".json,.cfwbackup,application/json"></div>
+    <div class="field"><label>导出时的本地密码</label><input id="wizImportPwd" type="password" minlength="8" placeholder="输入本地密码（至少 8 位）"></div>
+    <div class="dialog-actions">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-wiz-import')">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="submitWizBackupImport()">离线导入并进入</button>
     </div>
   </div>
 </div>

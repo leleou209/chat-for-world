@@ -1,5 +1,5 @@
 :root{
-  --bg:#f4f8fb;--card:#fff;--card-soft:#f7fafc;--ink:#14283f;--muted:#75869a;
+  --bg:#f4f8fb;--surface:#fff;--card:#fff;--card-soft:#f7fafc;--ink:#14283f;--muted:#75869a;
   --line:#e2eaf0;--line-strong:#b7e3f7;--line-active:#9ddaf4;
   --accent:#0ea5e9;--accent-soft:#e1f4fd;--accent-ink:#087eb5;
   --navy:#10253e;--on-dark:#fff;--danger:#d14343;--danger-soft:#fff1f1;
@@ -45,7 +45,7 @@ button{border:0;cursor:pointer;color:inherit;background:transparent}
 @media(min-width:600px){.main-content{padding:18px 18px 8px}.mobile-header{padding-left:20px;padding-right:20px}.page-head h1{font-size:26px}}
 .search-result:active{background:var(--accent-soft);border-color:var(--line-active)}
 .search-add{flex:none;padding:6px 8px;border:0;border-radius:8px;background:var(--navy);color:var(--on-dark);font-size:10px;font-weight:700;cursor:pointer}.search-add.done{background:var(--disabled-soft);color:var(--muted);cursor:default}
-@media(max-width:420px){.mode-grid{grid-template-columns:1fr}.page-head h1{font-size:21px}.head-action{padding:8px 10px}.brand strong{font-size:14px}.server-status{padding-left:7px;padding-right:7px}.server-status span:last-child{display:none}.account-button{max-width:122px}}
+@media(max-width:420px){.mode-grid{grid-template-columns:1fr}.page-head h1{font-size:21px}.head-action{padding:8px 10px}.brand strong{font-size:14px}.server-status{padding-left:7px;padding-right:7px}.account-button{max-width:190px}}
 /* Attachment states remain visible while metadata has arrived but the local preview is not ready. */
 .message-attachment-placeholder{display:inline-flex;align-items:center;min-height:40px;padding:9px 12px;border:1px dashed var(--line-active);border-radius:10px;color:var(--muted);background:var(--card-soft);font-size:12px}
 .message-attachment-placeholder.failed{border-color:var(--danger);color:var(--danger);background:var(--danger-soft)}

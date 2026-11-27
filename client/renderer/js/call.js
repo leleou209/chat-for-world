@@ -151,7 +151,7 @@
       bar.innerHTML = `
         <button class="cfw-call-btn ${state.muted ? 'on' : ''}" data-act="mute">${state.muted ? '🔇 已静音' : '🎙 静音'}</button>
         ${state.mode === 'video' ? `<button class="cfw-call-btn ${state.camOff ? 'on' : ''}" data-act="cam">${state.camOff ? '📷 摄像头关' : '📹 摄像头开'}</button>` : ''}
-        ${!hooks.isMobile && state.phase === 'active' ? `<button class="cfw-call-btn ${state.screenTrack ? 'on' : ''}" data-act="screen">${state.screenTrack ? '🖥 停止共享' : '🖥 共享屏幕'}</button>` : ''}
+        ${!hooks.isMobile && state.mode === 'video' && state.phase === 'active' ? `<button class="cfw-call-btn ${state.screenTrack ? 'on' : ''}" data-act="screen">${state.screenTrack ? '🖥 停止共享' : '🖥 共享屏幕'}</button>` : ''}
         ${hooks.isMobile && state.mode === 'video' && state.phase === 'active' ? '<button class="cfw-call-btn" data-act="flip">🔄 翻转镜头</button>' : ''}
         <button class="cfw-call-btn hangup" data-act="hangup">挂断</button>
       `;
@@ -161,15 +161,17 @@
     });
   }
 
-  function stopRing() {
-    if (state && state.stopRing) { state.stopRing(); state.stopRing = null; }
+  function stopRing(target) {
+    const s = target || state;
+    if (s && s.stopRing) { try { s.stopRing(); } catch {} s.stopRing = null; }
+    if (s && s.ringTimer) { clearTimeout(s.ringTimer); s.ringTimer = null; }
   }
 
   function cleanup(outcome, notifyPeer) {
     if (!state) return;
     const finished = state;
+    stopRing(finished);
     state = null;
-    stopRing();
     if (finished.timer) clearInterval(finished.timer);
     if (notifyPeer && hooks.sendSignal) {
       hooks.sendSignal(finished.fp, { t: 'call-hangup', callId: finished.callId, reason: outcome || 'ended' }).catch(() => {});
@@ -185,7 +187,7 @@
     renderUI();
     const durationSec = finished.startedAt ? Math.max(1, Math.floor((Date.now() - finished.startedAt) / 1000)) : 0;
     if (hooks.onCallLog) {
-      hooks.onCallLog(finished.fp, { mode: finished.mode, durationSec, outcome: outcome || (durationSec ? 'completed' : 'cancelled') });
+      try { hooks.onCallLog(finished.fp, { mode: finished.mode, durationSec, outcome: outcome || (durationSec ? 'completed' : 'cancelled') }); } catch {}
     }
   }
 
@@ -263,7 +265,8 @@
       callId, fp, peerName: hooks.peerName(fp), mode: callMode, dir: 'out', phase: 'ringing',
       pc: null, localStream: stream, remoteStream: null, screenTrack: null,
       muted: false, camOff: false, facingMode: 'user', startedAt: null, timer: null, pendingIce: [],
-      stopRing: playRingTone()
+      stopRing: playRingTone(),
+      ringTimer: setTimeout(() => { if (state && state.callId === callId && state.phase === 'ringing') { hooks.onToast('对方无应答'); cleanup('timeout', true); } }, 45000)
     };
     renderUI();
     try {
@@ -387,6 +390,12 @@
     }
     if (d.t === 'call-accept' && state.dir === 'out') {
       stopRing();
+      if (d.mode === 'audio' && state.mode === 'video') {
+        state.mode = 'audio';
+        if (state.localStream) {
+          state.localStream.getVideoTracks().forEach(t => { try { t.stop(); } catch {} state.localStream.removeTrack(t); });
+        }
+      }
       state.phase = 'connecting';
       renderUI();
       try {

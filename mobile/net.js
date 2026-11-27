@@ -352,11 +352,27 @@
   }
   NET.setApi = base => { NET.api = normalizeApi(base); };
   NET.setMe = data => { NET.me = Object.assign({}, NET.me, data || {}); };
+  NET.knownOwnDevices = new Set();
+  NET.isP2PAllowed = function (fp) {
+    if (!fp) return false;
+    if (NET.peerAllowP2P[fp] === true) return true;
+    const s = String(fp);
+    return s.startsWith('self:') && NET.knownOwnDevices.has(s.slice(5));
+  };
+  NET.clearPeers = function () {
+    Object.values(NET.peers).forEach(p => { try { p && p.pc && p.pc.close(); } catch (e) {} });
+    NET.peers = {}; NET.peerCodes = {}; NET.peerDeviceIds = {}; NET.peerPubs = {}; NET.peerAllowP2P = {}; NET.keys = {};
+    NET.knownOwnDevices.clear();
+  };
   NET.registerPeer = function (fp, data) {
     if (!fp) return;
     if (data && data.code) NET.peerCodes[fp] = data.code;
     if (data && data.deviceId) NET.peerDeviceIds[fp] = data.deviceId;
     if (data && data.pub) NET.peerPubs[fp] = data.pub;
+    if (String(fp).startsWith('self:')) {
+      NET.knownOwnDevices.add(String(fp).slice(5));
+      if (!data || data.allowP2P === undefined) NET.peerAllowP2P[fp] = true;
+    }
     if (data && typeof data.allowP2P === 'boolean') NET.peerAllowP2P[fp] = data.allowP2P;
     delete NET.keys[fp];
   };
@@ -505,13 +521,13 @@
     if (data.t === 'friend-add') return NET.hooks.onFriendAdd && NET.hooks.onFriendAdd(fp, data.from);
     if (data.t === 'relay') return handleEnvelope(fp, data.env, 'relay');
     if (data.t && String(data.t).startsWith('call-')) {
-      if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) return;
+      if (!NET.isP2PAllowed(fp)) return;
       return NET.hooks.onCallSignal && NET.hooks.onCallSignal(fp, data);
     }
     if (data.t === 'sdp' || data.t === 'sdp-a' || data.t === 'ice' || data.t === 'ice-batch') return handleSignal(fp, data);
   }
   NET.canP2PCall = function (fp) {
-    return !!(NET.peerAllowP2P[fp] || String(fp || '').startsWith('self:'));
+    return NET.isP2PAllowed(fp);
   };
   NET.sendCallSignal = function (fp, data) {
     if (!NET.canP2PCall(fp)) return Promise.reject(new Error('仅本地信任好友与自有设备支持 P2P 音视频通话'));
@@ -766,7 +782,7 @@
     return peer;
   }
   function connectPeer(fp) {
-    if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) {
+    if (!NET.isP2PAllowed(fp)) {
       NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
       return;
     }
@@ -794,7 +810,7 @@
   }
   NET.connectPeer = connectPeer;
   function handleSignal(fp, data) {
-    if (!NET.peerAllowP2P[fp] && !String(fp || '').startsWith('self:')) return;
+    if (!NET.isP2PAllowed(fp)) return;
     const peer = ensurePeerConnection(fp), pc = peer.pc;
     if (data.t === 'ice' || data.t === 'ice-batch') {
       const candidates = data.t === 'ice-batch' && Array.isArray(data.c) ? data.c : [data.c];
@@ -817,7 +833,7 @@
     if (!to) throw new Error('路由不可达');
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
     let response;
-    try{response = await fetch(NET.api + '/relay/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env: envelope } }),signal:controller.signal });}finally{clearTimeout(timer)}
+    try{response = await fetch(NET.api + '/relay/send', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()), body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env: envelope } }),signal:controller.signal });}finally{clearTimeout(timer)}
     if (!response.ok) throw new Error('中继发送失败（HTTP ' + response.status + '）');
     const result=await response.json().catch(()=>null);
     if(!result||result.delivered!==true){const error=new Error('对方未在线，消息已保持本地阻塞');error.code='TARGET_OFFLINE';throw error}

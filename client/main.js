@@ -27,7 +27,7 @@ if (!hasSingleInstanceLock) {
 
 function createWindow() {
   const saved = appstore.loadPublic();
-  const hasProfile = !!(saved && saved.data && saved.data.me && saved.data.me.code);
+  const hasProfile = !!(saved && saved.data && saved.data.me && (saved.data.me.fp || saved.data.me.nick || saved.data.me.code));
   const win = new BrowserWindow({
     width: 1280,
     height: 820,

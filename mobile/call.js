@@ -136,13 +136,17 @@
     bar.querySelectorAll('button').forEach(btn => { btn.onclick = () => handleAction(btn.dataset.act); });
   }
 
-  function stopRing() { if (state && state.stopRing) { state.stopRing(); state.stopRing = null; } }
+  function stopRing(target) {
+    const s = target || state;
+    if (s && s.stopRing) { try { s.stopRing(); } catch {} s.stopRing = null; }
+    if (s && s.ringTimer) { clearTimeout(s.ringTimer); s.ringTimer = null; }
+  }
 
   function cleanup(outcome, notifyPeer) {
     if (!state) return;
     const finished = state;
+    stopRing(finished);
     state = null;
-    stopRing();
     if (finished.timer) clearInterval(finished.timer);
     if (notifyPeer && hooks.sendSignal) {
       hooks.sendSignal(finished.fp, { t: 'call-hangup', callId: finished.callId, reason: outcome || 'ended' }).catch(() => {});
@@ -155,7 +159,9 @@
     }
     renderUI();
     const durationSec = finished.startedAt ? Math.max(1, Math.floor((Date.now() - finished.startedAt) / 1000)) : 0;
-    if (hooks.onCallLog) hooks.onCallLog(finished.fp, { mode: finished.mode, durationSec, outcome: outcome || (durationSec ? 'completed' : 'cancelled') });
+    if (hooks.onCallLog) {
+      try { hooks.onCallLog(finished.fp, { mode: finished.mode, durationSec, outcome: outcome || (durationSec ? 'completed' : 'cancelled') }); } catch {}
+    }
   }
 
   async function acquireMedia(mode, facingMode) {
@@ -219,7 +225,8 @@
     state = {
       callId, fp, peerName: hooks.peerName(fp), mode: callMode, dir: 'out', phase: 'ringing',
       pc: null, localStream: stream, remoteStream: null, muted: false, camOff: false, facingMode: 'user',
-      startedAt: null, timer: null, pendingIce: [], stopRing: playRingTone()
+      startedAt: null, timer: null, pendingIce: [], stopRing: playRingTone(),
+      ringTimer: setTimeout(() => { if (state && state.callId === callId && state.phase === 'ringing') { hooks.onToast('对方无应答'); cleanup('timeout', true); } }, 45000)
     };
     renderUI();
     try { await hooks.sendSignal(fp, { t: 'call-invite', callId, mode: callMode }); }
@@ -301,6 +308,12 @@
     if (d.t === 'call-hangup') { hooks.onToast('通话已结束'); return cleanup('ended', false); }
     if (d.t === 'call-accept' && state.dir === 'out') {
       stopRing();
+      if (d.mode === 'audio' && state.mode === 'video') {
+        state.mode = 'audio';
+        if (state.localStream) {
+          state.localStream.getVideoTracks().forEach(t => { try { t.stop(); } catch {} state.localStream.removeTrack(t); });
+        }
+      }
       state.phase = 'connecting';
       renderUI();
       try {

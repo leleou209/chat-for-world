@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
     private static final int NOTIFY_PERMISSION_REQUEST = 1003;
     private static final String APP_ASSET_HOST = "appassets.androidplatform.net";
     private static final String KEYSTORE_ALIAS = "cfw.identity.v1";
+    private static final String VAULT_KEYSTORE_ALIAS = "cfw.vault.v1";
     private static final String SECRET_PREFS = "cfw-native-secrets";
     private static final String CHANNEL_MSG = "cfw_msg_v1";
     private static final String CHANNEL_CALL = "cfw_call_v1";
@@ -310,31 +311,40 @@ public final class MainActivity extends Activity {
             if (!validName(key) || clearJson == null || clearJson.length() > 16 * 1024 * 1024) return false;
             try {
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
+                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(VAULT_KEYSTORE_ALIAS));
                 byte[] encrypted = cipher.doFinal(clearJson.getBytes(StandardCharsets.UTF_8));
                 byte[] packed = new byte[12 + encrypted.length];
                 System.arraycopy(cipher.getIV(), 0, packed, 0, 12);
                 System.arraycopy(encrypted, 0, packed, 12, encrypted.length);
-                File target = new File(vaultDir(), key + ".enc");
-                File tmp = new File(vaultDir(), key + ".enc.tmp");
+                File dir = vaultDir();
+                File target = new File(dir, key + ".enc");
+                File tmp = new File(dir, key + ".enc.tmp");
+                File bak = new File(dir, key + ".enc.bak");
                 try (FileOutputStream fos = new FileOutputStream(tmp)) {
                     fos.write(packed);
                     fos.flush();
+                    fos.getFD().sync();
                 }
-                if (target.exists()) target.delete();
-                return tmp.renameTo(target);
+                if (bak.exists()) bak.delete();
+                if (target.exists() && !target.renameTo(bak)) {
+                    // fallback if renameTo bak failed
+                    target.delete();
+                }
+                if (!tmp.renameTo(target)) {
+                    if (bak.exists()) bak.renameTo(target);
+                    return false;
+                }
+                if (bak.exists()) bak.delete();
+                return true;
             } catch (Exception error) {
                 Log.w("CfwNative", "vaultSet failed: " + error.getMessage());
                 return false;
             }
         }
 
-        @JavascriptInterface
-        public String vaultGet(String key) {
-            if (!validName(key)) return "";
-            File target = new File(vaultDir(), key + ".enc");
-            if (!target.exists() || !target.isFile()) return "";
-            try (FileInputStream fis = new FileInputStream(target);
+        private String decryptVaultFile(File file, String alias) {
+            if (!file.exists() || !file.isFile()) return "";
+            try (FileInputStream fis = new FileInputStream(file);
                  ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
                 byte[] buf = new byte[8192];
                 int n;
@@ -342,19 +352,36 @@ public final class MainActivity extends Activity {
                 byte[] value = bos.toByteArray();
                 if (value.length <= 12) return "";
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(),
+                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(alias),
                         new GCMParameterSpec(128, value, 0, 12));
                 return new String(cipher.doFinal(value, 12, value.length - 12), StandardCharsets.UTF_8);
-            } catch (Exception error) {
-                Log.w("CfwNative", "vaultGet failed: " + error.getMessage());
+            } catch (Exception ignored) {
                 return "";
             }
         }
 
         @JavascriptInterface
+        public String vaultGet(String key) {
+            if (!validName(key)) return "";
+            File dir = vaultDir();
+            File target = new File(dir, key + ".enc");
+            File bak = new File(dir, key + ".enc.bak");
+            String res = decryptVaultFile(target, VAULT_KEYSTORE_ALIAS);
+            if (!res.isEmpty()) return res;
+            // 兼容旧版共享 alias 加密过的 vault 文件（首次读取后下次保存自动迁到 VAULT_KEYSTORE_ALIAS）
+            res = decryptVaultFile(target, KEYSTORE_ALIAS);
+            if (!res.isEmpty()) return res;
+            res = decryptVaultFile(bak, VAULT_KEYSTORE_ALIAS);
+            return res;
+        }
+
+        @JavascriptInterface
         public boolean vaultDelete(String key) {
             if (!validName(key)) return false;
-            File target = new File(vaultDir(), key + ".enc");
+            File dir = vaultDir();
+            File target = new File(dir, key + ".enc");
+            File bak = new File(dir, key + ".enc.bak");
+            if (bak.exists()) bak.delete();
             return !target.exists() || target.delete();
         }
 
@@ -389,13 +416,17 @@ public final class MainActivity extends Activity {
         }
 
         private SecretKey getOrCreateKey() throws Exception {
+            return getOrCreateKey(KEYSTORE_ALIAS);
+        }
+
+        private SecretKey getOrCreateKey(String alias) throws Exception {
             KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
             keyStore.load(null);
-            if (keyStore.containsAlias(KEYSTORE_ALIAS)) {
-                return ((KeyStore.SecretKeyEntry) keyStore.getEntry(KEYSTORE_ALIAS, null)).getSecretKey();
+            if (keyStore.containsAlias(alias)) {
+                return ((KeyStore.SecretKeyEntry) keyStore.getEntry(alias, null)).getSecretKey();
             }
             KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(KEYSTORE_ALIAS,
+            generator.init(new KeyGenParameterSpec.Builder(alias,
                     KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -460,8 +491,10 @@ public final class MainActivity extends Activity {
             for (int r : grantResults) {
                 if (r != PackageManager.PERMISSION_GRANTED) { allGranted = false; break; }
             }
-            if (allGranted) req.grant(req.getResources());
-            else req.deny();
+            try {
+                if (allGranted) req.grant(req.getResources());
+                else req.deny();
+            } catch (Exception ignored) {}
         }
     }
 
@@ -593,6 +626,10 @@ public final class MainActivity extends Activity {
             return;
         }
         String script = "(() => {"
+                + "const callOv=document.getElementById('cfwCallOverlay');"
+                + "if(callOv && !callOv.classList.contains('hidden')) {"
+                + "if (window.CFWCall && window.CFWCall.hangup) window.CFWCall.hangup();"
+                + "return true; }"
                 + "const lb=document.getElementById('imgLightbox');"
                 + "if(lb && lb.classList.contains('open')) {"
                 + "if (typeof closeMobileImageLightbox === 'function') { closeMobileImageLightbox(); }"
