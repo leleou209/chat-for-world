@@ -6,6 +6,9 @@
 
 ### 2026-11-27
 
+- **建构 149 · 桌面端同源加固（去 Google Fonts 阻塞外链 + 事务化云服接入 + 12 秒超时与国内网络提示 + 真实 WS 连接灯 + 跨服断链）**（局部验证）
+  - 桌面端（`client/renderer/index.html`、`client/renderer/css/app.css`、`client/renderer/js/net.js`、`client/renderer/js/app.js`）：移除国内网络下阻塞首屏渲染的 Google Fonts 外链；接入云服弹窗将「新加坡 3核（国内直连）」置首；为 `api()` 与 `NET.authenticate()` 增加 12 秒 `AbortController` 超时与国内 `*.workers.dev` 阻断提示；重写 `submitCloudJoin()` 为事务化提交（失败自动回滚 `API`/`NET` 状态、保留弹窗、零僵尸工作区）；新增 `NET.hooks.onServerState` 驱动顶栏 `.chrome-status-dot` 真实反映双 WS 连通态；修复 `exportDesktopLocalBackup()` 严格导出本地身份、本地好友与完整服务器清单。
+
 - **建构 148 · 真机实操核查（vivo `V2339FA`）全量 15 项 P0/P1/P2 缺陷修复（事务化云服接入 + 国内直连节点优先 + 零僵尸工作区 + 真实连接灯 + 原生对话框去域名泄漏）**（局部验证）
   - **P0 阻塞级修复（`mobile/app.js`、`mobile/net.js`）**：
     - 确认国内移动网络直连 `*.workers.dev` 存在 DNS 污染超时（`118.193.202.219` 丢包 100%），新加坡 Linux 3 核（`cfw-sg.47.79.233.21.sslip.io:5076`）国内直连稳定可用；将「新加坡 3核（国内直连）」置为首个推荐预设，全部网络请求与鉴权加入 12 秒 `AbortController` 超时并输出明确网络指引。

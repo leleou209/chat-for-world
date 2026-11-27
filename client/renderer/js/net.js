@@ -42,10 +42,21 @@
     return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
+  async function timedFetch(url, opts = {}, timeoutMs = 12000) {
+    if (typeof AbortController !== 'function') return fetch(url, opts);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try { return await fetch(url, { ...opts, signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+  }
+  function notifyServerState() {
+    try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) { }
+  }
+
   NET.authenticate = async function (force = false) {
     if (!NET.me.code || !(window.cfw && window.cfw.crypto && window.cfw.crypto.shared)) return null;
     if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
-    const chRes = await fetch(API + '/registry/auth/challenge', {
+    const chRes = await timedFetch(API + '/registry/auth/challenge', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: NET.me.code, deviceId: NET.me.deviceId || null })
     });
@@ -55,7 +66,7 @@
     const proof = await computeAuthProofHex(sharedB64, {
       challengeId: ch.challengeId, code: ch.code, deviceId: NET.me.deviceId || '', nonce: ch.nonce
     });
-    const vRes = await fetch(API + '/registry/auth/verify', {
+    const vRes = await timedFetch(API + '/registry/auth/verify', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
     });
@@ -73,8 +84,9 @@
     const url = API.replace('http', 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery + tokenQuery;
     const ws = new WebSocket(url);
     ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.from === '__server__') return; route(m); } catch (err) { } };
-    ws.onopen = () => { ws._cfwAttempt = 0; };
+    ws.onopen = () => { ws._cfwAttempt = 0; notifyServerState(); };
     ws.onclose = () => {
+      notifyServerState();
       if (!NET.started || document.visibilityState === 'hidden') return;
       const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
       const delay = Math.min(30000, 3000 * (2 ** Math.min(attempt, 4)));
@@ -83,7 +95,7 @@
         NET[slot] = wsConnect(kind, ondata, attempt + 1);
       }, delay);
     }; // 断线指数退避；页面不可见时等回前台再恢复，避免异常状态烧掉请求配额
-    ws.onerror = () => { try { ws.close(); } catch (e) { } };
+    ws.onerror = () => { notifyServerState(); try { ws.close(); } catch (e) { } };
     return ws;
   }
 
@@ -113,6 +125,7 @@
     NET.signalWs = NET.relayWs = null;
     NET.sessionToken = null;
     NET.sessionExpiresAt = 0;
+    notifyServerState();
   };
   NET.switchServerTransport = function ({ api, code, fp, deviceId }) {
     // 切换云端服务器时仅重建云端 WS，绝不关闭已建立的本地 P2P 直连（NET.peers）

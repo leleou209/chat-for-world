@@ -34,14 +34,31 @@ function setActiveServer(s){
   API=normalizeApi(s&&s.url);
   if(window.NET&&NET.setApi)NET.setApi(API);
 }
+function formatDesktopNetError(err,targetUrl){
+  const msg=String(err&&err.message||err||'网络异常');
+  const isTimeout=err&&err.name==='AbortError';
+  const isWorkers=String(targetUrl||API).includes('workers.dev');
+  if(isTimeout||/Failed to fetch|NetworkError|Load failed/i.test(msg)){
+    if(isWorkers)return '连接超时：国内直连 *.workers.dev 常被阻断，请改选「新加坡 3核（国内直连）」或自建 HTTPS 节点';
+    return isTimeout?'连接服务器超时（12 秒），请检查网络或服务器地址':'无法连接到该服务器，请检查网络或地址';
+  }
+  return msg;
+}
+async function fetchWithTimeout(url,opts={},timeoutMs=12000){
+  if(typeof AbortController!=='function')return fetch(url,opts);
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeoutMs);
+  try{return await fetch(url,{...opts,signal:controller.signal});}
+  finally{clearTimeout(timer);}
+}
 async function api(path,opts={}){
   const auth=window.NET&&NET.authHeaders?NET.authHeaders():{};
-  let r=await fetch(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',...auth,...(opts.headers||{})}});
+  let r=await fetchWithTimeout(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',...auth,...(opts.headers||{})}});
   let d=await r.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
   if(r.status===401&&window.NET&&NET.authenticate&&NET.me?.code&&!path.startsWith('/auth/')){
     const token=await NET.authenticate(true).catch(()=>null);
     if(token){
-      r=await fetch(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',authorization:'Bearer '+token,...(opts.headers||{})}});
+      r=await fetchWithTimeout(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',authorization:'Bearer '+token,...(opts.headers||{})}});
       d=await r.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
     }
   }
@@ -294,6 +311,7 @@ function wireDesktopNetHooks(){
   NET.hooks.onSpace=netOnSpace;
   NET.hooks.onSpaceReq=netOnSpaceReq;
   NET.hooks.onCallSignal=(fp,d)=>{ if(window.CFWCall)window.CFWCall.onSignal(fp,d); };
+  NET.hooks.onServerState=()=>{ renderWorkspaceRail(); };
   if(window.CFWCall){
     window.CFWCall.configure({
       sendSignal:(fp,d)=>NET.sendCallSignal(fp,d),
@@ -342,11 +360,18 @@ function renderWorkspaceRail(){
   rail.innerHTML=`<div class="ws-rail-clouds">${cloudHtml}</div><div class="ws-sep"></div><button class="ws-btn local-anchor${localActive}" title="我的本地账户（仅 P2P 直连 + 本机全部文件）" onclick="switchDesktopWorkspace('local')">本${localBadge}</button>`;
   const activeWs=CFWWorkspaces.getActive(st);
   const nameEl=$('chromeAcctName'),metaEl=$('chromeMeta'),avEl=$('chromeAcctAv');
+  const dotEl=document.querySelector('#window-chrome .chrome-status-dot');
+  const isLocal=!activeWs||activeWs.kind==='local';
+  const wsOpen=!!(window.NET&&NET.signalWs&&NET.signalWs.readyState===WebSocket.OPEN&&NET.relayWs&&NET.relayWs.readyState===WebSocket.OPEN);
   if(nameEl&&activeWs){
-    nameEl.textContent=activeWs.kind==='local'?(me.localNick||me.nick||'本地账户'):(activeWs.cloudNick||activeWs.serverName||'云端账户');
+    nameEl.textContent=isLocal?(me.localNick||me.nick||'本地账户'):(activeWs.cloudNick||activeWs.serverName||'云端账户');
   }
   if(metaEl&&activeWs){
-    metaEl.textContent=activeWs.kind==='local'?'本地账户 · 仅 P2P 直连':`${activeWs.serverName} · 仅中继防漏 IP`;
+    metaEl.textContent=isLocal?'本地账户 · 仅 P2P 直连':`${activeWs.serverName} · ${me.code?(wsOpen?'已连 · 仅中继':'连接中…'):'未连通'}`;
+  }
+  if(dotEl){
+    dotEl.classList.toggle('ok',isLocal||!!(me.code&&wsOpen));
+    dotEl.classList.toggle('off',!isLocal&&!(me.code&&wsOpen));
   }
   if(avEl&&activeWs&&activeWs.space){
     setAvatar(avEl,activeWs.space);
@@ -356,6 +381,13 @@ function switchDesktopWorkspace(targetId){
   const st=ensureWsStore();if(!st||!st.workspaces[targetId])return;
   if(st.activeId===targetId){renderWorkspaceRail();return;}
   snapshotActiveWorkspace();
+  // 切换工作区前先断开上一个服务器的 WS，防止跨服重连串线
+  if(window.NET){
+    if(NET.stopServerOnly)NET.stopServerOnly();
+    else if(NET.stop)NET.stop();
+    if(NET.me)NET.me.code=null;
+    NET.sessionToken=null;NET.sessionExpiresAt=0;
+  }
   const next=CFWWorkspaces.switchWorkspace(st,targetId);
   friends=next.friends;
   sessions=next.sessions;
@@ -363,7 +395,6 @@ function switchDesktopWorkspace(targetId){
   current=null;contactsTarget=null;clearDesktopReply();
   if(next.kind==='local'){
     me.cur=-1;me.code=null;me.credentialCode=null;me.vc='';me.bootstrapped=false;
-    if(window.NET&&NET.stop)NET.stop();
     syncDesktopWorkspacePeers();
   }else if(next.kind==='cloud'){
     const idx=(me.servers||[]).findIndex(s=>normalizeApi(s.url)===normalizeApi(next.serverUrl));
@@ -1821,7 +1852,9 @@ async function submitCloudJoin(){
   const url=normalizeApi(rawUrl);
   const srvName=customName||(url===normalizeApi(OFFICIAL.url)?OFFICIAL.name:(url===normalizeApi(SINGAPORE_SERVER.url)?SINGAPORE_SERVER.name:'云端服务器 #'+(me.servers.length+1)));
   const btn=$('cjSubmitBtn');
-  if(btn){btn.disabled=true;btn.textContent='正在接入…';}
+  if(btn){btn.disabled=true;btn.textContent='正在连接并验证…';}
+  // 事务化接入：全部请求与自举成功前绝不污染当前工作区或产生僵尸云端账号
+  const prevApi=API,prevNetMe=window.NET&&NET.me?{...NET.me}:null,prevTok=window.NET?NET.sessionToken:null,prevExp=window.NET?NET.sessionExpiresAt:0;
   try{
     if(cred){
       await loginWithCredential(cloudNick,cred,url);
@@ -1829,54 +1862,63 @@ async function submitCloudJoin(){
       toast(`已通过 12 位身份码凭证登录「${srvName} · ${cloudNick}」`,'ok');
       return;
     }
-    const prev=curSrv(),prevApi=API;
     setActiveServer({url});
     if(window.NET){NET.sessionToken=null;NET.sessionExpiresAt=0;}
     const info=await window.cfw.identity.get();
-    const d=await api('/identity',{method:'POST',body:JSON.stringify({fp:info.fp,pub:info.pub,...devicePayload(info)})});
+    const existingSrv=(me.servers||[]).find(x=>normalizeApi(x.url)===url);
+    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:existingSrv?.code||undefined,fp:info.fp,pub:info.pub,...devicePayload(info)})});
     if(!d.code)throw new Error('服务器未返回路由号');
     if(window.NET){
       NET.setApi(url);
       NET.setMe({code:d.code,fp:info.fp,nick:cloudNick,pub:info.pub,deviceId:info.deviceId});
-      await NET.authenticate(true).catch(()=>null);
+      const tok=await NET.authenticate(true);
+      if(!tok)throw new Error('会话鉴权失败，请重试');
     }
-    let bootstrapped=false;
     try{
       await api('/bootstrap',{method:'POST',body:JSON.stringify({code:d.code,nick:cloudNick,vc})});
-      bootstrapped=true;
     }catch(bootErr){
-      toast('已领路由号，但云端昵称自举失败：'+(bootErr.message==='nick already in use'?'该昵称已被占用，可稍后在自举窗口更换':bootErr.message),'err');
+      throw new Error(bootErr.message==='nick already in use'?'这个云端昵称已被占用，请换一个独立马甲':('云端自举失败：'+bootErr.message));
     }
+    const freshTok=window.NET?NET.sessionToken:null,freshExp=window.NET?NET.sessionExpiresAt:0;
     snapshotActiveWorkspace();
     let idx=me.servers.findIndex(x=>normalizeApi(x.url)===url);
-    const rec={name:srvName,url,code:d.code,credentialCode:d.credentialCode||null,cloudNick,vc,bootstrapped};
+    const rec={name:srvName,url,code:d.code,credentialCode:d.credentialCode||existingSrv?.credentialCode||null,cloudNick,vc,bootstrapped:true};
     if(idx<0){me.servers.push(rec);idx=me.servers.length-1;}
     else{Object.assign(me.servers[idx],rec);}
     const st=ensureWsStore();
     let ws=st?CFWWorkspaces.listWorkspaces(st).find(w=>w.kind==='cloud'&&normalizeApi(w.serverUrl)===url):null;
     if(st&&!ws){
-      ws=CFWWorkspaces.addCloudWorkspace(st,{serverName:srvName,serverUrl:url,cloudNick,code:d.code,credentialCode:d.credentialCode||null,vc,bootstrapped});
+      ws=CFWWorkspaces.addCloudWorkspace(st,{serverName:srvName,serverUrl:url,cloudNick,code:d.code,credentialCode:rec.credentialCode,vc,bootstrapped:true});
     }else if(ws){
-      ws.serverName=srvName;ws.cloudNick=cloudNick;ws.code=d.code;ws.credentialCode=d.credentialCode||ws.credentialCode;ws.vc=vc;ws.bootstrapped=bootstrapped;
+      ws.serverName=srvName;ws.cloudNick=cloudNick;ws.code=d.code;ws.credentialCode=rec.credentialCode||ws.credentialCode;ws.vc=vc;ws.bootstrapped=true;
     }
     if(st&&ws){
       CFWWorkspaces.switchWorkspace(st,ws.id);
       friends=ws.friends;sessions=ws.sessions;me.space=ws.space;
     }
-    me.cur=idx;me.code=d.code;me.credentialCode=d.credentialCode||null;me.vc=vc;me.bootstrapped=bootstrapped;
+    me.cur=idx;me.code=d.code;me.credentialCode=rec.credentialCode;me.vc=vc;me.bootstrapped=true;
     me.fp=info.fp;me.pub=info.pub;me.deviceId=info.deviceId;
-    if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,...(d.credentialCode?{credentialCode:d.credentialCode}:{})});
+    if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({code:d.code,...(rec.credentialCode?{credentialCode:rec.credentialCode}:{})});
     syncDesktopWorkspacePeers();
     if(window.NET){
-      if(NET.switchServerTransport)NET.switchServerTransport({api:url,code:me.code,fp:me.fp,deviceId:me.deviceId});
-      else NET.init({code:me.code,fp:me.fp,deviceId:me.deviceId});
+      if(NET.stopServerOnly)NET.stopServerOnly();
+      NET.setApi(url);
+      NET.setMe({code:me.code,fp:me.fp,nick:cloudNick,pub:me.pub,deviceId:me.deviceId});
+      NET.sessionToken=freshTok;NET.sessionExpiresAt=freshExp;
+      NET.init({code:me.code,fp:me.fp,deviceId:me.deviceId});
       syncOwnDeviceSessions().catch(()=>{});
     }
     closeModal('m-cloud-join');
     renderWorkspaceRail();renderIdentity();renderServers();renderSessions();persistState();
     toast(`已注册独立云端马甲「${srvName} · ${cloudNick}」（与本地资料完全隔离）`,'ok');
   }catch(err){
-    toast('接入云端服务器失败：'+err.message,'err');
+    API=prevApi;
+    if(window.NET){
+      NET.setApi(prevApi);
+      if(prevNetMe)NET.me=prevNetMe;
+      NET.sessionToken=prevTok;NET.sessionExpiresAt=prevExp;
+    }
+    toast('接入云端服务器失败：'+formatDesktopNetError(err,url),'err');
   }finally{
     if(btn){btn.disabled=false;btn.textContent='注册 / 登录并接入此云服';}
   }
@@ -1985,16 +2027,19 @@ async function exportDesktopLocalBackup(){
   const pwd=$('backupExportPwd')?$('backupExportPwd').value:'';
   if(pwd.length<8){toast('请输入至少 8 位的本地密码','err');return}
   try{
+    snapshotActiveWorkspace();
+    const st=ensureWsStore();
+    const localFriends=(st&&st.workspaces&&st.workspaces.local&&st.workspaces.local.friends||[]).filter(f=>f&&f.real&&!f.selfDevice);
     const extra={
-      localNick:me.nick||'',
-      friends:(friends||[]).filter(f=>f&&f.real&&!f.selfDevice).map(f=>({name:f.name,fp:f.fp,code:f.code,pub:f.pub,sign:f.space&&f.space.sign||''})),
-      servers:(me.servers||[]).map(s=>({name:s.name,url:s.url,code:s.code||null,credentialCode:s.credentialCode||null}))
+      localNick:me.localNick||me.nick||'',
+      friends:localFriends.map(f=>({name:f.localNick||f.name,fp:f.fp,code:f.code,pub:f.pub,sign:f.space&&f.space.sign||''})),
+      servers:(me.servers||[]).filter(s=>s&&s.url&&s.code).map(s=>({name:s.name,url:s.url,cloudNick:s.cloudNick||'',code:s.code,credentialCode:s.credentialCode||null}))
     };
     const pkg=await window.cfw.identity.exportBackup(pwd,extra);
     const blob=new Blob([JSON.stringify(pkg,null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
-    a.href=url;a.download=`cfw-backup-${(me.nick||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
+    a.href=url;a.download=`cfw-backup-${(me.localNick||me.nick||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
     a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     if($('backupExportPwd'))$('backupExportPwd').value='';
     toast('本地加密迁移包已导出（密码未离开本机）','ok');
