@@ -2595,14 +2595,29 @@ function netOnStatus(fp,st){
   renderSessions();
 }
 function netOnFriendAdd(fp,from){
-  if(!from||friends.find(x=>x.fp===fp))return;
+  if(!from)return;
+  const existing=friends.find(x=>x.fp===fp);
+  if(existing){
+    existing.code=from.code||existing.code;
+    existing.pub=from.pub||existing.pub;
+    if(from.nick){existing.cloudNick=from.nick;if(!existing.localNick)existing.name=from.nick;}
+    existing.online=true;existing.mode='relay';existing.serverUrl=API;
+    const st=ensureWsStore();
+    const lf=st&&st.workspaces&&st.workspaces.local&&st.workspaces.local.friends&&st.workspaces.local.friends.find(x=>x&&x.fp===fp);
+    if(lf){lf.code=existing.code;lf.pub=existing.pub;}
+    NET.registerPeer(fp,{code:existing.code,pub:existing.pub,name:existing.name,allowP2P:isLocalWorkspace()});
+    renderSessions();renderContactsSidebar();persistState();
+    flushOutbox(fp,false).catch(()=>{});
+    toast('已更新「'+(existing.cloudNick||existing.name)+'」的最新路由地址','ok');
+    return;
+  }
   const name=from.nick||('好友-'+fp.slice(0,5));
   // 铁律 4：云端新增好友仅走加密中继（allowP2P:false），不自动泄漏 localNick
   const fNew={name:name,localNick:null,cloudNick:name,serverUrl:API,localExchanged:false,fp:fp,code:from.code,pub:from.pub,ip:null,lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',space:{avatar:'whale',sign:'（对方未设置）',since:'—',posts:[]},real:true};
   fNew.sid=friendId(fNew);friends.push(fNew);
-  sessions[fNew.sid]={unread:0,lastT:Date.now(),msgs:[]};
+  sessions[fNew.sid]=sessions[fNew.sid]||{unread:0,lastT:Date.now(),msgs:[]};
   NET.registerPeer(fp,{code:from.code,pub:from.pub,name:name,allowP2P:false});
-  renderSessions();
+  renderSessions();renderContactsSidebar();persistState();
   toast('「'+name+'」通过验证码添加了你（云端仅中继）','ok');
 }
 function netOnSpace(fp,space){ // B13：好友空间同步

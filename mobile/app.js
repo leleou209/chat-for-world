@@ -267,7 +267,7 @@ async function mobFetch(url,opts={}){
 }
 
 function friend(id){return state.friends.find(f=>f.id===id)}
-function showToast(message,error=false){const root=document.getElementById('toastRoot'),el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;root.appendChild(el);setTimeout(()=>el.remove(),2400)}
+function showToast(message,error=false){const root=document.getElementById('toastRoot'),el=document.createElement('div');while(root.children.length>=2)root.firstChild.remove();el.className='toast'+(error?' error':'');el.textContent=message;root.appendChild(el);setTimeout(()=>el.remove(),2400)}
 function mobileReceipt(message){if(message.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收">✓×</span>';if(message.read||message.receipt==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';return '<span class="receipt sent" title="对方已接收，尚未阅读">✓</span>'}
 const mobileOutboxTimers={},mobileOutboxLocks={};
 function queueMobileMessage(sessionId,fp,message,payload){
@@ -669,16 +669,79 @@ function promoteMobileFriendToLocal(fp){
   const src=wss[state.activeWsId];if(!src||src.kind!=='cloud')return;
   const f=state.friends.find(x=>x&&x.fp===fp);if(!f)return;
   const dst=wss.local;
-  if(!dst.friends.some(x=>x&&x.fp===fp)){
+  let copy=dst.friends.find(x=>x&&x.fp===fp);
+  if(!copy){
     // P0-C：未收到对端回传 id-exchange 前绝不假标 localExchanged:true；保存来源信令信息以便本地 P2P 握手
-    const copy={...f,name:f.localNick||f.name,localExchanged:!!f.localExchanged,mode:'等待 P2P 握手',originServerUrl:API,originCode:state.me.code||null};
+    copy={...f,name:f.localNick||f.name,localExchanged:!!f.localExchanged,mode:'等待 P2P 握手',originServerUrl:API,originCode:state.me.code||null};
     dst.friends.push(copy);
     if(!dst.sessions[copy.id])dst.sessions[copy.id]={unread:0,last:'已加入本地账户（正在发起本地 P2P 直连）',time:nowTime(),lastTs:Date.now(),messages:[]};
+  }else{
+    copy.code=f.code||copy.code;
+    copy.pub=f.pub||copy.pub;
+    copy.originServerUrl=API;
+    copy.originCode=state.me.code||copy.originCode;
   }
   // 铁律 4：仅在用户显式放行后，趁信令在线立刻交换本地身份并发起 P2P 握手
   if(window.MobileNet&&MobileNet.setPeerP2PAllowed){MobileNet.setPeerP2PAllowed(fp,true);MobileNet.connectPeer(fp);}
   sendMobileLocalIdExchange(fp,true);
-  persist();showToast(`已将「${f.localNick||f.name}」加入本地账户，正在握手 P2P 直连`);
+  persist();render();showToast(`已将「${f.localNick||f.name}」加入本地账户，正在握手 P2P 直连`);
+}
+function openPromotedFriendInLocal(fp){
+  const wss=ensureMobileWorkspaces();
+  const lf=wss.local&&wss.local.friends&&wss.local.friends.find(x=>x&&x.fp===fp);
+  if(!lf){promoteMobileFriendToLocal(fp);return;}
+  if(state.activeWsId!=='local')switchMobileWorkspace('local');
+  if(!state.sessions[lf.id])state.sessions[lf.id]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]};
+  state.chatId=lf.id;
+  setPage('chat');
+  persist();
+}
+function removeMobileContact(contactId){
+  const f=friend(contactId);if(!f)return;
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  const scopeLabel=cur.kind==='local'?'本地账户':friendlyServerLabel(cur.serverUrl||API);
+  if(!window.confirm(`确定从「${scopeLabel}」移除联系人「${f.localNick||f.name}」？（不影响其他工作区）`))return;
+  state.friends=state.friends.filter(x=>x&&x.id!==f.id);
+  delete state.sessions[f.id];
+  if(state.contactId===f.id)state.contactId=state.friends[0]?.id||null;
+  if(state.chatId===f.id){state.chatId=null;window.__mobileReplyTo=null;}
+  if(state.spaceId===f.id)state.spaceId='me';
+  if(f.fp&&window.MobileNet){
+    try{MobileNet.peers&&MobileNet.peers[f.fp]&&MobileNet.peers[f.fp].pc&&MobileNet.peers[f.fp].pc.close();}catch(e){}
+    if(MobileNet.peers)delete MobileNet.peers[f.fp];
+    if(MobileNet.peerCodes)delete MobileNet.peerCodes[f.fp];
+    if(MobileNet.peerPubs)delete MobileNet.peerPubs[f.fp];
+    if(MobileNet.peerAllowP2P)delete MobileNet.peerAllowP2P[f.fp];
+  }
+  persist();render();showToast(`已移除联系人「${f.localNick||f.name}」`);
+}
+async function refreshMobileContact(contactId){
+  const f=friend(contactId);if(!f||!f.real||f.group)return;
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  if(cur.kind==='local'){
+    if(window.MobileNet&&f.fp){MobileNet.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.localNick||f.name,allowP2P:true});MobileNet.connectPeer(f.fp);sendMobileLocalIdExchange(f.fp,true);}
+    showToast('正在重新发起本地 P2P 直连握手…');
+    return;
+  }
+  const nick=f.cloudNick||f.name;
+  if(!nick)return;
+  showToast(`正在查询「${nick}」最新状态…`);
+  try{
+    const res=await fetchWithTimeout(`${API}/registry/search?nick=${encodeURIComponent(nick)}`);
+    const data=await res.json().catch(()=>null);
+    if(!res.ok||!data||!data.ok)throw new Error((data&&data.error)||`HTTP ${res.status}`);
+    const match=(data.matches||[]).find(m=>m&&m.fp===f.fp)||(data.matches||[])[0];
+    if(!match){
+      f.online=false;f.mode='对方暂未公开在线';persist();renderContacts();
+      showToast(`当前服务器未搜到「${nick}」（对方可能未上线或已改名）`,true);
+      return;
+    }
+    f.online=!!match.online;
+    if(f.online&&f.mode==='离线')f.mode='服务器加密中继';
+    state.searchMatches=[{...match,nick}];
+    persist();renderContacts();
+    openFriendRequest(0,{refresh:true});
+  }catch(err){showToast(`刷新失败：${formatNetworkError(err,API)}`,true);}
 }
 function render(){
   const nav=document.querySelector('.bottom-nav');
@@ -910,10 +973,27 @@ function onMobileFriendAdd(fp,from){
   if(!targetWs||targetWs.kind!=='cloud')return;
   const list=targetWs.id===state.activeWsId?state.friends:(targetWs.friends||(targetWs.friends=[]));
   const sessMap=targetWs.id===state.activeWsId?state.sessions:(targetWs.sessions||(targetWs.sessions={}));
-  if(list.some(x=>x&&x.fp===fp))return;
+  const existing=list.find(x=>x&&x.fp===fp);
+  if(existing){
+    // 好友重连/换路由号后重新添加：无损刷新 code/pub/昵称并保留全部历史消息，自动冲刷本地待发队列
+    existing.code=from.code;
+    existing.pub=from.pub;
+    if(from.nick){existing.cloudNick=from.nick;if(!existing.localNick)existing.name=from.nick;}
+    existing.online=true;
+    existing.mode='服务器加密中继';
+    existing.serverUrl=API;
+    const localPeer=wss.local&&wss.local.friends&&wss.local.friends.find(x=>x&&x.fp===fp);
+    if(localPeer){localPeer.code=from.code;localPeer.pub=from.pub;}
+    if(!sessMap[existing.id])sessMap[existing.id]={unread:0,last:'已更新对方最新路由',time:nowTime(),lastTs:Date.now(),messages:[]};
+    MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:existing.name,allowP2P:state.activeWsId==='local'});
+    persist();render();
+    flushMobileOutbox(fp,false).catch(()=>{});
+    showToast(`已更新「${existing.cloudNick||existing.name}」的最新路由地址`);
+    return;
+  }
   const id='remote-'+String(fp).replace(/[^A-Z0-9]/gi,'').slice(0,20);
   const f={id,name:from.nick||'新联系人',localNick:null,cloudNick:from.nick||'新联系人',serverUrl:API,localExchanged:false,online:true,mode:'服务器加密中继',sign:'已通过验证码建立连接',fp,code:from.code,pub:from.pub,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
-  list.push(f);sessMap[id]={unread:0,last:'已添加好友，等待消息',time:nowTime(),messages:[]};
+  list.push(f);sessMap[id]=sessMap[id]||{unread:0,last:'已添加好友，等待消息',time:nowTime(),lastTs:Date.now(),messages:[]};
   // 铁律 4：云端联系人严格禁 P2P 且绝不自动发送本地身份（id-exchange）
   MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:f.name,allowP2P:false});
   persist();render();showToast(`收到「${f.name}」的好友请求`);
@@ -1188,11 +1268,24 @@ function applyLightboxTransform(box){
 function renderContacts(){
   const root=document.getElementById('view-contacts'),people=state.friends.filter(f=>!f.group),groups=state.friends.filter(f=>f.group);
   const list=state.contactFilter==='friends'?people:state.contactFilter==='groups'?groups:state.friends;
-  const selected=friend(state.contactId)||list[0];
-  if(selected)state.contactId=selected.id;
-  root.innerHTML=`<div class="qq-search-bar"><button class="qq-search-pill" type="button" data-action="open-search">🔍 搜索${state.activeWsId==='local'?'本地联系人':'当前服务器成员'}</button><button class="qq-add-btn" type="button" data-action="add-contact" aria-label="添加">＋</button></div><div class="filter-row qq-tabs">${[['all','全部 '+state.friends.length],['friends','好友 '+people.length],['groups','群聊 '+groups.length]].map(([k,t])=>`<button class="filter ${state.contactFilter===k?'active':''}" type="button" data-contact-filter="${k}">${t}</button>`).join('')}</div>${list.length?`<div class="contact-list qq-flat-list">${list.map(f=>`<button class="contact-card qq-row ${selected&&selected.id===f.id?'selected':''}" type="button" data-contact="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.localNick||f.name)}</span><span class="item-sub"><span class="online-dot ${f.online?'on':''}" style="display:inline-block;vertical-align:middle;margin-right:4px"></span>${f.group?((f.members||[]).length+1)+' 人':esc(f.online?'在线':'离线')}${f.sign?' · '+esc(f.sign):''}</span></span></button>`).join('')}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${state.activeWsId==='local'?'本地账户暂无好友 · 从云端好友资料页点「加入本地账户」即可直连':'暂无联系人 · 点击右上「＋」搜索或自举添加'}</p></div>`}${selected?contactDetail(selected):''}`;
+  const selected=list.find(f=>f.id===state.contactId)||list[0]||null;
+  state.contactId=selected?selected.id:null;
+  const isLocal=state.activeWsId==='local';
+  const displayNameOf=f=>isLocal?(f.localNick||f.name):(f.cloudNick||f.name);
+  const emptyMsg=state.contactFilter==='groups'?'暂无群聊':(isLocal?'本地账户暂无好友 · 从云端好友资料页点「加入本地账户」即可直连':'暂无联系人 · 点击右上「＋」搜索或自举添加');
+  root.innerHTML=`<div class="qq-search-bar"><button class="qq-search-pill" type="button" data-action="open-search">🔍 搜索${isLocal?'本地联系人':'当前服务器成员'}</button><button class="qq-add-btn" type="button" data-action="add-contact" aria-label="添加">＋</button></div><div class="filter-row qq-tabs">${[['all','全部 '+state.friends.length],['friends','好友 '+people.length],['groups','群聊 '+groups.length]].map(([k,t])=>`<button class="filter ${state.contactFilter===k?'active':''}" type="button" data-contact-filter="${k}">${t}</button>`).join('')}</div>${list.length?`<div class="contact-list qq-flat-list">${list.map(f=>`<button class="contact-card qq-row ${selected&&selected.id===f.id?'selected':''}" type="button" data-contact="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(displayNameOf(f))}${f.selfDevice?'<small class="badge">自有设备</small>':''}</span><span class="item-sub"><span class="online-dot ${f.online?'on':''}" style="display:inline-block;vertical-align:middle;margin-right:4px"></span>${f.group?((f.members||[]).length+1)+' 人':esc(f.online?(f.mode||'在线'):'离线')}${f.sign?' · '+esc(f.sign):''}</span></span><span class="item-chevron">›</span></button>`).join('')}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${emptyMsg}</p></div>`}${selected?contactDetail(selected):''}`;
 }
-function contactDetail(f){const s=state.sessions[f.id],posts=f.space?.posts||[];return `<div class="section-label">选中联系人</div><article class="card detail-card"><div class="profile-hero">${avatar(f)}<div><h2>${esc(f.localNick||f.name)}</h2><p>${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.online?f.mode:'离线')}</p></div></div><div class="detail-actions">${s?'<button class="detail-button dark" type="button" data-chat="'+f.id+'">发消息</button>':''}${!f.group?'<button class="detail-button" type="button" data-space="'+f.id+'">查看空间</button>':''}${s?'<button class="detail-button" type="button" data-file-session="'+f.id+'">会话文件</button>':''}${!f.group&&state.activeWsId!=='local'&&f.fp?'<button class="detail-button" type="button" data-action="promote-to-local" data-fp="'+esc(f.fp)+'">加入本地账户</button>':''}</div>${f.group?'<div class="section-label">群成员</div><div class="info-list">'+(f.members||[]).map(m=>'<div class="info-row"><span>'+esc(m)+'</span><span>群成员</span></div>').join('')+'</div>':'<div class="section-label">本地身份层</div><div class="info-list"><div class="info-row"><span>本地自称</span><span>'+esc(f.localNick||f.name)+(f.localExchanged?' · 已交换 ✓':' · 待交换')+'</span></div><div class="info-row"><span>本地指纹（fp）</span><span>'+esc(f.fp||'未交换')+'</span></div></div><div class="section-label">云端绑定层</div><div class="info-list"><div class="info-row"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="info-row"><span>所属服务器</span><span>'+esc(f.serverUrl||API)+'</span></div><div class="info-row"><span>在线状态</span><span>'+esc(f.online?f.mode:'离线')+'</span></div></div><div class="section-label">空间动态</div>'+(posts.length?posts.map(p=>'<div class="post">'+esc(p.text||'')+'<small>'+esc(p.t||'')+'</small></div>').join(''):'<div class="empty">还没有动态</div>')}</article>`}
+function contactDetail(f){
+  const posts=f.space?.posts||[];
+  const wss=ensureMobileWorkspaces();
+  const isLocal=state.activeWsId==='local';
+  const alreadyLocal=!!(wss.local&&wss.local.friends&&f.fp&&wss.local.friends.some(x=>x&&x.fp===f.fp));
+  const titleName=isLocal?(f.localNick||f.name):(f.cloudNick||f.name);
+  const localNickText=f.localExchanged&&f.localNick?`${esc(f.localNick)} · 已交换 ✓`:(isLocal?`${esc(f.localNick||f.name)} · 等待交换`:'未交换（加入本地账户后交换）');
+  const srvLabel=f.serverUrl?friendlyServerLabel(f.serverUrl):(isLocal?'仅本地直连':friendlyServerLabel(API));
+  const promoteBtn=!f.group&&!isLocal&&f.fp?(alreadyLocal?`<button class="detail-button promoted" type="button" data-action="open-in-local" data-fp="${esc(f.fp)}">已在本地 ✓ · 去直连</button>`:`<button class="detail-button" type="button" data-action="promote-to-local" data-fp="${esc(f.fp)}">加入本地账户</button>`):'';
+  return `<div class="section-label" id="contactDetailAnchor">联系人档案</div><article class="card detail-card"><div class="profile-hero">${avatar(f)}<div style="min-width:0;flex:1"><h2>${esc(titleName)}</h2><p class="contact-mode-line"><span class="online-dot ${f.online?'on':''}"></span>${f.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f.online?f.mode:'离线')}</p></div></div><div class="detail-actions"><button class="detail-button dark" type="button" data-chat="${esc(f.id)}">发消息</button>${!f.group?`<button class="detail-button" type="button" data-space="${esc(f.id)}">查看空间</button>`:''}<button class="detail-button" type="button" data-file-session="${esc(f.id)}">会话文件</button>${promoteBtn}${!f.group?`<button class="detail-button subtle" type="button" data-action="refresh-contact" data-contact-id="${esc(f.id)}">${isLocal?'重连 P2P':'刷新路由'}</button>`:''}<button class="detail-button danger" type="button" data-action="remove-contact" data-contact-id="${esc(f.id)}">移除联系人</button></div>${f.group?'<div class="section-label">群成员</div><div class="info-list">'+(f.members||[]).map(m=>'<div class="info-row"><span>'+esc(m)+'</span><span>群成员</span></div>').join('')+'</div>':'<div class="section-label">本地身份层</div><div class="info-list"><div class="info-row"><span>本地自称</span><span>'+localNickText+'</span></div><div class="info-row"><span>本地指纹（fp）</span><span class="mono-copy" data-action="copy-fp" data-fp="'+esc(f.fp||'')+'">'+esc(f.fp||'未交换')+'</span></div></div><div class="section-label">云端绑定层</div><div class="info-list"><div class="info-row"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="info-row"><span>所属服务器</span><span>'+esc(srvLabel)+'</span></div><div class="info-row"><span>在线状态</span><span>'+esc(f.online?f.mode:'离线')+'</span></div></div><div class="section-label">空间动态</div>'+(posts.length?posts.map(p=>'<div class="post">'+esc(p.text||'')+'<small>'+esc(p.t||'')+'</small></div>').join(''):'<div class="empty">还没有动态</div>')}</article>`;
+}
 function renderSpace(){
   const root=document.getElementById('view-space'),people=state.friends.filter(f=>!f.group),selected=state.spaceId==='me'?state.me:friend(state.spaceId)||state.me,isMe=state.spaceId==='me';
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
@@ -1258,7 +1351,16 @@ function openSearch(){
   state.searchMatches=[];
   if(cur.kind==='local'){
     const items=(state.friends||[]).filter(f=>f&&f.real);
-    openModal(`<div class="modal-top"><h2>本地联系人查找</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>本地账户仅在已放行进入本机的联系人中查找，不向任何云服务器发请求。</p>${items.length?`<div class="search-results">${items.map(f=>`<button class="search-result" type="button" data-chat="${esc(f.id)}" data-action="close-modal" style="width:100%;text-align:left">${avatar(f)}<div class="item-main"><div class="item-title">${esc(f.localNick||f.name)}</div><small>本地 P2P 信任好友</small></div></button>`).join('')}</div>`:'<div class="empty">本地账户暂无联系人；可先从云端好友资料页「加入本地账户」</div>'}`);
+    openModal(`<div class="modal-top"><h2>本地联系人查找</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>本地账户仅在已放行进入本机的联系人中查找，不向任何云服务器发请求。</p>${items.length?`<input id="localSearchFilter" placeholder="输入昵称过滤本地联系人…" style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--card-soft);margin-bottom:8px"><div id="localSearchList" class="search-results">${items.map(f=>`<button class="search-result" type="button" data-chat="${esc(f.id)}" data-local-name="${esc((f.localNick||f.name||'').toLowerCase())}" style="width:100%;text-align:left">${avatar(f)}<div class="item-main"><div class="item-title">${esc(f.localNick||f.name)}</div><small>本地 P2P 信任好友 · 点击进入聊天</small></div></button>`).join('')}</div>`:'<div class="empty">本地账户暂无联系人；可先从云端好友资料页「加入本地账户」</div>'}`);
+    const filterInp=document.getElementById('localSearchFilter');
+    if(filterInp){
+      filterInp.addEventListener('input',()=>{
+        const q=filterInp.value.trim().toLowerCase();
+        document.querySelectorAll('#localSearchList [data-local-name]').forEach(el=>{
+          el.style.display=!q||el.dataset.localName.includes(q)?'':'none';
+        });
+      });
+    }
     return;
   }
   openModal(`<div class="modal-top"><h2>搜索成员</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>输入完整昵称，查询当前「${esc(friendlyServerLabel(API))}」中已自举的成员。</p><form class="modal-form" id="searchForm"><input id="searchNick" placeholder="完整昵称" required><button class="modal-primary" type="submit">搜索当前服务器</button></form><div id="searchResults" class="search-results"></div>`);
@@ -1648,32 +1750,53 @@ async function loginAccount(event){
     showToast(`登录失败：${message}`,true);
   }
 }
-async function searchServer(){const q=document.getElementById('searchNick').value.trim(),box=document.getElementById('searchResults');if(!q)return;box.innerHTML='<div class="empty">正在查询…</div>';try{const response=await fetchWithTimeout(`${API}/registry/search?nick=${encodeURIComponent(q)}`);const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);state.searchMatches=(data.matches||[]).map(r=>({...r,nick:q}));box.innerHTML=state.searchMatches.length?state.searchMatches.map((r,i)=>{const isSelf=!!(state.me.fp&&r.fp===state.me.fp);const added=state.friends.some(f=>f.real&&f.fp===r.fp);const disabled=isSelf||added;const label=isSelf?'我自己':(added?'已添加':'添加好友');return `<div class="search-result" data-search-index="${i}"><div class="avatar">${esc(q.slice(0,1))}</div><div class="item-main"><div class="item-title">${esc(q)} <span class="online-dot ${r.online?'on':''}"></span></div><small>${r.online?'在线':'离线'} · ${isSelf?'当前本机在此服的马甲':'服务器已绑定身份，验证后再建立好友档案'}</small></div><button class="search-add${disabled?' done':''}" type="button" data-action="add-search-result" data-search-index="${i}"${disabled?' disabled':''}>${label}</button></div>`}).join(''):'<div class="empty">没有找到已自举成员</div>';updateHeader();}catch(error){const message=formatNetworkError(error,API);box.innerHTML=`<div class="empty">查询失败：${esc(message)}</div>`;showToast(message,true)}}
-function openFriendRequest(index){
+async function searchServer(){const q=document.getElementById('searchNick').value.trim(),box=document.getElementById('searchResults');if(!q)return;box.innerHTML='<div class="empty">正在查询…</div>';try{const response=await fetchWithTimeout(`${API}/registry/search?nick=${encodeURIComponent(q)}`);const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);state.searchMatches=(data.matches||[]).map(r=>({...r,nick:q}));box.innerHTML=state.searchMatches.length?state.searchMatches.map((r,i)=>{const isSelf=!!(state.me.fp&&r.fp===state.me.fp);const added=state.friends.some(f=>f.real&&f.fp===r.fp);const disabled=isSelf;const label=isSelf?'我自己':(added?'刷新路由':'添加好友');return `<div class="search-result" data-search-index="${i}"><div class="avatar">${esc(q.slice(0,1))}</div><div class="item-main"><div class="item-title">${esc(q)} <span class="online-dot ${r.online?'on':''}"></span></div><small>${r.online?'在线':'离线'} · ${isSelf?'当前本机在此服的马甲':(added?'已在联系人中，点右侧可刷新其最新路由号':'服务器已绑定身份，验证后再建立好友档案')}</small></div><button class="search-add${isSelf?' done':(added?' refresh':'')}" type="button" data-action="add-search-result" data-search-index="${i}"${disabled?' disabled':''}>${label}</button></div>`}).join(''):'<div class="empty">没有找到已自举成员</div>';updateHeader();}catch(error){const message=formatNetworkError(error,API);box.innerHTML=`<div class="empty">查询失败：${esc(message)}</div>`;showToast(message,true)}}
+function openFriendRequest(index,{refresh=false}={}){
   const r=state.searchMatches[index];
   if(!r)return;
-  if(state.friends.some(f=>f.real&&f.fp===r.fp)){showToast('该联系人已经添加');return}
-  openModal(`<div class="modal-top"><h2>添加 ${esc(r.nick||'联系人')}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${r.online?'对方当前在线。':'对方当前离线，验证成功后请求会暂存。'}<br>请输入对方自举时设置的加好友验证码；对方未设置验证码时可留空。</p><form class="modal-form" id="friendAddForm" data-search-index="${index}"><input id="friendVc" placeholder="对方提供的验证码（可留空）" autocomplete="one-time-code"><button class="modal-primary" type="submit">验证并添加</button></form><div id="friendAddStatus" class="empty" hidden></div>`);
+  const existing=state.friends.find(f=>f.real&&f.fp===r.fp);
+  const isRefresh=refresh||!!existing;
+  openModal(`<div class="modal-top"><h2>${isRefresh?'刷新联系人路由：':'添加 '}${esc(r.nick||'联系人')}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${isRefresh?'该联系人已在列表中；验证后将更新对方最新路由地址并保留全部历史聊天记录。':(r.online?'对方当前在线。':'对方当前离线，验证成功后请求会暂存。')}<br>请输入对方自举时设置的加好友验证码；对方未设置验证码时可留空。</p><form class="modal-form" id="friendAddForm" data-search-index="${index}"><input id="friendVc" placeholder="对方提供的验证码（可留空）" autocomplete="one-time-code"><button class="modal-primary" type="submit">${isRefresh?'验证并刷新路由':'验证并添加'}</button></form><div id="friendAddStatus" class="empty" hidden></div>`);
 }
 async function sendFriendRequest(event){
   event.preventDefault();
   const index=Number(event.target.dataset.searchIndex),r=state.searchMatches[index],vc=document.getElementById('friendVc').value.trim(),button=event.target.querySelector('button[type="submit"]'),status=document.getElementById('friendAddStatus');
   if(!r)return;
+  const existing=state.friends.find(x=>x&&x.fp===r.fp);
   button.disabled=true;button.textContent='正在验证…';status.hidden=false;status.textContent='正在向服务器验证联系人…';
   try{
-    const verifyResponse=await fetch(`${API}/registry/verify`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nick:r.nick,vc})});
+    const verifyResponse=await fetchWithTimeout(`${API}/registry/verify`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nick:r.nick,vc})});
     const verified=await verifyResponse.json();
     if(!verifyResponse.ok||!verified.ok)throw new Error(verified.error||`HTTP ${verifyResponse.status}`);
     status.textContent='验证码正确，正在发送好友请求…';
     const notifyResponse=await mobFetch(`${API}/signal/notify-add`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fromFp:state.me.fp,fromCode:state.me.code||null,fromNick:state.me.name,fromPub:state.me.pub||null,toNick:r.nick,vc})});
     const notified=await notifyResponse.json();
     if(!notifyResponse.ok||!notified.ok)throw new Error(notified.error||`HTTP ${notifyResponse.status}`);
-    const id=`remote-${r.fp.replace(/[^A-Z0-9]/gi,'').slice(0,20)}`;
-    const f={id,name:verified.nick||r.nick,localNick:null,cloudNick:verified.nick||r.nick,serverUrl:API,localExchanged:false,online:!!r.online,mode:'服务器加密中继',sign:'已通过验证码建立连接',fp:r.fp,code:verified.code,pub:verified.pub,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
-    state.friends=state.friends.filter(x=>x.fp!==r.fp);state.friends.push(f);state.sessions[id]={unread:0,last:'已添加好友，等待消息',time:nowTime(),messages:[]};
+    const id=existing?existing.id:`remote-${r.fp.replace(/[^A-Z0-9]/gi,'').slice(0,20)}`;
+    let f;
+    if(existing){
+      existing.cloudNick=verified.nick||r.nick;
+      if(!existing.localNick)existing.name=existing.cloudNick;
+      existing.code=verified.code;
+      existing.pub=verified.pub;
+      existing.online=!!r.online;
+      existing.mode='服务器加密中继';
+      existing.serverUrl=API;
+      f=existing;
+      const wss=ensureMobileWorkspaces();
+      const lf=wss.local&&wss.local.friends&&wss.local.friends.find(x=>x&&x.fp===r.fp);
+      if(lf){lf.code=verified.code;lf.pub=verified.pub;}
+      if(!state.sessions[id])state.sessions[id]={unread:0,last:'已刷新对方路由地址',time:nowTime(),lastTs:Date.now(),messages:[]};
+    }else{
+      f={id,name:verified.nick||r.nick,localNick:null,cloudNick:verified.nick||r.nick,serverUrl:API,localExchanged:false,online:!!r.online,mode:'服务器加密中继',sign:'已通过验证码建立连接',fp:r.fp,code:verified.code,pub:verified.pub,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
+      state.friends.push(f);
+      state.sessions[id]=state.sessions[id]||{unread:0,last:'已添加好友，等待消息',time:nowTime(),lastTs:Date.now(),messages:[]};
+    }
     if(window.MobileNet){MobileNet.registerPeer(r.fp,{code:verified.code,pub:verified.pub,name:f.name,allowP2P:false});}
-    persist();state.searchMatches=[];closeModal();state.chatId=id;setPage('chat');showToast(`已添加「${f.name}」为好友`);
-  }catch(error){status.textContent=error.message==='wrong vc'?'验证码不正确，请核对后重试':`添加失败：${error.message}`;button.disabled=false;button.textContent='验证并添加';showToast('好友验证失败',true)}
+    persist();state.searchMatches=[];closeModal();state.chatId=id;setPage('chat');
+    if(existing)flushMobileOutbox(r.fp,false).catch(()=>{});
+    showToast(existing?`已刷新「${f.cloudNick||f.name}」的最新路由地址`:`已添加「${f.name}」为好友`);
+  }catch(error){status.textContent=error.message==='wrong vc'?'验证码不正确，请核对后重试':`添加失败：${formatNetworkError(error,API)}`;button.disabled=false;button.textContent=existing?'验证并刷新路由':'验证并添加';showToast('好友验证失败',true)}
 }
 async function saveBootstrap(event){
   event.preventDefault();const nick=document.getElementById('bootstrapNick').value.trim(),vc=document.getElementById('bootstrapVc').value.trim(),button=event.target.querySelector('button[type="submit"]');
@@ -1793,6 +1916,13 @@ function handleAction(target){
   if(action==='remove-cloud-ws')return removeMobileCloudWorkspace(target.dataset.wsId);
   if(action==='open-cur-acct-settings')return openCurrentAccountSettings();
   if(action==='promote-to-local')return promoteMobileFriendToLocal(target.dataset.fp);
+  if(action==='open-in-local')return openPromotedFriendInLocal(target.dataset.fp);
+  if(action==='remove-contact')return removeMobileContact(target.dataset.contactId);
+  if(action==='refresh-contact')return refreshMobileContact(target.dataset.contactId);
+  if(action==='copy-fp'){
+    if(target.dataset.fp){navigator.clipboard?.writeText?.(target.dataset.fp).catch(()=>{});showToast('已复制本地指纹');}
+    return;
+  }
   if(action==='account-switch')return openAccountSwitch();
   if(action==='switch-local-account')return switchMobileAccount(target.dataset.accountId);
   if(action==='create-local-account')return createMobileAccount();
@@ -1847,8 +1977,23 @@ document.addEventListener('click',event=>{
   const target=event.target.closest('[data-action],[data-nav],[data-chat],[data-contact],[data-space],[data-file-filter],[data-contact-filter],[data-file-session]');
   if(!target)return;
   if(target.dataset.nav){if(!state.authenticated)return showToast('请先注册或登录',true);return setPage(target.dataset.nav)}
-  if(target.dataset.chat){state.chatId=target.dataset.chat;const f=friend(state.chatId),s=state.sessions[state.chatId];const unreadIds=(s?.messages||[]).filter(message=>message.who==='them'&&!message.read&&message.mid).map(message=>message.mid);if(s){s.unread=0;(s.messages||[]).forEach(message=>{if(message.who==='them')message.read=true})}setPage('chat');if(f?.real&&window.MobileNet){MobileNet.connectPeer(f.fp);if(unreadIds.length)MobileNet.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{})}persist();return}
-  if(target.dataset.contact){state.contactId=target.dataset.contact;renderContacts();return}
+  if(target.dataset.chat){
+    if(target.closest('#modalRoot'))closeModal();
+    state.chatId=target.dataset.chat;
+    const f=friend(state.chatId);
+    const s=state.sessions[state.chatId]||(state.sessions[state.chatId]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+    const unreadIds=(s?.messages||[]).filter(message=>message.who==='them'&&!message.read&&message.mid).map(message=>message.mid);
+    if(s){s.unread=0;(s.messages||[]).forEach(message=>{if(message.who==='them')message.read=true})}
+    setPage('chat');
+    if(f?.real&&window.MobileNet){MobileNet.connectPeer(f.fp);if(unreadIds.length)MobileNet.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{})}
+    persist();return;
+  }
+  if(target.dataset.contact){
+    state.contactId=target.dataset.contact;
+    renderContacts();
+    setTimeout(()=>{document.getElementById('contactDetailAnchor')?.scrollIntoView({behavior:'smooth',block:'nearest'});},40);
+    return;
+  }
   if(target.dataset.space){state.spaceId=target.dataset.space;setPage('space');return}
   if(target.dataset.fileFilter){state.fileFilter=target.dataset.fileFilter;renderFiles();return}
   if(target.dataset.fileSession){state.fileFilter=target.dataset.fileSession;setPage('files');return}

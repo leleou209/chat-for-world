@@ -6,6 +6,13 @@
 
 ### 2026-11-27
 
+- **建构 152 · 移动端联系人全量缺陷清剿与本地化双端 E2E 测试落地（旧路由号无损刷新 + 筛选无残留 + 一键移除/去本地直连 + 本地查找实时过滤）**（局部验证）
+  - **9 项移动端联系人核心缺陷修复（`mobile/app.js`、`mobile/styles.css`、`client/renderer/js/app.js`）**：
+    - **根治好友旧路由号死锁与消息清零**：`onMobileFriendAdd()`（与桌面端 `netOnFriendAdd()`）遇到同 `fp` 好友重加时不再静默丢弃，改为无损刷新 `code`/`pub`/昵称并立即冲刷本地待发队列（保留全部历史聊天记录）；云端搜索对已添加好友提供可点击的「刷新路由」按钮（替代原禁用态「已添加」），并在资料页新增「刷新路由 / 重连 P2P」入口，解决服务端重置或好友换号后双方永久失联问题。
+    - **修复筛选残留与弹窗不关**：`renderContacts()` 改为仅在当前筛选子集 `list` 中选取 `selected`，彻底消除切至「群聊 0」仍残留好友详情卡的错位；修复本地查找弹窗点击联系人后因 `data-chat` 早返回未调用 `closeModal()` 导致的弹窗遮挡，并新增 `#localSearchFilter` 本地实时过滤输入框。
+    - **补齐联系人全生命周期操作与两层档案精度**：新增「移除联系人」（仅清理当前工作区，绝不误伤本地账户已放行好友）；「发消息」按钮不再因会话未初始化而消失；「加入本地账户」后即时重渲染翻转为「已在本地 ✓ · 去直连」支持一键直跳本地 P2P 会话；未完成本地身份交换前「本地自称」如实显示「未交换（加入本地账户后交换）」，「所属服务器」改为友好名称显示，指纹支持一键点击复制；点选联系人自动平滑滚动定位至档案卡。
+  - **全本地离线双客户端测试链（`scripts/test-mobile-contacts-local.mjs`）**：启动独立本地微服务器（`server/node-server.mjs`）+ 双无头移动端（Alice & Bob），零触碰公网生产服完成 5 步全链路回归全绿，配合语法检查、`check-plan`、`check-terminology`（0 违规）及全套单测全绿。
+
 - **建构 151 · 跨服务器双向联邦连通根治（Cloudflare ↔ 新加坡 `AdminDO` 跨 PoP 持久化联邦）+ 服务端重置后客户端旧号自愈 + 手机/平板/桌面三端视觉美化精修**（局部验证）
   - **服务器间双向连通根治（`server/wrangler.toml`、`server/src/admin-do.js`、`server/src/federation.js`）**：
     - 定位并修复 Cloudflare 官方集群缺失 `federation` 模块（此前 `/federation/*` 全量 404、`nodeId: "local-unit"`）且原有 `WeakMap` 内存状态无法在 Cloudflare 多 PoP Isolate 间持久化的根因：`AdminDO` 新增内部 `/admin/federation/state` KV 持久化端点（复用已迁移的 `v2` DO，零新增迁移），`federation.js` 支持 `CFW_PEERS` 环境变量种子邻居 + `AdminDO` 读写持久化 + `sync-routes` 返回逐节点 RTT 与状态诊断；生产配置 `[env.production.vars]` 正式启用 `CFW_NODE_ID=cf-official`、`CFW_MODULES=center,federation`、`CFW_PEERS=sg-edge=https://cfw-sg.47.79.233.21.sslip.io:5076` 并完成线上发布（Version `973257f6-99e8-4efb-bd28-44a35c3b39d7`）。

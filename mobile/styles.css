@@ -141,6 +141,12 @@ body.in-chat .composer{bottom:env(safe-area-inset-bottom)}
 .reply-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:4px;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:12px;font-size:12px;color:var(--ink)}
 .reply-banner span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reply-banner button{width:24px;height:24px;border-radius:50%;background:var(--bg);color:var(--muted);font-size:13px;flex:none}
+.detail-button.promoted{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}
+.detail-button.subtle{background:var(--card-soft);color:var(--muted);border:1px solid var(--line)}
+.detail-button.danger{background:var(--danger-soft);color:var(--danger);border:1px solid #fecaca}
+.contact-mode-line{display:flex;align-items:center;gap:5px}
+.mono-copy{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;color:var(--accent-ink);cursor:pointer;word-break:break-all}
+.search-add.refresh{background:var(--accent-soft);color:var(--accent-ink);border:1px solid var(--line-active)}
 .modal-form + .modal-secondary,.modal-primary + .modal-secondary,.modal-secondary + .modal-secondary{margin-top:8px}
 
 /* 平板宽屏居中优雅适配（防止 2064x3096 平板横向拉成超长白条） */
