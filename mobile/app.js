@@ -30,6 +30,14 @@ function mobileVaultWrite(key,val){
     }
   }catch(e){}
 }
+function mobileVaultDelete(key){
+  localStorage.removeItem(key);
+  try{
+    if(window.CfwNative&&typeof window.CfwNative.vaultDelete==='function'){
+      window.CfwNative.vaultDelete(mobileVaultKey(key));
+    }
+  }catch(e){}
+}
 function readAccountRegistry(){
   try{
     const raw=JSON.parse(mobileVaultRead(ACCOUNTS_KEY)||'null');
@@ -446,15 +454,20 @@ async function hydrateMobileAttachments(){
   state.files.forEach(file=>{if(!file.fileId||file.data)return;jobs.push(readMobileAttachment(file.fileId).then(record=>{if(record)file.data=record.dataUrl}).catch(()=>{}))});
   await Promise.all(jobs);render();
 }
-function loadPersisted(){try{const saved=JSON.parse(mobileVaultRead(STATE_KEY)||'null');if(!saved||![2,3].includes(saved.version))return;if(saved.me)state.me={...state.me,...saved.me,fp:saved.me.fp||state.me.fp};if(Array.isArray(saved.servers))state.servers=saved.servers;state.authenticated=!!(state.me.name&&state.me.code);if(Array.isArray(saved.friends))state.friends=saved.friends.filter(f=>f&&f.real);if(saved.sessions)state.sessions=saved.sessions;if(Array.isArray(saved.files))state.files=saved.files;if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&& (task.kind==='message'||task.kind==='attachment') && task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}))}catch(e){localStorage.removeItem(STATE_KEY)}}
+function loadPersisted(){try{const saved=JSON.parse(mobileVaultRead(STATE_KEY)||'null');if(!saved||![2,3].includes(saved.version))return;if(saved.me)state.me={...state.me,...saved.me,fp:saved.me.fp||state.me.fp};if(Array.isArray(saved.servers))state.servers=saved.servers;state.authenticated=!!(state.me.localNick||state.me.name);if(Array.isArray(saved.friends))state.friends=saved.friends.filter(f=>f&&f.real);if(saved.sessions)state.sessions=saved.sessions;if(Array.isArray(saved.files))state.files=saved.files;if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&& (task.kind==='message'||task.kind==='attachment') && task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}))}catch(e){mobileVaultDelete(STATE_KEY)}}
 function setPage(page){state.page=page;if(page!=='chat')state.chatId=null;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));render();window.scrollTo({top:0,behavior:'smooth'})}
 function ensureMobileWorkspaces(){
   if(state.workspaces&&state.workspaces.local)return state.workspaces;
-  const localWs={id:'local',kind:'local',name:state.me.localNick||state.me.name||'本地账户',space:{sign:state.me.sign||'',posts:[]},friends:[],sessions:{}};
-  const cloudId='cloud:0';
-  const cloudWs={id:cloudId,kind:'cloud',serverUrl:API,cloudNick:state.me.name||'',code:state.me.code||null,credentialCode:state.me.credentialCode||null,space:{sign:state.me.sign||'',posts:[]},friends:state.friends||[],sessions:state.sessions||{}};
-  state.workspaces={local:localWs,[cloudId]:cloudWs};
-  state.activeWsId=state.authenticated?cloudId:'local';
+  const localWs={id:'local',kind:'local',name:state.me.localNick||state.me.name||'本地账户',space:{sign:state.me.sign||'',posts:[]},friends:state.me.code?[]:(state.friends||[]),sessions:state.me.code?{}:(state.sessions||{})};
+  const wss={local:localWs};
+  if(state.me.code){
+    const cloudId='cloud:0';
+    wss[cloudId]={id:cloudId,kind:'cloud',serverUrl:API,cloudNick:state.me.name||'',code:state.me.code,credentialCode:state.me.credentialCode||null,space:{sign:state.me.sign||'',posts:[]},friends:state.friends||[],sessions:state.sessions||{}};
+    state.activeWsId=cloudId;
+  }else{
+    state.activeWsId='local';
+  }
+  state.workspaces=wss;
   return state.workspaces;
 }
 function renderMobileWsBar(){
@@ -686,8 +699,16 @@ function onMobileFriendAdd(fp,from){
 }
 function onMobileSpace(fp,space){const f=mobileFriendByFp(fp);if(!f||!space)return;f.space={...(f.space||{}),...space};persist();}
 function onMobileSpaceReq(fp){if(!MobileNet||!state.me.code)return;MobileNet.sendTo(fp,{t:'space',space:{sign:state.me.sign||'未设置签名',posts:[]}}).catch(()=>{});}
-async function startMobileNetwork(){
+async function startMobileNetwork({registerIfMissing=false}={}){
   if(!state.authenticated||!window.MobileNet)return;
+  if(!state.me.code&&!registerIfMissing){
+    try{
+      const id=await MobileNet.ensureIdentity();
+      state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
+      persist();
+    }catch(e){}
+    return;
+  }
   try{
     const id=await MobileNet.ensureIdentity();
     state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
@@ -728,10 +749,10 @@ function renderWelcome(){
   document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view==='chat'));
   const root=document.getElementById('view-chat');
   if(welcomeMode==='login'){
-    root.innerHTML=`<div class="welcome-page"><div class="welcome-card"><img src="${mascot}" alt="泡泡鲸" class="welcome-mascot"><p class="eyebrow">已有账号</p><h1>登录你的身份</h1><p class="welcome-copy">使用注册时设置的密码恢复端到端密钥。密码不会保存到本机或服务器。</p><form class="modal-form" id="loginForm"><label for="loginNick">昵称</label><input id="loginNick" minlength="2" maxlength="16" placeholder="你的公开昵称" required autocomplete="username"><label for="loginPassword">登录密码</label><input id="loginPassword" type="password" minlength="8" placeholder="至少 8 位" required autocomplete="current-password"><button class="modal-primary" type="submit">验证并登录</button></form><button class="modal-secondary" type="button" data-action="welcome-register">返回注册</button><p class="welcome-note">只有设置过恢复密码的账号才能在新设备登录；旧账号请先在已登录设备补设。</p></div></div>`;
+    root.innerHTML=`<div class="welcome-page"><div class="welcome-card"><img src="${mascot}" alt="泡泡鲸" class="welcome-mascot"><h1>登录云端账号</h1><form class="modal-form" id="loginForm"><label for="loginNick">昵称</label><input id="loginNick" minlength="2" maxlength="16" placeholder="云端昵称" required autocomplete="username"><label for="loginPassword">12 位身份码凭证 / 恢复密码</label><input id="loginPassword" type="password" minlength="8" placeholder="如 CFW7-3K9M-2QX4" required autocomplete="current-password"><button class="modal-primary" type="submit">验证并登录</button></form><button class="modal-secondary" type="button" data-action="welcome-register">返回创建身份</button><button class="modal-secondary" type="button" data-action="open-local-backup">离线导入本地迁移包</button></div></div>`;
     return;
   }
-  root.innerHTML=`<div class="welcome-page"><div class="welcome-card"><img src="${mascot}" alt="泡泡鲸" class="welcome-mascot"><p class="eyebrow">首次使用</p><h1>先创建你的身份</h1><p class="welcome-copy">昵称会和路由号绑定。注册完成后，通讯录、空间和文件记录都只显示你的真实数据。</p><form class="modal-form" id="setupForm"><label for="setupNick">昵称</label><input id="setupNick" minlength="2" maxlength="16" placeholder="例如：泡泡鲸" required autocomplete="nickname"><label for="setupPassword">登录密码</label><input id="setupPassword" type="password" minlength="8" placeholder="至少 8 位，用于新设备恢复" required autocomplete="new-password"><label for="setupPasswordConfirm">确认密码</label><input id="setupPasswordConfirm" type="password" minlength="8" placeholder="再次输入登录密码" required autocomplete="new-password"><label for="setupVc">加好友验证码（可选）</label><input id="setupVc" placeholder="留空表示公开可添加" inputmode="numeric"><button class="modal-primary" type="submit">注册并进入</button></form><button class="modal-secondary" type="button" data-action="open-login">已有账号，使用密码登录</button><p class="welcome-note">密码只用于加密保存身份密钥；忘记密码无法恢复端到端聊天记录。</p></div></div>`;
+  root.innerHTML=`<div class="welcome-page"><div class="welcome-card"><img src="${mascot}" alt="泡泡鲸" class="welcome-mascot"><h1>创建身份</h1><form class="modal-form" id="setupForm"><label for="setupNick">昵称</label><input id="setupNick" minlength="2" maxlength="16" placeholder="2–16 个字符" required autocomplete="nickname"><label for="setupPassword">本地密码（至少 8 位，不上传）</label><input id="setupPassword" type="password" minlength="8" placeholder="至少 8 位" required autocomplete="new-password"><label for="setupPasswordConfirm">确认密码</label><input id="setupPasswordConfirm" type="password" minlength="8" placeholder="再次输入" required autocomplete="new-password"><label for="setupVc">加好友验证码（选填）</label><input id="setupVc" placeholder="留空表示公开可添加" inputmode="numeric"><button class="modal-primary" type="button" data-action="setup-local-only">仅建本地账户（暂不连云端）</button><button class="modal-secondary" type="submit">创建并注册到云端</button></form><button class="modal-secondary" type="button" data-action="open-login">已有云端账号 · 登录</button><button class="modal-secondary" type="button" data-action="open-local-backup">离线导入本地迁移包</button></div></div>`;
 }
 function renderChat(){
   const root=document.getElementById('view-chat');
@@ -939,7 +960,7 @@ function switchMobileServer(targetUrl){
   state.me.vc=target?.vc||null;
   state.me.bootstrapped=!!target?.bootstrapped;
   persist();
-  if(state.authenticated)startMobileNetwork();
+  if(state.authenticated)startMobileNetwork({registerIfMissing:true});
   return target||null;
 }
 function openSettings(){
@@ -962,6 +983,7 @@ function openCurrentAccountSettings(){
   openModal(`<div class="modal-top"><h2>${cur.kind==='local'?'本地账户设置':'当前云端账户设置'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${esc(routeText)} · 指纹 ${esc(state.me.fp||'—')}</p><div style="display:flex;flex-direction:column;gap:8px">${credButton}${cur.kind==='cloud'?'<button class="modal-secondary" type="button" data-action="open-bootstrap">✎ 修改云端昵称与自举验证码</button><button class="modal-secondary" type="button" data-action="open-devices">▣ 设备管理（2+2 槽位）</button><button class="modal-secondary" type="button" data-action="open-diagnostics">⌁ 连接诊断</button>':''}<button class="modal-secondary" type="button" data-action="open-local-backup">📦 本地密码迁移包（导出 / 离线导入）</button><button class="modal-secondary" type="button" data-action="account-switch">⇄ 本机多本地账户隔离</button></div>`);
 }
 function openAccountDrawer(){
+  if(!state.authenticated){showToast('请先创建或导入本地身份');return;}
   const root=document.getElementById('modalRoot');
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   const others=Object.values(wss).filter(w=>w.id!==state.activeWsId);
@@ -1044,7 +1066,10 @@ async function importMobileLocalBackup(event){
   try{
     const text=await file.text();
     const res=await MobileNet.importLocalBackup(text,pwd);
-    state.me={...state.me,fp:res.identity.fp,pub:res.identity.pub,deviceId:res.identity.deviceId,name:res.localNick||state.me.name};
+    const restoredNick=res.localNick||state.me.name||'本地账户';
+    state.me={...state.me,fp:res.identity.fp,pub:res.identity.pub,deviceId:res.identity.deviceId,name:restoredNick,localNick:restoredNick};
+    state.authenticated=true;
+    state.workspaces=null;
     if(Array.isArray(res.friends)){
       res.friends.forEach(fr=>{
         if(!fr||!fr.fp||state.friends.some(x=>x.fp===fr.fp))return;
@@ -1075,8 +1100,9 @@ async function saveRecovery(event){
 function resetLocalData(){
   window.MobileNet?.stop?.();
   window.MobileNet?.clearIdentityStorage?.();
-  localStorage.removeItem(STATE_KEY);localStorage.removeItem(FP_KEY);
-  state.authenticated=false;state.me={name:'',localNick:'',sign:'',code:null,credentialCode:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()};state.servers=[];state.friends=[];state.sessions={};state.files=[];closeModal();render();showToast('当前本地账户数据已清除，请重新注册');
+  mobileVaultDelete(STATE_KEY);mobileVaultDelete(FP_KEY);
+  state.workspaces=null;state.activeWsId='local';
+  state.authenticated=false;state.me={name:'',localNick:'',sign:'',code:null,credentialCode:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()};state.servers=[];state.friends=[];state.sessions={};state.files=[];closeModal();render();showToast('当前本地账户数据已清除');
 }
 function switchMobileAccount(targetId){
   const reg=readAccountRegistry();
@@ -1105,6 +1131,23 @@ function openAccountSwitch(){
   const rows=reg.accounts.map(a=>`<div class="info-row"><span><b>${esc(a.nick||a.label||a.id)}</b><br><small>${esc(a.fp||'尚未初始化密钥')}</small></span>${a.id===activeAccountId?'<span>当前</span>':`<button class="modal-secondary" type="button" data-action="switch-local-account" data-account-id="${esc(a.id)}" style="width:auto;padding:4px 10px">切换</button>`}</div>`).join('');
   openModal(`<div class="modal-top"><h2>本机多账户隔离</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>每个本地账户拥有独立的 X25519 密钥、好友库、聊天记录与附件库，切换不删旧数据、互不串号。</p><div class="info-list">${rows}</div><button class="modal-primary" type="button" data-action="create-local-account">新建本地独立账户</button><button class="modal-secondary" type="button" data-action="reset-local">仅清除当前账户并重注册</button>`);
 }
+async function setupLocalOnlyAccount(){
+  const nick=(document.getElementById('setupNick')?.value||'').trim();
+  const password=document.getElementById('setupPassword')?.value||'';
+  const confirm=document.getElementById('setupPasswordConfirm')?.value||'';
+  if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return}
+  if(password.length<8){showToast('本地密码至少需要 8 位',true);return}
+  if(password!==confirm){showToast('两次输入的密码不一致',true);return}
+  try{
+    const localIdentity=await MobileNet.ensureIdentity();
+    state.me={...state.me,name:nick,localNick:nick,fp:localIdentity.fp,pub:localIdentity.pub,deviceId:localIdentity.deviceId,code:null,credentialCode:null,bootstrapped:false};
+    state.authenticated=true;
+    state.workspaces=null;
+    state.activeWsId='local';
+    persist();render();
+    showToast('本地账户已创建（未连接任何云端服务器）');
+  }catch(error){showToast(`创建失败：${error.message}`,true)}
+}
 async function setupAccount(event){
   event.preventDefault();
   const nick=document.getElementById('setupNick').value.trim(),password=document.getElementById('setupPassword').value,confirm=document.getElementById('setupPasswordConfirm').value,vc=document.getElementById('setupVc').value.trim(),button=event.target.querySelector('button[type="submit"]');
@@ -1125,8 +1168,8 @@ async function setupAccount(event){
     const bootstrapResponse=await fetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json',...bootAuth},body:JSON.stringify({code:identity.code,nick,vc})});
     const bootstrap=await bootstrapResponse.json();
     if(!bootstrapResponse.ok||!bootstrap.ok)throw new Error(bootstrap.error||`HTTP ${bootstrapResponse.status}`);
-    state.me={...state.me,name:nick,code:identity.code,credentialCode:identity.credentialCode||state.me.credentialCode||null,vc:vc||null,deviceId:localIdentity.deviceId,bootstrapped:true};state.authenticated=true;persist();render();startMobileNetwork();showToast('注册成功，已自动保存 12 位身份码凭证');
-  }catch(error){button.disabled=false;button.textContent='注册并进入';showToast(error.message==='nick already in use'?'这个昵称已被占用，请换一个':`注册失败：${error.message}`,true)}
+    state.me={...state.me,name:nick,localNick:nick,code:identity.code,credentialCode:identity.credentialCode||state.me.credentialCode||null,vc:vc||null,deviceId:localIdentity.deviceId,bootstrapped:true};state.authenticated=true;state.workspaces=null;persist();render();startMobileNetwork();showToast('注册成功，已自动保存 12 位身份码凭证');
+  }catch(error){button.disabled=false;button.textContent='创建并注册到云端';showToast(error.message==='nick already in use'?'这个昵称已被占用，请换一个':`注册失败：${error.message}`,true)}
 }
 async function loginAccount(event){
   event.preventDefault();
@@ -1238,6 +1281,7 @@ function handleAction(target){
     if(state.me.credentialCode){navigator.clipboard?.writeText?.(state.me.credentialCode).catch(()=>{});showToast('已复制 12 位身份码凭证');}
     return;
   }
+  if(action==='setup-local-only')return setupLocalOnlyAccount();
   if(action==='open-local-backup')return openLocalBackup();
   if(action==='open-recovery')return openRecovery();
   if(action==='open-devices')return openDevices();
