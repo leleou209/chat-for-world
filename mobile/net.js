@@ -167,6 +167,7 @@
     NET.signalWs = NET.relayWs = null;
     NET.sessionToken = null;
     NET.sessionExpiresAt = 0;
+    try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) {}
   };
   NET.switchServerTransport = function ({ api, code, fp, deviceId }) {
     NET.stopServerOnly();
@@ -399,10 +400,20 @@
     }
     return new Uint8Array(await crypto.subtle.digest('SHA-256', shared));
   };
+  async function timedFetch(url, opts = {}, timeoutMs = 12000) {
+    if (typeof AbortController !== 'function') return fetch(url, opts);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...opts, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   NET.authenticate = async function (force = false) {
     if (!NET.me.code) return null;
     if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
-    const chRes = await fetch(NET.api + '/registry/auth/challenge', {
+    const chRes = await timedFetch(NET.api + '/registry/auth/challenge', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: NET.me.code, deviceId: NET.me.deviceId || null })
     });
@@ -413,7 +424,7 @@
     const msg = `cfw-auth-v1:${ch.challengeId}:${ch.code}:${NET.me.deviceId || ''}:${ch.nonce}`;
     const sig = await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(msg));
     const proof = [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
-    const vRes = await fetch(NET.api + '/registry/auth/verify', {
+    const vRes = await timedFetch(NET.api + '/registry/auth/verify', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
     });
@@ -423,6 +434,9 @@
     NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
     return NET.sessionToken;
   };
+  function notifyServerState() {
+    try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) {}
+  }
   function signalUrl(kind) {
     const device = NET.me.deviceId ? '&deviceId=' + encodeURIComponent(NET.me.deviceId) : '';
     const token = NET.sessionToken ? '&token=' + encodeURIComponent(NET.sessionToken) : '';
@@ -432,10 +446,11 @@
   function connectSocket(kind, attempt = 0) {
     if (!NET.me.code || !NET.started || NET.paused) return null;
     let socket;
-    try { socket = new WebSocket(signalUrl(kind)); } catch (e) { return null; }
+    try { socket = new WebSocket(signalUrl(kind)); } catch (e) { notifyServerState(); return null; }
     socket.onmessage = event => { try { const message = JSON.parse(event.data); if (message.from !== '__server__') route(message); } catch (e) {} };
-    socket.onopen = () => { socket._cfwAttempt = 0; };
+    socket.onopen = () => { socket._cfwAttempt = 0; notifyServerState(); };
     socket.onclose = () => {
+      notifyServerState();
       if (!NET.started || NET.paused || document.visibilityState === 'hidden') return;
       const slot = socketSlot(kind);
       const delay = Math.min(30000, 2500 * (2 ** Math.min(attempt, 4)));
@@ -444,7 +459,7 @@
         NET[slot] = connectSocket(kind, attempt + 1);
       }, delay);
     };
-    socket.onerror = () => { try { socket.close(); } catch (e) {} };
+    socket.onerror = () => { notifyServerState(); try { socket.close(); } catch (e) {} };
     return socket;
   }
   function ensureSockets() {
@@ -496,6 +511,7 @@
     NET.signalWs = NET.relayWs = null;
     Object.values(NET.peers).forEach(peer => { try { peer.pc && peer.pc.close(); } catch (e) {} });
     NET.peers = {};
+    try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) {}
   };
   async function signalSend(fp, data) {
     const to = NET.peerCodes[fp];

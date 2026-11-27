@@ -233,17 +233,35 @@ function markMobileAttachmentFailed(fileId){
   const file=state.files.find(item=>item.fileId===fileId);if(file)file.status='传输失败';
   persist();render();
 }
-let API=localStorage.getItem(API_KEY)||DEFAULT_API;
-if(API===LEGACY_API){API=DEFAULT_API;localStorage.setItem(API_KEY,API)}
+const SINGAPORE_API='https://cfw-sg.47.79.233.21.sslip.io:5076';
+function formatNetworkError(err,targetUrl){
+  const msg=String(err&&err.message||err||'网络异常');
+  const isTimeout=err&&err.name==='AbortError';
+  const isWorkers=String(targetUrl||API).includes('workers.dev');
+  if(isTimeout||/Failed to fetch|NetworkError|Load failed/i.test(msg)){
+    if(isWorkers)return '连接超时：国内直连 *.workers.dev 常被阻断，请改选「新加坡 3核（国内直连）」或自建 HTTPS 节点';
+    return isTimeout?'连接服务器超时（12 秒），请检查网络或服务器地址':'无法连接到该服务器，请检查网络或确认服务器为有效 HTTPS 地址';
+  }
+  return msg;
+}
+async function fetchWithTimeout(url,opts={},timeoutMs=12000){
+  if(typeof AbortController!=='function')return fetch(url,opts);
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeoutMs);
+  try{return await fetch(url,{...opts,signal:controller.signal});}
+  finally{clearTimeout(timer);}
+}
+let API=localStorage.getItem(API_KEY)||SINGAPORE_API;
+if(API===LEGACY_API){API=SINGAPORE_API;localStorage.setItem(API_KEY,API)}
 if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);
 async function mobFetch(url,opts={}){
   if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);
   const auth=window.MobileNet&&MobileNet.authHeaders?MobileNet.authHeaders():{};
-  let res=await fetch(url,{...opts,headers:{...(opts.headers||{}),...auth}});
+  let res=await fetchWithTimeout(url,{...opts,headers:{...(opts.headers||{}),...auth}});
   if(res.status===401&&window.MobileNet&&state.me&&state.me.code&&MobileNet.authenticate){
     MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,deviceId:state.me.deviceId});
     const tok=await MobileNet.authenticate(true).catch(()=>null);
-    if(tok)res=await fetch(url,{...opts,headers:{...(opts.headers||{}),authorization:'Bearer '+tok}});
+    if(tok)res=await fetchWithTimeout(url,{...opts,headers:{...(opts.headers||{}),authorization:'Bearer '+tok}});
   }
   return res;
 }
@@ -583,6 +601,14 @@ function switchMobileWorkspace(targetId){
   const wss=ensureMobileWorkspaces();
   if(!wss[targetId]||state.activeWsId===targetId)return;
   snapshotMobileActiveWorkspace();
+  // P0-3：切换任何工作区前先彻底关闭上一个云端服务器的 WS 与心跳，防止跨服重连串线
+  if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
+  if(window.MobileNet){
+    if(MobileNet.stopServerOnly)MobileNet.stopServerOnly();
+    else if(MobileNet.stop)MobileNet.stop();
+    if(MobileNet.me)MobileNet.me.code=null;
+    MobileNet.sessionToken=null;MobileNet.sessionExpiresAt=0;
+  }
   state.activeWsId=targetId;
   const next=wss[targetId];
   state.friends=next.friends||[];
@@ -592,14 +618,12 @@ function switchMobileWorkspace(targetId){
   if(next.kind==='local'){
     state.me.name=state.me.localNick||next.name||'本地账户';
     state.me.code=null;state.me.credentialCode=null;state.me.vc=null;state.me.bootstrapped=false;
-    if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
-    if(window.MobileNet&&MobileNet.stopServerOnly)MobileNet.stopServerOnly();
     syncMobileWorkspacePeers();
     persist();render();
     showToast('已切至本地账户（仅 P2P 直连 · 可看本机全部文件）');
   }else{
     API=next.serverUrl;localStorage.setItem(API_KEY,API);
-    if(window.MobileNet){MobileNet.sessionToken=null;MobileNet.sessionExpiresAt=0;MobileNet.setApi?.(API);}
+    if(window.MobileNet)MobileNet.setApi?.(API);
     state.me.code=next.code||null;
     state.me.credentialCode=next.credentialCode||null;
     state.me.name=next.cloudNick||'';
@@ -608,7 +632,7 @@ function switchMobileWorkspace(targetId){
     syncMobileWorkspacePeers();
     persist();render();
     if(state.me.code)startMobileNetwork({registerIfMissing:false});
-    showToast(`已切至云端账户「${next.cloudNick||next.serverUrl.replace(/^https?:\/\//,'').slice(0,18)}」`);
+    showToast(`已切至云端账户「${next.cloudNick||friendlyServerLabel(next.serverUrl)}」`);
   }
 }
 function promoteMobileFriendToLocal(fp){
@@ -635,11 +659,17 @@ function render(){
 function updateHeader(){
   const status=document.getElementById('serverStatus'),label=document.getElementById('serverStatusText');
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
-  if(label)label.textContent=cur&&cur.kind==='local'?'本地账户 · 仅 P2P 直连':(`${(cur&&cur.serverUrl||API).replace(/^https?:\/\//,'').slice(0,18)} · 仅中继`);
-  if(status)status.classList.toggle('connected',true);
+  const isLocal=!cur||cur.kind==='local';
+  const wsOpen=!!(window.MobileNet&&MobileNet.signalWs&&MobileNet.signalWs.readyState===WebSocket.OPEN&&MobileNet.relayWs&&MobileNet.relayWs.readyState===WebSocket.OPEN);
+  if(label){
+    if(isLocal)label.textContent='本地账户 · 仅 P2P 直连';
+    else label.textContent=`${friendlyServerLabel(cur.serverUrl||API)} · ${state.me.code?(wsOpen?'已连 · 仅中继':'连接中…'):'未连通'}`;
+  }
+  // P0-4：状态点真实反映连接状态，云端断线或未注册时不亮假绿灯
+  if(status)status.classList.toggle('connected',isLocal||!!(state.me.code&&wsOpen));
   const account=document.getElementById('accountName'),avatarEl=document.getElementById('accountAvatar');
-  if(account)account.textContent=state.authenticated?(cur&&cur.kind==='local'?(state.me.localNick||state.me.name||'本地账户'):(cur&&cur.cloudNick||state.me.name||'云端账户')):'登录 / 注册';
-  if(avatarEl)avatarEl.textContent=state.authenticated?(cur&&cur.kind==='local'?'🐳':initials(cur&&cur.cloudNick||state.me.name)):'🐳';
+  if(account)account.textContent=state.authenticated?(isLocal?(state.me.localNick||state.me.name||'本地账户'):(cur.cloudNick||friendlyServerLabel(cur.serverUrl))):'登录 / 注册';
+  if(avatarEl)avatarEl.textContent=state.authenticated?(isLocal?'🐳':initials(cur.cloudNick||friendlyServerLabel(cur.serverUrl))):'🐳';
 }
 let mobileHeartbeatTimer=null;
 function sendMobileHeartbeat(){
@@ -844,7 +874,7 @@ function onMobileSpaceReq(fp){
 }
 function wireMobileNetHooks(){
   if(!window.MobileNet)return;
-  MobileNet.hooks={onStatus:onMobileStatus,onNetwork:onMobileNetwork,onMessage:onMobileMessage,onAttachmentMeta:onMobileAttachmentMeta,onAttachmentProgress:onMobileAttachmentProgress,onAttachment:onMobileAttachment,onAttachmentError:onMobileAttachmentError,onFriendAdd:onMobileFriendAdd,onSpace:onMobileSpace,onSpaceReq:onMobileSpaceReq,onCallSignal:(fp,d)=>window.CFWCall&&window.CFWCall.onSignal(fp,d)};
+  MobileNet.hooks={onStatus:onMobileStatus,onNetwork:onMobileNetwork,onMessage:onMobileMessage,onAttachmentMeta:onMobileAttachmentMeta,onAttachmentProgress:onMobileAttachmentProgress,onAttachment:onMobileAttachment,onAttachmentError:onMobileAttachmentError,onFriendAdd:onMobileFriendAdd,onSpace:onMobileSpace,onSpaceReq:onMobileSpaceReq,onCallSignal:(fp,d)=>window.CFWCall&&window.CFWCall.onSignal(fp,d),onServerState:()=>updateHeader()};
   if(window.CFWCall){
     window.CFWCall.configure({
       sendSignal:(fp,d)=>MobileNet.sendCallSignal(fp,d),
@@ -903,7 +933,7 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     restartMobileHeartbeat();
     syncMobileWorkspacePeers();
     (async()=>{for(let attempt=1;attempt<=3;attempt++){try{await syncOwnDeviceSessions();return}catch(error){if(attempt===3)showToast(`自有设备同步失败：${error.message}`,true);else await new Promise(r=>setTimeout(r,1500*attempt))}}})();
-  }catch(error){showToast(`网络初始化失败：${error.message}`,true);}
+  }catch(error){updateHeader();showToast(`网络初始化失败：${formatNetworkError(error,API)}`,true);}
 }
 let welcomeMode='register';
 function renderWelcome(){
@@ -1091,13 +1121,30 @@ function renderFiles(){
 function setModalScrollLock(on){document.body.style.overflow=on?'hidden':''}
 function openModal(content){const root=document.getElementById('modalRoot');root.classList.remove('drawer-root','left-slide');root.innerHTML=`<div class="modal" role="dialog" aria-modal="true">${content}</div>`;root.classList.remove('hidden');root.setAttribute('aria-hidden','false');setModalScrollLock(true)}
 function closeModal(){const root=document.getElementById('modalRoot');root.classList.add('hidden');root.classList.remove('drawer-root','left-slide');root.innerHTML='';root.setAttribute('aria-hidden','true');setModalScrollLock(false)}
-function openAddContact(){openModal(`<div class="modal-top"><h2>添加联系人</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="mode-grid"><button class="mode-card" type="button" data-action="open-bootstrap"><b>自举</b><span>公开云端昵称</span></button><button class="mode-card" type="button" data-action="open-search"><b>搜索</b><span>搜索当前服务器成员</span></button></div>`)}
+function openAddContact(){
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  if(cur.kind==='local'){
+    openModal(`<div class="modal-top"><h2>本地账户联系人说明</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>本地账户不连接任何云端注册表，也不会把您的本地昵称上传到服务器。</p><p>如需添加新联系人：请先切换或接入一个云端服务器，在云端通过验证码加为好友，随后在好友资料页点击<b>「加入本地账户」</b>即可升级为本地 P2P 直连好友。</p><button class="modal-primary" type="button" data-action="open-settings">前往云端服务器管理</button>`);
+    return;
+  }
+  openModal(`<div class="modal-top"><h2>添加联系人</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="mode-grid"><button class="mode-card" type="button" data-action="open-bootstrap"><b>自举</b><span>公开云端昵称</span></button><button class="mode-card" type="button" data-action="open-search"><b>搜索</b><span>搜索当前服务器成员</span></button></div>`);
+}
 function openBootstrap(){
   const wss=ensureMobileWorkspaces(), cur=wss[state.activeWsId];
+  if(!cur||cur.kind!=='cloud'){showToast('请先切换至云端服务器工作区再自举',true);return;}
   const curCloudNick=(cur&&cur.kind==='cloud'&&cur.cloudNick)||'';
   openModal(`<div class="modal-top"><h2>${state.me.bootstrapped?'管理自举':'云端自举'}</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><form class="modal-form" id="bootstrapForm"><div><label>本服云端昵称（独立马甲，勿与本地一致）</label><input id="bootstrapNick" value="${esc(curCloudNick)}" placeholder="输入本服专用昵称" maxlength="16" required></div><div><label>加好友验证码（选填）</label><input id="bootstrapVc" placeholder="留空表示公开可添加" value="${esc(state.me.vc||'')}"></div><button class="modal-primary" type="submit">${state.me.bootstrapped?'更新公开资料':'保存自举状态'}</button>${state.me.bootstrapped?'<button class="modal-secondary" type="button" data-action="cancel-bootstrap">取消自举</button>':''}</form>`);
 }
-function openSearch(){state.searchMatches=[];openModal(`<div class="modal-top"><h2>搜索成员</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>输入完整昵称，查询当前 Cloudflare 服务中已自举的成员。</p><form class="modal-form" id="searchForm"><input id="searchNick" placeholder="完整昵称" required><button class="modal-primary" type="submit">搜索当前服务器</button></form><div id="searchResults" class="search-results"></div>`)}
+function openSearch(){
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  state.searchMatches=[];
+  if(cur.kind==='local'){
+    const items=(state.friends||[]).filter(f=>f&&f.real);
+    openModal(`<div class="modal-top"><h2>本地联系人查找</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>本地账户仅在已放行进入本机的联系人中查找，不向任何云服务器发请求。</p>${items.length?`<div class="search-results">${items.map(f=>`<button class="search-result" type="button" data-chat="${esc(f.id)}" data-action="close-modal" style="width:100%;text-align:left">${avatar(f)}<div class="item-main"><div class="item-title">${esc(f.localNick||f.name)}</div><small>本地 P2P 信任好友</small></div></button>`).join('')}</div>`:'<div class="empty">本地账户暂无联系人；可先从云端好友资料页「加入本地账户」</div>'}`);
+    return;
+  }
+  openModal(`<div class="modal-top"><h2>搜索成员</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>输入完整昵称，查询当前「${esc(friendlyServerLabel(API))}」中已自举的成员。</p><form class="modal-form" id="searchForm"><input id="searchNick" placeholder="完整昵称" required><button class="modal-primary" type="submit">搜索当前服务器</button></form><div id="searchResults" class="search-results"></div>`);
+}
 function normServerKey(u){return String(u||'').trim().replace(/\/+$/,'').toLowerCase()}
 function syncCurrentServerRecord(){
   if(!Array.isArray(state.servers))state.servers=[];
@@ -1155,59 +1202,104 @@ async function joinMobileCloudServer(event){
   const cloudNick=String(document.getElementById('cloudJoinNick')?.value||'').trim();
   const vc=String(document.getElementById('cloudJoinVc')?.value||'').trim();
   const cred=String(document.getElementById('cloudJoinCred')?.value||'').trim();
-  if(!/^https?:\/\//i.test(url)){showToast('服务地址需要以 http:// 或 https:// 开头',true);return;}
+  if(!/^https?:\/\//i.test(url)){showToast('服务地址需要以 https:// 开头',true);return;}
+  // P1-6：安卓正式版页面位于 https://appassets.androidplatform.net 且禁止明文流量，提前提示而非静默 Failed to fetch
+  if(window.CfwNative&&location.protocol==='https:'&&!/^https:\/\//i.test(url)){
+    showToast('安卓正式版仅支持 https:// 安全服务器地址',true);return;
+  }
   if(cloudNick.length<2||cloudNick.length>16){showToast('请为该云服起一个独立云端昵称（2–16 字符）',true);return;}
-  if(state.me.localNick&&cloudNick===state.me.localNick){showToast('为防串号，建议云端昵称不要与本地自称相同');}
   const btn=event.target.querySelector('button[type="submit"]');
-  if(btn){btn.disabled=true;btn.textContent='正在接入…';}
+  if(btn){btn.disabled=true;btn.textContent='正在连接并验证…';}
+  // P0-2：事务化接入 —— 全部网络请求与自举都成功前，绝不污染当前活跃工作区、state.servers 或关闭弹窗
+  const prevApi=MobileNet.api, prevMe=MobileNet.me?{...MobileNet.me}:null, prevTok=MobileNet.sessionToken, prevExp=MobileNet.sessionExpiresAt;
   try{
+    const id=await MobileNet.ensureIdentity();
+    let finalCode=null, finalCred=null, finalNick=cloudNick, finalBootstrapped=false;
     if(cred){
-      API=url;localStorage.setItem(API_KEY,API);
-      const res=await fetch(`${API}/registry/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nick:cloudNick,credentialCode:cred})});
-      const data=await res.json();
-      if(!res.ok||!data.ok)throw new Error(data.error||`HTTP ${res.status}`);
-      const id=await MobileNet.ensureIdentity();
-      await switchMobileServer(url,{cloudNick:data.nick||cloudNick,registerIfMissing:false});
-      state.me.code=data.code;state.me.credentialCode=data.credentialCode||cred.toUpperCase();state.me.bootstrapped=!!data.listed;
-      state.me.fp=id.fp;state.me.pub=id.pub;state.me.deviceId=id.deviceId;
-      syncCurrentServerRecord();
-      const wss=ensureMobileWorkspaces(), cid='cloud:'+normServerKey(url);
-      if(wss[cid]){wss[cid].code=state.me.code;wss[cid].credentialCode=state.me.credentialCode;wss[cid].cloudNick=state.me.name;wss[cid].bootstrapped=state.me.bootstrapped;}
-      persist();closeModal();render();
-      await startMobileNetwork({registerIfMissing:false});
-      showToast('已登录该云端服务器账号');
-      return;
-    }
-    await switchMobileServer(url,{cloudNick,vc,registerIfMissing:true});
-    if(state.me.code&&window.MobileNet){
-      MobileNet.setApi(API);MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,deviceId:state.me.deviceId});
-      await MobileNet.authenticate(true).catch(()=>null);
-      const bootRes=await mobFetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,nick:cloudNick,vc})});
+      const res=await fetchWithTimeout(`${url}/registry/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nick:cloudNick,credentialCode:cred})});
+      const data=await res.json().catch(()=>({}));
+      if(!res.ok||!data.ok||!data.code)throw new Error(data.error||`HTTP ${res.status}`);
+      finalCode=data.code;
+      finalCred=data.credentialCode||cred.toUpperCase();
+      finalNick=data.nick||cloudNick;
+      finalBootstrapped=!!data.listed;
+      MobileNet.setApi(url);
+      MobileNet.setMe({code:finalCode,fp:id.fp,pub:id.pub,nick:finalNick,deviceId:id.deviceId});
+      await MobileNet.authenticate(true);
+      const devRes=await fetchWithTimeout(`${url}/registry/identity`,{method:'POST',headers:{'content-type':'application/json',...MobileNet.authHeaders()},body:JSON.stringify({code:finalCode,fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+      const devData=await devRes.json().catch(()=>({}));
+      if(!devRes.ok||!devData.ok)throw new Error(devData.error||`HTTP ${devRes.status}`);
+      if(devData.code)finalCode=devData.code;
+    }else{
+      const existingRec=(state.servers||[]).find(s=>normServerKey(s.url)===normServerKey(url));
+      const idRes=await fetchWithTimeout(`${url}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:existingRec?.code||undefined,fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+      const idData=await idRes.json().catch(()=>({}));
+      if(!idRes.ok||!idData.ok||!idData.code)throw new Error(idData.error||`HTTP ${idRes.status}`);
+      finalCode=idData.code;
+      finalCred=idData.credentialCode||existingRec?.credentialCode||null;
+      MobileNet.setApi(url);
+      MobileNet.setMe({code:finalCode,fp:id.fp,pub:id.pub,nick:cloudNick,deviceId:id.deviceId});
+      const tok=await MobileNet.authenticate(true);
+      if(!tok)throw new Error('会话鉴权失败，请重试');
+      const bootRes=await fetchWithTimeout(`${url}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json',...MobileNet.authHeaders()},body:JSON.stringify({code:finalCode,nick:cloudNick,vc})});
       const boot=await bootRes.json().catch(()=>({}));
-      if(bootRes.ok&&boot.ok){
-        state.me.name=cloudNick;state.me.vc=vc||null;state.me.bootstrapped=true;
-        syncCurrentServerRecord();
-        const wss=ensureMobileWorkspaces(), cid='cloud:'+normServerKey(url);
-        if(wss[cid]){wss[cid].cloudNick=cloudNick;wss[cid].vc=vc||null;wss[cid].bootstrapped=true;}
-        persist();
+      if(!bootRes.ok||!boot.ok){
+        throw new Error(boot.error==='nick already in use'?'这个云端昵称已被占用，请换一个独立马甲':(boot.error||`自举失败 HTTP ${bootRes.status}`));
       }
+      finalBootstrapped=true;
     }
-    closeModal();render();
-    showToast(`已注册独立云端马甲「${cloudNick}」`);
+    // 全部校验通过，原子提交工作区并切换连接（保留刚刚签发的有效 sessionToken，免重复鉴权往返）
+    const freshTok=MobileNet.sessionToken, freshExp=MobileNet.sessionExpiresAt;
+    snapshotMobileActiveWorkspace();
+    if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
+    if(window.MobileNet&&MobileNet.stopServerOnly)MobileNet.stopServerOnly();
+    API=url;localStorage.setItem(API_KEY,API);
+    if(!Array.isArray(state.servers))state.servers=[];
+    let rec=state.servers.find(s=>normServerKey(s.url)===normServerKey(url));
+    if(!rec){rec={url};state.servers.push(rec);}
+    rec.code=finalCode;rec.credentialCode=finalCred;rec.cloudNick=finalNick;rec.vc=vc||null;rec.bootstrapped=finalBootstrapped;
+    const wss=ensureMobileWorkspaces(),cid='cloud:'+normServerKey(url);
+    if(!wss[cid]){
+      wss[cid]={id:cid,kind:'cloud',serverUrl:url,cloudNick:finalNick,code:finalCode,credentialCode:finalCred,vc:vc||null,bootstrapped:finalBootstrapped,space:{sign:'',posts:[]},friends:[],sessions:{}};
+    }else{
+      wss[cid].code=finalCode;wss[cid].credentialCode=finalCred;wss[cid].cloudNick=finalNick;wss[cid].vc=vc||null;wss[cid].bootstrapped=finalBootstrapped;
+    }
+    state.activeWsId=cid;
+    state.friends=wss[cid].friends;
+    state.sessions=wss[cid].sessions;
+    state.me.sign=(wss[cid].space&&wss[cid].space.sign)||'';
+    state.me.fp=id.fp;state.me.pub=id.pub;state.me.deviceId=id.deviceId;
+    state.me.code=finalCode;state.me.credentialCode=finalCred;state.me.name=finalNick;state.me.vc=vc||null;state.me.bootstrapped=finalBootstrapped;
+    state.chatId=null;state.contactId=null;window.__mobileReplyTo=null;
+    wireMobileNetHooks();
+    syncMobileWorkspacePeers();
+    MobileNet.setApi(API);
+    MobileNet.setMe({code:finalCode,fp:id.fp,pub:id.pub,nick:finalNick,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
+    MobileNet.sessionToken=freshTok;MobileNet.sessionExpiresAt=freshExp;
+    MobileNet.init({code:finalCode,fp:id.fp,pub:id.pub,nick:finalNick,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
+    restartMobileHeartbeat();
+    setTimeout(flushAllMobileOutbox,500);
+    syncOwnDeviceSessions().catch(()=>{});
+    persist();closeModal();render();
+    showToast(cred?`已登录「${friendlyServerLabel(url)} · ${finalNick}」`:`已接入「${friendlyServerLabel(url)}」并注册独立马甲「${finalNick}」`);
   }catch(err){
+    // 失败时还原 MobileNet 临时状态，保留弹窗与原工作区，绝不产生坏账号
+    if(prevApi)MobileNet.setApi(prevApi);
+    if(prevMe)MobileNet.me=prevMe;
+    MobileNet.sessionToken=prevTok;MobileNet.sessionExpiresAt=prevExp;
     if(btn){btn.disabled=false;btn.textContent='注册 / 登录并接入此云服';}
-    showToast(`接入失败：${err.message}`,true);
+    showToast(`接入失败：${formatNetworkError(err,url)}`,true);
   }
 }
 function openSettings(){
   syncCurrentServerRecord();
-  const list=(state.servers||[]).filter(s=>s&&s.code).map(s=>{
+  const list=(state.servers||[]).filter(s=>s&&s.code&&s.cloudNick).map(s=>{
     const cid='cloud:'+normServerKey(s.url);
     const isCur=state.activeWsId===cid;
-    return `<div class="info-row"><span><b>${esc(s.cloudNick||'未设云端昵称')}</b><br><small>${esc(s.url)}${s.bootstrapped?' · 已自举':''}</small></span>${isCur?'<span>当前</span>':`<button class="modal-secondary" type="button" data-action="switch-ws" data-ws-id="${esc(cid)}" style="width:auto;padding:4px 10px">切换</button>`}</div>`;
+    return `<div class="info-row"><span><b>${esc(s.cloudNick)}</b><br><small>${esc(friendlyServerLabel(s.url))}${s.bootstrapped?' · 已自举':''}</small></span>${isCur?'<span>当前</span>':`<button class="modal-secondary" type="button" data-action="switch-ws" data-ws-id="${esc(cid)}" style="width:auto;padding:4px 10px">切换</button>`}</div>`;
   }).join('');
-  // 铁律 3：新增云端服务器表单必须空白独立，绝不预填 localNick
-  openModal(`<div class="modal-top"><h2>云端服务器管理</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div>${list?`<div class="info-list">${list}</div>`:''}<div style="display:flex;gap:6px;margin:10px 0 6px"><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(DEFAULT_API)}" style="padding:6px 8px;font-size:11px">填官方服</button><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="https://cfw-sg.47.79.233.21.sslip.io:5076" style="padding:6px 8px;font-size:11px">填新加坡 3核</button></div><form class="modal-form" id="settingsForm"><label>服务器地址</label><input id="apiInput" value="" placeholder="https://..." inputmode="url" required><label>本服独立云端昵称（必填，不复用本地自称）</label><input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="为该服务器另起一个云端马甲" required><label>加好友验证码（新注册选填）</label><input id="cloudJoinVc" value="" placeholder="留空表示公开可添加"><label>12 位身份码凭证（仅登录已有账号时填写）</label><input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..."><button class="modal-primary" type="submit">注册 / 登录并接入此云服</button></form>`);
+  // 铁律 3：新增云端服务器表单必须空白独立，绝不预填 localNick；国内直连推荐的新加坡 3核置首
+  openModal(`<div class="modal-top"><h2>服务器与全局设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div>${list?`<div class="info-list">${list}</div>`:''}<div style="display:flex;gap:6px;margin:10px 0 6px"><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(SINGAPORE_API)}" style="padding:7px 8px;font-size:11px;color:var(--accent-ink);font-weight:700">新加坡 3核（国内直连）</button><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(DEFAULT_API)}" style="padding:7px 8px;font-size:11px">官方服（需海外网）</button></div><form class="modal-form" id="settingsForm"><label>服务器地址（仅支持 https://）</label><input id="apiInput" value="" placeholder="https://..." inputmode="url" required><label>本服独立云端昵称（必填，不复用本地自称）</label><input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="为该服务器另起一个云端马甲" required><label>加好友验证码（新注册选填）</label><input id="cloudJoinVc" value="" placeholder="留空表示公开可添加"><label>12 位身份码凭证（仅登录已有账号时填写）</label><input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..."><button class="modal-primary" type="submit">注册 / 登录并接入此云服</button></form><div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><button class="modal-secondary" type="button" data-action="open-local-backup" style="font-size:11px">📦 本地迁移包</button><button class="modal-secondary" type="button" data-action="account-switch" style="font-size:11px">⇄ 多本地账户</button></div>`);
 }
 function displayRouteId(code){
   const digits=String(code||'').replace(/\s+/g,'');
@@ -1243,7 +1335,7 @@ function deviceSeenText(value){const stamp=Number(value||0);if(!stamp)return '�
 function renderMobileDevices(devices){
   const box=document.getElementById('mobileDeviceList');if(!box)return;
   if(!devices.length){box.innerHTML='<div class="empty">服务器还没有登记其他设备</div>';return}
-  box.innerHTML=devices.map(device=>{const current=device.id===state.me.deviceId,platform=device.platform==='android'?'Android':'Windows';return `<div class="device-item"><div class="device-item-main"><b>${esc(device.label||platform)}${current?' · 当前':''}</b><small>${platform} · ${esc(device.id)} · ${deviceSeenText(device.lastSeen)}</small></div><div class="device-item-actions"><button type="button" data-device-rename="${esc(device.id)}">重命名</button>${current?'':'<button type="button" data-device-revoke="'+esc(device.id)+'">撤销</button>'}</div></div>`}).join('');
+  box.innerHTML=devices.map(device=>{const current=device.id===state.me.deviceId,platform=device.platform==='android'?'Android':'Windows';return `<div class="device-item"><div class="device-item-main"><b>${esc(device.label||platform)}${current?' · 当前':''}</b><small>${platform} · ${esc(device.id)} · ${deviceSeenText(device.lastSeen)}</small></div><div class="device-item-actions"><button type="button" data-device-rename="${esc(device.id)}">重命名</button>${current?'':'<button type="button" class="danger" data-device-revoke="'+esc(device.id)+'">撤销</button>'}</div></div>`}).join('');
   box.querySelectorAll('[data-device-rename]').forEach(button=>button.addEventListener('click',()=>renameMobileDevice(button.dataset.deviceRename)));
   box.querySelectorAll('[data-device-revoke]').forEach(button=>button.addEventListener('click',()=>revokeMobileDevice(button.dataset.deviceRevoke)));
 }
@@ -1279,14 +1371,18 @@ async function exportMobileLocalBackup(event){
   const pwd=document.getElementById('mobBackupExportPwd')?.value||'';
   if(pwd.length<8){showToast('本地密码至少需要 8 位',true);return}
   try{
+    snapshotMobileActiveWorkspace();
+    const wss=ensureMobileWorkspaces();
+    const localFriends=(wss.local&&wss.local.friends||[]).filter(f=>f&&f.real&&!f.selfDevice);
+    // P1-3：严格只导出 localNick、本地信任好友与全部有效云端服务器清单
     const extra={
-      localNick:state.me.name||'',
-      friends:(state.friends||[]).filter(f=>f&&f.real&&!f.selfDevice).map(f=>({name:f.name,fp:f.fp,code:f.code,pub:f.pub,sign:f.sign||''})),
-      servers:[{name:'当前服务',url:API,code:state.me.code||null,credentialCode:state.me.credentialCode||null}]
+      localNick:state.me.localNick||'',
+      friends:localFriends.map(f=>({name:f.localNick||f.name,fp:f.fp,code:f.code,pub:f.pub,sign:f.sign||''})),
+      servers:(state.servers||[]).filter(s=>s&&s.url&&s.code).map(s=>({name:friendlyServerLabel(s.url),url:s.url,cloudNick:s.cloudNick||'',code:s.code,credentialCode:s.credentialCode||null}))
     };
     const pkg=await MobileNet.exportLocalBackup(pwd,extra);
     const json=JSON.stringify(pkg,null,2);
-    const filename=`cfw-backup-${(state.me.name||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
+    const filename=`cfw-backup-${(state.me.localNick||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
     if(window.CfwNative&&typeof window.CfwNative.saveDownload==='function'){
       const b64=btoa(unescape(encodeURIComponent(json)));
       const savedPath=window.CfwNative.saveDownload(filename,'application/json',b64);
@@ -1308,18 +1404,28 @@ async function importMobileLocalBackup(event){
   try{
     const text=await file.text();
     const res=await MobileNet.importLocalBackup(text,pwd);
-    const restoredNick=res.localNick||state.me.name||'本地账户';
-    state.me={...state.me,fp:res.identity.fp,pub:res.identity.pub,deviceId:res.identity.deviceId,name:restoredNick,localNick:restoredNick};
+    const restoredNick=res.localNick||state.me.localNick||'本地账户';
+    state.me={...state.me,fp:res.identity.fp,pub:res.identity.pub,deviceId:res.identity.deviceId,name:restoredNick,localNick:restoredNick,code:null,credentialCode:null,bootstrapped:false};
     state.authenticated=true;
+    state.activeWsId='local';
+    if(Array.isArray(res.servers)){
+      res.servers.forEach(sv=>{
+        if(!sv||!sv.url||!sv.code)return;
+        const hit=(state.servers||[]).find(x=>normServerKey(x.url)===normServerKey(sv.url));
+        if(hit){hit.code=sv.code;if(sv.credentialCode)hit.credentialCode=sv.credentialCode;if(sv.cloudNick)hit.cloudNick=sv.cloudNick;}
+        else state.servers.push({url:sv.url,code:sv.code,credentialCode:sv.credentialCode||null,cloudNick:sv.cloudNick||'',vc:null,bootstrapped:false});
+      });
+    }
     state.workspaces=null;
     if(Array.isArray(res.friends)){
       res.friends.forEach(fr=>{
         if(!fr||!fr.fp||state.friends.some(x=>x.fp===fr.fp))return;
         const id='remote-'+String(fr.fp).replace(/[^A-Z0-9]/gi,'').slice(0,20);
-        state.friends.push({id,name:fr.name||'好友',online:false,mode:'等待对方上线',sign:fr.sign||'已从本地迁移包还原',fp:fr.fp,code:fr.code||null,pub:fr.pub||null,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}});
+        state.friends.push({id,name:fr.name||'好友',localNick:fr.name||'好友',localExchanged:true,online:false,mode:'等待对方上线',sign:fr.sign||'已从本地迁移包还原',fp:fr.fp,code:fr.code||null,pub:fr.pub||null,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}});
         if(!state.sessions[id])state.sessions[id]={unread:0,last:'已从迁移包还原',time:nowTime(),messages:[]};
       });
     }
+    ensureMobileWorkspaces();
     persist();closeModal();render();
     showToast(`已离线还原本地身份（指纹 ${state.me.fp}）`);
   }catch(error){showToast(`导入失败：${error.message}`,true)}
@@ -1416,7 +1522,7 @@ async function loginAccount(event){
     showToast(`登录失败：${message}`,true);
   }
 }
-async function searchServer(){const q=document.getElementById('searchNick').value.trim(),box=document.getElementById('searchResults');if(!q)return;box.innerHTML='<div class="empty">正在查询…</div>';const controller=typeof AbortController==='function'?new AbortController():null,timer=setTimeout(()=>controller?.abort(),12000);try{const response=await fetch(`${API}/registry/search?nick=${encodeURIComponent(q)}`,controller?{signal:controller.signal}:undefined);const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);state.searchMatches=(data.matches||[]).map(r=>({...r,nick:q}));box.innerHTML=state.searchMatches.length?state.searchMatches.map((r,i)=>{const added=state.friends.some(f=>f.real&&f.fp===r.fp);return `<div class="search-result" data-search-index="${i}"><div class="avatar">${esc(q.slice(0,1))}</div><div class="item-main"><div class="item-title">${esc(q)} <span class="online-dot ${r.online?'on':''}"></span></div><small>${r.online?'在线':'离线'} · 服务器已绑定身份，验证后再建立好友档案</small></div><button class="search-add${added?' done':''}" type="button" data-action="add-search-result" data-search-index="${i}"${added?' disabled':''}>${added?'已添加':'添加好友'}</button></div>`}).join(''):'<div class="empty">没有找到已自举成员</div>';document.getElementById('serverStatus').classList.add('connected');document.getElementById('serverStatusText').textContent='服务已连接'}catch(error){const message=error.name==='AbortError'?'请求超时，请检查网络或服务地址':error.message;box.innerHTML=`<div class="empty">查询失败：${esc(message)}</div>`;showToast('服务器连接失败',true)}finally{clearTimeout(timer)}}
+async function searchServer(){const q=document.getElementById('searchNick').value.trim(),box=document.getElementById('searchResults');if(!q)return;box.innerHTML='<div class="empty">正在查询…</div>';try{const response=await fetchWithTimeout(`${API}/registry/search?nick=${encodeURIComponent(q)}`);const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);state.searchMatches=(data.matches||[]).map(r=>({...r,nick:q}));box.innerHTML=state.searchMatches.length?state.searchMatches.map((r,i)=>{const isSelf=!!(state.me.fp&&r.fp===state.me.fp);const added=state.friends.some(f=>f.real&&f.fp===r.fp);const disabled=isSelf||added;const label=isSelf?'我自己':(added?'已添加':'添加好友');return `<div class="search-result" data-search-index="${i}"><div class="avatar">${esc(q.slice(0,1))}</div><div class="item-main"><div class="item-title">${esc(q)} <span class="online-dot ${r.online?'on':''}"></span></div><small>${r.online?'在线':'离线'} · ${isSelf?'当前本机在此服的马甲':'服务器已绑定身份，验证后再建立好友档案'}</small></div><button class="search-add${disabled?' done':''}" type="button" data-action="add-search-result" data-search-index="${i}"${disabled?' disabled':''}>${label}</button></div>`}).join(''):'<div class="empty">没有找到已自举成员</div>';updateHeader();}catch(error){const message=formatNetworkError(error,API);box.innerHTML=`<div class="empty">查询失败：${esc(message)}</div>`;showToast(message,true)}}
 function openFriendRequest(index){
   const r=state.searchMatches[index];
   if(!r)return;
@@ -1466,25 +1572,32 @@ async function cancelBootstrap(){
   syncCurrentServerRecord();
   persist();closeModal();render();showToast('已取消公开自举')
 }
-function saveSpace(){
+async function saveSpace(){
   const nick=document.getElementById('spaceNick').value.trim(),sign=document.getElementById('spaceSign').value.trim();
   if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return}
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   const finalSign=sign||'未设置签名';
+  if(cur.kind==='cloud'&&nick!==cur.cloudNick&&state.me.code){
+    // P1-5：修改云端空间昵称必须同步至当前服务器自举注册表，避免本地显示与服务器目录脱节
+    try{
+      const res=await mobFetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,nick,vc:state.me.vc||''})});
+      const data=await res.json().catch(()=>({}));
+      if(!res.ok||!data.ok)throw new Error(data.error==='nick already in use'?'这个云端昵称已被占用，请换一个':(data.error||`HTTP ${res.status}`));
+      state.me.bootstrapped=true;cur.bootstrapped=true;
+    }catch(err){showToast(`云端昵称未修改：${formatNetworkError(err,API)}`,true);return;}
+  }
   cur.space=cur.space||{sign:'',posts:[]};
   cur.space.sign=finalSign;
   state.me.sign=finalSign;
   state.me.name=nick;
   if(cur.kind==='local'){
-    // 本地空间修改仅影响本地身份，绝不污染任何云端工作区
     state.me.localNick=nick;
     localStorage.setItem('cfw-mobile-nick',nick);
   }else{
-    // 云端空间修改仅影响当前云端工作区，绝不覆盖 localNick
     cur.cloudNick=nick;
     syncCurrentServerRecord();
   }
-  persist();render();showToast('空间资料已保存');
+  persist();render();showToast(cur.kind==='cloud'?'云端空间已保存并同步（未影响本地资料）':'本地空间已保存（未上传云端）');
 }
 function sendMessage(event){event.preventDefault();const input=document.getElementById('messageInput'),text=input.value.trim();if(!text||!state.chatId)return;const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,message={who:'me',text,replyTo,time:nowTime(),mid,receipt:'blocked'};window.__mobileReplyTo=null;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();persist();renderChat();document.getElementById('messageInput')?.focus();if(f?.real&&window.MobileNet){queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'text',id:mid,text,replyTo,ts:Date.now()});flushMobileOutbox(f.fp,true).catch(()=>{});}}
 function addLocalFile(file){
@@ -1559,7 +1672,13 @@ function handleAction(target){
   if(action==='create-local-account')return createMobileAccount();
   if(action==='reset-local')return resetLocalData();
   if(action==='cancel-bootstrap')return cancelBootstrap();
-  if(action==='preset-server'){const inp=document.getElementById('apiInput');if(inp){inp.value=target.dataset.serverUrl||'';inp.focus();}return;}
+  if(action==='preset-server'){
+    const inp=document.getElementById('apiInput'),nickInp=document.getElementById('cloudJoinNick');
+    if(inp)inp.value=target.dataset.serverUrl||'';
+    // P1-1：填入预设地址后直接聚焦到云端昵称框并滚动居中，避免键盘把输入追加到 URL 末尾或遮挡提交按钮
+    if(nickInp){nickInp.focus();setTimeout(()=>nickInp.scrollIntoView({block:'center',behavior:'smooth'}),120);}
+    return;
+  }
   if(action==='download-file'){return downloadMobileFile(target.dataset.fileId,target.dataset.fileName);}
   if(action==='switch-server'){try{switchMobileServer(target.dataset.serverUrl);closeModal();render();return showToast('已切换服务器')}catch(e){return showToast(e.message,true)}}
   if(action==='reset-api'){try{switchMobileServer(DEFAULT_API);closeModal();render();return showToast('已切至官方服务')}catch(e){return showToast(e.message,true)}}
@@ -1614,6 +1733,7 @@ document.addEventListener('click',event=>{
  document.getElementById('serverStatus').addEventListener('click',openSettings);
  document.getElementById('accountButton').addEventListener('click',openAccountDrawer);
 document.getElementById('modalRoot').addEventListener('click',event=>{if(event.target===event.currentTarget)closeModal()});
+document.getElementById('modalRoot').addEventListener('focusin',event=>{const el=event.target;if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA'))setTimeout(()=>{try{el.scrollIntoView({block:'center',behavior:'smooth'});}catch{}},180);});
 document.addEventListener('keydown',event=>{if(event.key==='Escape')closeModal()});
 document.getElementById('mobileFileInput').addEventListener('change',event=>{addLocalFile(event.target.files[0]);event.target.value=''})
 loadPersisted();render();

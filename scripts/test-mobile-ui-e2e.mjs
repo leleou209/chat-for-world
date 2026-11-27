@@ -161,8 +161,32 @@ try {
   assert.equal(step3.cred, true, '应签发 12 位身份码凭证');
   assert.equal(step3.cloudNick, 'SgMaskOne', '新加坡云端马甲应独立生效');
   assert.equal(step3.localNick, 'LocalPrivateNick', '注册云端马甲绝不得覆盖 localNick');
-  assert.ok(step3.header.includes('cfw-sg'), `顶栏应更新为新加坡服，实际=${step3.header}`);
+  assert.ok(step3.header.includes('新加坡 3 核'), `顶栏应显示友好名称新加坡 3 核，实际=${step3.header}`);
   console.log('PASS  [Step 3 独立空白表单注册新加坡服]', JSON.stringify(step3));
+
+  // 3.5) 事务化回滚测试（P0-2 回归守卫）：连接无效域名必须报错、弹窗不关、绝不产生坏工作区或假成功 Toast
+  const stepBad = await evalJs(`(async () => {
+    document.getElementById('toastRoot').innerHTML = '';
+    document.getElementById('serverStatus').click();
+    await new Promise(r => setTimeout(r, 120));
+    document.getElementById('apiInput').value = 'https://127.0.0.1:19999';
+    document.getElementById('cloudJoinNick').value = 'BadMask';
+    document.getElementById('settingsForm').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    for (let i = 0; i < 20; i++) {
+      if (document.querySelectorAll('#toastRoot .toast').length > 0) break;
+      await new Promise(r => setTimeout(r, 200));
+    }
+    const modalStillOpen = !document.getElementById('modalRoot').classList.contains('hidden');
+    const wsKeys = Object.keys(ensureMobileWorkspaces());
+    const toasts = [...document.querySelectorAll('#toastRoot .toast')].map(t => t.textContent);
+    closeModal();
+    return { modalStillOpen, wsKeys, activeWsId: state.activeWsId, toasts };
+  })()`);
+  assert.equal(stepBad.modalStillOpen, true, 'P0-2：接入失败时弹窗必须保持打开以便修改地址');
+  assert.equal(stepBad.wsKeys.length, 2, `P0-2：接入失败绝不得产生僵尸云端工作区，实际=${JSON.stringify(stepBad.wsKeys)}`);
+  assert.ok(stepBad.toasts.some(t => t.includes('接入失败')), `P0-2：接入失败必须弹出真实错误提示，实际=${JSON.stringify(stepBad.toasts)}`);
+  assert.ok(!stepBad.toasts.some(t => t.includes('BadMask')), `P0-2：接入失败绝不得弹出假成功提示，实际=${JSON.stringify(stepBad.toasts)}`);
+  console.log('PASS  [Step 3.5 失败事务回滚与零僵尸工作区]', JSON.stringify(stepBad));
 
   // 4) 左侧抽屉切回本地账户，再以另一个独立马甲接入 Cloudflare 官方服，并验证刷新后 3 个工作区全部持久化保留
   const step4 = await evalJs(`(async () => {
@@ -225,20 +249,22 @@ try {
   assert.equal(pageErrors.length, 0, `页面存在未捕获 JS 异常: ${JSON.stringify(pageErrors)}`);
   console.log('PASS  [Step 5 刷新后多工作区全量持久化]', JSON.stringify(step5));
 
-  // 6) 清理测试在 SG & CF 上生成的临时账号，保持两台公网服干净
-  const prodSec = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\prod-secrets.json', 'utf8'));
-  const linuxSec = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\linux-nodes.json', 'utf8'));
-  for (const [base, tok] of [
-    ['https://chat-for-world-server.leleou209.workers.dev', prodSec.ADMIN_RESET_TOKEN],
-    ['https://cfw-sg.47.79.233.21.sslip.io:5076', linuxSec.sg.ADMIN_RESET_TOKEN]
-  ]) {
-    await fetch(base + '/admin/reset', { method: 'POST', headers: { 'x-admin-token': tok, 'x-admin-confirm': 'reset-production' } });
-    for (const rank of [1, 2, 3]) {
-      await fetch(base + '/admin/cluster', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': tok }, body: JSON.stringify({ action: 'join', rank }) });
-    }
-  }
   console.log('ALL_REAL_BROWSER_MOBILE_UI_TESTS_PASSED');
 } finally {
+  // 无论中途成功还是失败，均清理 SG & CF 上的测试账号，保持两台公网服干净
+  try {
+    const prodSec = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\prod-secrets.json', 'utf8'));
+    const linuxSec = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\linux-nodes.json', 'utf8'));
+    for (const [base, tok] of [
+      ['https://chat-for-world-server.leleou209.workers.dev', prodSec.ADMIN_RESET_TOKEN],
+      ['https://cfw-sg.47.79.233.21.sslip.io:5076', linuxSec.sg.ADMIN_RESET_TOKEN]
+    ]) {
+      await fetch(base + '/admin/reset', { method: 'POST', headers: { 'x-admin-token': tok, 'x-admin-confirm': 'reset-production' } });
+      for (const rank of [1, 2, 3]) {
+        await fetch(base + '/admin/cluster', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': tok }, body: JSON.stringify({ action: 'join', rank }) });
+      }
+    }
+  } catch {}
   try { ws && ws.close(); } catch {}
   try { chrome.kill(); } catch {}
   try { staticServer.closeAllConnections?.(); } catch {}

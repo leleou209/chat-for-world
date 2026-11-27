@@ -6,6 +6,17 @@
 
 ### 2026-11-27
 
+- **建构 148 · 真机实操核查（vivo `V2339FA`）全量 15 项 P0/P1/P2 缺陷修复（事务化云服接入 + 国内直连节点优先 + 零僵尸工作区 + 真实连接灯 + 原生对话框去域名泄漏）**（局部验证）
+  - **P0 阻塞级修复（`mobile/app.js`、`mobile/net.js`）**：
+    - 确认国内移动网络直连 `*.workers.dev` 存在 DNS 污染超时（`118.193.202.219` 丢包 100%），新加坡 Linux 3 核（`cfw-sg.47.79.233.21.sslip.io:5076`）国内直连稳定可用；将「新加坡 3核（国内直连）」置为首个推荐预设，全部网络请求与鉴权加入 12 秒 `AbortController` 超时并输出明确网络指引。
+    - 彻底重写 `joinMobileCloudServer()` 为**事务化接入**：先向目标地址完成 `/registry/identity` → `authenticate` → `/registry/bootstrap`（或 `/registry/login`）并严格校验 `boot.ok`，任一步失败即保留原工作区与弹窗、零僵尸 `code: null` 工作区、绝不弹出假成功提示。
+    - 修复 `switchMobileWorkspace()` 切换任意工作区前未关闭上一个服务器 WebSocket 与心跳导致的跨服重连串线；新增 `MobileNet.hooks.onServerState` 使顶栏状态灯真实反映 `signalWs`/`relayWs` 连接态，不再硬编码假绿灯。
+  - **P1/P2 真机体验与原生壳修复（`AndroidManifest.xml`、`MainActivity.java`、`mobile/styles.css`、`mobile/app.js`）**：
+    - `AndroidManifest.xml` 显式启用 `adjustResize`，点击服务器预设按钮后自动聚焦云端昵称框并滚动居中，避免软键盘遮挡提交按钮或误把昵称拼进 URL；安卓正式版接入非 `https://` 地址前主动提示。
+    - 本地账户模式下隔离云端 `搜索`/`自举` 弹窗（仅本地查找与云端引导）；修复 `本地密码迁移包` 始终导出 `localNick`、本地信任好友与完整服务器列表并在导入时恢复；修复云端搜索硬编码 `"Cloudflare 服务"`、覆写顶栏文字及允许添加自己的问题；云端空间改昵称同步校验 `/registry/bootstrap`。
+    - `MainActivity.java` 重写 `onJsConfirm`/`onJsPrompt` 为原生 `AlertDialog`（标题统一 `"chat for world"`，消除 `https://appassets.androidplatform.net` 内部虚拟域名泄漏）；修复设备管理当前设备「重命名」误标红、顶栏长域名截断（统一 `friendlyServerLabel`）与 Toast 居中顶部折行展示。
+  - **真机回归守卫**：`scripts/test-mobile-ui-e2e.mjs` 新增「Step 3.5 无效域名事务回滚」用例并在真实无头 Chromium 全绿，全部单测与规范门禁全绿。
+
 - **建构 147 · 设计根源大重构（本地→云端零串流隔离 + 双端纯本地首启 + 独立空白云端马甲表单 + 42 项全量隐患清剿 + 双端无头浏览器真实 E2E 全绿）**（局部验证）
   - **6 条架构宪法落地（`appeal.md`、`client/renderer/js/workspaces.js`、`mobile/app.js`、`client/renderer/js/app.js`、`client/renderer/index.html`）**：
     - 彻底斩断所有本地→云端资料串流路径（严禁 `cloudNick || localNick` 回退、严禁云端自举/空间/引用回复带出本地昵称与本地空间、移除遗留明文密码上云入口）。
