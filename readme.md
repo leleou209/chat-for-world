@@ -1,6 +1,6 @@
 # readme.md — chat for world 项目说明
 
-> 文档五大件：[agent.md](agent.md) 公约 · 本文件 项目说明 · [history.md](history.md) 开发经历 · [plan.md](plan.md) 计划与真实状态 · [appeal.md](appeal.md) 开发诉求（想法流动与总结）；阶段执行细则见 [stage-plan.md](stage-plan.md)；计划一致性检查见 [scripts/check-plan.mjs](scripts/check-plan.mjs)；云端限流规范见 [docs/rate-limits.md](docs/rate-limits.md)；统一构建入口见 [scripts/build-all.ps1](scripts/build-all.ps1)；界面验收基准为 [demo.html](demo.html)。
+> 文档五大件：[agent.md](agent.md) 公约 · 本文件 项目说明 · [history.md](history.md) 开发经历 · [plan.md](plan.md) 计划与真实状态 · [appeal.md](appeal.md) 开发诉求（想法流动与总结）；阶段执行细则见 [stage-plan.md](stage-plan.md)；计划一致性检查见 [scripts/check-plan.mjs](scripts/check-plan.mjs)；云端限流规范见 [docs/rate-limits.md](docs/rate-limits.md)；统一构建入口见 [scripts/build-all.ps1](scripts/build-all.ps1)；界面验收基准为 [demo.html](demo.html)；历史归档索引见 [docs/olddoc/README.md](docs/olddoc/README.md)。
 >
 > **状态以 `plan.md` 最新审计为准。** 历史里的“完成”表示当时的代码建构或局部验收，不等于双设备通过，更不等于可发布。
 
@@ -26,7 +26,7 @@
 
 下一步顺序已经固定为：先完成加密附件本地缓存、分块进度/断点与 SHA-256；再用两台相互独立的 Android/Windows 设备回归注册、加好友、P2P/Relay、在线态、图片/文件和恢复；随后重打包并做干净环境安装；G3 当前已先写入 Android Keystore 身份 bridge，仍需真机迁移证据，再进入 FCM、前台服务和正式签名发布。
 
-当前活动计划已从旧 B 编号切换为 `plan.md` 的 G0–G6：G0 基线冻结 → G1 体验与附件 → G2 真机可靠性 → G3 Android 正式壳 → G4 云端与安全 → G5 发布工程 → G6 体验增强。旧 B1–B42 只在 `history.md` 中用于追溯。
+当前活动计划已从旧 B 编号切换为 `plan.md` 的 G0–G6：G0 基线冻结 → G1 体验与附件 → G2 真机可靠性 → G3 Android 正式壳 → G4 云端与安全 → G5 发布工程 → G6 体验增强。旧 B1–B42 的追溯记录已迁至 `docs/olddoc/history-2026-08-30-to-2026-10-21.md`，当前排期不使用该编号。
 
 ## 2. 产品边界与核心流程
 
