@@ -1,31 +1,15 @@
 <template>
   <div id="cfw-app" class="cfw-shell" :class="{ dark: uiStore.theme === 'deep' }">
     <!-- 顶部单层导航栏：手机进入聊天详情、登录欢迎页、平板双栏聊天均隐藏，彻底根治双重顶栏 -->
-    <header v-if="showGlobalNavbar" class="cfw-navbar mobile-header">
-      <button id="accountButton" class="cfw-acct-btn account-button" type="button" aria-label="打开账户侧边栏" @click="openDrawer">
-        <span id="accountAvatar" class="cfw-avatar sm" :class="{ 'local-av': isLocal || !isAuth }">
-          <img v-if="isLocal || !isAuth" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
-          <span v-else>{{ accountInitial }}</span>
-        </span>
-        <span class="cfw-head-meta">
-          <strong id="accountName">{{ accountTitle }}</strong>
-          <small id="serverStatusText">{{ statusSubtitle }}</small>
-        </span>
-      </button>
-
-      <button
-        id="serverStatus"
-        class="cfw-gear-btn server-status"
-        :class="statusClass"
-        type="button"
-        aria-label="全局设置"
-        title="服务器与全局设置"
-        @click="openSettings"
-      >
-        <span class="cfw-status-dot status-dot" :class="statusClass"></span>
-        <Settings :size="17" />
-      </button>
-    </header>
+    <TopBar
+      v-if="showGlobalNavbar"
+      :is-local="isLocal"
+      :is-auth="isAuth"
+      :account-title="accountTitle"
+      :account-initial="accountInitial"
+      :status-subtitle="statusSubtitle"
+      :status-class="statusClass"
+    />
 
     <!-- 主内容区（零延迟瞬时挂载 + 丝滑入场动效） -->
     <main id="main" class="cfw-main" :class="{ 'no-scroll': isChatScrollLocked }">
@@ -47,26 +31,12 @@
       </template>
     </main>
 
-    <!-- 底部 iOS Tabbar（平板双栏聊天页由左栏独立承载；手机进入聊天详情时隐藏） -->
-    <nav v-show="showGlobalTabbar" class="cfw-tabbar bottom-nav" aria-label="主导航">
-      <button class="cfw-tab-item nav-item" :class="{ active: page === 'chat' }" type="button" data-nav="chat" @click="goPage('chat')">
-        <MessageCircle :size="21" :stroke-width="page === 'chat' ? 2.2 : 1.8" />
-        <span>聊天</span>
-        <span v-if="totalUnread > 0" class="cfw-tab-badge nav-badge">{{ totalUnread > 99 ? '99+' : totalUnread }}</span>
-      </button>
-      <button class="cfw-tab-item nav-item" :class="{ active: page === 'contacts' }" type="button" data-nav="contacts" @click="goPage('contacts')">
-        <Users :size="21" :stroke-width="page === 'contacts' ? 2.2 : 1.8" />
-        <span>通讯录</span>
-      </button>
-      <button class="cfw-tab-item nav-item" :class="{ active: page === 'space' }" type="button" data-nav="space" @click="goPage('space')">
-        <Sparkles :size="21" :stroke-width="page === 'space' ? 2.2 : 1.8" />
-        <span>空间</span>
-      </button>
-      <button class="cfw-tab-item nav-item" :class="{ active: page === 'files' }" type="button" data-nav="files" @click="goPage('files')">
-        <Folder :size="21" :stroke-width="page === 'files' ? 2.2 : 1.8" />
-        <span>文件</span>
-      </button>
-    </nav>
+    <!-- 底部 iOS Tabbar（v-if 确保平板双栏聊天页由左栏独立承载时绝无重复 DOM） -->
+    <BottomTabBar
+      v-if="showGlobalTabbar"
+      :active-page="page"
+      :total-unread="totalUnread"
+    />
 
     <!-- 左侧账户抽屉 & 弹窗/灯箱层 -->
     <AccountDrawer />
@@ -85,8 +55,9 @@
 
 <script setup>
 import { computed, watchEffect } from 'vue';
-import { Folder, MessageCircle, Settings, Sparkles, Users } from 'lucide-vue-next';
 import { clearUiToast, eng, uiStore } from './store';
+import TopBar from './components/TopBar.vue';
+import BottomTabBar from './components/BottomTabBar.vue';
 import WelcomeView from './components/WelcomeView.vue';
 import ChatView from './components/ChatView.vue';
 import ContactsView from './components/ContactsView.vue';
@@ -161,8 +132,4 @@ const totalUnread = computed(() => {
   void uiStore.tick;
   return Object.values(state.value.sessions || {}).reduce((sum, s) => sum + (Number(s?.unread) || 0), 0);
 });
-
-function openDrawer() { eng()?.openAccountDrawer(); }
-function openSettings() { eng()?.openSettings(); }
-function goPage(p) { eng()?.setPage(p); }
 </script>

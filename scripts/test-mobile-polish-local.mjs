@@ -344,10 +344,14 @@ try {
   await bob.evalJs(`window.dispatchEvent(new Event('resize'));`);
   console.log('PASS  [Step 3] 平板 >=820px 聊天双栏分屏 (.chat-split) 正常');
 
-  // Step 4: 空间发动态（含配图缩略图）、实时 E2E 同步、持久化、严格本地↔云端隔离与删除
+  // Step 4: Build 161 空间三态弹窗发动态（含配图缩略图）、好友单封面空间、实时 E2E 同步与严格本地↔云端隔离
   const spacePublish = await alice.evalJs(`(async () => {
-    document.querySelector('[data-action="chat-back"]').click();
+    document.querySelector('[data-action="chat-back"]')?.click();
+    await new Promise(r => setTimeout(r, 100));
     document.querySelector('[data-nav="space"]').click();
+    await new Promise(r => setTimeout(r, 120));
+    const browseNoInlineForms = !document.getElementById('spacePostInput') && !document.getElementById('spaceNick');
+    document.querySelector('[data-action="open-space-compose"]').click();
     await new Promise(r => setTimeout(r, 120));
     // 构造一张小图作为配图缩略图
     const cv = document.createElement('canvas'); cv.width = 120; cv.height = 80;
@@ -358,20 +362,27 @@ try {
     state.spaceDraftImg = cv.toDataURL('image/png');
     renderSpace();
     await new Promise(r => setTimeout(r, 80));
-    document.getElementById('spacePostInput').value = '云端空间测试动态：今天天气很好！';
+    const inp = document.getElementById('spacePostInput');
+    inp.value = '云端空间测试动态：今天天气很好！';
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 60));
     document.querySelector('[data-action="publish-space-post"]').click();
     await new Promise(r => setTimeout(r, 200));
+    const modalClosed = document.getElementById('modalRoot').classList.contains('hidden');
     const cardCount = document.querySelectorAll('#view-space .space-post-card').length;
     const hasImg = !!document.querySelector('#view-space .space-post-img');
-    return { cardCount, hasImg };
+    return { browseNoInlineForms, modalClosed, cardCount, hasImg };
   })()`);
+  assert.equal(spacePublish.browseNoInlineForms, true, 'Build 161 空间浏览态不得内嵌 #spacePostInput 或 #spaceNick');
+  assert.equal(spacePublish.modalClosed, true, '发布动态后应自动关闭 space-compose 弹窗');
   assert.equal(spacePublish.cardCount, 1, 'Alice 应发布 1 条云端空间动态');
   assert.equal(spacePublish.hasImg, true, '空间动态应展示配图');
   await alice.snap('local_b154_phone_space.png');
 
-  // Bob 切到空间查看 AliceCloud 的动态（通过实时推送或 space-req 拉取）
+  // Bob 切到空间查看 AliceCloud 的动态（通过实时推送或 space-req 拉取，并验证单海洋封面！）
   const bobSpaceSync = await bob.evalJs(`(async () => {
     document.querySelector('[data-action="chat-back"]')?.click();
+    await new Promise(r => setTimeout(r, 100));
     document.querySelector('[data-nav="space"]').click();
     await new Promise(r => setTimeout(r, 120));
     const f = state.friends.find(x => x.cloudNick === 'AliceCloud');
@@ -379,7 +390,11 @@ try {
     for (let i = 0; i < 25; i++) {
       const txt = document.getElementById('view-space').textContent || '';
       if (txt.includes('云端空间测试动态：今天天气很好！')) {
-        return { synced: true, hasImg: !!document.querySelector('#view-space .space-post-img') };
+        return {
+          synced: true,
+          hasImg: !!document.querySelector('#view-space .space-post-img'),
+          bannerCount: document.querySelectorAll('#view-space .cfw-space-banner').length
+        };
       }
       await new Promise(r => setTimeout(r, 150));
     }
@@ -387,17 +402,23 @@ try {
   })()`);
   assert.equal(bobSpaceSync.synced, true, `Bob 应实时收到 Alice 云端空间动态: ${JSON.stringify(bobSpaceSync)}`);
   assert.equal(bobSpaceSync.hasImg, true, 'Bob 侧应同步渲染 Alice 空间配图');
+  assert.equal(bobSpaceSync.bannerCount, 1, '好友空间视图必须且仅渲染 1 个海洋封面（杜绝双封面堆叠）');
 
-  // 严格本地↔云端隔离验证：Alice 切到本地账户发一条纯本地机密动态，确认绝不出现在云端工作区也不泄漏给 Bob！
+  // 严格本地↔云端隔离验证：Alice 切到本地账户通过 space-compose 弹窗发一条纯本地机密动态，确认绝不出现在云端工作区也不泄漏给 Bob！
   const isoSpace = await alice.evalJs(`(async () => {
     switchMobileWorkspace('local');
     await new Promise(r => setTimeout(r, 120));
     document.querySelector('[data-nav="space"]').click();
     await new Promise(r => setTimeout(r, 120));
     const localHasCloudPost = (document.getElementById('view-space').textContent || '').includes('云端空间测试动态');
-    document.getElementById('spacePostInput').value = 'LOCAL_SECRET_DIARY_999';
+    document.querySelector('[data-action="open-space-compose"]').click();
+    await new Promise(r => setTimeout(r, 100));
+    const inp = document.getElementById('spacePostInput');
+    inp.value = 'LOCAL_SECRET_DIARY_999';
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 60));
     document.querySelector('[data-action="publish-space-post"]').click();
-    await new Promise(r => setTimeout(r, 150));
+    await new Promise(r => setTimeout(r, 180));
     const localPostCount = document.querySelectorAll('#view-space .space-post-card').length;
     // 切回云端工作区
     const cloudWsId = Object.keys(state.workspaces).find(k => k.startsWith('cloud:'));
@@ -415,9 +436,9 @@ try {
   assert.equal(isoSpace.localPostCount, 1, '本地空间应独立发布 1 条动态');
   assert.equal(isoSpace.cloudLeakedLocal, false, '铁律 1 守护：本地空间动态绝不得泄漏到云端工作区');
   assert.equal(isoSpace.cloudStillHasOwn, true, '切回云端后原有云端动态必须完整保留');
-  console.log('PASS  [Step 4] 空间发图文动态、好友实时 E2E 同步与本地↔云端严格隔离全绿');
+  console.log('PASS  [Step 4] 空间三态发图文动态、好友单封面 E2E 同步与本地↔云端严格隔离全绿');
 
-  // Step 5: 文件与文件夹管理（新建/移入/筛选/搜索/网格⊞/列表☰/删除文件夹保留文件 + 铁律 6 跨工作区汇总）
+  // Step 5: Build 161 文件与文件夹管理（双行顶栏 + files-filter 抽屉新建/删除 + file-more ⋯ 抽屉归档 + 铁律 6）
   const filesCheck = await alice.evalJs(`(async () => {
     const cloudWsId = state.activeWsId;
     // 注入 2 条云端文件（1 图 1 文档）与 1 条本地文件，检验铁律 6 与全套文件夹操作
@@ -438,26 +459,33 @@ try {
     const cloudVisibleCount = document.querySelectorAll('#view-files .file-card').length;
     const cloudSeesLocal = (document.getElementById('view-files').textContent || '').includes('本地机密合同');
 
-    // 新建文件夹「工作资料」并把「产品规划书.pdf」移进去
+    // 通过 files-filter 抽屉新建文件夹「工作资料」
     window.prompt = () => '工作资料';
+    document.querySelector('[data-action="open-files-filter"]').click();
+    await new Promise(r => setTimeout(r, 100));
     document.querySelector('[data-action="create-folder"]').click();
+    await new Promise(r => setTimeout(r, 120));
+    document.querySelector('[data-action="close-modal"]')?.click();
     await new Promise(r => setTimeout(r, 80));
     const folderId = state.folders[0]?.id;
-    // 切回全部，点击移至文件夹按钮
-    document.querySelector('[data-file-filter="all"]').click();
+
+    // 切回全部，点击文件 ⋯ 溢出菜单 → 整理到文件夹 → 归入「工作资料」
+    document.querySelector('#view-files [data-file-filter="all"]').click();
     await new Promise(r => setTimeout(r, 80));
+    document.querySelector('[data-action="open-file-more"][data-file-key="f-cloud-doc"]').click();
+    await new Promise(r => setTimeout(r, 100));
     document.querySelector('[data-action="move-file-folder"][data-file-key="f-cloud-doc"]').click();
-    await new Promise(r => setTimeout(r, 80));
+    await new Promise(r => setTimeout(r, 100));
     document.querySelector(\`[data-action="assign-file-folder"][data-folder-id="\${folderId}"]\`).click();
-    await new Promise(r => setTimeout(r, 80));
+    await new Promise(r => setTimeout(r, 100));
 
     // 点文件夹筛选 → 仅见 1 条
-    document.querySelector(\`[data-file-filter="folder:\${folderId}"]\`).click();
+    document.querySelector(\`#view-files [data-file-filter="folder:\${folderId}"]\`).click();
     await new Promise(r => setTimeout(r, 80));
     const inFolderCount = document.querySelectorAll('#view-files .file-card').length;
 
     // 切回全部并测试搜索 + 切网格视图
-    document.querySelector('[data-file-filter="all"]').click();
+    document.querySelector('#view-files [data-file-filter="all"]').click();
     await new Promise(r => setTimeout(r, 80));
     const searchInp = document.getElementById('fileSearchInput');
     searchInp.value = '风景';
@@ -483,7 +511,7 @@ try {
   assert.equal(filesCheck.wsTagsCount, 3, '本地视图每项文件应带来源工作区标签');
   await alice.snap('local_b154_phone_files_list.png');
 
-  // 切到网格视图截图，然后验证删除文件夹不删除文件
+  // 切到网格视图截图，然后通过 files-filter 抽屉验证删除文件夹不删除文件
   const gridAndDel = await alice.evalJs(`(async () => {
     document.querySelector('[data-action="set-file-view"][data-mode="grid"]').click();
     await new Promise(r => setTimeout(r, 100));
@@ -495,9 +523,11 @@ try {
 
   const delFolderRes = await alice.evalJs(`(async () => {
     const fid = ${JSON.stringify(filesCheck.folderId)};
-    document.querySelector(\`[data-file-filter="folder:\${fid}"]\`).click();
-    await new Promise(r => setTimeout(r, 80));
+    document.querySelector('[data-action="open-files-filter"]').click();
+    await new Promise(r => setTimeout(r, 100));
     document.querySelector(\`[data-action="delete-folder"][data-folder-id="\${fid}"]\`).click();
+    await new Promise(r => setTimeout(r, 100));
+    document.querySelector('[data-action="close-modal"]')?.click();
     await new Promise(r => setTimeout(r, 80));
     return { foldersLeft: state.folders.length, filesLeft: state.files.length };
   })()`);

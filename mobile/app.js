@@ -288,6 +288,18 @@ async function mobFetch(url,opts={}){
 
 function friend(id){return state.friends.find(f=>f.id===id)}
 function showToast(message,error=false){if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Toast==='function'){window.__cfwF7Toast(message,error);return;}const root=document.getElementById('toastRoot');if(!root)return;const el=document.createElement('div');while(root.children.length>=2)root.firstChild.remove();el.className='toast'+(error?' error':'');el.textContent=message;root.appendChild(el);setTimeout(()=>el.remove(),2400)}
+function isNativeBrowserDialog(fn){return typeof fn==='function'&&/\[native code\]/.test(Function.prototype.toString.call(fn));}
+async function askMobileConfirm(message,opts={}){
+  if(window.__CFW_AUTO_CONFIRM__===true)return true;
+  if(!isNativeBrowserDialog(window.confirm))return !!window.confirm(message);
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Confirm==='function')return !!(await window.__cfwF7Confirm(message,opts));
+  return !!window.confirm(message);
+}
+async function askMobilePrompt(title,defaultValue='',opts={}){
+  if(!isNativeBrowserDialog(window.prompt))return window.prompt(title,defaultValue);
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Prompt==='function')return await window.__cfwF7Prompt(title,defaultValue,opts);
+  return window.prompt(title,defaultValue);
+}
 function mobileReceipt(message){if(message.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收">✓×</span>';if(message.read||message.receipt==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';return '<span class="receipt sent" title="对方已接收，尚未阅读">✓</span>'}
 const mobileOutboxTimers={},mobileOutboxLocks={};
 function queueMobileMessage(sessionId,fp,message,payload){
@@ -592,11 +604,11 @@ function ensureMobileWorkspaces(){
   state.workspaces=wss;
   return state.workspaces;
 }
-function removeMobileCloudWorkspace(wsId){
+async function removeMobileCloudWorkspace(wsId){
   const wss=ensureMobileWorkspaces();
   const target=wss[wsId];
   if(!target||target.kind!=='cloud')return;
-  if(!window.confirm(`确定移除云端账户「${target.cloudNick||friendlyServerLabel(target.serverUrl)}」？（不影响本地账户与其他服务器）`))return;
+  if(!(await askMobileConfirm(`确定移除云端账户「${target.cloudNick||friendlyServerLabel(target.serverUrl)}」？（不影响本地账户与其他服务器）`,{title:'移除服务器',confirmText:'移除',danger:true})))return;
   const targetKey=normServerKey(target.serverUrl);
   delete wss[wsId];
   state.servers=(state.servers||[]).filter(s=>normServerKey(s&&s.url)!==targetKey);
@@ -725,11 +737,11 @@ function openPromotedFriendInLocal(fp){
   setPage('chat');
   persist();
 }
-function removeMobileContact(contactId){
+async function removeMobileContact(contactId){
   const f=friend(contactId);if(!f)return;
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   const scopeLabel=cur.kind==='local'?'本地账户':friendlyServerLabel(cur.serverUrl||API);
-  if(!window.confirm(`确定从「${scopeLabel}」移除联系人「${f.localNick||f.name}」？（不影响其他工作区）`))return;
+  if(!(await askMobileConfirm(`确定从「${scopeLabel}」移除联系人「${f.localNick||f.name}」？（不影响其他工作区）`,{title:'移除联系人',confirmText:'移除',danger:true})))return;
   state.friends=state.friends.filter(x=>x&&x.id!==f.id);
   delete state.sessions[f.id];
   if(state.contactId===f.id)state.contactId=state.friends[0]?.id||null;
@@ -1572,7 +1584,7 @@ function spaceDetail(f){const posts=f?.space?.posts||[];const name=state.activeW
 function publishSpacePost(){
   const inp=document.getElementById('spacePostInput');
   const text=String(inp&&inp.value||'').trim().slice(0,280);
-  if(!text&&!state.spaceDraftImg){showToast('请输入动态内容或选择配图',true);return;}
+  if(!text&&!state.spaceDraftImg){showToast('请输入动态内容或选择配图',true);return false;}
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   cur.space=cur.space||{sign:'',posts:[]};
   cur.space.posts=Array.isArray(cur.space.posts)?cur.space.posts:[];
@@ -1583,13 +1595,16 @@ function publishSpacePost(){
   state.spaceDraftImg=null;
   persist();renderSpace();broadcastMobileSpace();
   showToast(cur.kind==='local'?'动态已发布（仅本机与本地好友可见）':'动态已发布至当前云服空间');
+  return true;
 }
-function deleteSpacePost(idx){
+async function deleteSpacePost(idx){
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
-  if(!cur.space||!Array.isArray(cur.space.posts))return;
+  if(!cur.space||!Array.isArray(cur.space.posts))return false;
+  if(!(await askMobileConfirm('确定删除这条动态？',{title:'删除动态',confirmText:'删除',danger:true})))return false;
   cur.space.posts.splice(Number(idx),1);
   persist();renderSpace();broadcastMobileSpace();
   showToast('动态已删除');
+  return true;
 }
 function mobileAttachmentTransferControls(file){
   if(!file.fileId)return '';
@@ -1628,8 +1643,8 @@ function fileWorkspaceTag(wsId){
   const wss=ensureMobileWorkspaces(),w=wss[wsId];
   return w&&w.cloudNick?w.cloudNick:friendlyServerLabel(String(wsId).replace(/^cloud:/,''));
 }
-function createMobileFolder(){
-  const raw=window.prompt('新建文件夹名称（例如：工作资料、证件照片）','');
+async function createMobileFolder(){
+  const raw=await askMobilePrompt('新建文件夹','',{placeholder:'例如：工作资料、证件照片'});
   if(raw===null)return;
   const name=raw.trim().slice(0,24);
   if(!name){showToast('文件夹名称不能为空',true);return;}
@@ -1639,9 +1654,9 @@ function createMobileFolder(){
   state.fileFilter='folder:'+f.id;
   persist();renderFiles();showToast(`已创建文件夹「${name}」`);
 }
-function deleteMobileFolder(folderId){
+async function deleteMobileFolder(folderId){
   const folder=state.folders.find(x=>x.id===folderId);if(!folder)return;
-  if(!window.confirm(`确定删除文件夹「${folder.name}」？（里面的文件会保留在「全部」中，不会被删除）`))return;
+  if(!(await askMobileConfirm(`确定删除文件夹「${folder.name}」？（里面的文件会保留在「全部」中，不会被删除）`,{title:'删除文件夹',confirmText:'删除',danger:true})))return;
   state.folders=state.folders.filter(x=>x.id!==folderId);
   state.files.forEach(f=>{if(f.folderId===folderId)f.folderId=null;});
   if(state.fileFilter==='folder:'+folderId)state.fileFilter='all';
@@ -1904,23 +1919,42 @@ function openSettings(){
   // 铁律 3：新增云端服务器表单必须空白独立，绝不预填 localNick；国内直连推荐的新加坡 3核置首
   openModal(`<div class="modal-top"><h2>服务器与全局设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="theme-toggle-row"><button class="theme-pill-btn${curTheme==='paper'?' active':''}" type="button" data-action="set-theme" data-theme="paper">☀ 纸白 · 日间</button><button class="theme-pill-btn${curTheme==='deep'?' active':''}" type="button" data-action="set-theme" data-theme="deep">🌙 深海 · 夜航</button></div>${list?`<div class="info-list">${list}</div>`:''}<div style="display:flex;gap:6px;margin:10px 0 6px"><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(SINGAPORE_API)}" style="padding:7px 8px;font-size:11px;color:var(--accent-ink);font-weight:700">新加坡 3核（国内直连）</button><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(DEFAULT_API)}" style="padding:7px 8px;font-size:11px">官方服（需海外网）</button></div><form class="modal-form" id="settingsForm"><label>服务器地址（仅支持 https://）</label><input id="apiInput" value="" placeholder="https://..." inputmode="url" required><label>本服独立云端昵称（必填，不复用本地自称）</label><input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="为该服务器另起一个云端马甲" required><label>加好友验证码（新注册选填）</label><input id="cloudJoinVc" value="" placeholder="留空表示公开可添加"><label>12 位身份码凭证（仅登录已有账号时填写）</label><input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..."><button class="modal-primary" type="submit">注册 / 登录并接入此云服</button></form><div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><button class="modal-secondary" type="button" data-action="open-local-backup" style="font-size:11px">📦 本地迁移包</button><button class="modal-secondary" type="button" data-action="account-switch" style="font-size:11px">⇄ 多本地账户</button></div>`);
 }
-function openCloudJoin(prefillUrl=''){
-  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('cloud-join',{prefillUrl:String(prefillUrl||'')});return;}
+function openCloudJoin(prefillUrl='',returnTo=null){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('cloud-join',{prefillUrl:String(prefillUrl||''),returnTo:returnTo||null});return;}
   openSettings();
 }
-function openCloudProviderBootstrap(url){
+function openServerDetail(url,returnTo='settings'){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('server-detail',{url:String(url||''),returnTo:returnTo||null});return;}
+  openSettings();
+}
+function openContactProfile(contactId,returnTo=null){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('contact-profile',{contactId:String(contactId||''),returnTo:returnTo||null});return;}
+  state.contactId=contactId;setPage('contacts');
+}
+function openSpaceCompose(){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('space-compose');return;}
+}
+function openSpaceProfile(){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('space-profile');return;}
+}
+async function ensureProviderActive(url,actionLabel){
   const cid='cloud:'+normServerKey(url);
-  if(state.activeWsId!==cid)switchMobileWorkspace(cid);
+  if(state.activeWsId===cid)return true;
+  const ok=await askMobileConfirm(`管理「${friendlyServerLabel(url)}」的${actionLabel}需要先切换至此服务器工作区，是否现在切换？`,{title:'切换工作区',confirmText:'切换并继续'});
+  if(!ok)return false;
+  switchMobileWorkspace(cid);
+  return true;
+}
+async function openCloudProviderBootstrap(url){
+  if(!(await ensureProviderActive(url,'云端名片与公开自举')))return;
   openBootstrap();
 }
-function openCloudProviderDevices(url){
-  const cid='cloud:'+normServerKey(url);
-  if(state.activeWsId!==cid)switchMobileWorkspace(cid);
+async function openCloudProviderDevices(url){
+  if(!(await ensureProviderActive(url,'设备管理')))return;
   openDevices();
 }
-function openCloudProviderDiagnostics(url){
-  const cid='cloud:'+normServerKey(url);
-  if(state.activeWsId!==cid)switchMobileWorkspace(cid);
+async function openCloudProviderDiagnostics(url){
+  if(!(await ensureProviderActive(url,'连接诊断')))return;
   openDiagnostics();
 }
 function displayRouteId(code){
@@ -1931,9 +1965,13 @@ function displayRouteId(code){
   }
   return String(code||'');
 }
-function openCurrentAccountSettings(){
-  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('cur-acct-settings');return;}
+function openCurrentAccountSettings(returnTo=null){
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){
+    if(cur.kind==='cloud')window.__cfwF7Modal('server-detail',{url:cur.serverUrl||API,returnTo:returnTo||null});
+    else window.__cfwF7Modal('local-identity',{returnTo:returnTo||null});
+    return;
+  }
   const routeText=state.me.code?('路由号 '+displayRouteId(state.me.code)):'仅本地身份（未连云端）';
   const credButton=state.me.credentialCode?`<button class="modal-secondary" type="button" data-action="copy-cred-code">🔑 复制 12 位身份码凭证：${esc(state.me.credentialCode)}</button>`:'';
   const removeCloudBtn=cur.kind==='cloud'?`<button class="modal-secondary" type="button" data-action="remove-cloud-ws" data-ws-id="${esc(cur.id)}" style="color:var(--danger)">🗑 移除此云端服务器账户</button>`:'';
@@ -1976,13 +2014,13 @@ function openDevices(){
   refreshMobileDevices();
 }
 async function renameMobileDevice(id){
-  const next=window.prompt('设备名称','我的设备');if(next===null)return;
+  const next=await askMobilePrompt('设备名称','我的设备',{placeholder:'输入新设备名称'});if(next===null)return;
   const label=next.trim();if(!label){showToast('设备名称不能为空',true);return}
   try{const response=await mobFetch(`${API}/registry/devices/rename`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:id,deviceLabel:label})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);await refreshMobileDevices();await syncOwnDeviceSessions();showToast('设备名称已更新')}catch(error){showToast(`设备重命名失败：${error.message}`,true)}
 }
 async function revokeMobileDevice(id){
   if(id===state.me.deviceId){showToast('当前设备不能在本机撤销',true);return}
-  if(!window.confirm('撤销此设备？它下次上线需要重新登记。'))return;
+  if(!(await askMobileConfirm('撤销此设备？它下次上线需要重新登记。',{title:'撤销设备',confirmText:'撤销',danger:true})))return;
   try{const response=await mobFetch(`${API}/registry/devices/revoke`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:id})}),data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);await refreshMobileDevices();await syncOwnDeviceSessions();showToast('设备已撤销')}catch(error){showToast(`设备撤销失败：${error.message}`,true)}
 }
 function socketState(socket){return !socket?'未启动':(['CONNECTING','OPEN','CLOSING','CLOSED'][socket.readyState]||'未知')}
@@ -1991,8 +2029,9 @@ function openDiagnostics(){
   const peers=Object.entries(window.MobileNet?.peers||{}),signal=socketState(window.MobileNet?.signalWs),relay=socketState(window.MobileNet?.relayWs);
   openModal(`<div class="modal-top"><h2>连接诊断</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>用于真机联测排查。消息仍保持端到端加密，下面只显示连接状态。</p><div class="info-list"><div class="info-row"><span>信令 WebSocket</span><span>${esc(signal)}</span></div><div class="info-row"><span>中转 WebSocket</span><span>${esc(relay)}</span></div><div class="info-row"><span>网络</span><span>${navigator.onLine?'在线':'离线'}</span></div></div><div class="section-label">联系人连接</div>${peers.length?`<div class="info-list">${peers.map(([fp,p])=>`<div class="info-row"><span>${esc(fp)}</span><span>${esc(p.dc?.readyState==='open'?'P2P 直连':p.status==='relay'?'服务器中转':p.pc?.connectionState||p.status||'等待')}</span></div>`).join('')}</div>`:'<div class="empty">还没有建立联系人连接</div>'}<button class="modal-primary" type="button" data-action="resume-network">重新连接</button>`);
 }
-function openLocalBackup(){
-  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('local-backup');return;}
+function openLocalBackup(initialTab='export'){
+  const tab=initialTab==='import'?'import':'export';
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('local-backup',{tab});return;}
   openModal(`<div class="modal-top"><h2>本地密码迁移包</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>本地密码绝不发往服务器。导出文件含 X25519 私钥、指纹与好友列表，可在 Windows 与 Android 之间离线互导。</p><form class="modal-form" id="mobileBackupExportForm"><label>导出加密密码（至少 8 位）</label><input id="mobBackupExportPwd" type="password" minlength="8" placeholder="输入本地密码" required><button class="modal-primary" type="submit">导出迁移包（.cfwbackup.json）</button></form><hr style="border:none;border-top:1px solid var(--line);margin:14px 0"><form class="modal-form" id="mobileBackupImportForm"><label>导入迁移包文件</label><input id="mobBackupImportFile" type="file" accept=".json,.cfwbackup,application/json" required><label>导出时的本地密码</label><input id="mobBackupImportPwd" type="password" minlength="8" placeholder="输入本地密码" required><button class="modal-secondary" type="submit">离线导入并还原身份</button></form>`);
 }
 async function exportMobileLocalBackup(event){
@@ -2085,8 +2124,8 @@ function switchMobileAccount(targetId){
   saveAccountRegistry(reg);
   location.reload();
 }
-function createMobileAccount(){
-  const label=window.prompt('新本地账户名称（例如：工作号）','账户 '+(readAccountRegistry().accounts.length+1));
+async function createMobileAccount(){
+  const label=await askMobilePrompt('新建本地独立账户','账户 '+(readAccountRegistry().accounts.length+1),{placeholder:'例如：工作号'});
   if(label===null)return;
   const clean=label.trim()||'新账户';
   const id='acct-'+Date.now().toString(36);
@@ -2226,7 +2265,7 @@ async function cancelBootstrap(){
 }
 async function saveSpace(){
   const nick=document.getElementById('spaceNick').value.trim(),sign=document.getElementById('spaceSign').value.trim();
-  if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return}
+  if(nick.length<2||nick.length>16){showToast('昵称需要 2–16 个字符',true);return false}
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   const finalSign=sign||'未设置签名';
   if(cur.kind==='cloud'&&nick!==cur.cloudNick&&state.me.code){
@@ -2236,7 +2275,7 @@ async function saveSpace(){
       const data=await res.json().catch(()=>({}));
       if(!res.ok||!data.ok)throw new Error(data.error==='nick already in use'?'这个云端昵称已被占用，请换一个':(data.error||`HTTP ${res.status}`));
       state.me.bootstrapped=true;cur.bootstrapped=true;
-    }catch(err){showToast(`云端昵称未修改：${formatNetworkError(err,API)}`,true);return;}
+    }catch(err){showToast(`云端昵称未修改：${formatNetworkError(err,API)}`,true);return false;}
   }
   cur.space=cur.space||{sign:'',posts:[]};
   cur.space.sign=finalSign;
@@ -2250,6 +2289,7 @@ async function saveSpace(){
     syncCurrentServerRecord();
   }
   persist();render();broadcastMobileSpace();showToast(cur.kind==='cloud'?'云端空间已保存并同步（未影响本地资料）':'本地空间已保存（未上传云端）');
+  return true;
 }
 function currentMobileDisplayNick(){
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
@@ -2387,7 +2427,7 @@ function handleAction(target){
     return;
   }
   if(action==='setup-local-only')return setupLocalOnlyAccount();
-  if(action==='open-local-backup')return openLocalBackup();
+  if(action==='open-local-backup')return openLocalBackup(target.dataset.tab||'export');
   if(action==='open-recovery')return openRecovery();
   if(action==='open-devices')return openDevices();
   if(action==='refresh-devices')return refreshMobileDevices();
@@ -2442,9 +2482,12 @@ function handleAction(target){
   if(action==='clear-chat-msgs'){
     const cid=target.dataset.chatId,s=state.sessions[cid];
     if(!s)return closeModal();
-    if(!window.confirm('确定清空本机此会话的全部聊天记录？'))return;
-    s.messages=[];s.last='聊天记录已清空';s.time=nowTime();s.unread=0;
-    closeModal();persist();render();showToast('已清空本机聊天记录');return;
+    askMobileConfirm('确定清空本机此会话的全部聊天记录？',{title:'清空聊天记录',confirmText:'清空',danger:true}).then(ok=>{
+      if(!ok)return;
+      s.messages=[];s.last='聊天记录已清空';s.time=nowTime();s.unread=0;
+      closeModal();persist();render();showToast('已清空本机聊天记录');
+    });
+    return;
   }
   if(action==='mob-msg-sheet')return openMobileMsgSheet(Number(target.dataset.idx));
   if(action==='mob-copy'){
@@ -2457,14 +2500,16 @@ function handleAction(target){
     const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(target.dataset.idx)], f=friend(state.chatId);
     closeModal();
     if(!m||m.who!=='me'||m.recall)return;
-    const next=window.prompt('编辑消息',String(m.text||''));
-    if(next===null)return;
-    const clean=next.trim().slice(0,4000);
-    if(!clean||clean===m.text)return;
-    m.text=clean;m.edited=true;
-    if(s.messages[s.messages.length-1]===m)s.last=clean;
-    if(f?.real&&window.MobileNet&&m.mid)MobileNet.sendTo(f.fp,{t:'msg-edit',id:m.mid,text:clean}).catch(()=>{});
-    persist();renderChat();showToast('已编辑消息');return;
+    askMobilePrompt('编辑消息',String(m.text||'')).then(next=>{
+      if(next===null)return;
+      const clean=next.trim().slice(0,4000);
+      if(!clean||clean===m.text)return;
+      m.text=clean;m.edited=true;
+      if(s.messages[s.messages.length-1]===m)s.last=clean;
+      if(f?.real&&window.MobileNet&&m.mid)MobileNet.sendTo(f.fp,{t:'msg-edit',id:m.mid,text:clean}).catch(()=>{});
+      persist();renderChat();showToast('已编辑消息');
+    });
+    return;
   }
   if(action==='mob-reply'){
     const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(target.dataset.idx)], f=friend(state.chatId);
@@ -2529,13 +2574,15 @@ function handleAction(target){
   }
   if(action==='create-folder-and-move'){
     const file=state.files.find(x=>String(x.id)===String(target.dataset.fileKey));
-    const raw=window.prompt('新建文件夹名称','');
-    if(!raw||!raw.trim())return;
-    const name=raw.trim().slice(0,24);
-    let fld=state.folders.find(x=>x.name===name);
-    if(!fld){fld={id:'fld-'+Date.now().toString(36),name,createdAt:Date.now()};state.folders.push(fld);}
-    if(file)file.folderId=fld.id;
-    persist();closeModal();renderFiles();showToast(`已移入文件夹「${name}」`);return;
+    askMobilePrompt('新建文件夹','',{placeholder:'输入文件夹名称'}).then(raw=>{
+      if(!raw||!raw.trim())return;
+      const name=raw.trim().slice(0,24);
+      let fld=state.folders.find(x=>x.name===name);
+      if(!fld){fld={id:'fld-'+Date.now().toString(36),name,createdAt:Date.now()};state.folders.push(fld);}
+      if(file)file.folderId=fld.id;
+      persist();closeModal();renderFiles();showToast(`已移入文件夹「${name}」`);
+    });
+    return;
   }
   if(action==='save-space')return saveSpace();
 }
@@ -2581,7 +2628,7 @@ document.addEventListener('click',event=>{
  document.getElementById('accountButton')?.addEventListener('click',()=>{if(!window.__CFW_F7_ACTIVE__)openAccountDrawer();});
 document.getElementById('modalRoot')?.addEventListener('click',event=>{if(!window.__CFW_F7_ACTIVE__&&event.target===event.currentTarget)closeModal()});
 document.getElementById('modalRoot')?.addEventListener('focusin',event=>{if(window.__CFW_F7_ACTIVE__)return;const el=event.target;if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA'))setTimeout(()=>{try{el.scrollIntoView({block:'center',behavior:'smooth'});}catch{}},180);});
-document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(typeof window.__cfwF7Lightbox==='function')window.__cfwF7Lightbox(null);closeModal();}});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(typeof window.__cfwF7CancelDialog==='function'&&window.__cfwF7CancelDialog())return;if(typeof window.__cfwF7Lightbox==='function')window.__cfwF7Lightbox(null);closeModal();}});
 document.getElementById('mobileFileInput').addEventListener('change',event=>{
   Array.from(event.target.files||[]).forEach(file=>addLocalFile(file));
   event.target.value='';
@@ -2736,8 +2783,9 @@ window.CFWEngine={
     const a=document.createElement('a');a.href=src;a.download='cfw-'+Date.now()+'.png';a.click();
     showToast('已触发图片下载');
   },
-  openMobileMsgSheet,openMobileChatInfoSheet,openAddContact,openCreateGroup,createMobileGroup,acceptMobileGroupInvite,dismissMobileGroupInvite,openBootstrap,openSearch,openSettings,openCloudJoin,openCloudProviderBootstrap,openCloudProviderDevices,openCloudProviderDiagnostics,
+  openMobileMsgSheet,openMobileChatInfoSheet,openAddContact,openCreateGroup,createMobileGroup,acceptMobileGroupInvite,dismissMobileGroupInvite,openBootstrap,openSearch,openSettings,openCloudJoin,openServerDetail,openContactProfile,openSpaceCompose,openSpaceProfile,openCloudProviderBootstrap,openCloudProviderDevices,openCloudProviderDiagnostics,
   openCurrentAccountSettings,openAccountDrawer,openDevices,openDiagnostics,openLocalBackup,openAccountSwitch,
+  askMobileConfirm,askMobilePrompt,
   exportMobileLocalBackup,importMobileLocalBackup,switchMobileAccount,createMobileAccount,resetLocalData,
   renameMobileDevice,revokeMobileDevice,closeModal,showToast,persist,render,renderChat,renderContacts,renderSpace,renderFiles,
   pullAttachment:fid=>requestMobileAttachmentPull(fid),
@@ -2776,10 +2824,10 @@ window.CFWEngine={
     if(!response.ok||!data.ok)throw new Error(data.error||`HTTP ${response.status}`);
     return Array.isArray(data.devices)?data.devices:[];
   },
-  clearChatSession(cid){
+  async clearChatSession(cid){
     const s=state.sessions[cid];
     if(!s)return closeModal();
-    if(!window.confirm('确定清空本机此会话的全部聊天记录？'))return;
+    if(!(await askMobileConfirm('确定清空本机此会话的全部聊天记录？',{title:'清空聊天记录',confirmText:'清空',danger:true})))return;
     s.messages=[];s.last='聊天记录已清空';s.time=nowTime();s.unread=0;
     closeModal();persist();render();showToast('已清空本机聊天记录');
   },
@@ -2787,9 +2835,9 @@ window.CFWEngine={
     const file=state.files.find(x=>String(x.id)===String(fileKey));
     if(file){file.folderId=folderId||null;persist();closeModal();renderFiles();showToast(file.folderId?'已移入文件夹':'已移出文件夹');}
   },
-  createFolderAndMove(fileKey){
+  async createFolderAndMove(fileKey){
     const file=state.files.find(x=>String(x.id)===String(fileKey));
-    const raw=window.prompt('新建文件夹名称','');
+    const raw=await askMobilePrompt('新建文件夹','',{placeholder:'输入文件夹名称'});
     if(!raw||!raw.trim())return;
     const name=raw.trim().slice(0,24);
     let fld=state.folders.find(x=>x.name===name);
@@ -2822,11 +2870,11 @@ window.CFWEngine={
     closeModal();
     if(m&&m.text){navigator.clipboard?.writeText?.(String(m.text)).catch(()=>{});showToast('已复制文字');}
   },
-  editMsg(idx){
+  async editMsg(idx){
     const s=state.sessions[state.chatId],m=s&&s.messages&&s.messages[Number(idx)],f=friend(state.chatId);
     closeModal();
     if(!m||m.who!=='me'||m.recall)return;
-    const next=window.prompt('编辑消息',String(m.text||''));
+    const next=await askMobilePrompt('编辑消息',String(m.text||''));
     if(next===null)return;
     const clean=next.trim().slice(0,4000);
     if(!clean||clean===m.text)return;

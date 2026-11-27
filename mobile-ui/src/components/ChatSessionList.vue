@@ -1,10 +1,33 @@
 <template>
   <div class="cfw-chat-list-page">
     <div class="cfw-tg-search-wrap">
-      <button class="cfw-search-pill" type="button" data-action="open-search" @click="openSearch">
-        <Search :size="15" /> 搜索{{ isLocal ? '本地联系人' : '当前服务器成员' }}
-      </button>
-      <button class="cfw-icon-btn accent-ghost" type="button" data-action="add-contact" aria-label="添加" @click="openAdd">
+      <div class="cfw-search-input-box">
+        <Search :size="15" style="color:var(--tg-muted);flex:none" />
+        <input
+          id="chatSessionSearch"
+          v-model="localFilter"
+          type="search"
+          autocomplete="off"
+          :placeholder="isLocal ? '筛选本地会话或消息…' : '筛选会话或消息…'"
+        />
+        <button
+          v-if="localFilter"
+          class="cfw-search-clear-btn"
+          type="button"
+          aria-label="清除筛选"
+          @click="localFilter = ''"
+        >
+          <X :size="14" />
+        </button>
+      </div>
+      <button
+        class="cfw-icon-btn accent-ghost"
+        type="button"
+        data-action="add-contact"
+        aria-label="添加或新建"
+        title="添加联系人 / 搜索成员 / 创建群聊"
+        @click="openQuickCompose"
+      >
         <SquarePen :size="20" :stroke-width="1.9" />
       </button>
     </div>
@@ -62,6 +85,16 @@
       </div>
     </div>
 
+    <div v-else-if="localFilter.trim()" class="cfw-empty-state qq-empty">
+      <p>本地会话中没有匹配「{{ localFilter.trim() }}」的记录</p>
+      <div style="display:flex;gap:8px">
+        <button class="cfw-btn sm" type="button" @click="localFilter = ''">清除筛选</button>
+        <button class="cfw-btn primary sm" type="button" data-action="open-search" @click="openSearch">
+          <Search :size="14" /> {{ isLocal ? '查找本地联系人' : '搜索服务器成员' }}
+        </button>
+      </div>
+    </div>
+
     <div v-else class="cfw-empty-state qq-empty">
       <div class="cfw-empty-medallion">
         <span class="cfw-empty-ripple r1" aria-hidden="true"></span>
@@ -75,18 +108,30 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
-import { Pin, Search, SquarePen, Trash2 } from 'lucide-vue-next';
-import { avatarGradient, eng, uiStore } from '../store';
+import { computed, ref, watch } from 'vue';
+import { Pin, Search, SquarePen, Trash2, X } from 'lucide-vue-next';
+import { avatarGradient, eng, openUiModal, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');
+const localFilter = ref('');
+
+watch(() => state.value.activeWsId, () => { localFilter.value = ''; });
 
 const sessions = computed(() => {
   void uiStore.tick;
   const s = state.value;
+  const q = localFilter.value.trim().toLowerCase();
   return (s.friends || [])
-    .filter(f => s.sessions[f.id])
+    .filter(f => {
+      const sess = s.sessions[f.id];
+      if (!sess) return false;
+      if (!q) return true;
+      const name = (isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name) || '').toLowerCase();
+      if (name.includes(q)) return true;
+      if (String(sess.last || '').toLowerCase().includes(q)) return true;
+      return (sess.messages || []).some(m => !m.recall && String(m.text || '').toLowerCase().includes(q));
+    })
     .sort((a, b) => ((s.sessions[b.id]?.pinned ? 1 : 0) - (s.sessions[a.id]?.pinned ? 1 : 0)) || (Number(s.sessions[b.id]?.lastTs || 0) - Number(s.sessions[a.id]?.lastTs || 0)));
 });
 
@@ -132,5 +177,5 @@ function sessionOf(id) { return state.value.sessions[id] || {}; }
 function displayName(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }
 function initialOf(n) { return String(n || '?').trim().slice(0, 1).toUpperCase(); }
 function openSearch() { eng()?.openSearch(); }
-function openAdd() { eng()?.openAddContact(); }
+function openQuickCompose() { openUiModal('quick-compose'); }
 </script>

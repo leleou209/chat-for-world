@@ -3,42 +3,25 @@
     <!-- 平板 >=820px 全屏双栏（左栏自含 54px 账号顶栏 + 会话列表 + 独立底栏，右栏 54px 聊天顶栏完美齐平） -->
     <div v-if="isTabletSplit" class="chat-split cfw-tablet-split">
       <div class="chat-split-list cfw-tablet-left">
-        <div class="cfw-tablet-left-head">
-          <button id="accountButton" class="cfw-acct-btn account-button" type="button" aria-label="打开账户侧边栏" @click="openDrawer">
-            <span id="accountAvatar" class="cfw-avatar sm" :class="{ 'local-av': isLocal }">
-              <img v-if="isLocal" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
-              <span v-else>{{ accountInitial }}</span>
-            </span>
-            <span class="cfw-head-meta">
-              <strong id="accountName">{{ accountTitle }}</strong>
-              <small id="serverStatusText">{{ statusSubtitle }}</small>
-            </span>
-          </button>
-          <button id="serverStatus" class="cfw-gear-btn server-status" :class="statusClass" type="button" aria-label="全局设置" @click="openSettings">
-            <span class="cfw-status-dot status-dot" :class="statusClass"></span>
-            <Settings :size="17" />
-          </button>
-        </div>
+        <TopBar
+          :tablet="true"
+          :is-local="isLocal"
+          :is-auth="true"
+          :account-title="accountTitle"
+          :account-initial="accountInitial"
+          :status-subtitle="statusSubtitle"
+          :status-class="statusClass"
+        />
 
         <div class="cfw-tablet-left-scroll">
           <ChatSessionList />
         </div>
 
-        <nav class="cfw-tabbar bottom-nav" aria-label="主导航">
-          <button class="cfw-tab-item nav-item active" type="button" data-nav="chat" @click="goPage('chat')">
-            <MessageCircle :size="20" :stroke-width="2.2" /><span>聊天</span>
-            <span v-if="totalUnread > 0" class="cfw-tab-badge nav-badge">{{ totalUnread > 99 ? '99+' : totalUnread }}</span>
-          </button>
-          <button class="cfw-tab-item nav-item" type="button" data-nav="contacts" @click="goPage('contacts')">
-            <Users :size="20" :stroke-width="1.8" /><span>通讯录</span>
-          </button>
-          <button class="cfw-tab-item nav-item" type="button" data-nav="space" @click="goPage('space')">
-            <Sparkles :size="20" :stroke-width="1.8" /><span>空间</span>
-          </button>
-          <button class="cfw-tab-item nav-item" type="button" data-nav="files" @click="goPage('files')">
-            <Folder :size="20" :stroke-width="1.8" /><span>文件</span>
-          </button>
-        </nav>
+        <BottomTabBar
+          active-page="chat"
+          :total-unread="totalUnread"
+          :compact="true"
+        />
       </div>
 
       <div class="chat-split-detail cfw-tablet-right">
@@ -64,12 +47,13 @@
 
 <script setup>
 import { computed } from 'vue';
-import { Folder, MessageCircle, Settings, Sparkles, Users } from 'lucide-vue-next';
 import { eng, uiStore } from '../store';
+import TopBar from './TopBar.vue';
+import BottomTabBar from './BottomTabBar.vue';
 import ChatSessionList from './ChatSessionList.vue';
 import ChatDetailPane from './ChatDetailPane.vue';
 
-const props = defineProps({
+defineProps({
   accountTitle: { type: String, default: '' },
   accountInitial: { type: String, default: '🐳' },
   statusSubtitle: { type: String, default: '' },
@@ -81,8 +65,4 @@ const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {
 const isLocal = computed(() => state.value.activeWsId === 'local');
 const isTabletSplit = computed(() => uiStore.width >= 820);
 const activeFriend = computed(() => (state.value.friends || []).find(f => f.id === state.value.chatId) || null);
-
-function openDrawer() { eng()?.openAccountDrawer(); }
-function openSettings() { eng()?.openSettings(); }
-function goPage(p) { eng()?.setPage(p); }
 </script>

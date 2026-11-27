@@ -22,82 +22,218 @@
     </div>
   </Transition>
 
-  <!-- 各类弹窗 / Bottom Sheet（100% Lucide 矢量图标 + 平滑进退场） -->
+  <!-- 主弹窗 / Bottom Sheet 层 -->
   <div id="modalRoot" v-show="!!modal" class="cfw-backdrop" :class="{ hidden: !modal }" @click.self="close">
-    <Transition name="sheet">
-      <div v-if="modal" class="cfw-sheet" role="dialog" aria-modal="true">
-        <div class="cfw-sheet-handle"></div>
+    <div v-if="modal" class="cfw-sheet cfw-anim-slide" role="dialog" aria-modal="true">
+      <div class="cfw-sheet-handle"></div>
 
-        <!-- 1. 服务器与全局设置（Harness 风格厂商卡片中枢，绝不直接裸露大表单） -->
+        <!-- 1. 统一设置中枢（严格三大权威域：云端服务器管理 / 本地数据与安全 / 外观与通用） -->
         <template v-if="modal.type === 'settings'">
           <div class="cfw-sheet-head">
-            <h3>服务器与全局设置</h3>
+            <h3>设置中心</h3>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
           </div>
 
-          <div class="cfw-segmented" style="margin-bottom:14px">
-            <button class="cfw-seg-btn" :class="{ active: uiStore.theme === 'paper' }" type="button" data-action="set-theme" data-theme="paper" @click="setTheme('paper')">
-              <Sun :size="15" /> 浅海 · 白昼
-            </button>
-            <button class="cfw-seg-btn" :class="{ active: uiStore.theme === 'deep' }" type="button" data-action="set-theme" data-theme="deep" @click="setTheme('deep')">
-              <Moon :size="15" /> 深海 · 夜航
-            </button>
-          </div>
-
-          <div class="cfw-section-title" style="margin:2px 2px 4px">已接入的云端服务器</div>
-          <p style="margin:0 2px 10px;font-size:12px;color:var(--tg-muted);line-height:1.5">
-            管理马甲、设备与诊断直接在对应厂商卡片上进行；每个云服与本地账户严格隔离。
-          </p>
-
-          <div v-if="joinedServers.length" class="cfw-provider-grid">
-            <article v-for="s in joinedServers" :key="s.url" class="cfw-provider-card" :class="{ active: isCurServer(s.url) }">
-              <div class="cfw-provider-top">
-                <div class="cfw-provider-ic"><Server :size="17" /></div>
-                <div class="cfw-provider-meta">
-                  <div class="cfw-provider-name">
-                    <span class="cfw-ellipsis">{{ s.cloudNick }}</span>
-                    <span class="cfw-pill-tag" :class="{ neutral: !isCurServer(s.url) }">{{ isCurServer(s.url) ? '当前在线' : '已接入' }}</span>
+          <template v-for="domain in settingsDomains" :key="domain.id">
+            <!-- 域 1：云端服务器管理 -->
+            <section v-if="domain.id === 'servers'" class="cfw-settings-domain">
+              <div class="cfw-section-title" style="margin:2px 2px 8px">{{ domain.title }}</div>
+              <div v-if="joinedServers.length" class="cfw-inset-list" style="margin-bottom:10px">
+                <div
+                  v-for="s in joinedServers"
+                  :key="s.url"
+                  class="cfw-server-compact-row"
+                  :class="{ active: isCurServer(s.url) }"
+                >
+                  <div class="cfw-provider-ic"><Server :size="16" /></div>
+                  <div class="cfw-provider-meta">
+                    <div class="cfw-provider-name">
+                      <span class="cfw-ellipsis">{{ s.cloudNick }}</span>
+                      <span class="cfw-pill-tag" :class="{ neutral: !isCurServer(s.url) }">
+                        {{ isCurServer(s.url) ? '当前' : '已接入' }}
+                      </span>
+                    </div>
+                    <div class="cfw-provider-sub cfw-ellipsis">{{ srvLabel(s.url) }}{{ s.bootstrapped ? ' · 已自举' : '' }}</div>
                   </div>
-                  <div class="cfw-provider-sub cfw-ellipsis">{{ srvLabel(s.url) }}{{ s.bootstrapped ? ' · 已自举' : '' }}</div>
+                  <div style="display:flex;align-items:center;gap:6px;flex:none">
+                    <button
+                      v-if="!isCurServer(s.url)"
+                      class="cfw-btn primary sm"
+                      type="button"
+                      data-action="switch-ws"
+                      :data-ws-id="'cloud:' + normKey(s.url)"
+                      @click="switchServerWs(s.url)"
+                    >切换</button>
+                    <button
+                      class="cfw-btn sm"
+                      type="button"
+                      data-action="open-server-detail"
+                      :data-server-url="s.url"
+                      @click="openServerDetail(s.url, 'settings')"
+                    >管理 <ChevronRight :size="13" /></button>
+                  </div>
                 </div>
               </div>
-              <div class="cfw-provider-ops">
-                <button v-if="!isCurServer(s.url)" class="cfw-btn primary sm" type="button" data-action="switch-ws" :data-ws-id="'cloud:' + normKey(s.url)" @click="switchServerWs(s.url)">切换</button>
-                <button class="cfw-btn sm" type="button" data-action="edit-server-provider" :data-server-url="s.url" @click="editProviderBootstrap(s.url)"><Pencil :size="13" /> 马甲</button>
-                <button class="cfw-btn sm" type="button" data-action="devices-server-provider" :data-server-url="s.url" @click="openProviderDevices(s.url)"><Smartphone :size="13" /> 设备</button>
-                <button class="cfw-btn sm" type="button" data-action="diag-server-provider" :data-server-url="s.url" @click="openProviderDiag(s.url)"><Activity :size="13" /> 诊断</button>
-                <button class="cfw-btn danger sm" style="margin-left:auto" type="button" aria-label="移除服务器" data-action="remove-cloud-ws" :data-ws-id="'cloud:' + normKey(s.url)" @click="removeProviderWs(s.url)"><Trash2 :size="13" /></button>
-              </div>
-            </article>
-          </div>
-          <div v-else class="cfw-provider-card" style="margin-bottom:2px">
-            <div class="cfw-provider-top">
-              <div class="cfw-provider-ic"><Globe :size="17" /></div>
-              <div class="cfw-provider-meta">
-                <div class="cfw-provider-name">
-                  <span>尚未接入任何云服务器</span>
-                  <span class="cfw-pill-tag neutral">纯本地模式</span>
+              <div v-else class="cfw-provider-card" style="margin-bottom:10px">
+                <div class="cfw-provider-top">
+                  <div class="cfw-provider-ic"><Globe :size="17" /></div>
+                  <div class="cfw-provider-meta">
+                    <div class="cfw-provider-name">
+                      <span>尚未接入任何云服务器</span>
+                      <span class="cfw-pill-tag neutral">纯本地模式</span>
+                    </div>
+                    <div class="cfw-provider-sub">仅本地 P2P 直连，零云端串联；可按需新增云服。</div>
+                  </div>
                 </div>
-                <div class="cfw-provider-sub">仅本地 P2P 直连，零云端串联；点击下方按钮新增云服。</div>
               </div>
-            </div>
-          </div>
+              <button class="cfw-btn primary full" style="padding:11px" type="button" data-action="open-cloud-join" @click="openCloudJoin('settings')">
+                <Plus :size="16" /> 增加云服务器
+              </button>
+            </section>
 
-          <button class="cfw-btn primary full" style="padding:12px;margin-top:12px" type="button" data-action="open-cloud-join" @click="openCloudJoin">
-            <Plus :size="16" /> 增加云服务器
-          </button>
+            <!-- 域 2：本地数据与安全（唯一权威入口） -->
+            <section v-else-if="domain.id === 'local-data'" class="cfw-settings-domain">
+              <div class="cfw-section-title" style="margin:14px 2px 8px">{{ domain.title }}</div>
+              <div class="cfw-inset-list">
+                <button class="cfw-list-row" type="button" data-action="open-local-backup" @click="openBackup('export')">
+                  <HardDriveDownload :size="18" style="color:var(--tg-accent-ink);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14.5px">本地密码迁移包（导出 / 离线导入）</div>
+                    <div class="cfw-row-sub" style="font-size:12px">密码绝不上云，离线跨设备还原身份</div>
+                  </div>
+                  <ChevronRight :size="16" style="color:var(--tg-muted)" />
+                </button>
+                <button class="cfw-list-row" type="button" data-action="account-switch" @click="openAcctSwitch">
+                  <Users :size="18" style="color:var(--tg-accent-ink);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14.5px">本机独立身份库（多本地账户）</div>
+                    <div class="cfw-row-sub" style="font-size:12px">密钥、好友与聊天记录完全隔离</div>
+                  </div>
+                  <ChevronRight :size="16" style="color:var(--tg-muted)" />
+                </button>
+              </div>
+            </section>
 
-          <div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:0.5px solid var(--tg-sep)">
-            <button class="cfw-btn sm" style="flex:1" type="button" data-action="open-local-backup" @click="openBackup"><HardDriveDownload :size="14" /> 本地迁移包</button>
-            <button class="cfw-btn sm" style="flex:1" type="button" data-action="account-switch" @click="openAcctSwitch"><Users :size="14" /> 多本地账户</button>
-          </div>
+            <!-- 域 3：外观与通用 -->
+            <section v-else-if="domain.id === 'appearance'" class="cfw-settings-domain">
+              <div class="cfw-section-title" style="margin:14px 2px 8px">{{ domain.title }}</div>
+              <div class="cfw-segmented" style="margin-bottom:2px">
+                <button class="cfw-seg-btn" :class="{ active: uiStore.theme === 'paper' }" type="button" data-action="set-theme" data-theme="paper" @click="setTheme('paper')">
+                  <Sun :size="15" /> 浅海 · 白昼
+                </button>
+                <button class="cfw-seg-btn" :class="{ active: uiStore.theme === 'deep' }" type="button" data-action="set-theme" data-theme="deep" @click="setTheme('deep')">
+                  <Moon :size="15" /> 深海 · 夜航
+                </button>
+              </div>
+            </section>
+          </template>
         </template>
 
-        <!-- 1b. 增加云服务器（独立弹窗表单 + 折叠高级选项，铁律 3 严格空白） -->
+        <!-- 1a. 单台云服务器专属管理页（绝不静默劫持全局工作区） -->
+        <template v-else-if="modal.type === 'server-detail' && detailServer">
+          <div class="cfw-sheet-head">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              <button v-if="modal.payload?.returnTo" class="cfw-icon-btn" style="width:32px;height:32px" type="button" aria-label="返回" @click="onServerDetailBack">
+                <ChevronLeft :size="18" />
+              </button>
+              <h3 class="cfw-ellipsis">{{ srvLabel(detailServer.url) }}</h3>
+            </div>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+
+          <div class="cfw-provider-card" :class="{ active: isCurServer(detailServer.url) }" style="margin-bottom:12px">
+            <div class="cfw-provider-top">
+              <div class="cfw-avatar sm" :style="{ background: avatarGradient('cloud:' + normKey(detailServer.url)) }">
+                {{ (detailServer.cloudNick || '云').slice(0, 1).toUpperCase() }}
+              </div>
+              <div class="cfw-provider-meta">
+                <div class="cfw-provider-name">
+                  <span class="cfw-ellipsis">{{ detailServer.cloudNick }}</span>
+                  <span class="cfw-pill-tag" :class="{ neutral: !isCurServer(detailServer.url) }">
+                    {{ isCurServer(detailServer.url) ? '当前在线' : '已接入' }}
+                  </span>
+                </div>
+                <div class="cfw-provider-sub cfw-ellipsis">
+                  {{ detailServer.code ? '路由号 ' + formatRoute(detailServer.code) : srvLabel(detailServer.url) }}
+                </div>
+              </div>
+            </div>
+            <button
+              v-if="!isCurServer(detailServer.url)"
+              class="cfw-btn primary full"
+              type="button"
+              data-action="switch-ws"
+              :data-ws-id="'cloud:' + normKey(detailServer.url)"
+              @click="switchServerWs(detailServer.url)"
+            >
+              切换至此服务器
+            </button>
+          </div>
+
+          <div class="cfw-inset-list" style="margin-bottom:12px">
+            <button class="cfw-list-row" type="button" data-action="edit-server-provider" :data-server-url="detailServer.url" @click="editProviderBootstrap(detailServer.url)">
+              <Radio :size="17" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">云端名片与公开自举</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ detailServer.bootstrapped ? '已公开自举 · 可改昵称与验证码' : '未公开自举 · 点击配置' }}</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+
+            <div v-if="detailServer.credentialCode" class="cfw-list-row" style="cursor:default">
+              <KeyRound :size="17" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14px">12 位身份码凭证</div>
+                <div class="cfw-row-sub" style="font-family:monospace;font-size:12.5px">
+                  {{ revealCred ? detailServer.credentialCode : maskedCred(detailServer.credentialCode) }}
+                </div>
+              </div>
+              <div style="display:flex;gap:4px;flex:none">
+                <button class="cfw-icon-btn soft" style="width:32px;height:32px;border-radius:8px" type="button" :aria-label="revealCred ? '隐藏凭证' : '显示凭证'" @click="revealCred = !revealCred">
+                  <EyeOff v-if="revealCred" :size="15" />
+                  <Eye v-else :size="15" />
+                </button>
+                <button class="cfw-icon-btn soft" style="width:32px;height:32px;border-radius:8px" type="button" data-action="copy-cred-code" aria-label="复制 12 位身份码凭证" @click="copyCredValue(detailServer.credentialCode)">
+                  <Copy :size="15" />
+                </button>
+              </div>
+            </div>
+
+            <button class="cfw-list-row" type="button" data-action="devices-server-provider" :data-server-url="detailServer.url" @click="openProviderDevices(detailServer.url)">
+              <Smartphone :size="17" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">设备管理（2+2）</div>
+                <div class="cfw-row-sub" style="font-size:12px">最多 2 台 Windows 与 2 台 Android</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+
+            <button class="cfw-list-row" type="button" data-action="diag-server-provider" :data-server-url="detailServer.url" @click="openProviderDiag(detailServer.url)">
+              <Activity :size="17" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">连接诊断</div>
+                <div class="cfw-row-sub" style="font-size:12px">信令 / 中转状态与联系人链路</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+          </div>
+
+          <button
+            class="cfw-btn danger full"
+            type="button"
+            data-action="remove-cloud-ws"
+            :data-ws-id="'cloud:' + normKey(detailServer.url)"
+            @click="removeProviderWs(detailServer.url)"
+          >
+            <Trash2 :size="15" /> 移除此服务器
+          </button>
+        </template>
+
+        <!-- 1b. 增加云服务器（独立弹窗表单 + 折叠高级选项 + 正确返回栈 + 铁律 3 严格空白） -->
         <template v-else-if="modal.type === 'cloud-join'">
           <div class="cfw-sheet-head">
             <div style="display:flex;align-items:center;gap:6px;min-width:0">
-              <button class="cfw-icon-btn" style="width:32px;height:32px" type="button" aria-label="返回服务器管理" @click="openSettings"><ChevronLeft :size="18" /></button>
+              <button class="cfw-icon-btn" style="width:32px;height:32px" type="button" aria-label="返回" @click="onCloudJoinBack"><ChevronLeft :size="18" /></button>
               <h3>增加云服务器</h3>
             </div>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
@@ -141,7 +277,87 @@
           </form>
         </template>
 
-        <!-- 2. 添加联系人 -->
+        <!-- 1c. 本地身份详情卡（精简，不与设置中心重复堆叠） -->
+        <template v-else-if="modal.type === 'local-identity' || modal.type === 'cur-acct-settings'">
+          <div class="cfw-sheet-head">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              <button v-if="modal.payload?.returnTo === 'drawer'" class="cfw-icon-btn" style="width:32px;height:32px" type="button" aria-label="返回" @click="backToDrawer">
+                <ChevronLeft :size="18" />
+              </button>
+              <h3>本地账户身份</h3>
+            </div>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <div class="cfw-provider-card active" style="margin-bottom:12px">
+            <div class="cfw-provider-top">
+              <div class="cfw-avatar sm local-av"><img src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" /></div>
+              <div class="cfw-provider-meta">
+                <div class="cfw-provider-name">
+                  <span class="cfw-ellipsis">{{ state.me.localNick || state.me.name || '本地账户' }}</span>
+                  <span class="cfw-pill-tag">仅 P2P</span>
+                </div>
+                <div class="cfw-provider-sub">本地自称与密码永不上传云端服务器</div>
+              </div>
+            </div>
+          </div>
+          <div class="cfw-info-list" style="margin-bottom:14px">
+            <div class="cfw-info-row">
+              <span>本地自称</span>
+              <span>{{ state.me.localNick || state.me.name || '—' }}</span>
+            </div>
+            <div class="cfw-info-row">
+              <span>本地指纹（fp）</span>
+              <button
+                type="button"
+                style="border:0;background:transparent;padding:0;font-family:monospace;font-size:12px;color:var(--tg-accent-ink);cursor:pointer;text-align:right;word-break:break-all"
+                data-action="copy-fp"
+                :data-fp="state.me.fp || ''"
+                @click="copyFp(state.me.fp)"
+              >
+                {{ state.me.fp || '—' }}
+              </button>
+            </div>
+          </div>
+          <button class="cfw-btn primary full" type="button" data-action="open-settings" @click="openSettings">
+            <Settings :size="15" /> 前往设置中心（云服 / 迁移包 / 多账户）
+          </button>
+        </template>
+
+        <!-- 2. 聊天列表右上统一新建菜单 -->
+        <template v-else-if="modal.type === 'quick-compose'">
+          <div class="cfw-sheet-head">
+            <h3>快速操作</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <div class="cfw-inset-list">
+            <button class="cfw-list-row" type="button" data-action="add-contact" @click="openAddContact">
+              <UserPlus :size="18" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">添加联系人</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ isLocal ? '查看本地 P2P 好友说明或接入云服' : '云端自举或搜索服务器成员' }}</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+            <button class="cfw-list-row" type="button" data-action="open-search" @click="openSearch">
+              <Search :size="18" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">{{ isLocal ? '查找本地联系人' : '搜索服务器成员' }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ isLocal ? '仅在已放行的本地信任好友中查找' : '按完整昵称查询当前服务器已自举成员' }}</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+            <button class="cfw-list-row" type="button" data-action="create-group" @click="openCreateGroup">
+              <Users :size="18" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">创建加密群聊</div>
+                <div class="cfw-row-sub" style="font-size:12px">选择当前工作区好友建群并发送验证码邀请</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+          </div>
+        </template>
+
+        <!-- 2a. 添加联系人 -->
         <template v-else-if="modal.type === 'add-contact'">
           <div class="cfw-sheet-head">
             <h3>{{ isLocal ? '本地账户联系人说明' : '添加联系人' }}</h3>
@@ -149,7 +365,7 @@
           </div>
           <template v-if="isLocal">
             <p style="font-size:13.5px;color:var(--tg-muted);line-height:1.6;margin:0 0 14px">
-              本地账户不连接任何云端注册表，也不会把您的本地昵称上传到服务器。如需添加新联系人：请先切换或接入一个云端服务器，在云端通过验证码加为好友，随后在好友资料页点击<b>「加入本地账户」</b>即可升级为本地 P2P 直连好友。
+              本地账户不连接任何云端注册表，也不会把您的本地昵称上传到服务器。如需添加新联系人：请先切换或接入一个云端服务器，在云端通过验证码加为好友，随后在好友资料页点击<b>「加入本地」</b>即可升级为本地 P2P 直连好友。
             </p>
             <button class="cfw-btn primary full" type="button" data-action="open-settings" @click="openSettings">前往云端服务器管理</button>
           </template>
@@ -188,12 +404,7 @@
             <div class="cfw-field">
               <label>邀请当前工作区成员（{{ groupMemberIds.length }} 已选）</label>
               <div v-if="groupCandidates.length" class="cfw-inset-list" style="max-height:200px;overflow-y:auto">
-                <label
-                  v-for="f in groupCandidates"
-                  :key="f.id"
-                  class="cfw-list-row"
-                  style="cursor:pointer"
-                >
+                <label v-for="f in groupCandidates" :key="f.id" class="cfw-list-row" style="cursor:pointer">
                   <input type="checkbox" :value="f.id" v-model="groupMemberIds" style="width:18px;height:18px;accent-color:var(--tg-accent);flex:none" />
                   <div class="cfw-row-main">
                     <div class="cfw-row-title cfw-ellipsis">{{ isLocal ? (f.localNick || f.name) : (f.cloudNick || f.name) }}</div>
@@ -257,7 +468,7 @@
               </button>
             </div>
             <div v-else style="text-align:center;padding:18px;color:var(--tg-muted);font-size:13px">
-              本地账户暂无联系人；可先从云端好友资料页「加入本地账户」
+              本地账户暂无联系人；可先从云端好友资料页「加入本地」
             </div>
           </template>
           <template v-else>
@@ -316,7 +527,7 @@
           <div id="friendAddStatus" style="margin-top:8px;text-align:center;font-size:12.5px;color:var(--tg-muted)" hidden></div>
         </template>
 
-        <!-- 5. 云端自举（受控 ref 防后台刷新覆写） -->
+        <!-- 5. 云端自举 -->
         <template v-else-if="modal.type === 'bootstrap'">
           <div class="cfw-sheet-head">
             <h3>{{ state.me.bootstrapped ? '管理自举' : '云端自举' }}</h3>
@@ -340,65 +551,208 @@
           </form>
         </template>
 
-        <!-- 6. 消息操作面板（全 Lucide 图标） -->
-        <template v-else-if="modal.type === 'msg-sheet' && sheetMsg">
+        <!-- 6. 空间独立发布动态弹窗 -->
+        <template v-else-if="modal.type === 'space-compose'">
           <div class="cfw-sheet-head">
-            <h3>消息操作</h3>
+            <h3>发布动态</h3>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
           </div>
-          <div style="padding:10px 12px;border-radius:12px;background:var(--tg-surface-soft);font-size:13px;color:var(--tg-muted);margin-bottom:12px;word-break:break-word">
-            {{ sheetMsgPreview }}
+          <div class="cfw-field" style="margin-bottom:10px">
+            <textarea
+              id="spacePostInput"
+              v-model="spacePostDraft"
+              rows="4"
+              maxlength="280"
+              placeholder="写下这一刻（仅同步至当前工作区好友）…"
+            ></textarea>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:14px">
+          <div v-if="state.spaceDraftImg" style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+            <img :src="state.spaceDraftImg" alt="配图" style="width:68px;height:68px;border-radius:11px;object-fit:cover;border:0.5px solid var(--tg-sep)" />
+            <button class="cfw-btn sm" type="button" data-action="clear-space-img" @click="clearSpaceImg">移除配图</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <button class="cfw-btn sm" type="button" data-action="pick-space-img" @click="pickSpaceImg">
+              <ImagePlus :size="15" /> 添加配图
+            </button>
+            <button class="cfw-btn primary" style="padding:10px 18px" type="button" data-action="publish-space-post" @click="publishSpacePost">
+              <Send :size="14" /> 发布动态
+            </button>
+          </div>
+        </template>
+
+        <!-- 6b. 空间独立资料编辑弹窗（铁律 1 严格隔离） -->
+        <template v-else-if="modal.type === 'space-profile'">
+          <div class="cfw-sheet-head">
+            <h3>编辑空间资料</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <form :key="state.activeWsId" @submit.prevent="onSaveSpaceProfile">
+            <div class="cfw-field">
+              <label for="spaceNick">{{ isLocal ? '本地自称（仅存本机，不上传）' : '本服云端昵称（同步服务器目录）' }}</label>
+              <input id="spaceNick" v-model="spaceEditNick" maxlength="16" required />
+            </div>
+            <div class="cfw-field">
+              <label for="spaceSign">个性签名</label>
+              <textarea id="spaceSign" v-model="spaceEditSign" rows="3" maxlength="80" placeholder="写一句签名…"></textarea>
+            </div>
+            <button class="cfw-btn primary full" type="submit" data-action="save-space" style="padding:12px">
+              <Check :size="15" /> 保存修改
+            </button>
+          </form>
+        </template>
+
+        <!-- 6c. 空间动态 ⋯ 操作菜单 -->
+        <template v-else-if="modal.type === 'post-more'">
+          <div class="cfw-sheet-head">
+            <h3>动态操作</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <button v-if="modal.payload?.text" class="cfw-btn full" type="button" @click="copyPostText(modal.payload.text)">
+              <Copy :size="15" /> 复制正文
+            </button>
+            <button class="cfw-btn danger full" type="button" data-action="delete-space-post" :data-post-idx="modal.payload?.idx" @click="deletePost(modal.payload?.idx)">
+              <Trash2 :size="15" /> 删除动态
+            </button>
+          </div>
+        </template>
+
+        <!-- 7. 联系人 ⋯ 溢出菜单（会话文件 / 刷新路由 / 危险移除） -->
+        <template v-else-if="modal.type === 'contact-more' && moreContact">
+          <div class="cfw-sheet-head">
+            <h3>{{ isLocal ? (moreContact.localNick || moreContact.name) : (moreContact.cloudNick || moreContact.name) }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <button class="cfw-btn full" type="button" :data-file-session="moreContact.id" @click="openContactFiles(moreContact.id)">
+              <FolderOpen :size="16" /> {{ contactOverflowLabels.files }}
+            </button>
             <button
-              v-for="em in safeReactions"
-              :key="em"
-              class="cfw-btn"
-              style="font-size:21px;padding:7px 0"
+              v-if="!moreContact.group"
+              class="cfw-btn full"
               type="button"
-              data-action="mob-react-em"
-              :data-idx="modal.payload.idx"
-              :data-emoji="em"
-              @click="reactMsg(modal.payload.idx, em)"
-            >{{ em }}</button>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:8px">
-            <button class="cfw-btn full" type="button" data-action="mob-reply" :data-idx="modal.payload.idx" @click="replyMsg(modal.payload.idx)">
-              <Reply :size="16" /> 引用回复
+              data-action="refresh-contact"
+              :data-contact-id="moreContact.id"
+              @click="refreshContact(moreContact.id)"
+            >
+              <RefreshCw :size="15" /> {{ isLocal ? contactOverflowLabels.refreshLocal : contactOverflowLabels.refreshCloud }}
             </button>
-            <button v-if="canCopySheetMsg" class="cfw-btn full" type="button" data-action="mob-copy" :data-idx="modal.payload.idx" @click="copyMsg(modal.payload.idx)">
-              <Copy :size="16" /> 复制文字
-            </button>
-            <button v-if="canEditSheetMsg" class="cfw-btn full" type="button" data-action="mob-edit" :data-idx="modal.payload.idx" @click="editMsg(modal.payload.idx)">
-              <Pencil :size="16" /> 编辑消息
-            </button>
-            <button v-if="sheetMsg.who === 'me'" class="cfw-btn danger full" type="button" data-action="mob-recall" :data-idx="modal.payload.idx" @click="recallMsg(modal.payload.idx)">
-              <Undo2 :size="16" /> 撤回消息
+            <button
+              class="cfw-btn danger full"
+              type="button"
+              data-action="remove-contact"
+              :data-contact-id="moreContact.id"
+              @click="removeContact(moreContact.id)"
+            >
+              <Trash2 :size="15" /> {{ contactOverflowLabels.remove }}
             </button>
           </div>
         </template>
 
-        <!-- 7. 会话信息面板 -->
-        <template v-else-if="modal.type === 'chat-info' && activeChatFriend">
+        <!-- 7b. 会话内联系人档案弹窗（保留 state.chatId 不销毁！） -->
+        <template v-else-if="modal.type === 'contact-profile' && profileContact">
           <div class="cfw-sheet-head">
-            <h3>{{ isLocal ? (activeChatFriend.localNick || activeChatFriend.name) : (activeChatFriend.cloudNick || activeChatFriend.name) }}</h3>
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              <button v-if="modal.payload?.returnTo === 'chat-info'" class="cfw-icon-btn" style="width:32px;height:32px" type="button" aria-label="返回会话信息" @click="backToChatInfo">
+                <ChevronLeft :size="18" />
+              </button>
+              <h3>联系人档案</h3>
+            </div>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
           </div>
-          <p style="margin:0 0 12px;font-size:13px;color:var(--tg-muted)">{{ activeChatFriend.online ? (activeChatFriend.mode || '在线') : '离线' }} · 端到端加密会话</p>
+          <ContactDetailContent :contact="profileContact" :in-modal-chat="true" @return-chat="close" />
+        </template>
+
+        <!-- 8. 文件筛选与文件夹管理 Sheet -->
+        <template v-else-if="modal.type === 'files-filter'">
+          <div class="cfw-sheet-head">
+            <h3>文件夹与好友筛选</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+
+          <div class="cfw-section-title" style="margin-top:0">
+            <span>自定义文件夹（{{ (state.folders || []).length }}）</span>
+            <button class="cfw-btn primary sm" type="button" data-action="create-folder" @click="createFolder">
+              <FolderPlus :size="13" /> 新建文件夹
+            </button>
+          </div>
+          <div v-if="(state.folders || []).length" class="cfw-inset-list" style="margin-bottom:12px">
+            <div v-for="fld in state.folders" :key="fld.id" class="cfw-list-row" style="cursor:default">
+              <button
+                type="button"
+                style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;border:0;background:transparent;text-align:left;cursor:pointer;color:var(--tg-ink);padding:0"
+                :data-file-filter="'folder:' + fld.id"
+                @click="pickFileFilter('folder:' + fld.id)"
+              >
+                <Folder :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                <span class="cfw-ellipsis" style="font-size:14px;font-weight:600">{{ fld.name }}</span>
+                <span class="cfw-pill-tag neutral">{{ folderCount(fld.id) }}</span>
+              </button>
+              <button
+                class="cfw-icon-btn soft"
+                style="width:30px;height:30px;border-radius:8px;color:var(--tg-danger)"
+                type="button"
+                data-action="delete-folder"
+                :data-folder-id="fld.id"
+                aria-label="删除文件夹"
+                @click="deleteFolder(fld.id)"
+              >
+                <Trash2 :size="14" />
+              </button>
+            </div>
+          </div>
+          <div v-else style="font-size:12.5px;color:var(--tg-muted);padding:8px 4px 12px">还没有自定义文件夹，点右上角新建一个即可归类文件。</div>
+
+          <div class="cfw-section-title">按联系人会话筛选</div>
+          <div v-if="fileSessionFriends.length" style="display:flex;flex-wrap:wrap;gap:7px">
+            <button class="cfw-chip-btn" :class="{ active: state.fileFilter === 'all' }" type="button" data-file-filter="all" @click="pickFileFilter('all')">全部会话</button>
+            <button
+              v-for="f in fileSessionFriends"
+              :key="f.id"
+              class="cfw-chip-btn"
+              :class="{ active: state.fileFilter === f.id }"
+              type="button"
+              :data-file-filter="f.id"
+              @click="pickFileFilter(f.id)"
+            >
+              {{ isLocal ? (f.localNick || f.name) : (f.cloudNick || f.name) }}
+            </button>
+          </div>
+          <div v-else style="font-size:12.5px;color:var(--tg-muted);padding:4px">暂无活跃会话</div>
+        </template>
+
+        <!-- 8b. 单文件 ⋯ 溢出菜单 -->
+        <template v-else-if="modal.type === 'file-more' && fileMoreTarget">
+          <div class="cfw-sheet-head">
+            <h3 class="cfw-ellipsis">{{ fileMoreTarget.name }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <p style="margin:0 0 12px;font-size:12.5px;color:var(--tg-muted)">
+            {{ fileMoreTarget.size || '' }}{{ fileMoreTarget.status ? ' · ' + fileMoreTarget.status : '' }}
+          </p>
           <div style="display:flex;flex-direction:column;gap:8px">
-            <button class="cfw-btn full" type="button" data-action="open-chat-contact" :data-contact-id="activeChatFriend.id" @click="openContact(activeChatFriend.id)">
-              <User :size="16" /> 查看联系人档案
+            <button class="cfw-btn full" type="button" data-action="move-file-folder" :data-file-key="fileMoreTarget.id" @click="openMoveFolder(fileMoreTarget.id)">
+              <FolderInput :size="16" /> 整理到文件夹
             </button>
-            <button class="cfw-btn full" type="button" data-action="toggle-pin" :data-chat-id="activeChatFriend.id" @click="togglePin(activeChatFriend.id)">
-              <Pin :size="16" /> {{ activeChatSession?.pinned ? '取消置顶会话' : '置顶此会话' }}
+            <button v-if="fileMoreTarget.data" class="cfw-btn full" type="button" data-action="download-file" :data-file-id="fileMoreTarget.fileId || ''" :data-file-name="fileMoreTarget.name" @click="downloadMoreFile(fileMoreTarget)">
+              <Download :size="16" /> 下载 / 保存文件
             </button>
-            <button class="cfw-btn danger full" type="button" data-action="clear-chat-msgs" :data-chat-id="activeChatFriend.id" @click="clearMsgs(activeChatFriend.id)">
-              <Trash2 :size="16" /> 清空本机聊天记录
+            <button v-else-if="canPullMoreFile(fileMoreTarget)" class="cfw-btn full" type="button" data-action="pull-attachment" :data-file-id="fileMoreTarget.fileId" @click="pullMoreFile(fileMoreTarget.fileId)">
+              <Download :size="16" /> 拉取原文件
+            </button>
+            <button v-if="fileMoreTarget.data" class="cfw-btn full" type="button" data-action="share-file" :data-file-id="fileMoreTarget.fileId || ''" @click="shareMoreFile(fileMoreTarget.fileId)">
+              <Share2 :size="16" /> 系统分享
+            </button>
+            <button v-if="hasFileChatSession(fileMoreTarget)" class="cfw-btn full" type="button" @click="locateFileChat(fileMoreTarget.session)">
+              <MessageCircle :size="16" /> 定位到会话
+            </button>
+            <button v-if="hasFileTx(fileMoreTarget)" class="cfw-btn danger full" type="button" data-action="cancel-attachment" :data-file-id="fileMoreTarget.fileId" @click="cancelMoreFileTx(fileMoreTarget.fileId)">
+              <X :size="16" /> 取消传输
             </button>
           </div>
         </template>
 
-        <!-- 8. 整理文件到文件夹（全 Lucide 图标） -->
+        <!-- 8c. 整理文件到文件夹 -->
         <template v-else-if="modal.type === 'move-file-folder' && moveTargetFile">
           <div class="cfw-sheet-head">
             <h3>整理文件到文件夹</h3>
@@ -441,31 +795,65 @@
           </div>
         </template>
 
-        <!-- 9. 当前账号设置 -->
-        <template v-else-if="modal.type === 'cur-acct-settings'">
+        <!-- 9. 消息操作面板 -->
+        <template v-else-if="modal.type === 'msg-sheet' && sheetMsg">
           <div class="cfw-sheet-head">
-            <h3>{{ isLocal ? '本地账户设置' : '当前云端账户设置' }}</h3>
+            <h3>消息操作</h3>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
           </div>
-          <p style="margin:0 0 12px;font-size:12px;color:var(--tg-muted);word-break:break-all">
-            {{ state.me.code ? '路由号 ' + routeDisplay : '仅本地身份（未连云端）' }} · 指纹 {{ state.me.fp || '—' }}
-          </p>
+          <div style="padding:10px 12px;border-radius:12px;background:var(--tg-surface-soft);font-size:13px;color:var(--tg-muted);margin-bottom:12px;word-break:break-word">
+            {{ sheetMsgPreview }}
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:14px">
+            <button
+              v-for="em in safeReactions"
+              :key="em"
+              class="cfw-btn"
+              style="font-size:21px;padding:7px 0"
+              type="button"
+              data-action="mob-react-em"
+              :data-idx="modal.payload.idx"
+              :data-emoji="em"
+              @click="reactMsg(modal.payload.idx, em)"
+            >{{ em }}</button>
+          </div>
           <div style="display:flex;flex-direction:column;gap:8px">
-            <button v-if="state.me.credentialCode" class="cfw-btn full" type="button" data-action="copy-cred-code" @click="copyCred">
-              <KeyRound :size="15" /> 复制 12 位身份码凭证：{{ state.me.credentialCode }}
+            <button class="cfw-btn full" type="button" data-action="mob-reply" :data-idx="modal.payload.idx" @click="replyMsg(modal.payload.idx)">
+              <Reply :size="16" /> 引用回复
             </button>
-            <template v-if="!isLocal">
-              <button class="cfw-btn full" type="button" data-action="open-bootstrap" @click="openBootstrap"><Radio :size="15" /> 修改云端昵称与自举验证码</button>
-              <button class="cfw-btn full" type="button" data-action="open-devices" @click="openDevices"><Smartphone :size="15" /> 设备管理（2+2 槽位）</button>
-              <button class="cfw-btn full" type="button" data-action="open-diagnostics" @click="openDiagnostics"><Activity :size="15" /> 连接诊断</button>
-              <button class="cfw-btn danger full" type="button" data-action="remove-cloud-ws" :data-ws-id="state.activeWsId" @click="removeCloudWs"><Trash2 :size="15" /> 移除此云端服务器账户</button>
-            </template>
-            <button class="cfw-btn full" type="button" data-action="open-local-backup" @click="openBackup"><HardDriveDownload :size="15" /> 本地密码迁移包（导出 / 离线导入）</button>
-            <button class="cfw-btn full" type="button" data-action="account-switch" @click="openAcctSwitch"><Users :size="15" /> 本机多本地账户隔离</button>
+            <button v-if="canCopySheetMsg" class="cfw-btn full" type="button" data-action="mob-copy" :data-idx="modal.payload.idx" @click="copyMsg(modal.payload.idx)">
+              <Copy :size="16" /> 复制文字
+            </button>
+            <button v-if="canEditSheetMsg" class="cfw-btn full" type="button" data-action="mob-edit" :data-idx="modal.payload.idx" @click="editMsg(modal.payload.idx)">
+              <Pencil :size="16" /> 编辑消息
+            </button>
+            <button v-if="sheetMsg.who === 'me'" class="cfw-btn danger full" type="button" data-action="mob-recall" :data-idx="modal.payload.idx" @click="recallMsg(modal.payload.idx)">
+              <Undo2 :size="16" /> 撤回消息
+            </button>
           </div>
         </template>
 
-        <!-- 10. 本地密码迁移包（分段选择导出/导入，不堆叠双大表单） -->
+        <!-- 10. 会话信息面板（点查看联系人档案打开独立弹窗，不销毁 state.chatId！） -->
+        <template v-else-if="modal.type === 'chat-info' && activeChatFriend">
+          <div class="cfw-sheet-head">
+            <h3>{{ isLocal ? (activeChatFriend.localNick || activeChatFriend.name) : (activeChatFriend.cloudNick || activeChatFriend.name) }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <p style="margin:0 0 12px;font-size:13px;color:var(--tg-muted)">{{ activeChatFriend.online ? (activeChatFriend.mode || '在线') : '离线' }} · 端到端加密会话</p>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <button class="cfw-btn full" type="button" data-action="open-chat-contact" :data-contact-id="activeChatFriend.id" @click="peekChatContact(activeChatFriend.id)">
+              <User :size="16" /> 查看联系人档案
+            </button>
+            <button class="cfw-btn full" type="button" data-action="toggle-pin" :data-chat-id="activeChatFriend.id" @click="togglePin(activeChatFriend.id)">
+              <Pin :size="16" /> {{ activeChatSession?.pinned ? '取消置顶会话' : '置顶此会话' }}
+            </button>
+            <button class="cfw-btn danger full" type="button" data-action="clear-chat-msgs" :data-chat-id="activeChatFriend.id" @click="clearMsgs(activeChatFriend.id)">
+              <Trash2 :size="16" /> 清空本机聊天记录
+            </button>
+          </div>
+        </template>
+
+        <!-- 11. 本地密码迁移包（自动响应 payload.tab === 'import'） -->
         <template v-else-if="modal.type === 'local-backup'">
           <div class="cfw-sheet-head">
             <h3>本地密码迁移包</h3>
@@ -498,7 +886,7 @@
           </form>
         </template>
 
-        <!-- 11. 多本地账户隔离 -->
+        <!-- 12. 多本地账户隔离 -->
         <template v-else-if="modal.type === 'account-switch'">
           <div class="cfw-sheet-head">
             <h3>本机多账户隔离</h3>
@@ -517,7 +905,7 @@
           </div>
         </template>
 
-        <!-- 12. 设备管理（补齐 2+2 说明 + 平台/ID/活跃时间） -->
+        <!-- 13. 设备管理（2+2） -->
         <template v-else-if="modal.type === 'devices'">
           <div class="cfw-sheet-head">
             <h3>设备管理</h3>
@@ -543,7 +931,7 @@
           <button class="cfw-btn full" type="button" @click="refreshDevices">刷新设备</button>
         </template>
 
-        <!-- 13. 连接诊断（补齐联系人 P2P / 中继状态列表） -->
+        <!-- 14. 连接诊断（中文状态 + 解析联系人名称） -->
         <template v-else-if="modal.type === 'diagnostics'">
           <div class="cfw-sheet-head">
             <h3>连接诊断</h3>
@@ -557,22 +945,74 @@
           <div class="cfw-section-title" style="margin-top:4px">联系人连接（{{ diag.peers.length }}）</div>
           <div v-if="diag.peers.length" class="cfw-info-list" style="margin-bottom:12px">
             <div v-for="p in diag.peers" :key="p.fp" class="cfw-info-row">
-              <span style="font-family:monospace;font-size:11.5px">{{ p.fp.slice(0, 17) }}…</span>
+              <span style="text-align:left;color:var(--tg-ink)">
+                <b>{{ p.name }}</b>
+                <br /><small style="font-family:monospace;font-size:11px;color:var(--tg-muted)">{{ p.fp.slice(0, 14) }}…</small>
+              </span>
               <span>{{ p.state }}</span>
             </div>
           </div>
           <div v-else style="text-align:center;padding:12px;color:var(--tg-muted);font-size:12.5px;margin-bottom:12px">还没有建立联系人连接</div>
           <button class="cfw-btn primary full" type="button" @click="resumeNet">重新连接</button>
         </template>
-      </div>
-    </Transition>
+    </div>
   </div>
+
+  <!-- 应用内非阻塞 Confirm / Prompt 轻弹窗（叠加在常规弹窗之上，不破坏底层状态） -->
+  <Transition name="sheet">
+    <div v-if="uiStore.dialog" class="cfw-backdrop" style="z-index:12800" @click.self="cancelDialog">
+      <div class="cfw-sheet cfw-dialog-sheet" role="alertdialog" aria-modal="true">
+        <div class="cfw-sheet-handle"></div>
+        <div class="cfw-sheet-head" style="margin-bottom:8px">
+          <h3>{{ uiStore.dialog.title }}</h3>
+          <button class="cfw-icon-btn" style="width:32px;height:32px" type="button" data-action="dialog-cancel" aria-label="取消" @click="cancelDialog">
+            <X :size="17" />
+          </button>
+        </div>
+        <p v-if="uiStore.dialog.message" style="margin:0 0 14px;font-size:14px;color:var(--tg-muted);line-height:1.55">
+          {{ uiStore.dialog.message }}
+        </p>
+        <form @submit.prevent="confirmDialog">
+          <div v-if="uiStore.dialog.kind === 'prompt'" class="cfw-field" style="margin-bottom:14px">
+            <input
+              id="cfwDialogInput"
+              ref="dialogInputEl"
+              v-model="dialogInputVal"
+              :placeholder="uiStore.dialog.placeholder"
+              autocomplete="off"
+            />
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="cfw-btn" style="flex:1" type="button" data-action="dialog-cancel" @click="cancelDialog">
+              {{ uiStore.dialog.cancelText }}
+            </button>
+            <button
+              class="cfw-btn"
+              :class="uiStore.dialog.danger ? 'danger' : 'primary'"
+              style="flex:1.3"
+              type="submit"
+              data-action="dialog-confirm"
+            >
+              {{ uiStore.dialog.confirmText }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </Transition>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
-import { Activity, ChevronLeft, Copy, Download, Folder, FolderOutput, FolderPlus, Globe, HardDriveDownload, KeyRound, Moon, Pencil, Pin, Plus, Radio, Reply, Search, Server, Smartphone, Sun, Trash2, Undo2, User, Users, X } from 'lucide-vue-next';
-import { avatarGradient, bumpUI, closeUiModal, eng, loadDevices, uiStore } from '../store';
+import { computed, nextTick, ref, watch } from 'vue';
+import {
+  Activity, Check, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, Folder, FolderInput,
+  FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, KeyRound, MessageCircle,
+  Moon, Pencil, Pin, Plus, Radio, RefreshCw, Reply, Search, Send, Server, Settings, Share2,
+  Smartphone, Sun, Trash2, Undo2, User, UserPlus, Users, X
+} from 'lucide-vue-next';
+import { CONTACT_ACTION_TIERS, SETTINGS_DOMAINS } from '../config/uiSchema';
+import { avatarGradient, bumpUI, closeUiModal, eng, loadDevices, openUiModal, resolveUiDialog, uiStore } from '../store';
+import ContactDetailContent from './ContactDetailContent.vue';
 
 const modal = computed(() => uiStore.modal);
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
@@ -583,6 +1023,21 @@ const joinedServers = computed(() => (state.value.servers || []).filter(s => s &
 const curServerLabel = computed(() => eng()?.friendlyServerLabel(eng()?.getApi()) || '');
 const searchMatches = computed(() => { void uiStore.tick; return state.value.searchMatches || []; });
 const safeReactions = ['👍', '❤️', '😂', '😮', '🔥', '🎉'];
+const settingsDomains = SETTINGS_DOMAINS.length
+  ? SETTINGS_DOMAINS
+  : [{ id: 'servers', title: '云端服务器管理' }, { id: 'local-data', title: '本地数据与安全' }, { id: 'appearance', title: '外观与通用' }];
+
+const contactOverflowLabels = computed(() => {
+  const ov = CONTACT_ACTION_TIERS.overflow || [];
+  const dg = CONTACT_ACTION_TIERS.danger || [];
+  const refresh = ov.find(x => x.id === 'refresh-route');
+  return {
+    files: ov.find(x => x.id === 'files')?.label || '会话文件',
+    refreshLocal: refresh?.label || '重连 P2P',
+    refreshCloud: refresh?.cloudLabel || '刷新路由',
+    remove: dg.find(x => x.id === 'remove')?.label || '移除联系人'
+  };
+});
 
 const lightboxZoom = ref(1);
 watch(() => uiStore.lightboxSrc, () => { lightboxZoom.value = 1; });
@@ -593,21 +1048,55 @@ const backupTab = ref('export');
 const groupNameDraft = ref('');
 const groupMemberIds = ref([]);
 const groupInviteCode = ref('');
+const spacePostDraft = ref('');
+const spaceEditNick = ref('');
+const spaceEditSign = ref('');
+const revealCred = ref(false);
+
+const dialogInputEl = ref(null);
+const dialogInputVal = ref('');
+watch(() => uiStore.dialog, (d) => {
+  if (!d) return;
+  dialogInputVal.value = d.defaultValue || '';
+  if (d.kind === 'prompt') nextTick(() => { dialogInputEl.value?.focus(); dialogInputEl.value?.select?.(); });
+});
+
 const groupCandidates = computed(() => (state.value.friends || []).filter(f => f && !f.group && f.real && f.fp));
-watch(() => modal.value?.type, (t) => {
+
+watch(() => modal.value, (m) => {
+  const t = m?.type;
+  revealCred.value = false;
   if (t === 'bootstrap') {
     const wss = eng()?.ensureMobileWorkspaces();
     const cur = wss?.[state.value.activeWsId];
     bootNick.value = (cur && cur.kind === 'cloud' && cur.cloudNick) || '';
     bootVc.value = state.value.me?.vc || '';
   } else if (t === 'local-backup') {
-    backupTab.value = 'export';
+    backupTab.value = m?.payload?.tab === 'import' ? 'import' : 'export';
   } else if (t === 'create-group') {
     groupNameDraft.value = '';
     groupMemberIds.value = [];
   } else if (t === 'group-invite') {
     groupInviteCode.value = '';
+  } else if (t === 'space-compose') {
+    spacePostDraft.value = '';
+  } else if (t === 'space-profile') {
+    spaceEditNick.value = state.value.me?.name || '';
+    spaceEditSign.value = state.value.me?.sign || '';
   }
+});
+
+const detailServer = computed(() => {
+  if (modal.value?.type !== 'server-detail') return null;
+  const targetKey = normKey(modal.value?.payload?.url || '');
+  const hit = joinedServers.value.find(s => normKey(s.url) === targetKey);
+  if (hit) return hit;
+  const wss = eng()?.ensureMobileWorkspaces() || {};
+  const ws = wss['cloud:' + targetKey];
+  if (ws && ws.kind === 'cloud') {
+    return { url: ws.serverUrl, cloudNick: ws.cloudNick, code: ws.code, credentialCode: ws.credentialCode, bootstrapped: !!ws.bootstrapped };
+  }
+  return null;
 });
 
 const localRealFriends = computed(() => (state.value.friends || []).filter(f => f && f.real));
@@ -617,6 +1106,17 @@ const filteredLocalFriends = computed(() => {
 });
 const activeChatFriend = computed(() => (state.value.friends || []).find(f => f.id === state.value.chatId) || null);
 const activeChatSession = computed(() => state.value.sessions[state.value.chatId] || null);
+const moreContact = computed(() => {
+  if (modal.value?.type !== 'contact-more') return null;
+  const id = modal.value?.payload?.contactId;
+  return (state.value.friends || []).find(f => f.id === id) || null;
+});
+const profileContact = computed(() => {
+  if (modal.value?.type !== 'contact-profile') return null;
+  const id = modal.value?.payload?.contactId;
+  const hit = (state.value.friends || []).find(f => f.id === id) || null;
+  return hit ? { ...hit } : null;
+});
 const sheetMsg = computed(() => {
   if (!modal.value || modal.value.type !== 'msg-sheet') return null;
   return activeChatSession.value?.messages?.[Number(modal.value.payload?.idx)] || null;
@@ -639,14 +1139,39 @@ const moveTargetFile = computed(() => {
   const k = String(modal.value.payload?.fileKey || '');
   return (state.value.files || []).find(x => String(x.id) === k || String(x.fileId || '') === k) || null;
 });
-const routeDisplay = computed(() => eng()?.displayRouteId(state.value.me.code) || '');
+const fileMoreTarget = computed(() => {
+  if (!modal.value || modal.value.type !== 'file-more') return null;
+  const k = String(modal.value.payload?.fileKey || '');
+  return (state.value.files || []).find(x => String(x.id) === k || String(x.fileId || '') === k) || null;
+});
+const wsScopedFiles = computed(() => {
+  void uiStore.tick;
+  return isLocal.value ? (state.value.files || []) : (state.value.files || []).filter(f => f.workspaceId === state.value.activeWsId);
+});
+const fileSessionFriends = computed(() => (state.value.friends || []).filter(f => state.value.sessions[f.id]));
 const localAccounts = computed(() => eng()?.readAccountRegistry?.().accounts || []);
 const activeAccountId = computed(() => eng()?.activeAccountId || 'default');
+
 const diag = computed(() => {
   void uiStore.tick;
-  const sock = s => !s ? '未启动' : (['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'][s.readyState] || '未知');
+  const sock = s => {
+    if (!s) return '未启动';
+    const map = ['连接中 (CONNECTING)', '已连接 (OPEN)', '正在关闭 (CLOSING)', '已断开 (CLOSED)'];
+    return map[s.readyState] || '未知';
+  };
+  const wss = eng()?.ensureMobileWorkspaces() || {};
+  const allKnownFriends = [
+    ...(state.value.friends || []),
+    ...(wss.local?.friends || [])
+  ];
+  const nameOfFp = (fp) => {
+    const f = allKnownFriends.find(x => x && x.fp === fp);
+    if (!f) return '未知节点';
+    return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.localNick || f.name);
+  };
   const peers = Object.entries(window.MobileNet?.peers || {}).map(([fp, p]) => ({
     fp,
+    name: nameOfFp(fp),
     state: p.dc?.readyState === 'open' ? 'P2P 直连' : p.status === 'relay' ? '服务器中转' : (p.pc?.connectionState || p.status || '等待')
   }));
   return {
@@ -663,10 +1188,32 @@ function saveLightbox() { eng()?.saveImageToGallery?.(uiStore.lightboxSrc); }
 function seenText(ts) { return eng()?.deviceSeenText?.(ts) || '—'; }
 function srvLabel(u) { return eng()?.friendlyServerLabel(u) || u; }
 function normKey(u) { return eng()?.normServerKey(u) || u; }
+function formatRoute(code) { return eng()?.displayRouteId?.(code) || code || ''; }
 function isCurServer(u) { return state.value.activeWsId === 'cloud:' + normKey(u); }
+function maskedCred(code) {
+  const s = String(code || '');
+  return s.length > 4 ? `${s.slice(0, 4)}-••••-••••` : '••••-••••-••••';
+}
 function setTheme(t) { eng()?.applyMobileTheme(t); }
 function switchServerWs(u) { close(); eng()?.switchMobileWorkspace('cloud:' + normKey(u)); }
-function openCloudJoin() { eng()?.openCloudJoin(); }
+function openServerDetail(url, returnTo = 'settings') { eng()?.openServerDetail(url, returnTo); }
+function onServerDetailBack() {
+  const ret = modal.value?.payload?.returnTo;
+  if (ret === 'settings') eng()?.openSettings();
+  else if (ret === 'drawer') backToDrawer();
+  else close();
+}
+function backToDrawer() {
+  close();
+  eng()?.openAccountDrawer();
+}
+function openCloudJoin(returnTo = null) { eng()?.openCloudJoin('', returnTo); }
+function onCloudJoinBack() {
+  const ret = modal.value?.payload?.returnTo;
+  if (ret === 'settings') eng()?.openSettings();
+  else if (ret === 'drawer') backToDrawer();
+  else close();
+}
 function editProviderBootstrap(u) { eng()?.openCloudProviderBootstrap(u); }
 function openProviderDevices(u) { eng()?.openCloudProviderDevices(u); }
 function openProviderDiag(u) { eng()?.openCloudProviderDiagnostics(u); }
@@ -681,17 +1228,16 @@ function fillPreset(u) {
   }
 }
 function onJoinCloud(ev) { eng()?.joinMobileCloudServer(ev); }
-function openBackup() { eng()?.openLocalBackup(); }
+function openBackup(tab = 'export') { eng()?.openLocalBackup(tab); }
 function openAcctSwitch() { eng()?.openAccountSwitch(); }
 function openSettings() { eng()?.openSettings(); }
+function openAddContact() { eng()?.openAddContact(); }
 function openBootstrap() { eng()?.openBootstrap(); }
 function openSearch() { eng()?.openSearch(); }
 function openCreateGroup() { eng()?.openCreateGroup(); }
 function onCreateGroup() { eng()?.createMobileGroup(groupNameDraft.value, groupMemberIds.value); }
 function onAcceptGroupInvite() { eng()?.acceptMobileGroupInvite(groupInviteCode.value); }
 function dismissGroupInvite() { eng()?.dismissMobileGroupInvite(); }
-function openDevices() { eng()?.openDevices(); }
-function openDiagnostics() { eng()?.openDiagnostics(); }
 function pickLocalFriend(id) { close(); eng()?.openChatSession(id); }
 async function onSearchServer() {
   uiStore.searchLoading = true;
@@ -711,30 +1257,102 @@ function pickSearchResult(i) { eng()?.openFriendRequest(i); }
 function onSubmitFriendAdd(ev) { eng()?.sendFriendRequest(ev); }
 function onSaveBootstrap(ev) { eng()?.saveBootstrap(ev); }
 function onCancelBootstrap() { eng()?.cancelBootstrap(); }
+function pickSpaceImg() { document.getElementById('mobileSpaceImgInput')?.click(); }
+function clearSpaceImg() { eng().state.spaceDraftImg = null; bumpUI(); }
+function publishSpacePost() {
+  const ok = eng()?.publishSpacePost();
+  if (ok !== false) {
+    spacePostDraft.value = '';
+    close();
+  }
+}
+async function onSaveSpaceProfile() {
+  const ok = await eng()?.saveSpace();
+  if (ok !== false) close();
+}
+function copyPostText(txt) {
+  if (txt) {
+    navigator.clipboard?.writeText?.(String(txt)).catch(() => {});
+    eng()?.showToast('已复制动态正文');
+  }
+  close();
+}
+async function deletePost(idx) {
+  await eng()?.deleteSpacePost(idx);
+  close();
+}
+function openContactFiles(id) {
+  close();
+  eng().state.fileFilter = id;
+  eng()?.setPage('files');
+}
+function refreshContact(id) { close(); eng()?.refreshMobileContact(id); }
+async function removeContact(id) {
+  await eng()?.removeMobileContact(id);
+  close();
+}
+function folderCount(fid) { return wsScopedFiles.value.filter(x => x.folderId === fid).length; }
+function pickFileFilter(flt) { eng().state.fileFilter = flt; close(); bumpUI(); }
+function createFolder() { eng()?.createMobileFolder(); }
+function deleteFolder(id) { eng()?.deleteMobileFolder(id); }
+function openMoveFolder(id) { eng()?.openMoveFileFolderModal(id); }
+function canPullMoreFile(f) { return !f.data && !!f.fileId && (String(f.status || '').includes('等待下载') || String(f.status || '').includes('失败')); }
+function hasFileTx(f) {
+  if (!f.fileId) return false;
+  const task = eng()?.mobileAttachmentTask?.(f.fileId);
+  const rawTx = window.MobileNet?.attachmentTx?.[f.fileId];
+  const tx = rawTx && !rawTx.cancelled && rawTx.state !== 'complete' && rawTx.state !== 'cancelled' ? rawTx : null;
+  return !!(task || tx);
+}
+function hasFileChatSession(f) { return !!(f.session && state.value.sessions?.[f.session]); }
+function downloadMoreFile(f) { close(); eng()?.downloadMobileFile(f.fileId || '', f.name); }
+function pullMoreFile(fid) { close(); eng()?.pullAttachment(fid); }
+function shareMoreFile(fid) { close(); eng()?.shareMobileAttachment(fid); }
+function locateFileChat(sessionId) { close(); eng()?.openChatSession(sessionId); }
+function cancelMoreFileTx(fid) { close(); eng()?.cancelMobileAttachment?.(fid); }
+
 function reactMsg(idx, em) { eng()?.reactMsg(idx, em); }
 function replyMsg(idx) { eng()?.replyMsg(idx); }
 function copyMsg(idx) { eng()?.copyMsg(idx); }
 function editMsg(idx) { eng()?.editMsg(idx); }
 function recallMsg(idx) { eng()?.recallMsg(idx); }
-function openContact(id) { close(); eng().state.contactId = id; eng()?.setPage('contacts'); }
+function peekChatContact(id) { openUiModal('contact-profile', { contactId: id, returnTo: 'chat-info' }); }
+function backToChatInfo() { eng()?.openMobileChatInfoSheet(); }
 function togglePin(id) { close(); eng()?.toggleMobilePin(id); }
 function clearMsgs(id) { eng()?.clearChatSession(id); }
 function assignFolder(fileKey, folderId) { eng()?.assignFileFolder(fileKey, folderId); }
 function createAndMove(fileKey) { eng()?.createFolderAndMove(fileKey); }
-function copyCred() {
-  if (state.value.me.credentialCode) {
-    navigator.clipboard?.writeText?.(state.value.me.credentialCode).catch(() => {});
+function copyCredValue(code) {
+  if (code) {
+    navigator.clipboard?.writeText?.(String(code)).catch(() => {});
     eng()?.showToast('已复制 12 位身份码凭证');
   }
 }
-function removeCloudWs() { eng()?.removeMobileCloudWorkspace(state.value.activeWsId); }
+function copyFp(fp) {
+  if (!fp) return;
+  navigator.clipboard?.writeText?.(String(fp)).catch(() => {});
+  eng()?.showToast('已复制本地指纹');
+}
 function onExportBackup(ev) { eng()?.exportMobileLocalBackup(ev); }
 function onImportBackup(ev) { eng()?.importMobileLocalBackup(ev); }
 function switchLocalAcct(id) { eng()?.switchMobileAccount(id); }
 function createLocalAcct() { eng()?.createMobileAccount(); }
-function resetLocal() { eng()?.resetLocalData(); }
+async function resetLocal() {
+  const ok = await eng()?.askMobileConfirm?.('确定清除当前本地账户的全部密钥、好友与聊天记录并重新注册？', { title: '清除本地账户', confirmText: '确认清除', danger: true });
+  if (ok === false) return;
+  eng()?.resetLocalData();
+}
 function renameDevice(id) { eng()?.renameMobileDevice(id).then(() => loadDevices()); }
 function revokeDevice(id) { eng()?.revokeMobileDevice(id).then(() => loadDevices()); }
 function refreshDevices() { loadDevices(); }
 function resumeNet() { window.MobileNet?.resume?.(); close(); eng()?.showToast('已请求重新连接'); }
+
+function cancelDialog() {
+  if (!uiStore.dialog) return;
+  resolveUiDialog(uiStore.dialog.kind === 'prompt' ? null : false);
+}
+function confirmDialog() {
+  if (!uiStore.dialog) return;
+  resolveUiDialog(uiStore.dialog.kind === 'prompt' ? dialogInputVal.value : true);
+}
 </script>

@@ -7,6 +7,18 @@
 
 ### 2026-11-28
 
+- **建构 161 · 双端导航拓扑重构、菜单化/配置化统一架构与全部 P0–P2 串节点/死链清零（对标 Telegram & QQ NT 梯度展现体系）**（局部验证）
+  - **多子 Agent 标杆调研与源码实证审计**：先由「Telegram & QQ NT 标杆研究员」「移动端导航审计官」「桌面端导航审计官」3 路独立子 Agent 交叉排查，实证定位移动端 11 组重复入口与 10 处串节点、桌面端 5 处 P0 死链/遮挡/冒泡误关，再抽离双端共享声明式 UI 架构配置层（`shared/ui-schema.js` → `mobile-ui/src/config/uiSchema.js` & `client/renderer/js/ui-schema.js`），由双端架构工程师并行落地并经双端 QA 与视觉复检子 Agent 集群验收。
+  - **桌面端全部 5 项 P0 死链/串节点清零与 P1 梯度重塑（`client/renderer/`）**：
+    - 顶栏左 `#chromeAcctBtn` 升级为由 `CFWUiSchema` 驱动的三域结构化下拉菜单（`#chromeAcctMenu`），正式找回此前被 CSS 隐藏失联的 **本机多账号切换、星标收藏、创建加密群聊、查看/复制本人公钥指纹（`fp`）** 4 项核心能力；首启向导期自动隐藏顶栏设置按钮防 `TypeError`。
+    - 提升 `.modal { z-index: 220 }` 高于 `#wizard { z-index: 150 }` 根治首启「离线导入迁移包」弹窗被压在背面；修复全局 `document` 点击监听冒泡误杀聊天顶栏头像 `#peerHeadAv`、右键「查看资料卡」及弹卡「邀请入群」；修复 `importDesktopLocalBackup()` 严格写入 `local` 工作区绝不污染云端；修复纯本地态 `#sp-id` 清理 `deviceCache` 并展示 `#setFp`、修复本地文件总视图跨工作区定位/拉取、废除无服务器选择的 `#m-cred-login` 并统一归口 `#m-cloud-join`、移除云端好友违规「重连 P2P」按钮与遗留死弹窗 `#m-space`。
+    - **空间三态单位弹窗化 & 联系人 `⋯` 菜单化**：`#space-page` 移除内联发动态框与内联编辑抽屉，海洋封面置入轻图标 `编辑资料`（`#m-space-profile`）与主按钮 `＋ 发动态`（`#m-space-compose`）；`#contacts-page` 详情精简为最多 3 颗主操作 + `#contactMoreBtn`（`⋯` 溢出菜单含会话文件/刷新状态/确认移除），两层身份参数收进折叠区，以单行入口替代重复动态流。
+  - **移动端 & 平板端全量 P0–P2 重构（`mobile-ui/src/`、`mobile/app.js` → `mobile/ui/f7-ui.css` 39.9 KB / `f7-ui.js` 249.0 KB）**：
+    - **单一权威设置中枢（消灭 11 组重复入口）**：`AccountDrawer` 收敛为工作区切换 + 顶角即时日夜快切 + 底部唯一「设置中心」；`SettingsHub` 分为「云端服务器管理 / 本地数据与安全 / 外观与通用」三域，点击云服卡片进入独立 `server-detail` 页（脱敏 12 位身份码凭证、马甲自举、设备、中文连接诊断、危险移除），彻底取消静默强切全局工作区；修复欢迎页「离线导入」直落导入 Tab、修复 `cloud-join` 按来源栈返回、修复 `chat-info` 看资料不销毁 `chatId`。
+    - **空间三态 + 单封面好友空间 + 独立联系人子页 + 文件 2 行头栏**：`SpaceView` 剥离发动态（`space-compose`）与编辑资料（`space-profile`）为独立弹窗、动态删除收进 `⋯` 菜单、修复好友空间「双封面叠罗汉」；`ContactsView` 在手机端（`<780px`）改为独立联系人详情子页 + 3 瓦片 + `⋯` 菜单 + 折叠双层技术区；`FilesView` 头部 4 层压为 2 层、单行最多 2 按钮（主动作 + `⋯` 菜单）；聊天列表顶栏升级为真本地搜索 `#chatSessionSearch` + 统一 `+` 快捷菜单；抽离共享 `TopBar.vue`/`BottomTabBar.vue`；引入非阻塞内嵌 `Confirm`/`Prompt` Bottom Sheet 替代原生阻塞弹窗。
+    - **QA 现场拦截并修复 3 处隐蔽缺陷**：修复弹窗关闭后 `<Transition>` 在 `v-show` 下残留 DOM、`FilesView` 已完成上传误显示暂停图标、390px 屏折叠栏标题尾部单字换行。
+  - **全量回归与视觉复检**：仓内全部 9 项规范/单测/E2E（`check-plan`、`check-terminology` 0 违规、`test-workspaces`、`test-p2p-privacy-gate`、`test-two-layer-friends`、`test-call-and-ux`、`test-desktop-ui-e2e`、`test-mobile-contacts-local`、`test-mobile-polish-local`）+ 深度功能事件 QA 集群 **94 / 94 全绿（桌面 41/41 + 移动/平板 53/53，0 未捕获异常）** + 11 张桌面/手机实拍截图逐帧过检，同步编译最新 Release APK。
+
 - **建构 160 · 全端 Harness 风格厂商卡片中枢与渐进式弹窗表单重构（告别页面大面积裸露表单）**（局部验证）
   - **交互范式升级（对标 Harness Connector / Provider Card 渐进式披露模式）**：彻底重构手机/平板端与桌面端所有容易在首屏直接堆叠大面积表单的页面，将用户心智路径统一为「先看已有厂商卡片管理中枢 → 卡片上直接操作管理 → 点击增加按钮弹出聚焦表单弹窗 → 高级选项默认折叠」。
   - **移动端 & 平板端重构（`mobile-ui/src/components/ModalsLayer.vue`、`AccountDrawer.vue`、`mobile-ui/src/styles/theme.css`、`mobile/app.js` → `mobile/ui/f7-ui.css` 37.9 KB / `f7-ui.js` 221.2 KB）**：

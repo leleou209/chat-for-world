@@ -5,6 +5,7 @@ export const uiStore = reactive({
   theme: 'paper', // 'paper' | 'deep'
   width: typeof window !== 'undefined' ? window.innerWidth : 390,
   modal: null,
+  dialog: null, // { kind: 'confirm' | 'prompt', title, message, defaultValue, placeholder, confirmText, cancelText, danger }
   panelOpen: false,
   toast: null, // 单条替换胶囊，绝不堆叠遮挡导航或正文
   lightboxSrc: null,
@@ -19,6 +20,7 @@ export const uiStore = reactive({
 });
 
 let toastTimer = null;
+let dialogResolver = null;
 
 export function eng() {
   return window.CFWEngine || null;
@@ -53,7 +55,7 @@ export function openUiModal(type, payload = {}) {
     uiStore.panelOpen = true;
     return;
   }
-  uiStore.modal = { type, payload };
+  uiStore.modal = { type, payload: payload || {} };
   uiStore.searchError = '';
   uiStore.localSearchQuery = '';
   if (type === 'devices') loadDevices();
@@ -64,6 +66,34 @@ export function closeUiModal() {
   uiStore.modal = null;
   uiStore.panelOpen = false;
   bumpUI();
+}
+
+export function openUiDialog(options = {}) {
+  if (dialogResolver) {
+    const prev = dialogResolver;
+    dialogResolver = null;
+    prev(uiStore.dialog?.kind === 'prompt' ? null : false);
+  }
+  return new Promise((resolve) => {
+    dialogResolver = resolve;
+    uiStore.dialog = {
+      kind: options.kind === 'prompt' ? 'prompt' : 'confirm',
+      title: String(options.title || (options.kind === 'prompt' ? '请输入' : '确认操作')),
+      message: String(options.message || ''),
+      defaultValue: String(options.defaultValue ?? ''),
+      placeholder: String(options.placeholder || ''),
+      confirmText: String(options.confirmText || '确定'),
+      cancelText: String(options.cancelText || '取消'),
+      danger: !!options.danger
+    };
+  });
+}
+
+export function resolveUiDialog(value) {
+  const resolve = dialogResolver;
+  dialogResolver = null;
+  uiStore.dialog = null;
+  if (resolve) resolve(value);
 }
 
 export async function loadDevices() {

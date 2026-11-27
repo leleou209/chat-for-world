@@ -54,8 +54,9 @@
           class="cfw-btn ghost full"
           type="button"
           data-action="open-local-backup"
+          data-tab="import"
           style="margin-top:10px;height:44px"
-          @click="openBackup"
+          @click="openBackupImport"
         >
           <HardDriveDownload :size="16" /> 离线导入本地迁移包
         </button>
@@ -71,5 +72,5 @@ import { eng } from '../store';
 
 const showPwd = ref(false);
 function onSubmit(e) { eng()?.setupLocalOnlyAccount(e); }
-function openBackup() { eng()?.openLocalBackup(); }
+function openBackupImport() { eng()?.openLocalBackup('import'); }
 </script>

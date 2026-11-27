@@ -1,8 +1,8 @@
 <template>
   <div id="view-files" class="view active" data-view="files">
     <div class="cfw-page-inner">
-      <!-- 搜索 + 列表/网格切换 -->
-      <div class="cfw-card" style="padding:7px 10px;margin-bottom:10px;display:flex;align-items:center;gap:8px;border-radius:14px">
+      <!-- 紧凑双行顶栏 Row 1：搜索 + 视图切换 + 文件夹/联系人筛选弹窗按钮 -->
+      <div class="cfw-card" style="padding:7px 10px;margin-bottom:9px;display:flex;align-items:center;gap:6px;border-radius:14px">
         <Search :size="16" style="color:var(--tg-muted);flex:none" />
         <input
           id="fileSearchInput"
@@ -14,7 +14,7 @@
         <button
           class="cfw-icon-btn"
           :class="{ active: state.fileViewMode === 'list' }"
-          style="width:34px;height:34px;border-radius:9px"
+          style="width:32px;height:32px;border-radius:9px"
           type="button"
           data-action="set-file-view"
           data-mode="list"
@@ -22,12 +22,12 @@
           title="列表视图"
           @click="setView('list')"
         >
-          <List :size="17" />
+          <List :size="16" />
         </button>
         <button
           class="cfw-icon-btn"
           :class="{ active: state.fileViewMode === 'grid' }"
-          style="width:34px;height:34px;border-radius:9px"
+          style="width:32px;height:32px;border-radius:9px"
           type="button"
           data-action="set-file-view"
           data-mode="grid"
@@ -35,12 +35,24 @@
           title="网格视图"
           @click="setView('grid')"
         >
-          <LayoutGrid :size="17" />
+          <LayoutGrid :size="16" />
+        </button>
+        <button
+          class="cfw-icon-btn"
+          :class="{ active: hasSecondaryFilter }"
+          style="width:32px;height:32px;border-radius:9px"
+          type="button"
+          data-action="open-files-filter"
+          aria-label="文件夹与好友筛选"
+          title="管理文件夹 / 按好友筛选"
+          @click="openFilterSheet"
+        >
+          <SlidersHorizontal :size="16" />
         </button>
       </div>
 
-      <!-- 类型筛选条 -->
-      <div class="cfw-scroll-strip">
+      <!-- 紧凑双行顶栏 Row 2：单一横向筛选条（类型 + 自定义文件夹） -->
+      <div class="cfw-scroll-strip" style="margin-bottom:4px">
         <button
           v-for="t in typeFilters"
           :key="t.key"
@@ -53,24 +65,6 @@
           {{ t.label }}
         </button>
         <button
-          v-for="f in sessionFriends"
-          :key="f.id"
-          class="cfw-chip-btn"
-          :class="{ active: state.fileFilter === f.id }"
-          type="button"
-          :data-file-filter="f.id"
-          @click="setFilter(f.id)"
-        >
-          {{ friendLabel(f) }}
-        </button>
-      </div>
-
-      <!-- 自定义文件夹条 -->
-      <div class="cfw-scroll-strip">
-        <button class="cfw-chip-btn" type="button" data-action="create-folder" @click="createFolder">
-          <FolderPlus :size="14" /> 新建文件夹
-        </button>
-        <button
           v-for="fld in state.folders"
           :key="fld.id"
           class="cfw-chip-btn"
@@ -79,34 +73,29 @@
           :data-file-filter="'folder:' + fld.id"
           @click="setFilter('folder:' + fld.id)"
         >
-          <Folder :size="13" /> {{ fld.name }} <span style="opacity:.7">{{ folderCount(fld.id) }}</span>
+          <Folder :size="12" /> {{ fld.name }}
         </button>
       </div>
 
-      <!-- 汇总范围栏 -->
-      <div class="cfw-section-title" style="margin-top:4px">
-        <span>{{ isLocal ? '本地全局文件库（跨全部账户）' : '当前云端工作区文件' }} · 共 {{ visibleFiles.length }} 项</span>
-        <button
-          v-if="activeFolder"
-          class="cfw-btn danger sm"
-          type="button"
-          data-action="delete-folder"
-          :data-folder-id="activeFolder.id"
-          @click="deleteFolder(activeFolder.id)"
-        >
-          <Trash2 :size="12" /> 删除此文件夹
-        </button>
+      <!-- 单行轻量范围提示（铁律 6：本地看全机，云端看本区） -->
+      <div class="cfw-files-caption">
+        <span>{{ scopeCaption }}</span>
+        <button v-if="state.fileFilter !== 'all'" class="cfw-link-btn" type="button" @click="setFilter('all')">重置筛选</button>
       </div>
 
       <!-- 空态 -->
       <div v-if="!visibleFiles.length" class="cfw-empty-state qq-empty">
-        <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
-        <p v-if="activeFolder">文件夹「{{ activeFolder.name }}」暂无文件 · 点文件旁的移入按钮即可归档进来</p>
+        <div class="cfw-empty-medallion">
+          <span class="cfw-empty-ripple r1" aria-hidden="true"></span>
+          <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
+          <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
+        </div>
+        <p v-if="activeFolder">文件夹「{{ activeFolder.name }}」暂无文件 · 点文件旁的「⋯」即可归档进来</p>
         <p v-else-if="isLocal">暂无本机文件 · 所有账户收发的图片与文件都会汇总于此</p>
         <p v-else>当前云端账户暂无文件 · 聊天中收发的媒体将自动保存在本机</p>
       </div>
 
-      <!-- 网格视图（对齐完整功能：移入 / 下载或拉取 / 分享） -->
+      <!-- 网格视图（每项最多 2 颗按钮：1 主动作 + 1 ⋯ 溢出菜单） -->
       <div v-else-if="state.fileViewMode === 'grid'" class="cfw-file-grid file-grid">
         <article v-for="f in visibleFiles" :key="f.id" class="cfw-file-tile file-grid-tile">
           <div class="cfw-file-tile-media" @click="f.data && classify(f) === 'img' && preview(f.data)">
@@ -124,25 +113,38 @@
           <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px 8px;gap:4px">
             <span v-if="folderName(f.folderId)" class="cfw-pill-tag neutral"><Folder :size="10" /> {{ folderName(f.folderId) }}</span>
             <span v-else></span>
-            <div style="display:flex;gap:3px">
-              <button class="cfw-icon-btn soft" style="width:32px;height:32px;border-radius:8px" type="button" data-action="move-file-folder" :data-file-key="f.id" aria-label="移至文件夹" title="移至文件夹" @click="moveFolder(f.id)">
-                <FolderInput :size="15" />
+            <div style="display:flex;gap:4px">
+              <button
+                v-if="primaryAction(f)"
+                class="cfw-icon-btn soft"
+                style="width:32px;height:32px;border-radius:8px"
+                type="button"
+                :data-action="primaryAction(f).action"
+                :data-file-id="f.fileId || ''"
+                :data-file-name="f.name"
+                :aria-label="primaryAction(f).label"
+                :title="primaryAction(f).label"
+                @click="runPrimary(f)"
+              >
+                <component :is="primaryAction(f).icon" :size="15" />
               </button>
-              <button v-if="f.data" class="cfw-icon-btn soft" style="width:32px;height:32px;border-radius:8px" type="button" data-action="download-file" :data-file-id="f.fileId || ''" :data-file-name="f.name" aria-label="下载" @click="download(f)">
-                <Download :size="15" />
-              </button>
-              <button v-else-if="canPullFile(f)" class="cfw-icon-btn soft" style="width:32px;height:32px;border-radius:8px" type="button" data-action="pull-attachment" :data-file-id="f.fileId" aria-label="点击下载" @click="pull(f.fileId)">
-                <Download :size="15" />
-              </button>
-              <button v-if="f.data" class="cfw-icon-btn soft" style="width:32px;height:32px;border-radius:8px" type="button" data-action="share-file" :data-file-id="f.fileId || ''" aria-label="分享" @click="share(f.fileId)">
-                <Share2 :size="15" />
+              <button
+                class="cfw-icon-btn soft"
+                style="width:32px;height:32px;border-radius:8px"
+                type="button"
+                data-action="open-file-more"
+                :data-file-key="f.id"
+                aria-label="更多文件操作"
+                @click="openFileMore(f)"
+              >
+                <MoreHorizontal :size="15" />
               </button>
             </div>
           </div>
         </article>
       </div>
 
-      <!-- 列表视图（含传输进度条 + 暂停/继续/重试/取消控制） -->
+      <!-- 列表视图（每行最多 2 颗按钮：1 上下文主动作 + 1 ⋯ 溢出菜单） -->
       <div v-else class="cfw-inset-list file-list">
         <article v-for="f in visibleFiles" :key="f.id" class="cfw-list-row file-card" style="cursor:default">
           <img
@@ -172,31 +174,31 @@
           </div>
 
           <div style="display:flex;align-items:center;gap:4px;flex:none">
-            <button class="cfw-icon-btn soft" style="width:34px;height:34px;border-radius:9px" type="button" data-action="move-file-folder" :data-file-key="f.id" aria-label="移至文件夹" title="移至文件夹" @click="moveFolder(f.id)">
-              <FolderInput :size="15" />
+            <button
+              v-if="primaryAction(f)"
+              class="cfw-icon-btn soft"
+              style="width:34px;height:34px;border-radius:9px"
+              type="button"
+              :data-action="primaryAction(f).action"
+              :data-file-id="f.fileId || ''"
+              :data-file-name="f.name"
+              :aria-label="primaryAction(f).label"
+              :title="primaryAction(f).label"
+              @click="runPrimary(f)"
+            >
+              <component :is="primaryAction(f).icon" :size="15" />
             </button>
-            <button v-if="f.data" class="cfw-icon-btn soft" style="width:34px;height:34px;border-radius:9px" type="button" data-action="download-file" :data-file-id="f.fileId || ''" :data-file-name="f.name" aria-label="下载" @click="download(f)">
-              <Download :size="15" />
+            <button
+              class="cfw-icon-btn soft"
+              style="width:34px;height:34px;border-radius:9px"
+              type="button"
+              data-action="open-file-more"
+              :data-file-key="f.id"
+              aria-label="更多文件操作"
+              @click="openFileMore(f)"
+            >
+              <MoreHorizontal :size="16" />
             </button>
-            <button v-else-if="canPullFile(f)" class="cfw-icon-btn soft" style="width:34px;height:34px;border-radius:9px" type="button" data-action="pull-attachment" :data-file-id="f.fileId" aria-label="点击下载" @click="pull(f.fileId)">
-              <Download :size="15" />
-            </button>
-            <button v-if="f.data" class="cfw-icon-btn soft" style="width:34px;height:34px;border-radius:9px" type="button" data-action="share-file" :data-file-id="f.fileId || ''" aria-label="分享" @click="share(f.fileId)">
-              <Share2 :size="15" />
-            </button>
-            <!-- 传输任务控制：重试 / 暂停 / 继续 / 取消 -->
-            <template v-if="txInfo(f)">
-              <button v-if="txInfo(f).failed" class="cfw-icon-btn soft" style="width:34px;height:34px;border-radius:9px" type="button" aria-label="重试" @click="retryTx(f.fileId)">
-                <RotateCw :size="14" />
-              </button>
-              <button v-else class="cfw-icon-btn soft" style="width:34px;height:34px;border-radius:9px" type="button" :aria-label="txInfo(f).paused ? '继续' : '暂停'" @click="txInfo(f).paused ? resumeTx(f.fileId) : pauseTx(f.fileId)">
-                <Play v-if="txInfo(f).paused" :size="14" />
-                <Pause v-else :size="14" />
-              </button>
-              <button class="cfw-icon-btn soft" style="width:34px;height:34px;border-radius:9px;color:var(--tg-danger)" type="button" aria-label="取消传输" @click="cancelTx(f.fileId)">
-                <X :size="14" />
-              </button>
-            </template>
           </div>
         </article>
       </div>
@@ -206,8 +208,8 @@
 
 <script setup>
 import { computed } from 'vue';
-import { Download, FileText, Film, Folder, FolderInput, FolderPlus, LayoutGrid, List, Mic, Pause, Play, RotateCw, Search, Share2, Trash2, X } from 'lucide-vue-next';
-import { bumpUI, eng, uiStore } from '../store';
+import { Download, FileText, Film, Folder, LayoutGrid, List, Mic, MoreHorizontal, Pause, Play, RotateCw, Search, SlidersHorizontal } from 'lucide-vue-next';
+import { bumpUI, eng, openUiModal, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');
@@ -221,7 +223,6 @@ const typeFilters = [
   { key: 'shares', label: '我的共享' }
 ];
 
-const sessionFriends = computed(() => (state.value.friends || []).filter(f => state.value.sessions[f.id]));
 const wsScoped = computed(() => {
   void uiStore.tick;
   return isLocal.value ? (state.value.files || []) : (state.value.files || []).filter(f => f.workspaceId === state.value.activeWsId);
@@ -233,6 +234,14 @@ const activeFolder = computed(() => {
   const fid = flt.slice(7);
   return (state.value.folders || []).find(x => x.id === fid) || null;
 });
+
+const activeFriendFilter = computed(() => {
+  const flt = String(state.value.fileFilter || '');
+  if (['all', 'img', 'video', 'doc', 'audio', 'downloads', 'shares'].includes(flt) || flt.startsWith('folder:')) return null;
+  return (state.value.friends || []).find(f => f.id === flt) || null;
+});
+
+const hasSecondaryFilter = computed(() => !!activeFolder.value || !!activeFriendFilter.value);
 
 const visibleFiles = computed(() => {
   const e = eng();
@@ -249,33 +258,54 @@ const visibleFiles = computed(() => {
   return q ? byFilter.filter(f => String(f.name || '').toLowerCase().includes(q) || String(f.meta || '').toLowerCase().includes(q)) : byFilter;
 });
 
-function friendLabel(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }
+const scopeCaption = computed(() => {
+  const base = isLocal.value ? '本地全局文件库（跨全部账户）' : '当前云端工作区文件';
+  if (activeFolder.value) return `文件夹「${activeFolder.value.name}」 · ${visibleFiles.value.length} 项`;
+  if (activeFriendFilter.value) {
+    const fn = isLocal.value ? (activeFriendFilter.value.localNick || activeFriendFilter.value.name) : (activeFriendFilter.value.cloudNick || activeFriendFilter.value.name);
+    return `来自「${fn}」 · ${visibleFiles.value.length} 项`;
+  }
+  return `${base} · 共 ${visibleFiles.value.length} 项`;
+});
+
 function classify(f) { return eng()?.classifyMobileFile(f) || 'doc'; }
 function wsTag(wsId) { return eng()?.fileWorkspaceTag(wsId) || '本地'; }
 function folderName(fid) { return (state.value.folders || []).find(x => x.id === fid)?.name || ''; }
-function folderCount(fid) { return wsScoped.value.filter(x => x.folderId === fid).length; }
 function canPullFile(f) { return !f.data && !!f.fileId && (String(f.status || '').includes('等待下载') || String(f.status || '').includes('失败')); }
 function showProgress(f) { return /(下载中|共享中|暂停|排队|等待对方)/.test(String(f.status || '')); }
 function txInfo(f) {
   if (!f.fileId) return null;
   const e = eng();
   const task = e?.mobileAttachmentTask?.(f.fileId);
-  const tx = window.MobileNet?.attachmentTx?.[f.fileId];
+  const rawTx = window.MobileNet?.attachmentTx?.[f.fileId];
+  const tx = rawTx && !rawTx.cancelled && rawTx.state !== 'complete' && rawTx.state !== 'cancelled' ? rawTx : null;
   if (!task && !tx) return null;
   return { paused: !!(task?.paused || tx?.state === 'paused'), failed: String(f.status || '').includes('失败') };
+}
+function primaryAction(f) {
+  const tx = txInfo(f);
+  if (tx) {
+    if (tx.failed) return { type: 'retry', action: 'retry-attachment', label: '重试传输', icon: RotateCw };
+    if (tx.paused) return { type: 'resume', action: 'resume-attachment', label: '继续传输', icon: Play };
+    return { type: 'pause', action: 'pause-attachment', label: '暂停传输', icon: Pause };
+  }
+  if (f.data) return { type: 'download', action: 'download-file', label: '下载文件', icon: Download };
+  if (canPullFile(f)) return { type: 'pull', action: 'pull-attachment', label: '拉取原文件', icon: Download };
+  return null;
+}
+function runPrimary(f) {
+  const act = primaryAction(f);
+  if (!act) return;
+  if (act.type === 'retry') eng()?.retryMobileAttachment?.(f.fileId);
+  else if (act.type === 'resume') eng()?.resumeMobileAttachment?.(f.fileId);
+  else if (act.type === 'pause') eng()?.pauseMobileAttachment?.(f.fileId);
+  else if (act.type === 'download') eng()?.downloadMobileFile(f.fileId || '', f.name);
+  else if (act.type === 'pull') eng()?.pullAttachment(f.fileId);
 }
 function setView(m) { eng().state.fileViewMode = m; bumpUI(); }
 function setFilter(k) { eng().state.fileFilter = k; bumpUI(); }
 function onSearch(ev) { eng().state.fileQuery = ev.target.value; bumpUI(); }
-function createFolder() { eng()?.createMobileFolder(); }
-function deleteFolder(id) { eng()?.deleteMobileFolder(id); }
-function moveFolder(id) { eng()?.openMoveFileFolderModal(id); }
-function download(f) { eng()?.downloadMobileFile(f.fileId || '', f.name); }
-function pull(fid) { eng()?.pullAttachment(fid); }
-function share(fid) { eng()?.shareMobileAttachment(fid); }
-function pauseTx(fid) { eng()?.pauseMobileAttachment?.(fid); }
-function resumeTx(fid) { eng()?.resumeMobileAttachment?.(fid); }
-function cancelTx(fid) { eng()?.cancelMobileAttachment?.(fid); }
-function retryTx(fid) { eng()?.retryMobileAttachment?.(fid); }
+function openFilterSheet() { openUiModal('files-filter'); }
+function openFileMore(f) { openUiModal('file-more', { fileKey: f.id }); }
 function preview(src) { uiStore.lightboxSrc = src; }
 </script>

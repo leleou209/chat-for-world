@@ -2,13 +2,29 @@
   <Transition name="drawer">
     <div v-if="uiStore.panelOpen" class="cfw-backdrop left" @click.self="close">
       <aside class="cfw-drawer" role="dialog" aria-modal="true" aria-label="账户与工作区侧边栏">
-        <div style="display:flex;align-items:center;justify-content:space-between">
-          <span style="font-size:12px;font-weight:700;color:var(--tg-muted)">当前账号</span>
-          <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭侧边栏" @click="close">
-            <X :size="18" />
-          </button>
+        <!-- 1. 顶部栏：标题 + 原地切换主题图标 + 关闭 -->
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <span style="font-size:12.5px;font-weight:700;color:var(--tg-muted)">工作区与账号</span>
+          <div style="display:flex;align-items:center;gap:2px">
+            <button
+              class="cfw-icon-btn"
+              style="width:34px;height:34px"
+              type="button"
+              data-action="toggle-theme-inline"
+              :aria-label="uiStore.theme === 'deep' ? '切换为浅海白昼' : '切换为深海夜航'"
+              :title="uiStore.theme === 'deep' ? '切换为浅海 · 白昼' : '切换为深海 · 夜航'"
+              @click="toggleThemeInline"
+            >
+              <Sun v-if="uiStore.theme === 'deep'" :size="18" />
+              <Moon v-else :size="18" />
+            </button>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭侧边栏" @click="close">
+              <X :size="18" />
+            </button>
+          </div>
         </div>
 
+        <!-- 2. 当前账号卡片（点击进入云服专属详情或本地身份卡） -->
         <button
           class="cfw-card"
           style="display:flex;align-items:center;gap:11px;text-align:left;cursor:pointer;border:1.5px solid var(--tg-accent);width:100%"
@@ -23,11 +39,13 @@
           <div class="cfw-head-meta" style="flex:1">
             <strong>{{ curName }}</strong>
             <small>{{ curSub }}</small>
+            <small v-if="curMeta" style="font-family:monospace;opacity:0.8;margin-top:1px">{{ curMeta }}</small>
           </div>
           <ChevronRight :size="16" style="color:var(--tg-muted)" />
         </button>
 
-        <div class="cfw-section-title" style="margin:6px 2px 0">切换账号</div>
+        <!-- 3. 工作区切换列表 + 增加云服务器 -->
+        <div class="cfw-section-title" style="margin:6px 2px 0">切换工作区</div>
 
         <div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;min-height:0">
           <button
@@ -52,35 +70,22 @@
           </button>
 
           <button class="cfw-btn primary full" type="button" data-action="open-cloud-join" @click="openCloudJoin">
-            <Server :size="15" /> 增加云服务器
+            <Plus :size="15" /> 增加云服务器
           </button>
-
-          <!-- Telegram 风格实用快捷中枢 -->
-          <div class="cfw-section-title" style="margin:10px 2px 2px">工具与安全</div>
-          <div class="cfw-inset-list">
-            <button class="cfw-list-row" style="padding:11px 12px" type="button" @click="openBackup">
-              <HardDriveDownload :size="17" style="color:var(--tg-accent-ink);flex:none" />
-              <span class="cfw-row-main" style="font-size:13.5px;font-weight:600">本地密码迁移包</span>
-              <ChevronRight :size="15" style="color:var(--tg-muted)" />
-            </button>
-            <button class="cfw-list-row" style="padding:11px 12px" type="button" @click="openAcctSwitch">
-              <Users :size="17" style="color:var(--tg-accent-ink);flex:none" />
-              <span class="cfw-row-main" style="font-size:13.5px;font-weight:600">本机多账户隔离</span>
-              <ChevronRight :size="15" style="color:var(--tg-muted)" />
-            </button>
-            <button v-if="curWs.kind === 'cloud'" class="cfw-list-row" style="padding:11px 12px" type="button" @click="openDiag">
-              <Activity :size="17" style="color:var(--tg-accent-ink);flex:none" />
-              <span class="cfw-row-main" style="font-size:13.5px;font-weight:600">连接诊断</span>
-              <ChevronRight :size="15" style="color:var(--tg-muted)" />
-            </button>
-          </div>
         </div>
 
+        <!-- 4. 底部单一权威入口：设置中心 -->
         <div style="border-top:0.5px solid var(--tg-sep);padding-top:10px">
-          <button class="cfw-btn full" type="button" data-action="toggle-theme" @click="toggleTheme">
-            <Sun v-if="uiStore.theme === 'deep'" :size="16" />
-            <Moon v-else :size="16" />
-            {{ uiStore.theme === 'deep' ? '切换为浅海 · 白昼' : '切换为深海 · 夜航' }}
+          <button
+            class="cfw-list-row cfw-card"
+            style="padding:11px 13px;width:100%"
+            type="button"
+            data-action="open-settings"
+            @click="openSettingsHub"
+          >
+            <Settings :size="18" style="color:var(--tg-accent-ink);flex:none" />
+            <span class="cfw-row-main" style="font-size:14px;font-weight:600">设置中心</span>
+            <ChevronRight :size="16" style="color:var(--tg-muted)" />
           </button>
         </div>
       </aside>
@@ -90,7 +95,7 @@
 
 <script setup>
 import { computed } from 'vue';
-import { Activity, ChevronRight, HardDriveDownload, Moon, Server, Sun, Users, X } from 'lucide-vue-next';
+import { ChevronRight, Moon, Plus, Settings, Sun, X } from 'lucide-vue-next';
 import { avatarGradient, closeUiModal, eng, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
@@ -101,7 +106,15 @@ const otherWorkspaces = computed(() => Object.values(wss.value).filter(w => w.id
 const curName = computed(() => wsName(curWs.value));
 const curSub = computed(() => curWs.value.kind === 'local'
   ? '本地账号 · 仅 P2P 直连'
-  : `${eng()?.friendlyServerLabel(curWs.value.serverUrl)} · 账号设置`);
+  : `${eng()?.friendlyServerLabel(curWs.value.serverUrl)} · 点击管理`);
+
+const curMeta = computed(() => {
+  if (curWs.value.kind === 'cloud' && state.value.me?.code) {
+    return `路由号 ${eng()?.displayRouteId(state.value.me.code) || state.value.me.code}`;
+  }
+  const fp = state.value.me?.fp;
+  return fp ? `指纹 ${String(fp).slice(0, 14)}…` : '';
+});
 
 function wsName(w) {
   if (w.kind === 'local') return state.value.me.localNick || state.value.me.name || '我的本地账户';
@@ -116,14 +129,11 @@ function wsUnread(w) {
 }
 function initialOf(n) { return String(n || '?').trim().slice(0, 1).toUpperCase(); }
 function close() { closeUiModal(); }
-function openCurSettings() { uiStore.panelOpen = false; eng()?.openCurrentAccountSettings(); }
+function openCurSettings() { uiStore.panelOpen = false; eng()?.openCurrentAccountSettings('drawer'); }
 function switchWs(id) { closeUiModal(); eng()?.switchMobileWorkspace(id); }
-function openCloudJoin() { uiStore.panelOpen = false; eng()?.openCloudJoin(); }
-function openBackup() { uiStore.panelOpen = false; eng()?.openLocalBackup(); }
-function openAcctSwitch() { uiStore.panelOpen = false; eng()?.openAccountSwitch(); }
-function openDiag() { uiStore.panelOpen = false; eng()?.openDiagnostics(); }
-function toggleTheme() {
+function openCloudJoin() { uiStore.panelOpen = false; eng()?.openCloudJoin('', 'drawer'); }
+function openSettingsHub() { uiStore.panelOpen = false; eng()?.openSettings(); }
+function toggleThemeInline() {
   eng()?.applyMobileTheme(uiStore.theme === 'deep' ? 'paper' : 'deep');
-  closeUiModal();
 }
 </script>

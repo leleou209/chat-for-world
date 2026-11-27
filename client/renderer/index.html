@@ -12,9 +12,10 @@
 <!-- 自定义窗口标题栏：替代 Electron 原生标题栏，保留拖拽区与窗口控制 -->
 <header id="window-chrome" class="window-chrome">
   <div class="chrome-brand">
-    <button type="button" id="chromeAcctBtn" class="chrome-acct-btn" onclick="openAccountSettings()" title="当前账户设置">
+    <button type="button" id="chromeAcctBtn" class="chrome-acct-btn" onclick="toggleChromeAcctMenu(event)" title="当前账户与功能菜单" aria-haspopup="menu" aria-expanded="false">
       <span class="chrome-logo" id="chromeAcctAv" aria-label="当前账户头像"><img src="img/mascot-whale-hero.jpg" alt="" onerror="this.outerHTML='<svg class=&quot;wav&quot; viewBox=&quot;0 0 96 96&quot;><use href=&quot;#av-whale&quot;/></svg>'"></span>
       <span class="chrome-title" id="chromeAcctName">chat <em>for</em> world</span>
+      <span class="chrome-acct-caret" aria-hidden="true">▾</span>
     </button>
     <div class="chrome-status"><span class="chrome-status-dot"></span><span id="chromeMeta">本地账户 · 仅 P2P</span></div>
   </div>
@@ -31,6 +32,8 @@
     <button type="button" class="chrome-control close" data-window-action="close" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
   </div>
 </header>
+<!-- 顶栏账户分组菜单（由 CFWUiSchema.ACCOUNT_MENU_GROUPS 声明式驱动） -->
+<div id="chromeAcctMenu" class="acct-menu hidden" role="menu" aria-label="账户与工作区菜单"></div>
 <!-- ===== SVG 资产：图标 / Logo / 吉祥物「泡泡鲸」 ===== -->
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></symbol>
@@ -77,6 +80,8 @@
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8"/></symbol>
   <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 015.5 4H10l2 2h6.5A2.5 2.5 0 0121 8.5v9A2.5 2.5 0 0118.5 20h-13A2.5 2.5 0 013 17.5z"/><path d="M12 10.5v5M9.5 13h5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.8-3 8.5-7 10-4-1.5-7-5.2-7-10V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.6-3.8"/></symbol>
   <symbol id="i-logo" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#0E1E33" stroke="none"/><circle cx="32" cy="30" r="14" fill="none" stroke="#0EA5E9" stroke-width="2.6"/><path d="M18 30h28M32 16c-6 5-6 23 0 28M32 16c6 5 6 23 0 28" stroke="#0EA5E9" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M25 42l-7 10 13-5z" fill="#0EA5E9" stroke="none"/><circle cx="47" cy="14" r="2.6" fill="#7DD3FC" stroke="none"/></symbol>
   <symbol id="i-whale" viewBox="0 0 120 96">
     <circle cx="86" cy="16" r="9" fill="#0EA5E9"/><path d="M80 23l-7 9 12-3z" fill="#0EA5E9"/>
@@ -150,29 +155,6 @@
     <div id="side-contacts" class="side-view hidden"></div>
     <div id="side-space" class="side-view hidden"></div>
     <div id="side-files" class="side-view hidden"></div>
-    <div class="side-me anchor">
-      <span class="dev-tag">L4 · 身份栏（TG式）· 弹出个人卡</span>
-      <div class="me-id" id="meId" onclick="toggleMePop()">
-        <div class="avatar" id="meAv2"></div>
-        <div style="min-width:0">
-          <div class="me-name" id="meName2">—</div>
-          <div class="me-sub" id="meSub2">—</div>
-        </div>
-      </div>
-      <button class="me-gear" onclick="openSettings()" title="设置"><svg class="ic"><use href="#i-sliders"/></svg></button>
-      <div class="me-pop hidden" id="mePop">
-        <div class="mp-head">
-          <div class="avatar" id="meAv3"></div>
-          <div style="min-width:0"><div class="me-name" id="meName3">—</div><div class="me-sub" id="meSub3">—</div></div>
-        </div>
-        <div class="mp-row" onclick="openAccounts();closeMePop()"><svg class="ic"><use href="#i-user"/></svg>账号与切换</div>
-        <div class="mp-row" onclick="openFav();closeMePop()"><svg class="ic"><use href="#i-star"/></svg>收藏<span class="cnt" id="favCount"></span></div>
-        <div class="mp-row" onclick="createGroupStart();closeMePop()"><svg class="ic"><use href="#i-radio"/></svg>创建群聊</div>
-        <div class="mp-sep"></div>
-        <div class="mp-kv"><span>昵称身份</span><span class="v">已绑定</span></div>
-        <div class="mp-kv"><span>标记 key</span><span class="v" id="myFp" title="点击复制">—</span></div>
-      </div>
-    </div>
   </aside>
 
   <main id="chat" class="anchor">
@@ -188,10 +170,10 @@
     <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
       <div class="chat-head anchor">
         <span class="dev-tag">L2 · 传输状态 · 点名字弹资料卡</span>
-        <div class="avatar chat-head-av" id="peerHeadAv" onclick="togglePeerCard()" title="查看资料"></div>
+        <div class="avatar chat-head-av" id="peerHeadAv" onclick="togglePeerCard(event)" title="查看资料"></div>
         <div class="chat-head-meta">
           <div class="chat-head-row1">
-            <div class="name" id="peerName" onclick="togglePeerCard()" style="cursor:pointer">—</div>
+            <div class="name" id="peerName" onclick="togglePeerCard(event)" style="cursor:pointer">—</div>
             <span class="badge" id="peerBadge">—</span>
           </div>
           <span class="ch-sign" id="peerSign"></span>
@@ -238,7 +220,6 @@
         <h2><svg class="ic"><use href="#i-card"/></svg><span id="spacePageTitle">空间</span></h2>
         <div class="space-page-sub" id="spacePageSub"></div>
       </div>
-      <button class="btn-ghost" type="button" onclick="showPage('chat')"><svg class="ic"><use href="#i-back"/></svg>返回</button>
     </div>
     <div id="spacePageBody" class="space-page-body"></div>
   </section>
@@ -247,7 +228,7 @@
       <div>
         <h2><svg class="ic"><use href="#i-contacts"/></svg>通讯录</h2>
       </div>
-      <button class="btn-primary" type="button" onclick="openAddContact()"><svg class="ic"><use href="#i-contacts"/></svg>添加</button>
+      <button class="btn-primary" id="contactsHeaderAction" type="button" onclick="onContactsHeaderAction()"><svg class="ic"><use href="#i-contacts"/></svg>添加</button>
     </div>
     <div id="contactsPageBody" class="workspace-body"></div>
   </section>
@@ -257,7 +238,6 @@
         <h2><svg class="ic"><use href="#i-folder"/></svg>文件</h2>
         <div class="space-page-sub">左侧选择会话，右侧查看历史下载和“我的共享”任务；文件本体只保存在本机。</div>
       </div>
-      <button class="btn-ghost" type="button" onclick="showPage('chat')"><svg class="ic"><use href="#i-back"/></svg>返回聊天</button>
     </div>
     <div id="filesPageBody" class="workspace-body"></div>
   </section>
@@ -324,7 +304,7 @@
       <button class="btn-mini acc" onclick="doSearch()">搜索</button>
     </div>
     <div id="findResult"></div>
-    <div class="demo-hint">搜索结果来自当前服务器；请使用对方实际公开的昵称和验证码。</div>
+    <div class="demo-hint">搜索结果来自当前已接入的云端服务器；请向对方核实其公开的云端昵称与加好友验证码。</div>
   </div>
 </div>
 
@@ -354,12 +334,54 @@
   </div>
 </div>
 
-<!-- 个人空间弹窗 -->
-<div class="modal hidden" id="m-space">
-  <div class="dialog anchor">
-    <span class="dev-tag">L3 · 个人空间（本地存储 · 晒晒动态 · 朋友连接后可查看）</span>
-    <button class="close" onclick="closeModal('m-space')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <div id="spaceBody"></div>
+<!-- 空间资料编辑独立弹窗（Build 161 三态解耦） -->
+<div class="modal hidden" id="m-space-profile">
+  <div class="dialog anchor" style="width:480px">
+    <button class="close" onclick="closeModal('m-space-profile')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-edit"/></svg>编辑空间资料</h3>
+    <div class="sub" id="spProfileSub">修改当前工作区的头像、昵称与签名，其他工作区保持严格隔离。</div>
+    <div class="sp-head" style="margin-bottom:14px">
+      <div class="avatar sp-avatar" id="spAvPrevModal"></div>
+      <div style="flex:1;min-width:0">
+        <div class="row" style="flex-wrap:wrap">
+          <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-cam"/></svg>上传图片头像<input type="file" accept="image/*" hidden onchange="loadAvatar(this)"></label>
+          <button class="btn-mini" type="button" onclick="clearAvatarImg()">清除上传图片</button>
+        </div>
+        <div class="hint mut">图片仅存本机，优先于默认头像显示；好友连接后通过加密通道查看。</div>
+      </div>
+    </div>
+    <div class="field"><label>默认头像 · 泡泡鲸变体（点击选用）</label><div class="av-grid" id="avGrid"></div></div>
+    <div class="field">
+      <label id="spNickLabel">本地昵称（仅存本机，绝不上传云端）</label>
+      <input id="spNick" maxlength="16" placeholder="输入 2–16 个字符">
+      <div class="hint mut" id="spNickHint">仅作用于本地账户与已引入本地的好友，绝不会同步到任何云服务器。</div>
+    </div>
+    <div class="field"><label>个性签名</label><input id="spSign" maxlength="40" placeholder="写一句放在空间里的话"></div>
+    <div class="dialog-actions" style="margin-top:14px">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-space-profile')">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="saveSpace()">保存资料到本机并同步</button>
+    </div>
+  </div>
+</div>
+
+<!-- 发布空间动态独立弹窗（Build 161 三态解耦） -->
+<div class="modal hidden" id="m-space-compose">
+  <div class="dialog anchor" style="width:460px">
+    <button class="close" onclick="closeModal('m-space-compose')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sparkles"/></svg>发布空间动态</h3>
+    <div class="sub">动态仅保存在当前工作区本机存储，在线好友通过端到端加密通道查看。</div>
+    <div class="field">
+      <label>动态内容</label>
+      <textarea id="postText" rows="4" maxlength="240" placeholder="晒晒今天的想法或日常…" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter')doPost()"></textarea>
+    </div>
+    <div class="row" style="margin-bottom:14px;flex-wrap:wrap">
+      <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-img"/></svg>选择配图<input type="file" accept="image/*" hidden onchange="postImgPick(this)"></label>
+      <span class="hint mut" id="postImgChip" style="margin:0">可选一张配图</span>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-space-compose')">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="doPost()"><svg class="ic"><use href="#i-send"/></svg>发布动态</button>
+    </div>
   </div>
 </div>
 
@@ -368,14 +390,14 @@
   <div class="dialog anchor" style="width:500px">
     <span class="dev-tag">本机 · 多账号隔离（独立加密存储）</span>
     <button class="close" onclick="closeModal('m-accounts')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-user"/></svg>本机账号</h3>
-    <div class="sub">每个账号拥有独立的身份密钥、好友和聊天记录。切换账号会重新启动客户端，当前账号会留在托盘后台。</div>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-user"/></svg>本机独立身份库</h3>
+    <div class="sub">每个本机账号拥有完全独立的密钥库、本地账户与云端工作区。切换账号会重新启动客户端。</div>
     <div id="profileList" class="profile-list"></div>
     <div class="field" style="margin-top:14px">
-      <label>新账号备注（仅用于本机识别，可稍后设置昵称）</label>
+      <label>新账号备注（仅用于本机识别）</label>
       <div class="row"><input id="newProfileLabel" maxlength="24" placeholder="例如：工作号、家人号"><button class="btn-mini acc" onclick="createProfile()">新建并切换</button></div>
     </div>
-    <div class="hint mut">昵称在“我的空间”里修改；发布到服务器时会自动同步，路由号不需要手动管理。</div>
+    <div class="hint mut">本地昵称与各云端服务器马甲完全隔离，互不同步；云端路由号由对应服务器自动维护。</div>
   </div>
 </div>
 
@@ -426,23 +448,29 @@
           </div>
         </div>
         <div class="set-pane hidden" id="sp-id">
-          <label>当前工作区路由号</label>
+          <label>本机公钥指纹（fp）</label>
+          <div class="row">
+            <input id="setFp" readonly style="font-family:var(--mono);letter-spacing:1px">
+            <button class="btn-mini" type="button" onclick="copyText(me&&me.fp||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+          </div>
+          <div class="hint mut">本机 X25519 公钥的 SHA-256 摘要，跨工作区唯一标识本机密钥。</div>
+          <label style="margin-top:14px">当前工作区路由号</label>
           <div class="row">
             <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
-            <button class="btn-mini" onclick="copyText(displayRouteId(me.code||''))"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+            <button class="btn-mini" type="button" onclick="copyText(displayRouteId(me&&me.code||''))"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
           </div>
           <div class="hint mut">公开分片路由地址，仅在云端工作区生效；本地账户无需云端路由号。</div>
           <label style="margin-top:14px">12 位身份码凭证（CFW）</label>
           <div class="row">
             <input id="setCredCode" readonly style="font-family:var(--mono);letter-spacing:1.5px">
-            <button class="btn-mini" onclick="copyText(me.credentialCode||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+            <button class="btn-mini" type="button" onclick="copyText(me&&me.credentialCode||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
           </div>
           <div class="hint mut">用于新设备或重装后接入同一云端身份，已自动保存在本机，请勿泄露给陌生人。</div>
           <div style="margin-top:14px">
-            <button class="btn-mini acc" type="button" style="width:100%;justify-content:center;padding:9px 12px" onclick="openModal('m-cred-login')"><svg class="ic"><use href="#i-radio"/></svg>使用 12 位身份码凭证登录已有云端身份…</button>
+            <button class="btn-mini acc" type="button" style="width:100%;justify-content:center;padding:9px 12px" onclick="openCloudCredLogin()"><svg class="ic"><use href="#i-radio"/></svg>使用 12 位身份码凭证登录已有云端身份…</button>
           </div>
           <label style="margin-top:16px">已登录设备</label>
-          <div id="deviceList" class="device-list"><div class="hint mut">切换到云端工作区后读取当前云端账号的设备。</div></div>
+          <div id="deviceList" class="device-list"><div class="hint mut">本地账户不连云端，无云端设备槽位。</div></div>
           <button class="btn-mini" style="margin-top:8px" onclick="refreshDevices()"><svg class="ic"><use href="#i-refresh"/></svg>刷新设备</button>
           <div class="hint mut">每个云端账号最多 2 台 Windows 与 2 台 Android；可重命名或撤销其他设备。</div>
         </div>
@@ -511,21 +539,6 @@
     <div class="dialog-actions" style="margin-top:16px">
       <button class="btn-ghost" type="button" onclick="closeModal('m-cloud-join')">取消</button>
       <button class="btn-primary" id="cjSubmitBtn" type="button" style="flex:1" onclick="submitCloudJoin()">注册 / 登录并接入此云服</button>
-    </div>
-  </div>
-</div>
-
-<!-- 12 位身份码凭证登录独立弹窗 -->
-<div class="modal hidden" id="m-cred-login">
-  <div class="dialog anchor" style="width:440px">
-    <button class="close" onclick="closeModal('m-cred-login')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>凭 12 位身份码凭证登录云端</h3>
-    <div class="sub">输入已有云端昵称与 12 位身份码凭证即可接入对应云服身份（不影响本地昵称）。</div>
-    <div class="field"><label>云端昵称</label><input id="credLoginNick" minlength="2" maxlength="16" placeholder="已有云端昵称"></div>
-    <div class="field"><label>12 位身份码凭证</label><input id="credLoginCode" placeholder="例如 CFW7-3K9M-2QX4" style="font-family:var(--mono)"></div>
-    <div class="dialog-actions">
-      <button class="btn-ghost" type="button" onclick="closeModal('m-cred-login')">取消</button>
-      <button class="btn-primary" type="button" style="flex:1" onclick="submitDesktopCredLogin()">验证并接入云端</button>
     </div>
   </div>
 </div>
@@ -624,6 +637,7 @@
 <script src="js/workspaces.js"></script>
 <script src="js/net.js"></script>
 <script src="js/call.js"></script>
+<script src="js/ui-schema.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
