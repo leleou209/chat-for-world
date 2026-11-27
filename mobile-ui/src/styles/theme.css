@@ -1608,6 +1608,101 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .cfw-react-pill:active { transform: scale(1.14); }
 .cfw-msg-row:last-child .cfw-bubble { animation: cfwMsgSpring 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 
+/* ===== 建构 160：Harness 风格厂商卡片中枢 + 渐进式弹窗折叠区 ===== */
+.cfw-provider-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cfw-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--tg-surface-soft);
+  border: 1px solid var(--tg-sep);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.cfw-provider-card.active {
+  border-color: var(--tg-accent);
+  background: var(--tg-accent-soft);
+}
+.cfw-provider-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.cfw-provider-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--tg-surface);
+  color: var(--tg-accent-ink);
+  border: 0.5px solid var(--tg-sep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.cfw-provider-meta {
+  min-width: 0;
+  flex: 1;
+}
+.cfw-provider-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--tg-ink);
+}
+.cfw-provider-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--tg-muted);
+}
+.cfw-provider-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--tg-sep);
+}
+.cfw-adv-disclosure {
+  margin-top: 2px;
+  border: 1px solid var(--tg-sep);
+  border-radius: 13px;
+  background: var(--tg-surface-soft);
+  padding: 10px 12px;
+}
+.cfw-adv-disclosure summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tg-accent-ink);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+.cfw-adv-disclosure summary::-webkit-details-marker { display: none; }
+.cfw-adv-disclosure summary::after {
+  content: '▾';
+  font-size: 12px;
+  color: var(--tg-muted);
+  transition: transform 0.16s ease;
+}
+.cfw-adv-disclosure[open] summary::after { transform: rotate(180deg); }
+.cfw-adv-body {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--tg-sep);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

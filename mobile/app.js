@@ -1904,6 +1904,25 @@ function openSettings(){
   // 铁律 3：新增云端服务器表单必须空白独立，绝不预填 localNick；国内直连推荐的新加坡 3核置首
   openModal(`<div class="modal-top"><h2>服务器与全局设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="theme-toggle-row"><button class="theme-pill-btn${curTheme==='paper'?' active':''}" type="button" data-action="set-theme" data-theme="paper">☀ 纸白 · 日间</button><button class="theme-pill-btn${curTheme==='deep'?' active':''}" type="button" data-action="set-theme" data-theme="deep">🌙 深海 · 夜航</button></div>${list?`<div class="info-list">${list}</div>`:''}<div style="display:flex;gap:6px;margin:10px 0 6px"><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(SINGAPORE_API)}" style="padding:7px 8px;font-size:11px;color:var(--accent-ink);font-weight:700">新加坡 3核（国内直连）</button><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(DEFAULT_API)}" style="padding:7px 8px;font-size:11px">官方服（需海外网）</button></div><form class="modal-form" id="settingsForm"><label>服务器地址（仅支持 https://）</label><input id="apiInput" value="" placeholder="https://..." inputmode="url" required><label>本服独立云端昵称（必填，不复用本地自称）</label><input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="为该服务器另起一个云端马甲" required><label>加好友验证码（新注册选填）</label><input id="cloudJoinVc" value="" placeholder="留空表示公开可添加"><label>12 位身份码凭证（仅登录已有账号时填写）</label><input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..."><button class="modal-primary" type="submit">注册 / 登录并接入此云服</button></form><div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><button class="modal-secondary" type="button" data-action="open-local-backup" style="font-size:11px">📦 本地迁移包</button><button class="modal-secondary" type="button" data-action="account-switch" style="font-size:11px">⇄ 多本地账户</button></div>`);
 }
+function openCloudJoin(prefillUrl=''){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('cloud-join',{prefillUrl:String(prefillUrl||'')});return;}
+  openSettings();
+}
+function openCloudProviderBootstrap(url){
+  const cid='cloud:'+normServerKey(url);
+  if(state.activeWsId!==cid)switchMobileWorkspace(cid);
+  openBootstrap();
+}
+function openCloudProviderDevices(url){
+  const cid='cloud:'+normServerKey(url);
+  if(state.activeWsId!==cid)switchMobileWorkspace(cid);
+  openDevices();
+}
+function openCloudProviderDiagnostics(url){
+  const cid='cloud:'+normServerKey(url);
+  if(state.activeWsId!==cid)switchMobileWorkspace(cid);
+  openDiagnostics();
+}
 function displayRouteId(code){
   const digits=String(code||'').replace(/\s+/g,'');
   if(/^[1-9]\d{6,}$/.test(digits)){
@@ -2717,7 +2736,7 @@ window.CFWEngine={
     const a=document.createElement('a');a.href=src;a.download='cfw-'+Date.now()+'.png';a.click();
     showToast('已触发图片下载');
   },
-  openMobileMsgSheet,openMobileChatInfoSheet,openAddContact,openCreateGroup,createMobileGroup,acceptMobileGroupInvite,dismissMobileGroupInvite,openBootstrap,openSearch,openSettings,
+  openMobileMsgSheet,openMobileChatInfoSheet,openAddContact,openCreateGroup,createMobileGroup,acceptMobileGroupInvite,dismissMobileGroupInvite,openBootstrap,openSearch,openSettings,openCloudJoin,openCloudProviderBootstrap,openCloudProviderDevices,openCloudProviderDiagnostics,
   openCurrentAccountSettings,openAccountDrawer,openDevices,openDiagnostics,openLocalBackup,openAccountSwitch,
   exportMobileLocalBackup,importMobileLocalBackup,switchMobileAccount,createMobileAccount,resetLocalData,
   renameMobileDevice,revokeMobileDevice,closeModal,showToast,persist,render,renderChat,renderContacts,renderSpace,renderFiles,

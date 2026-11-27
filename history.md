@@ -6,6 +6,18 @@
 
 ### 2026-11-28
 
+- **建构 160 · 全端 Harness 风格厂商卡片中枢与渐进式弹窗表单重构（告别页面大面积裸露表单）**（局部验证）
+  - **交互范式升级（对标 Harness Connector / Provider Card 渐进式披露模式）**：彻底重构手机/平板端与桌面端所有容易在首屏直接堆叠大面积表单的页面，将用户心智路径统一为「先看已有厂商卡片管理中枢 → 卡片上直接操作管理 → 点击增加按钮弹出聚焦表单弹窗 → 高级选项默认折叠」。
+  - **移动端 & 平板端重构（`mobile-ui/src/components/ModalsLayer.vue`、`AccountDrawer.vue`、`mobile-ui/src/styles/theme.css`、`mobile/app.js` → `mobile/ui/f7-ui.css` 37.9 KB / `f7-ui.js` 221.2 KB）**：
+    - **服务器与全局设置（`settings`）**：移除直接裸露的 `<form id="settingsForm">` 4 输入框墙，升级为 Harness 风格厂商卡片中枢（`.cfw-provider-grid` / `.cfw-provider-card`），每张已接入云服卡片内置直达操作（`切换`、`马甲`、`设备`、`诊断`、`移除`），底部置入醒目主按钮「`＋ 增加云服务器`」（`data-action="open-cloud-join"`）。
+    - **独立新增云服弹窗（`cloud-join`）**：点击「增加云服务器」或抽屉入口后弹出独立聚焦表单（带 `←` 返回中枢与预设节点快填），首屏仅呈现核心必填项（服务器地址 + 严格空白的本服独立云端昵称，坚守铁律 3），将「加好友验证码 / 12 位身份码凭证登录」收纳进默认折叠的 `<details class="cfw-adv-disclosure">` 高级选项区。
+    - **本地密码迁移包（`local-backup`）**：将原先上下堆叠的导出 + 导入双大表单升级为「导出迁移包 / 离线导入迁移包」双分段切换器，每次仅展示用户选中的单一任务表单；顺手将抽屉与本地查找遗留的旧版 PNG 图标统一替换为 3D 泡泡鲸主视觉（`assets/mascot-whale-hero.jpg`）。
+  - **桌面端同步重构（`client/renderer/index.html`、`client/renderer/css/app.css`、`client/renderer/js/app.js`）**：
+    - **设置 · 服务器分栏（`#sp-srv`）**：升级为 `.provider-grid` 厂商卡片中枢（支持卡片上直接 `切换连接`、`管理马甲`、`设备`、`移除`），点击「`＋ 增加云端服务器`」弹出 `#m-cloud-join` 独立表单，其验证码与 12 位身份码凭证项同步收进默认折叠的 `.adv-disclosure` 高级选项区。
+    - **设置 · 身份与数据分栏（`#sp-id`、`#sp-data`）**：将原先内联裸露的「12 位身份码凭证登录表单」与「导出 / 导入迁移包双表单」重构为清晰的功能触发卡片（`.action-card-grid`），点击后分别呼出独立弹窗 `#m-cred-login`、`#m-backup-export`、`#m-backup-import`，操作成功后自动关闭弹窗。
+    - **个人空间（`renderMySpacePage`）**：默认收起大面积头像选择器 + 昵称 + 签名表单，将其折叠至海洋封面右上角「编辑资料」按钮（`.space-cover-edit-btn` → `.space-edit-drawer`），保存或切工作区后自动收起，与移动端空间体验 100% 对齐。
+  - **全量回归与真机视觉验收**：同步升级 3 套仓内 E2E（`test-mobile-contacts-local.mjs`、`test-mobile-polish-local.mjs`、`test-mobile-ui-e2e.mjs`）及 90 项双端功能事件 QA 集群，新增对「中枢不裸露表单 / 高级区默认折叠 / 空间资料默认收起 / 迁移包弹窗闭环」的强断言；全部 9 项仓内校验/单测/E2E + 90 项深度功能事件 QA（桌面 40/40 + 移动/平板 50/50，0 异常）+ 6 张新弹窗实拍截图全绿，并同步重打包安装最新 Release APK 至真机 `vivo V2339FA`。
+
 - **建构 159 · 双端 90 项全功能事件链 QA 子 Agent 集群深测与 10 处真实缺陷全清零（桌面 40/40 + 移动/平板 50/50 全绿）**（局部验证）
   - **双端全功能事件链 QA 子 Agent 集群**：派出「桌面端功能事件 QA」与「移动端/平板功能事件 QA」两位独立子 Agent，基于本地真实 `server/node-server.mjs` + 双角色无头浏览器（桌面双端 + 390×844 手机 × 1024×768 平板），逐项跑通首启恢复、空白表入云与零串号隔离、自举/搜索/验证码加好友、全套 E2E 消息交互、群聊创建与邀请扇出、空间图文同步、文件/文件夹与铁律 6、通讯录两层与升入本地、设置/主题/诊断/设备/迁移包共 9 大模块 **90 项真实端到端事件链**，在装机前拦截并彻底修复 **10 处真问题**。
   - **移动端 & 平板 3 项关键修复与群聊闭环补齐（`mobile/sw.js`、`mobile/app.js`、`mobile-ui/src/components/ContactsView.vue`、`ModalsLayer.vue`、`ChatDetailPane.vue`）**：

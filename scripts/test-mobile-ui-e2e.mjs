@@ -129,9 +129,12 @@ try {
   assert.equal(step2.hasWelcome, false, '刷新后不得退回欢迎页');
   console.log('PASS  [Step 2 刷新持久恢复]', JSON.stringify(step2));
 
-  // 3) 打开云端服务器管理弹窗：严格断言云端昵称输入框为空白（绝不预填 localNick），并用独立马甲注册新加坡服
+  // 3) 打开云端服务器管理弹窗（Harness 厂商卡片中枢）：不直接裸露大表单，点「增加云服务器」弹出空白表单并注册新加坡服
   const step3 = await evalJs(`(async () => {
     document.getElementById('serverStatus').click();
+    await new Promise(r => setTimeout(r, 150));
+    const hubHasInlineForm = !!document.getElementById('settingsForm');
+    document.querySelector('[data-action="open-cloud-join"]').click();
     await new Promise(r => setTimeout(r, 150));
     const initialCloudNickValue = document.getElementById('cloudJoinNick').value;
     document.getElementById('apiInput').value = 'https://cfw-sg.47.79.233.21.sslip.io:5076';
@@ -143,6 +146,7 @@ try {
       await new Promise(r => setTimeout(r, 250));
     }
     return {
+      hubHasInlineForm,
       initialCloudNickValue,
       api: API,
       code: state.me.code,
@@ -155,6 +159,7 @@ try {
       wsKeys: Object.keys(ensureMobileWorkspaces())
     };
   })()`);
+  assert.equal(step3.hubHasInlineForm, false, '建构 160：打开服务器管理中枢不得直接裸露 #settingsForm 表单');
   assert.equal(step3.initialCloudNickValue, '', '铁律 1+3：新增云端表单的昵称输入框必须为空白，绝不得预填 localNick');
   assert.equal(step3.api, 'https://cfw-sg.47.79.233.21.sslip.io:5076');
   assert.ok(step3.code && /^\d{7,}$/.test(step3.code), `应从新加坡服领取真实路由号，实际=${step3.code}`);
@@ -168,6 +173,8 @@ try {
   const stepBad = await evalJs(`(async () => {
     document.getElementById('toastRoot').innerHTML = '';
     document.getElementById('serverStatus').click();
+    await new Promise(r => setTimeout(r, 120));
+    document.querySelector('[data-action="open-cloud-join"]').click();
     await new Promise(r => setTimeout(r, 120));
     document.getElementById('apiInput').value = 'https://127.0.0.1:19999';
     document.getElementById('cloudJoinNick').value = 'BadMask';
@@ -203,6 +210,8 @@ try {
     };
 
     document.getElementById('serverStatus').click();
+    await new Promise(r => setTimeout(r, 150));
+    document.querySelector('[data-action="open-cloud-join"]').click();
     await new Promise(r => setTimeout(r, 150));
     const secondInitialNick = document.getElementById('cloudJoinNick').value;
     document.querySelector('[data-action="preset-server"][data-server-url*="workers.dev"]').click();

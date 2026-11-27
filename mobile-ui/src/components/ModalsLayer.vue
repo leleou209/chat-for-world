@@ -28,7 +28,7 @@
       <div v-if="modal" class="cfw-sheet" role="dialog" aria-modal="true">
         <div class="cfw-sheet-handle"></div>
 
-        <!-- 1. 服务器与全局设置 -->
+        <!-- 1. 服务器与全局设置（Harness 风格厂商卡片中枢，绝不直接裸露大表单） -->
         <template v-if="modal.type === 'settings'">
           <div class="cfw-sheet-head">
             <h3>服务器与全局设置</h3>
@@ -44,16 +44,67 @@
             </button>
           </div>
 
-          <div v-if="joinedServers.length" class="cfw-info-list" style="margin-bottom:14px">
-            <div v-for="s in joinedServers" :key="s.url" class="cfw-info-row">
-              <span style="color:var(--tg-ink)">
-                <b>{{ s.cloudNick }}</b>
-                <br /><small style="color:var(--tg-muted)">{{ srvLabel(s.url) }}{{ s.bootstrapped ? ' · 已自举' : '' }}</small>
-              </span>
-              <span v-if="isCurServer(s.url)" class="cfw-pill-tag">当前</span>
-              <button v-else class="cfw-btn sm" type="button" data-action="switch-ws" :data-ws-id="'cloud:' + normKey(s.url)" @click="switchServerWs(s.url)">切换</button>
+          <div class="cfw-section-title" style="margin:2px 2px 4px">已接入的云端服务器</div>
+          <p style="margin:0 2px 10px;font-size:12px;color:var(--tg-muted);line-height:1.5">
+            管理马甲、设备与诊断直接在对应厂商卡片上进行；每个云服与本地账户严格隔离。
+          </p>
+
+          <div v-if="joinedServers.length" class="cfw-provider-grid">
+            <article v-for="s in joinedServers" :key="s.url" class="cfw-provider-card" :class="{ active: isCurServer(s.url) }">
+              <div class="cfw-provider-top">
+                <div class="cfw-provider-ic"><Server :size="17" /></div>
+                <div class="cfw-provider-meta">
+                  <div class="cfw-provider-name">
+                    <span class="cfw-ellipsis">{{ s.cloudNick }}</span>
+                    <span class="cfw-pill-tag" :class="{ neutral: !isCurServer(s.url) }">{{ isCurServer(s.url) ? '当前在线' : '已接入' }}</span>
+                  </div>
+                  <div class="cfw-provider-sub cfw-ellipsis">{{ srvLabel(s.url) }}{{ s.bootstrapped ? ' · 已自举' : '' }}</div>
+                </div>
+              </div>
+              <div class="cfw-provider-ops">
+                <button v-if="!isCurServer(s.url)" class="cfw-btn primary sm" type="button" data-action="switch-ws" :data-ws-id="'cloud:' + normKey(s.url)" @click="switchServerWs(s.url)">切换</button>
+                <button class="cfw-btn sm" type="button" data-action="edit-server-provider" :data-server-url="s.url" @click="editProviderBootstrap(s.url)"><Pencil :size="13" /> 马甲</button>
+                <button class="cfw-btn sm" type="button" data-action="devices-server-provider" :data-server-url="s.url" @click="openProviderDevices(s.url)"><Smartphone :size="13" /> 设备</button>
+                <button class="cfw-btn sm" type="button" data-action="diag-server-provider" :data-server-url="s.url" @click="openProviderDiag(s.url)"><Activity :size="13" /> 诊断</button>
+                <button class="cfw-btn danger sm" style="margin-left:auto" type="button" aria-label="移除服务器" data-action="remove-cloud-ws" :data-ws-id="'cloud:' + normKey(s.url)" @click="removeProviderWs(s.url)"><Trash2 :size="13" /></button>
+              </div>
+            </article>
+          </div>
+          <div v-else class="cfw-provider-card" style="margin-bottom:2px">
+            <div class="cfw-provider-top">
+              <div class="cfw-provider-ic"><Globe :size="17" /></div>
+              <div class="cfw-provider-meta">
+                <div class="cfw-provider-name">
+                  <span>尚未接入任何云服务器</span>
+                  <span class="cfw-pill-tag neutral">纯本地模式</span>
+                </div>
+                <div class="cfw-provider-sub">仅本地 P2P 直连，零云端串联；点击下方按钮新增云服。</div>
+              </div>
             </div>
           </div>
+
+          <button class="cfw-btn primary full" style="padding:12px;margin-top:12px" type="button" data-action="open-cloud-join" @click="openCloudJoin">
+            <Plus :size="16" /> 增加云服务器
+          </button>
+
+          <div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:0.5px solid var(--tg-sep)">
+            <button class="cfw-btn sm" style="flex:1" type="button" data-action="open-local-backup" @click="openBackup"><HardDriveDownload :size="14" /> 本地迁移包</button>
+            <button class="cfw-btn sm" style="flex:1" type="button" data-action="account-switch" @click="openAcctSwitch"><Users :size="14" /> 多本地账户</button>
+          </div>
+        </template>
+
+        <!-- 1b. 增加云服务器（独立弹窗表单 + 折叠高级选项，铁律 3 严格空白） -->
+        <template v-else-if="modal.type === 'cloud-join'">
+          <div class="cfw-sheet-head">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              <button class="cfw-icon-btn" style="width:32px;height:32px" type="button" aria-label="返回服务器管理" @click="openSettings"><ChevronLeft :size="18" /></button>
+              <h3>增加云服务器</h3>
+            </div>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <p style="margin:0 0 12px;font-size:12.5px;color:var(--tg-muted);line-height:1.55">
+            每个云服务器拥有独立的云端马甲、联系人与空间，绝不复用本地昵称。可先点选下方预设节点快速填入地址。
+          </p>
 
           <div style="display:flex;gap:8px;margin-bottom:12px">
             <button class="cfw-btn sm" style="flex:1;color:var(--tg-accent-ink);white-space:nowrap" type="button" data-action="preset-server" :data-server-url="singaporeApi" @click="fillPreset(singaporeApi)">
@@ -67,27 +118,27 @@
           <form id="settingsForm" @submit.prevent="onJoinCloud">
             <div class="cfw-field">
               <label for="apiInput">服务器地址</label>
-              <input id="apiInput" value="" placeholder="https://..." inputmode="url" required />
+              <input id="apiInput" :value="modal.payload?.prefillUrl || ''" placeholder="https://..." inputmode="url" required />
             </div>
             <div class="cfw-field">
               <label for="cloudJoinNick">云端昵称（本服独立马甲）</label>
               <input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="2–16 字符，不复用本地自称" required />
             </div>
-            <div class="cfw-field">
-              <label for="cloudJoinVc">加好友验证码（选填）</label>
-              <input id="cloudJoinVc" value="" placeholder="留空表示公开可添加" />
-            </div>
-            <div class="cfw-field">
-              <label for="cloudJoinCred">12 位身份码凭证（登录已有号时填写）</label>
-              <input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..." />
-            </div>
-            <button class="cfw-btn primary full" type="submit" style="padding:12px">注册 / 登录并接入此云服</button>
+            <details class="cfw-adv-disclosure">
+              <summary>高级选项：加好友验证码 / 12 位身份码凭证登录</summary>
+              <div class="cfw-adv-body">
+                <div class="cfw-field">
+                  <label for="cloudJoinVc">加好友验证码（选填）</label>
+                  <input id="cloudJoinVc" value="" placeholder="留空表示公开可添加" />
+                </div>
+                <div class="cfw-field" style="margin-bottom:0">
+                  <label for="cloudJoinCred">12 位身份码凭证（登录已有号时填写）</label>
+                  <input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..." />
+                </div>
+              </div>
+            </details>
+            <button class="cfw-btn primary full" type="submit" style="padding:12px;margin-top:12px">注册 / 登录并接入此云服</button>
           </form>
-
-          <div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:0.5px solid var(--tg-sep)">
-            <button class="cfw-btn sm" style="flex:1" type="button" data-action="open-local-backup" @click="openBackup"><HardDriveDownload :size="14" /> 本地迁移包</button>
-            <button class="cfw-btn sm" style="flex:1" type="button" data-action="account-switch" @click="openAcctSwitch"><Users :size="14" /> 多本地账户</button>
-          </div>
         </template>
 
         <!-- 2. 添加联系人 -->
@@ -198,7 +249,7 @@
                 :data-local-name="(f.localNick || f.name || '').toLowerCase()"
                 @click="pickLocalFriend(f.id)"
               >
-                <div class="cfw-avatar sm"><img src="assets/mascot-bubble-whale.png" alt="泡泡鲸" /></div>
+                <div class="cfw-avatar sm"><img src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" /></div>
                 <div class="cfw-row-main">
                   <div class="cfw-row-title cfw-ellipsis">{{ f.localNick || f.name }}</div>
                   <div class="cfw-row-sub">本地 P2P 信任好友 · 点击进入聊天</div>
@@ -414,7 +465,7 @@
           </div>
         </template>
 
-        <!-- 10. 本地密码迁移包 -->
+        <!-- 10. 本地密码迁移包（分段选择导出/导入，不堆叠双大表单） -->
         <template v-else-if="modal.type === 'local-backup'">
           <div class="cfw-sheet-head">
             <h3>本地密码迁移包</h3>
@@ -423,26 +474,28 @@
           <p style="margin:0 0 12px;font-size:12.5px;color:var(--tg-muted);line-height:1.55">
             本地密码绝不发往服务器。导出文件含 X25519 私钥、指纹与好友列表，可在 Windows 与 Android 之间离线互导。
           </p>
-          <form id="mobileBackupExportForm" @submit.prevent="onExportBackup" style="margin-bottom:14px">
+          <div class="cfw-segmented" style="margin-bottom:14px">
+            <button class="cfw-seg-btn" :class="{ active: backupTab === 'export' }" type="button" data-action="backup-tab-export" @click="backupTab = 'export'">导出迁移包</button>
+            <button class="cfw-seg-btn" :class="{ active: backupTab === 'import' }" type="button" data-action="backup-tab-import" @click="backupTab = 'import'">离线导入迁移包</button>
+          </div>
+          <form v-if="backupTab === 'export'" id="mobileBackupExportForm" @submit.prevent="onExportBackup">
             <div class="cfw-field">
               <label for="mobBackupExportPwd">导出加密密码（至少 8 位）</label>
               <input id="mobBackupExportPwd" type="password" minlength="8" placeholder="输入本地密码" required />
             </div>
-            <button class="cfw-btn primary full" type="submit">导出迁移包（.cfwbackup.json）</button>
+            <button class="cfw-btn primary full" type="submit" style="padding:12px">导出迁移包（.cfwbackup.json）</button>
           </form>
-          <div style="border-top:0.5px solid var(--tg-sep);padding-top:12px">
-            <form id="mobileBackupImportForm" @submit.prevent="onImportBackup">
-              <div class="cfw-field">
-                <label for="mobBackupImportFile">导入迁移包文件</label>
-                <input id="mobBackupImportFile" type="file" accept=".json,.cfwbackup,application/json" required />
-              </div>
-              <div class="cfw-field">
-                <label for="mobBackupImportPwd">导出时的本地密码</label>
-                <input id="mobBackupImportPwd" type="password" minlength="8" placeholder="输入本地密码" required />
-              </div>
-              <button class="cfw-btn full" type="submit">离线导入并还原身份</button>
-            </form>
-          </div>
+          <form v-else id="mobileBackupImportForm" @submit.prevent="onImportBackup">
+            <div class="cfw-field">
+              <label for="mobBackupImportFile">导入迁移包文件</label>
+              <input id="mobBackupImportFile" type="file" accept=".json,.cfwbackup,application/json" required />
+            </div>
+            <div class="cfw-field">
+              <label for="mobBackupImportPwd">导出时的本地密码</label>
+              <input id="mobBackupImportPwd" type="password" minlength="8" placeholder="输入本地密码" required />
+            </div>
+            <button class="cfw-btn primary full" type="submit" style="padding:12px">离线导入并还原身份</button>
+          </form>
         </template>
 
         <!-- 11. 多本地账户隔离 -->
@@ -518,7 +571,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { Activity, Copy, Download, Folder, FolderOutput, FolderPlus, Globe, HardDriveDownload, KeyRound, Moon, Pencil, Pin, Radio, Reply, Search, Server, Smartphone, Sun, Trash2, Undo2, User, Users, X } from 'lucide-vue-next';
+import { Activity, ChevronLeft, Copy, Download, Folder, FolderOutput, FolderPlus, Globe, HardDriveDownload, KeyRound, Moon, Pencil, Pin, Plus, Radio, Reply, Search, Server, Smartphone, Sun, Trash2, Undo2, User, Users, X } from 'lucide-vue-next';
 import { avatarGradient, bumpUI, closeUiModal, eng, loadDevices, uiStore } from '../store';
 
 const modal = computed(() => uiStore.modal);
@@ -536,6 +589,7 @@ watch(() => uiStore.lightboxSrc, () => { lightboxZoom.value = 1; });
 
 const bootNick = ref('');
 const bootVc = ref('');
+const backupTab = ref('export');
 const groupNameDraft = ref('');
 const groupMemberIds = ref([]);
 const groupInviteCode = ref('');
@@ -546,6 +600,8 @@ watch(() => modal.value?.type, (t) => {
     const cur = wss?.[state.value.activeWsId];
     bootNick.value = (cur && cur.kind === 'cloud' && cur.cloudNick) || '';
     bootVc.value = state.value.me?.vc || '';
+  } else if (t === 'local-backup') {
+    backupTab.value = 'export';
   } else if (t === 'create-group') {
     groupNameDraft.value = '';
     groupMemberIds.value = [];
@@ -610,6 +666,11 @@ function normKey(u) { return eng()?.normServerKey(u) || u; }
 function isCurServer(u) { return state.value.activeWsId === 'cloud:' + normKey(u); }
 function setTheme(t) { eng()?.applyMobileTheme(t); }
 function switchServerWs(u) { close(); eng()?.switchMobileWorkspace('cloud:' + normKey(u)); }
+function openCloudJoin() { eng()?.openCloudJoin(); }
+function editProviderBootstrap(u) { eng()?.openCloudProviderBootstrap(u); }
+function openProviderDevices(u) { eng()?.openCloudProviderDevices(u); }
+function openProviderDiag(u) { eng()?.openCloudProviderDiagnostics(u); }
+function removeProviderWs(u) { eng()?.removeMobileCloudWorkspace('cloud:' + normKey(u)); }
 function fillPreset(u) {
   const inp = document.getElementById('apiInput');
   const nick = document.getElementById('cloudJoinNick');

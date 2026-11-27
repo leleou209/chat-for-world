@@ -782,3 +782,34 @@ body[data-theme="deep"] .space-cover-banner::after{background:linear-gradient(18
 .file-grid-card:nth-child(2){animation-delay:35ms}
 .file-grid-card:nth-child(3){animation-delay:70ms}
 .file-grid-card:nth-child(4){animation-delay:105ms}
+
+/* ===== 建构 160：Harness 风格厂商卡片管理 + 渐进式弹窗表单 ===== */
+.provider-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:10px;max-height:260px;overflow-y:auto;overflow-x:hidden;padding-right:2px}
+.provider-card{display:flex;flex-direction:column;gap:8px;min-width:0;overflow:hidden;padding:12px 14px;border-radius:14px;background:var(--card2);border:1px solid var(--line);transition:border-color var(--d1),transform var(--d1),box-shadow var(--d1)}
+.provider-card:hover{border-color:var(--accent);box-shadow:0 4px 14px rgba(15,23,42,.08)}
+.provider-card.active{border-color:var(--accent);background:var(--selected-row)}
+.provider-card-top{display:flex;align-items:center;gap:10px;min-width:0}
+.provider-ic{width:34px;height:34px;border-radius:10px;background:var(--accent-dim);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;flex:none}
+.provider-ic .ic{width:17px;height:17px}
+.provider-meta{min-width:0;flex:1}
+.provider-name{font-size:13.5px;font-weight:700;display:flex;align-items:center;gap:6px}
+.provider-sub{font-size:11px;color:var(--muted);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.provider-pill{font-size:10.5px;padding:2px 8px;border-radius:999px;background:var(--accent);color:#fff;font-weight:600;flex:none}
+.provider-pill.mut{background:var(--card);color:var(--muted);border:1px solid var(--line)}
+.provider-card-ops{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--line)}
+.provider-card-ops .btn-mini{padding:5px 10px;font-size:11.5px}
+.action-card-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.action-card{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;padding:14px;border-radius:14px;background:var(--card2);border:1px solid var(--line);transition:all var(--d1)}
+.action-card:hover{border-color:var(--accent);background:var(--accent-dim);transform:translateY(-1px)}
+.action-card .ic{width:19px;height:19px;color:var(--accent-ink)}
+.action-card b{font-size:13px;color:var(--ink)}
+.action-card small{font-size:11px;color:var(--muted);line-height:1.45}
+.adv-disclosure{margin-top:4px;border:1px solid var(--line);border-radius:12px;background:var(--card2);padding:9px 12px}
+.adv-disclosure summary{font-size:12.5px;font-weight:600;color:var(--accent-ink);cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;user-select:none}
+.adv-disclosure summary::after{content:'▾';font-size:12px;color:var(--muted);transition:transform var(--d1)}
+.adv-disclosure[open] summary::after{transform:rotate(180deg)}
+.adv-disclosure-body{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.space-edit-drawer{margin-bottom:16px;padding:16px;border-radius:16px;background:var(--card2);border:1px solid var(--line);animation:pageReveal 220ms var(--e-std) both}
+.space-cover-edit-btn{padding:5px 11px;border-radius:999px;font-size:11.5px;font-weight:600;background:rgba(255,255,255,.2);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.32);color:#fff;display:inline-flex;align-items:center;gap:5px;transition:background var(--d1),transform var(--d1)}
+.space-cover-edit-btn:hover{background:rgba(255,255,255,.32)}
+.space-cover-edit-btn .ic{width:13px;height:13px}

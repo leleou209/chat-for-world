@@ -431,7 +431,7 @@ function switchDesktopWorkspace(targetId){
   friends=next.friends;
   sessions=next.sessions;
   if(me&&next.space)me.space=next.space;
-  current=null;contactsTarget=null;spaceTarget='me';filesFilter='all';desktopFileFolderFilter='all';desktopFileSearch='';desktopSessionSearch='';
+  current=null;contactsTarget=null;spaceTarget='me';spaceProfileOpen=false;filesFilter='all';desktopFileFolderFilter='all';desktopFileSearch='';desktopSessionSearch='';
   const sInp=$('sessionSearchInput');if(sInp)sInp.value='';
   clearDesktopReply();
   if(next.kind==='local'){
@@ -2003,10 +2003,33 @@ function renderOtherSpacePage(p,{fetchRemote=true}={}){
 function viewSpaceInPage(key){spaceTarget=key;showPage('space')}
 
 /* ================= 个人空间（头像/签名/晒晒动态） ================= */
+let spaceProfileOpen=false;
+function toggleSpaceProfileEdit(){
+  spaceProfileOpen=!spaceProfileOpen;
+  renderMySpacePage();
+}
 function renderMySpacePage(){
   const body=$('spacePageBody');
   if(!body||!me)return;
   const isCloud=activeWorkspace()?.kind==='cloud';
+  const editDrawer=spaceProfileOpen?`
+    <div class="space-edit-drawer">
+      <div class="sp-head" style="margin-bottom:14px">
+        <div style="flex:1">
+          <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-cam"/></svg>上传图片头像<input type="file" accept="image/*" hidden onchange="loadAvatar(this)"></label>
+          <button class="btn-mini" style="margin-left:6px" type="button" onclick="clearAvatarImg()">清除上传图片</button>
+          <div class="hint mut">图片仅存本机，优先于默认头像显示；好友连接后通过加密通道查看。</div>
+        </div>
+      </div>
+      <div class="field"><label>默认头像 · 泡泡鲸变体（点击选用）</label><div class="av-grid" id="avGrid"></div></div>
+      <div class="field"><label>${isCloud?'本服独立云端昵称（不改本地自称）':'本地昵称（仅存本机，绝不上传云端）'}</label><input id="spNick" value="${esc(currentDisplayNick())}" maxlength="16">
+        <div class="hint mut">${isCloud?'仅作用于当前云端服务器，已自举时同步至该服；与本地昵称完全隔离。':'仅作用于本地账户与已引入本地的好友，绝不会同步到任何云服务器。'}</div></div>
+      <div class="field"><label>签名</label><input id="spSign" value="${esc(me.space.sign)}" maxlength="40" placeholder="写一句放在空间里的话"></div>
+      <div class="dialog-actions" style="margin-top:12px">
+        <button class="btn-ghost" type="button" onclick="toggleSpaceProfileEdit()">收起</button>
+        <button class="btn-primary" type="button" style="flex:1" onclick="saveSpace()">保存资料到本机并同步</button>
+      </div>
+    </div>`:'';
   body.innerHTML=`
     <div class="space-cover-banner">
       <div class="space-cover-bg" aria-hidden="true"></div>
@@ -2014,22 +2037,13 @@ function renderMySpacePage(){
         <div class="avatar" id="spAvPrev"></div>
         <div style="min-width:0;flex:1">
           <div class="space-cover-name">${esc(currentDisplayNick())}</div>
-          <div class="space-cover-sign">${esc(me.space.sign||'点击下方编辑签名，记录此刻…')}</div>
+          <div class="space-cover-sign">${esc(me.space.sign||'点击右侧「编辑资料」设置个性签名…')}</div>
         </div>
+        <button class="space-cover-edit-btn" type="button" id="spaceEditProfileBtn" onclick="toggleSpaceProfileEdit()"><svg class="ic"><use href="#i-edit"/></svg>${spaceProfileOpen?'收起资料':'编辑资料'}</button>
         <span class="space-cover-badge">${isCloud?'云端独立空间':'本机私有空间'}</span>
       </div>
     </div>
-    <div class="sp-head" style="margin-bottom:14px">
-      <div style="flex:1">
-        <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-cam"/></svg>上传图片头像<input type="file" accept="image/*" hidden onchange="loadAvatar(this)"></label>
-        <button class="btn-mini" style="margin-left:6px" onclick="clearAvatarImg()">清除上传图片</button>
-        <div class="hint mut">图片仅存本机，优先于默认头像显示；好友连接后通过加密通道查看。</div>
-      </div>
-    </div>
-    <div class="field"><label>默认头像 · 泡泡鲸变体（点击选用）</label><div class="av-grid" id="avGrid"></div></div>
-    <div class="field"><label>${activeWorkspace()?.kind==='cloud'?'本服独立云端昵称（不改本地自称）':'本地昵称（仅存本机，绝不上传云端）'}</label><input id="spNick" value="${esc(currentDisplayNick())}" maxlength="16">
-      <div class="hint mut">${activeWorkspace()?.kind==='cloud'?'仅作用于当前云端服务器，已自举时同步至该服；与本地昵称完全隔离。':'仅作用于本地账户与已引入本地的好友，绝不会同步到任何云服务器。'}</div></div>
-    <div class="field"><label>签名</label><input id="spSign" value="${esc(me.space.sign)}" maxlength="40" placeholder="写一句放在空间里的话"></div>
+    ${editDrawer}
     <div class="field">
       <label>晒晒动态（本地保存 · 朋友连接后可看）</label>
       <div class="post-compose-row">
@@ -2041,10 +2055,9 @@ function renderMySpacePage(){
         <span class="hint mut" id="postImgChip" style="margin:0">${postImg?'已选配图 ✓':'可选一张配图'}</span>
       </div>
     </div>
-    <div id="postList"></div>
-    <button class="btn-primary" style="width:100%;margin-top:14px" onclick="saveSpace()">保存资料到本机并同步</button>`;
+    <div id="postList"></div>`;
   setAvatar($('spAvPrev'),me.space,currentDisplayNick());
-  renderAvGrid();
+  if(spaceProfileOpen)renderAvGrid();
   renderPosts();
 }
 function openSpace(who){
@@ -2108,7 +2121,7 @@ function loadAvatar(inp){
 }
 function clearAvatarImg(){me.space.avatarImg=null;if($('spAvPrev'))setAvatar($('spAvPrev'),me.space);if($('avGrid'))renderAvGrid()}
 function renderAvGrid(){
-  const g=$('avGrid');
+  const g=$('avGrid');if(!g)return;
   g.innerHTML=AV_IDS.map(id=>`<div class="av-sw ${(!me.space.avatarImg&&me.space.avatar===id)?'sel':''}" title="${AV_NAMES[id]}" onclick="pickAv('${id}')"><svg viewBox="0 0 96 96"><use href="#av-${id}"/></svg></div>`).join('');
 }
 function pickAv(id){me.space.avatar=id;me.space.avatarImg=null;setAvatar($('spAvPrev'),me.space);renderAvGrid();toast('已选用默认头像：'+AV_NAMES[id])}
@@ -2137,6 +2150,7 @@ async function saveSpace(){
     if(ws){ws.name=nick;ws.space=me.space;}
     if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({nick}).catch(()=>{});
   }
+  spaceProfileOpen=false;
   closeModal('m-space');renderIdentity();renderServers();persistState();
   if(currentPage==='space'){renderSpaceSidebar();renderSpacePage()}
   broadcastSpace();
@@ -2173,6 +2187,7 @@ async function submitDesktopCredLogin(){
   try{
     const d=await loginWithCredential(nick,cred);
     $('credLoginCode').value='';
+    closeModal('m-cred-login');
     renderIdentity();renderServers();refreshDevices();
     toast('已通过 12 位身份码凭证接入云端（路由号 '+displayRouteId(d.code)+'）','ok');
   }catch(err){
@@ -2241,6 +2256,7 @@ function openCloudJoinModal(prefillUrl='',prefillName=''){
   if($('cjCloudNick'))$('cjCloudNick').value='';
   if($('cjCloudVc'))$('cjCloudVc').value='';
   if($('cjCredCode'))$('cjCredCode').value='';
+  document.querySelectorAll('#m-cloud-join details.adv-disclosure').forEach(el=>{el.open=false;});
   openModal('m-cloud-join');
   if(!prefillUrl&&$('cjServerUrl'))$('cjServerUrl').focus();
   else if($('cjCloudNick'))$('cjCloudNick').focus();
@@ -2348,21 +2364,78 @@ function renderServers(){
   const box=$('srvList');if(!box)return;
   box.innerHTML='';
   if(!me.servers.length){
-    const empty=document.createElement('div');empty.className='srvrow';
-    empty.innerHTML='<div><div>尚未接入任何云端服务器</div><div class="su">当前为纯本地账户（仅 P2P 直连，零云端串联）</div></div><div><button class="btn-mini acc" onclick="closeModal(\'m-settings\');openCloudJoinModal()">+ 接入云服</button></div>';
+    const empty=document.createElement('div');empty.className='provider-card';
+    empty.innerHTML=`<div class="provider-card-top">
+      <div class="provider-ic"><svg class="ic"><use href="#i-radio"/></svg></div>
+      <div class="provider-meta">
+        <div class="provider-name">尚未接入任何云端服务器 <span class="provider-pill mut">纯本地模式</span></div>
+        <div class="provider-sub">仅本地 P2P 直连，零云端串联；点击下方「增加云端服务器」接入首个云服。</div>
+      </div>
+    </div>`;
     box.appendChild(empty);
     return;
   }
   const activeWs=activeWorkspace();
   me.servers.forEach((s,i)=>{
-    const d=document.createElement('div');d.className='srvrow';
+    const d=document.createElement('div');
     const isCur=activeWs&&activeWs.kind==='cloud'&&normalizeApi(activeWs.serverUrl)===normalizeApi(s.url);
+    d.className='provider-card'+(isCur?' active':'');
+    const pill=isCur?'<span class="provider-pill">当前在线</span>':(s.code?'<span class="provider-pill mut">已接入</span>':'<span class="provider-pill mut">待注册</span>');
     const cloudTag=s.cloudNick?(' · 马甲 '+esc(s.cloudNick)):'';
+    const bootTag=s.bootstrapped?' · 已自举':(s.code?'':' · 未注册');
     const actionLabel=s.code?'切换连接':'注册马甲';
-    d.innerHTML=`<div><div>${esc(s.name)} ${isCur?'<span class="cur">· 当前</span>':''}</div><div class="su">${esc(s.url)}${cloudTag}${s.bootstrapped?' · 已自举':(s.code?'':' · 未注册')}</div></div>
-      <div>${isCur?'<button class="btn-mini" disabled>当前</button>':'<button class="btn-mini acc" onclick="connectServer('+i+')">'+actionLabel+'</button>'}</div>`;
+    d.innerHTML=`<div class="provider-card-top">
+        <div class="provider-ic"><svg class="ic"><use href="#i-radio"/></svg></div>
+        <div class="provider-meta">
+          <div class="provider-name"><span>${esc(s.name)}</span>${pill}</div>
+          <div class="provider-sub">${esc(s.url)}${cloudTag}${bootTag}</div>
+        </div>
+      </div>
+      <div class="provider-card-ops">
+        ${isCur?'':'<button class="btn-mini acc" type="button" onclick="connectServer('+i+')">'+actionLabel+'</button>'}
+        ${s.code?'<button class="btn-mini" type="button" onclick="editServerProvider('+i+')"><svg class="ic"><use href="#i-edit"/></svg>管理马甲</button>':''}
+        ${s.code?'<button class="btn-mini" type="button" onclick="openServerProviderDevices('+i+')"><svg class="ic"><use href="#i-user"/></svg>设备</button>':''}
+        <button class="btn-mini danger" type="button" style="margin-left:auto" onclick="removeServerProvider(${i})"><svg class="ic"><use href="#i-trash"/></svg>移除</button>
+      </div>`;
     box.appendChild(d);
   });
+}
+async function editServerProvider(i){
+  const s=me.servers[i];if(!s)return;
+  if(!s.code){closeModal('m-settings');openCloudJoinModal(s.url,s.name);return;}
+  const activeWs=activeWorkspace();
+  const isCur=activeWs&&activeWs.kind==='cloud'&&normalizeApi(activeWs.serverUrl)===normalizeApi(s.url);
+  if(!isCur)await connectServer(i);
+  closeModal('m-settings');
+  openBootstrapDialog();
+}
+async function openServerProviderDevices(i){
+  const s=me.servers[i];if(!s)return;
+  if(!s.code){closeModal('m-settings');openCloudJoinModal(s.url,s.name);return;}
+  const activeWs=activeWorkspace();
+  const isCur=activeWs&&activeWs.kind==='cloud'&&normalizeApi(activeWs.serverUrl)===normalizeApi(s.url);
+  if(!isCur){await connectServer(i);openModal('m-settings');}
+  setTab('id');
+  refreshDevices();
+}
+function removeServerProvider(i){
+  const s=me.servers[i];if(!s)return;
+  if(!window.confirm(`移除云端服务器「${s.name}」？仅移除本机该云服工作区，不影响本地账户。`))return;
+  const targetNorm=normalizeApi(s.url);
+  const st=ensureWsStore();
+  const activeWs=activeWorkspace();
+  const wasCur=activeWs&&activeWs.kind==='cloud'&&normalizeApi(activeWs.serverUrl)===targetNorm;
+  me.servers.splice(i,1);
+  if(st&&window.CFWWorkspaces){
+    const ws=CFWWorkspaces.listWorkspaces(st).find(w=>w.kind==='cloud'&&normalizeApi(w.serverUrl)===targetNorm);
+    if(ws)CFWWorkspaces.removeCloudWorkspace(st,ws.id);
+  }
+  if(wasCur){
+    switchDesktopWorkspace('local');
+  }else{
+    renderWorkspaceRail();renderIdentity();renderServers();persistState();
+  }
+  toast(`已移除云端服务器「${s.name}」`,'ok');
 }
 async function connectServer(i){
   const s=me.servers[i];
@@ -2477,6 +2550,7 @@ async function exportDesktopLocalBackup(){
     a.href=url;a.download=`cfw-backup-${(me.localNick||me.nick||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
     a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     if($('backupExportPwd'))$('backupExportPwd').value='';
+    closeModal('m-backup-export');
     toast('本地加密迁移包已导出（密码未离开本机）','ok');
   }catch(err){toast('导出失败：'+err.message,'err');}
 }
@@ -2509,6 +2583,7 @@ async function importDesktopLocalBackup(){
       });
     }
     if(pwdEl)pwdEl.value='';if(fileEl)fileEl.value='';
+    closeModal('m-backup-import');
     renderIdentity();renderServers();renderSessions();persistState();
     toast('已离线还原本地身份（指纹 '+me.fp+'）','ok');
   }catch(err){toast('导入失败：'+err.message,'err');}

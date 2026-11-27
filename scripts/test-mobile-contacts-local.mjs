@@ -148,6 +148,8 @@ try {
       await new Promise(r => setTimeout(r, 350));
       document.getElementById('serverStatus').click();
       await new Promise(r => setTimeout(r, 120));
+      document.querySelector('[data-action="open-cloud-join"]').click();
+      await new Promise(r => setTimeout(r, 120));
       document.getElementById('apiInput').value = ${JSON.stringify(LOCAL_API)};
       document.getElementById('cloudJoinNick').value = ${JSON.stringify(cloudNick)};
       document.getElementById('cloudJoinVc').value = ${JSON.stringify(vc)};

@@ -17,7 +17,7 @@
           @click="openCurSettings"
         >
           <div class="cfw-avatar" :class="{ 'local-av': curWs.kind === 'local' }" :style="curWs.kind === 'local' ? {} : { background: avatarGradient(curWs.id) }">
-            <img v-if="curWs.kind === 'local'" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+            <img v-if="curWs.kind === 'local'" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
             <span v-else>{{ initialOf(curName) }}</span>
           </div>
           <div class="cfw-head-meta" style="flex:1">
@@ -41,7 +41,7 @@
             @click="switchWs(w.id)"
           >
             <div class="cfw-avatar sm" :class="{ 'local-av': w.kind === 'local' }" :style="w.kind === 'local' ? {} : { background: avatarGradient(w.id) }">
-              <img v-if="w.kind === 'local'" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+              <img v-if="w.kind === 'local'" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
               <span v-else>{{ initialOf(wsName(w)) }}</span>
             </div>
             <div class="cfw-head-meta" style="flex:1">
@@ -51,8 +51,8 @@
             <span v-if="wsUnread(w)" class="cfw-unread-pill">{{ wsUnread(w) > 99 ? '99+' : wsUnread(w) }}</span>
           </button>
 
-          <button class="cfw-btn primary full" type="button" data-action="open-settings" @click="openSettings">
-            <Server :size="15" /> 接入新云服务器
+          <button class="cfw-btn primary full" type="button" data-action="open-cloud-join" @click="openCloudJoin">
+            <Server :size="15" /> 增加云服务器
           </button>
 
           <!-- Telegram 风格实用快捷中枢 -->
@@ -118,7 +118,7 @@ function initialOf(n) { return String(n || '?').trim().slice(0, 1).toUpperCase()
 function close() { closeUiModal(); }
 function openCurSettings() { uiStore.panelOpen = false; eng()?.openCurrentAccountSettings(); }
 function switchWs(id) { closeUiModal(); eng()?.switchMobileWorkspace(id); }
-function openSettings() { uiStore.panelOpen = false; eng()?.openSettings(); }
+function openCloudJoin() { uiStore.panelOpen = false; eng()?.openCloudJoin(); }
 function openBackup() { uiStore.panelOpen = false; eng()?.openLocalBackup(); }
 function openAcctSwitch() { uiStore.panelOpen = false; eng()?.openAccountSwitch(); }
 function openDiag() { uiStore.panelOpen = false; eng()?.openDiagnostics(); }

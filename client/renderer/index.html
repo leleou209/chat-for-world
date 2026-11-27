@@ -381,7 +381,7 @@
 
 <!-- 设置弹窗（分栏：外观/服务器/身份/数据） -->
 <div class="modal hidden" id="m-settings">
-  <div class="dialog anchor" style="width:540px">
+  <div class="dialog anchor" style="width:580px">
     <span class="dev-tag">L4 · 设置（分栏）</span>
     <button class="close" onclick="closeModal('m-settings')"><svg class="ic"><use href="#i-x"/></svg></button>
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg>设置</h3>
@@ -414,12 +414,16 @@
           </div>
         </div>
         <div class="set-pane hidden" id="sp-srv">
-          <label>已接入的云端服务器</label>
-          <div id="srvList"></div>
-          <div class="row" style="margin-top:10px">
-            <button class="btn-primary" type="button" style="width:100%" onclick="closeModal('m-settings');openCloudJoinModal()">＋ 接入云端服务器（创建独立马甲或 12 位身份码凭证登录）</button>
+          <div class="srv-hub-head">
+            <div>
+              <label style="margin:0">已接入的云端服务器</label>
+              <div class="hint mut" style="margin-top:2px">管理与编辑直接在厂商卡片上进行；每个云服拥有独立马甲、联系人与空间。</div>
+            </div>
           </div>
-          <div class="hint mut" style="margin-top:8px">每个云端服务器拥有独立马甲、联系人与空间；绝不读取或上传您的本地昵称、本地头像或本地好友。</div>
+          <div id="srvList" class="provider-grid"></div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn-primary" type="button" style="width:100%" onclick="closeModal('m-settings');openCloudJoinModal()"><svg class="ic"><use href="#i-plus"/></svg>增加云端服务器</button>
+          </div>
         </div>
         <div class="set-pane hidden" id="sp-id">
           <label>当前工作区路由号</label>
@@ -428,15 +432,15 @@
             <button class="btn-mini" onclick="copyText(displayRouteId(me.code||''))"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
           </div>
           <div class="hint mut">公开分片路由地址，仅在云端工作区生效；本地账户无需云端路由号。</div>
-          <label style="margin-top:16px">12 位身份码凭证（CFW）</label>
+          <label style="margin-top:14px">12 位身份码凭证（CFW）</label>
           <div class="row">
             <input id="setCredCode" readonly style="font-family:var(--mono);letter-spacing:1.5px">
             <button class="btn-mini" onclick="copyText(me.credentialCode||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
           </div>
           <div class="hint mut">用于新设备或重装后接入同一云端身份，已自动保存在本机，请勿泄露给陌生人。</div>
-          <label style="margin-top:16px">使用 12 位身份码凭证登录已有云端身份</label>
-          <div class="row"><input id="credLoginNick" minlength="2" maxlength="16" placeholder="云端昵称"><input id="credLoginCode" placeholder="12 位身份码凭证（如 CFW7-3K9M-2QX4）" style="font-family:var(--mono)"><button class="btn-mini acc" onclick="submitDesktopCredLogin()">接入云端</button></div>
-          <div class="hint mut">输入云端昵称与 12 位身份码凭证即可将本机接入已有云端身份并登记设备槽位（不影响本地昵称）。</div>
+          <div style="margin-top:14px">
+            <button class="btn-mini acc" type="button" style="width:100%;justify-content:center;padding:9px 12px" onclick="openModal('m-cred-login')"><svg class="ic"><use href="#i-radio"/></svg>使用 12 位身份码凭证登录已有云端身份…</button>
+          </div>
           <label style="margin-top:16px">已登录设备</label>
           <div id="deviceList" class="device-list"><div class="hint mut">切换到云端工作区后读取当前云端账号的设备。</div></div>
           <button class="btn-mini" style="margin-top:8px" onclick="refreshDevices()"><svg class="ic"><use href="#i-refresh"/></svg>刷新设备</button>
@@ -444,19 +448,20 @@
         </div>
         <div class="set-pane hidden" id="sp-data">
           <label>本地密码加密迁移包（跨设备离线迁移）</label>
-          <div style="font-size:12px;color:var(--muted);line-height:1.7">本地密码永不发往服务器；可用本地密码导出加密迁移包（含 X25519 私钥、指纹、好友与服务器列表），在 Windows 或 Android 上离线导入还原。</div>
-          <div class="row" style="margin-top:8px">
-            <input id="backupExportPwd" type="password" minlength="8" placeholder="输入本地密码（至少 8 位）用于加密导出">
-            <button class="btn-mini acc" onclick="exportDesktopLocalBackup()">导出迁移包</button>
+          <div style="font-size:12px;color:var(--muted);line-height:1.7;margin-bottom:12px">本地密码永不发往服务器；可在 Windows 与 Android 之间离线导出或导入加密迁移包（含 X25519 私钥、指纹、好友与服务器列表）。</div>
+          <div class="action-card-grid">
+            <button class="action-card" type="button" onclick="openModal('m-backup-export')">
+              <svg class="ic"><use href="#i-upload"/></svg>
+              <b>导出加密迁移包</b>
+              <small>输入本地密码生成 .cfwbackup.json</small>
+            </button>
+            <button class="action-card" type="button" onclick="openModal('m-backup-import')">
+              <svg class="ic"><use href="#i-download"/></svg>
+              <b>离线导入迁移包</b>
+              <small>选择备份文件并输入密码还原身份</small>
+            </button>
           </div>
-          <div class="row" style="margin-top:8px">
-            <input id="backupImportFile" type="file" accept=".json,.cfwbackup,application/json" style="font-size:12px">
-          </div>
-          <div class="row" style="margin-top:6px">
-            <input id="backupImportPwd" type="password" minlength="8" placeholder="输入导出时使用的本地密码">
-            <button class="btn-mini" onclick="importDesktopLocalBackup()">导入迁移包</button>
-          </div>
-          <label style="margin-top:16px">本地数据</label>
+          <label style="margin-top:18px">本地数据</label>
           <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案与个人空间加密存放于本机，不上传。</div>
           <button class="btn-mini" id="clearBtn" style="margin-top:10px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg>清除本机账号与数据并重启</button>
         </div>
@@ -487,20 +492,69 @@
       <label>本服独立云端昵称（必填，绝不复用本地昵称）</label>
       <input id="cjCloudNick" minlength="2" maxlength="16" placeholder="为该服务器另起一个独立昵称（2–16 字符）">
     </div>
-    <div class="field">
-      <label>加好友验证码（新注册选填）</label>
-      <div class="row">
-        <input id="cjCloudVc" placeholder="留空表示任何人可添加" style="font-family:var(--mono)">
-        <button class="btn-mini" type="button" onclick="$('cjCloudVc').value=genCode()">随机</button>
+    <details class="adv-disclosure">
+      <summary>高级选项：加好友验证码 / 12 位身份码凭证登录</summary>
+      <div class="adv-disclosure-body">
+        <div class="field">
+          <label>加好友验证码（新注册选填）</label>
+          <div class="row">
+            <input id="cjCloudVc" placeholder="留空表示任何人可添加" style="font-family:var(--mono)">
+            <button class="btn-mini" type="button" onclick="$('cjCloudVc').value=genCode()">随机</button>
+          </div>
+        </div>
+        <div class="field" style="margin-bottom:0">
+          <label>12 位身份码凭证（仅登录该服已有账号时填写；新注册请留空）</label>
+          <input id="cjCredCode" placeholder="例如 CFW7-3K9M-2QX4（新注册留空）" style="font-family:var(--mono)">
+        </div>
       </div>
-    </div>
-    <div class="field">
-      <label>12 位身份码凭证（仅登录该服已有账号时填写；新注册请留空）</label>
-      <input id="cjCredCode" placeholder="例如 CFW7-3K9M-2QX4（新注册留空）" style="font-family:var(--mono)">
-    </div>
-    <div class="dialog-actions">
+    </details>
+    <div class="dialog-actions" style="margin-top:16px">
       <button class="btn-ghost" type="button" onclick="closeModal('m-cloud-join')">取消</button>
       <button class="btn-primary" id="cjSubmitBtn" type="button" style="flex:1" onclick="submitCloudJoin()">注册 / 登录并接入此云服</button>
+    </div>
+  </div>
+</div>
+
+<!-- 12 位身份码凭证登录独立弹窗 -->
+<div class="modal hidden" id="m-cred-login">
+  <div class="dialog anchor" style="width:440px">
+    <button class="close" onclick="closeModal('m-cred-login')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>凭 12 位身份码凭证登录云端</h3>
+    <div class="sub">输入已有云端昵称与 12 位身份码凭证即可接入对应云服身份（不影响本地昵称）。</div>
+    <div class="field"><label>云端昵称</label><input id="credLoginNick" minlength="2" maxlength="16" placeholder="已有云端昵称"></div>
+    <div class="field"><label>12 位身份码凭证</label><input id="credLoginCode" placeholder="例如 CFW7-3K9M-2QX4" style="font-family:var(--mono)"></div>
+    <div class="dialog-actions">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-cred-login')">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="submitDesktopCredLogin()">验证并接入云端</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导出本地加密迁移包独立弹窗 -->
+<div class="modal hidden" id="m-backup-export">
+  <div class="dialog anchor" style="width:430px">
+    <button class="close" onclick="closeModal('m-backup-export')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-upload"/></svg>导出本地加密迁移包</h3>
+    <div class="sub">使用本地密码离线加密私钥、指纹、好友与服务器清单，密码绝不发往服务器。</div>
+    <div class="field"><label>本地加密密码（至少 8 位）</label><input id="backupExportPwd" type="password" minlength="8" placeholder="输入本地密码（至少 8 位）"></div>
+    <div class="dialog-actions">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-backup-export')">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="exportDesktopLocalBackup()">生成并导出迁移包</button>
+    </div>
+  </div>
+</div>
+
+<!-- 离线导入本地加密迁移包独立弹窗 -->
+<div class="modal hidden" id="m-backup-import">
+  <div class="dialog anchor" style="width:430px">
+    <button class="close" onclick="closeModal('m-backup-import')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-download"/></svg>离线导入本地迁移包</h3>
+    <div class="sub">选择 .cfwbackup.json 文件并输入导出时使用的本地密码，离线还原身份与好友。</div>
+    <div class="field"><label>选择迁移包文件</label><input id="backupImportFile" type="file" accept=".json,.cfwbackup,application/json" style="font-size:12px"></div>
+    <div class="field"><label>本地解密密码</label><input id="backupImportPwd" type="password" minlength="8" placeholder="输入导出时使用的本地密码"></div>
+    <div class="dialog-actions">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-backup-import')">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="importDesktopLocalBackup()">验证并导入还原</button>
     </div>
   </div>
 </div>
