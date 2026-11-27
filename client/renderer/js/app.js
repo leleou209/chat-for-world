@@ -492,6 +492,7 @@ function promoteFriendToLocal(fp){
     if(window.NET&&NET.setPeerP2PAllowed){NET.setPeerP2PAllowed(fp,true);NET.connectPeer(fp);}
     sendLocalIdExchange(fp,true);
     persistState();renderWorkspaceRail();
+    if(currentPage==='contacts')renderContactsPage();
     toast(`已将「${promoted.name}」加入本地账户，正在握手 P2P 直连（原云端记录保留）`,'ok');
   }catch(e){toast('加入本地账户失败：'+e.message,'err');}
 }
@@ -687,7 +688,7 @@ function renderSessions(){
 function setContactsFilter(filter){contactsFilter=filter||'all';renderContactsSidebar();renderContactsPage()}
 function fMutedToggle(key){
   const f=friend(key);if(!f)return;
-  f.muted=!f.muted;persistState();renderContactsSidebar();renderContactsPage();toast(f.muted?'已对「'+f.name+'」设置免打扰':'已取消「'+f.name+'」的免打扰','ok');
+  f.muted=!f.muted;persistState();renderSessions();renderContactsSidebar();renderContactsPage();toast(f.muted?'已对「'+f.name+'」设置免打扰':'已取消「'+f.name+'」的免打扰','ok');
 }
 function contactListForFilter(){
   const people=friends.filter(f=>!f.group),groups=friends.filter(f=>f.group);
@@ -1532,11 +1533,14 @@ async function requestAttachmentPull(key,fileId,attempt){
     if(m2&&m2.attachment&&String(m2.attachment.transferState)==='pulling')scheduleWaitingPull(key,fid,(Number(attempt)||0)+1);
   },20000);
 }
+const outboxReflush={};
 async function flushOutbox(fp,notify){
-  if(!fp||outboxLocks[fp]||!window.NET)return;
+  if(!fp||!window.NET)return;
+  if(outboxLocks[fp]){outboxReflush[fp]=true;return;}
   const pending=outbox.filter(task=>task&&task.fp===fp&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&Number(task.nextAt||0)<=Date.now());
   if(!pending.length)return;
   outboxLocks[fp]=true;
+  delete outboxReflush[fp];
   try{
     for(const task of pending){
       if(task.kind==='attachment'&&task.paused)continue;
@@ -1574,7 +1578,11 @@ async function flushOutbox(fp,notify){
         break;
       }finally{if(releaseAttachmentSlot)releaseAttachmentSlot()}
     }
-  }finally{delete outboxLocks[fp]}
+  }finally{
+    delete outboxLocks[fp];
+    const hasMore=outboxReflush[fp]||outbox.some(task=>task&&task.fp===fp&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&Number(task.nextAt||0)<=Date.now());
+    if(hasMore){delete outboxReflush[fp];setTimeout(()=>flushOutbox(fp,false).catch(()=>{}),0);}
+  }
 }
 function flushAllOutbox(){
   const now=Date.now();
@@ -1588,13 +1596,22 @@ function send(){
   const replyTo=window.__desktopReplyTo||null;
   clearDesktopReply();
   const m=pushMsg(current,'me',v,null,replyTo?{replyTo}:undefined);
-  // B15：群聊扇出（逐成员加密转发）
+  // B15：群聊扇出（逐成员加密转发，严格使用当前工作区昵称绝不泄露 localNick）
   if(f&&f.group){
-    let sent=0;
-    f.members.forEach(mn=>{const mf=friend(mn);
-      if(mf&&mf.real&&mf.fp){NET.sendTo(mf.fp,{t:'gmsg',gid:f.name,from:me.nick,text:v,id:m.mid,replyTo}).catch(()=>{});sent++;}
+    const myGroupNick=currentDisplayNick();
+    const targetFps=new Set();
+    (f.memberFps||[]).forEach(fp=>{if(fp&&fp!==me.fp)targetFps.add(fp);});
+    if(f.ownerFp&&f.ownerFp!==me.fp)targetFps.add(f.ownerFp);
+    (f.members||[]).forEach(mn=>{
+      const mf=friend(mn)||friends.find(x=>x&&!x.group&&(x.cloudNick===mn||x.localNick===mn||x.name===mn));
+      if(mf&&mf.real&&mf.fp&&mf.fp!==me.fp)targetFps.add(mf.fp);
     });
-    if(sent)toast('已发往 '+sent+' 位成员（各自加密）');else toast('暂无可达成员','err');
+    let sent=0;
+    targetFps.forEach(tfp=>{
+      if(window.NET){NET.sendTo(tfp,{t:'gmsg',gid:f.name,from:myGroupNick,text:v,id:m.mid,replyTo}).catch(()=>{});sent++;}
+    });
+    if(sent){m.receipt='delivered';renderMessages();toast('已发往 '+sent+' 位成员（各自加密）');}
+    else toast('暂无可达成员','err');
     return;
   }
   // B7/B8/B9/B10：真实好友走加密通道（直连优先、中继兜底）；演示种子好友仍走本地模拟
@@ -1827,7 +1844,7 @@ function friendCardHTML(f,isCur){
   <div class="pc-btns">
     ${(canChat&&!isCur)?'<button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openChatWith(\''+friendId(f)+'\')"><svg class="ic"><use href="#i-send"/></svg>发消息</button>':''}
     <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="togglePin(\''+friendId(f)+'\')"><svg class="ic"><use href="#i-pin"/></svg>${fs&&fs.pinned?'取消置顶':'置顶会话'}</button>
-    ${(canChat&&!f.group)?'<button class="btn-mini acc" style="flex:1;justify-content:center" onclick="inviteUI(\''+friendId(f)+'\')"><svg class="ic"><use href="#i-radio"/></svg>邀请入群</button>':''}
+    ${(canChat&&!f.group)?'<button class="btn-mini acc" style="flex:1;justify-content:center" onclick="inviteUI(\''+esc(f.fp||friendId(f))+'\')"><svg class="ic"><use href="#i-radio"/></svg>邀请入群</button>':''}
     <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openSpace(\''+friendId(f)+'\')"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>
     ${(isCur&&canChat&&!f.online)?'<button class="btn-connect" onclick="directConnect()"><svg class="ic"><use href="#i-zap"/></svg>直连</button>':''}
   </div>`;
@@ -1846,7 +1863,7 @@ function groupCardHTML(f){
   <div class="pc-members">${all.map(m=>{
     const sp=avatarOf(m);const on=m==='我'?true:(REGISTRY.find(x=>x.name===m)||{}).online;
     const tap=m==='我'?"openSpace('me')":"openPersonCard('"+m+"')";
-    return '<div class="pc-m" style="cursor:pointer" onclick="'+tap+'"><div class="avatar">'+avatarHTML({avatar:sp.avatar})+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span><span class="dot '+(on?'on':'')+'"></span></div>'}).join('')}</div>
+    return '<div class="pc-m" style="cursor:pointer" onclick="'+tap+'"><div class="avatar">'+avatarHTML({avatar:sp.avatar})+'</div><span>'+esc(m==='我'?currentDisplayNick()+'（我）':m)+'</span><span class="dot '+(on?'on':'')+'"></span></div>'}).join('')}</div>
   <div class="pc-kv" style="margin-top:9px"><span>群验证码（拉人用）</span><span class="v" title="点击复制" onclick="copyText(cardF().vc)">${f.vc}</span></div>
   <div class="hint mut" style="margin-top:8px">邀请成员：把群验证码发给朋友，对方凭码入群（协议规划中）</div>`;
 }
@@ -1946,7 +1963,7 @@ function renderSpaceSidebar(){
     if(key!=='me')el.addEventListener('contextmenu',e=>{e.preventDefault();openContextMenu(e,key)});
   });
 }
-function renderSpacePage(){
+function renderSpacePage({fetchRemote=true}={}){
   const title=$('spacePageTitle'),kicker=$('spacePageKicker'),sub=$('spacePageSub');
   if(spaceTarget==='me'||!friend(spaceTarget)){
     const ws=activeWorkspace();
@@ -1960,11 +1977,11 @@ function renderSpacePage(){
   if(kicker)kicker.textContent='联系人资料 · 加密读取';
   if(title)title.textContent='空间';
   if(sub)sub.textContent='当前查看：'+p.name+' 的空间；通过端到端加密通道从对方本机读取。';
-  renderOtherSpacePage(p);
+  renderOtherSpacePage(p,{fetchRemote});
 }
-function renderOtherSpacePage(p){
+function renderOtherSpacePage(p,{fetchRemote=true}={}){
   const body=$('spacePageBody');if(!body)return;
-  if(p.real&&window.NET)NET.sendTo(p.fp,{t:'space-req'}).catch(()=>{});
+  if(fetchRemote&&p.real&&window.NET)NET.sendTo(p.fp,{t:'space-req'}).catch(()=>{});
   const sp=p.space||{avatar:p.avatar,sign:'（对方未设置）',since:'—',posts:[]};
   const posts=sp.posts||[];
   body.innerHTML=`<div class="detail-page space-detail-page">
@@ -2687,11 +2704,12 @@ function broadcastSpace(){ // B13：向所有真实好友推送空间快照
 /* ===== B15：群聊 ===== */
 function createGroupStart(){
   if(!me)return;
-  const name=me.nick+'的群聊';
+  const myGroupNick=currentDisplayNick();
+  const name=myGroupNick+'的群聊';
   const vc=genCode();
-  const g={name,group:true,fp:'g:'+Date.now(),ip:'—',lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',members:[],vc,owner:true};g.sid=friendId(g);
+  const g={name,group:true,fp:'g:'+Date.now(),ip:'—',lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',members:[],memberFps:[],vc,owner:true};g.sid=friendId(g);
   friends.push(g);
-  sessions[g.sid]={unread:0,lastT:Date.now(),msgs:[{who:'them',from:'群助手',text:'群已创建。通过好友资料卡「邀请入群」把群发给朋友。',t:nowT(),read:true}]};
+  sessions[g.sid]={unread:0,lastT:Date.now(),msgs:[{who:'them',from:'群助手',text:'群已创建。通过好友资料卡「邀请入群」把群发给朋友。',t:nowT(),ts:Date.now(),read:true}]};
   renderSessions();openSession(g.sid);persistState();
   toast('群聊已创建：'+name,'ok');
 }
@@ -2709,9 +2727,10 @@ function acceptGroupInvite(){
   const expected=String(inv.group.vc||'').replace(/\s/g,'');
   if(!entered||entered!==expected){$('groupInviteErr').classList.remove('hidden');return}
   if(!friends.find(x=>x.group&&x.name===inv.group.name)){
-    const g={name:inv.group.name,group:true,fp:'g:'+Date.now(),ip:'—',lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',members:[fpToName(inv.fromFp)||'群主'],vc:inv.group.vc,ownerFp:inv.fromFp};
+    const myGroupNick=currentDisplayNick();
+    const g={name:inv.group.name,group:true,fp:'g:'+Date.now(),ip:'—',lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',members:[fpToName(inv.fromFp)||'群主'],memberFps:inv.fromFp?[inv.fromFp]:[],vc:inv.group.vc,ownerFp:inv.fromFp};
     g.sid=friendId(g);friends.push(g);sessions[g.sid]={unread:0,lastT:Date.now(),msgs:[]};renderSessions();persistState();
-    NET.sendTo(inv.fromFp,{t:'g-join',gid:g.name,member:me.nick}).catch(()=>{});
+    NET.sendTo(inv.fromFp,{t:'g-join',gid:g.name,member:myGroupNick,memberFp:me.fp}).catch(()=>{});
     toast('已加入「'+g.name+'」','ok');
   }
   groupInvites.shift();showNextGroupInvite();
@@ -2720,13 +2739,17 @@ function inviteUI(fp){ // 资料卡内列出可邀请的群
   const groups=friends.filter(x=>x.group);
   const el=$('peerCard');if(!el)return;
   if(!groups.length){toast('请先在身份栏「创建群聊」','err');return}
+  const fObj=friend(fp);
+  const rawFp=(fObj&&fObj.fp)||String(fp||'').replace(/^u:/,'');
   el.innerHTML='<button class="pc-x" onclick="hidePeerCard()"><svg class="ic"><use href="#i-x"/></svg></button>'+
     '<div class="pc-n" style="margin-bottom:10px">邀请入群</div>'+
-    groups.map(g=>'<div class="pc-m" style="cursor:pointer;margin-bottom:6px" onclick="sendInvite(\''+fp+'\',\''+esc(g.name)+'\')"><span>'+esc(g.name)+'</span><span style="margin-left:auto;font-size:10.5px;color:var(--muted)">验证码 '+g.vc+'</span></div>').join('');
+    groups.map(g=>'<div class="pc-m" style="cursor:pointer;margin-bottom:6px" onclick="sendInvite(\''+esc(rawFp)+'\',\''+esc(g.name)+'\')"><span>'+esc(g.name)+'</span><span style="margin-left:auto;font-size:10.5px;color:var(--muted)">验证码 '+g.vc+'</span></div>').join('');
 }
 function sendInvite(fp,gname){
   const g=friends.find(x=>x.name===gname);if(!g)return;
-  NET.sendTo(fp,{t:'g-invite',group:{name:g.name,vc:g.vc}})
+  const fObj=friend(fp);
+  const rawFp=(fObj&&fObj.fp)||String(fp||'').replace(/^u:/,'');
+  NET.sendTo(rawFp,{t:'g-invite',group:{name:g.name,vc:g.vc}})
     .then(()=>{toast('已向对方发送群邀请','ok');hidePeerCard();})
     .catch(e=>toast('邀请失败：'+e.message,'err'));
 }
@@ -2901,20 +2924,34 @@ async function netOnMessage(fp,obj){
       groupInvites.push({fromFp:fp,group:obj.group});showNextGroupInvite();
     }
   }
-  else if(obj.t==='g-join'){ // 群主收：登记成员并广播
+  else if(obj.t==='g-join'){ // 群主收：登记成员与 fp 并广播（绝不使用 localNick）
     const g=friends.find(x=>x.group&&x.name===obj.gid);
-    if(g&&!g.members.includes(obj.member)){
-      g.members.push(obj.member);renderSessions();persistState();
-      [me.nick].concat(g.members).forEach(mn=>{const mf=friend(mn);if(mf&&mf.real)NET.sendTo(mf.fp,{t:'g-members',gid:obj.gid,members:[me.nick].concat(g.members)}).catch(()=>{});});
-      toast(obj.member+' 加入了 '+obj.gid,'ok');
+    const myGroupNick=currentDisplayNick();
+    const mName=String(obj.member||fpToName(fp)||'成员').slice(0,32);
+    const mFp=obj.memberFp||fp;
+    if(g){
+      g.memberFps=Array.isArray(g.memberFps)?g.memberFps:[];
+      if(mFp&&!g.memberFps.includes(mFp))g.memberFps.push(mFp);
+      if(!g.members.includes(mName))g.members.push(mName);
+      renderSessions();persistState();
+      const allMembers=[myGroupNick].concat(g.members);
+      const allFps=Array.from(new Set([me.fp].concat(g.memberFps).filter(Boolean)));
+      g.memberFps.forEach(tfp=>{if(tfp&&tfp!==me.fp)NET.sendTo(tfp,{t:'g-members',gid:obj.gid,members:allMembers,memberFps:allFps}).catch(()=>{});});
+      toast(mName+' 加入了 '+obj.gid,'ok');
     }
   }
   else if(obj.t==='g-members'){ // 成员名单同步
     const g=friends.find(x=>x.group&&x.name===obj.gid);
-    if(g){g.members=obj.members.filter(m=>m!==me.nick);renderSessions();}
+    const myGroupNick=currentDisplayNick();
+    if(g){
+      g.members=(obj.members||[]).filter(m=>m!==myGroupNick);
+      if(Array.isArray(obj.memberFps))g.memberFps=obj.memberFps.filter(x=>x&&x!==me.fp);
+      renderSessions();persistState();
+    }
   }
   else if(obj.t==='gmsg'){ // B15：群消息
-    const gid=sessionKey(obj.gid);if(sessions[gid]){pushMsg(gid,'them',obj.text,obj.from);}
+    const gid=sessionKey(obj.gid);
+    if(sessions[gid]){pushMsg(gid,'them',obj.text,obj.from,obj.replyTo?{replyTo:obj.replyTo}:undefined);}
   }
   else if(obj.t==='recall'){ // B16：对方撤回
     const name=fpToSession(fp);const s=sessionFor(name);if(!s)return;
@@ -2967,7 +3004,8 @@ function netOnFriendAdd(fp,from){
     const st=ensureWsStore();
     const lf=st&&st.workspaces&&st.workspaces.local&&st.workspaces.local.friends&&st.workspaces.local.friends.find(x=>x&&x.fp===fp);
     if(lf){lf.code=existing.code;lf.pub=existing.pub;}
-    NET.registerPeer(fp,{code:existing.code,pub:existing.pub,name:existing.name,allowP2P:isLocalWorkspace()});
+    const curWs=activeWorkspace();
+    NET.registerPeer(fp,{code:existing.code,pub:existing.pub,name:existing.name,allowP2P:!curWs||curWs.kind==='local'});
     renderSessions();renderContactsSidebar();persistState();
     flushOutbox(fp,false).catch(()=>{});
     toast('已更新「'+(existing.cloudNick||existing.name)+'」的最新路由地址','ok');
@@ -2982,10 +3020,14 @@ function netOnFriendAdd(fp,from){
   renderSessions();renderContactsSidebar();persistState();
   toast('「'+name+'」通过验证码添加了你（云端仅中继）','ok');
 }
-function netOnSpace(fp,space){ // B13：好友空间同步
+function netOnSpace(fp,space){ // B13：好友空间同步（即时重绘当前页面，fetchRemote:false 杜绝 space-req 乒乓死循环）
   const f=friends.find(x=>x.fp===fp);if(!f||!space)return;
   f.space=Object.assign({},f.space,space,{avatar:f.space&&f.space.avatar?space.avatar||f.space.avatar:'whale'});
   persistState(); // 空间同步必须落盘，否则重启后回退为占位符
+  renderSpaceSidebar();
+  if(currentPage==='space')renderSpacePage({fetchRemote:false});
+  if(currentPage==='contacts')renderContactsPage();
+  if(current===friendId(f))renderChatHeaderSub();
   toast('「'+f.name+'」的空间已更新');
 }
 function netOnSpaceReq(fp){

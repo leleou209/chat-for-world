@@ -144,7 +144,7 @@
 
                 <!-- 文本正文 + 内嵌时间占位 -->
                 <span v-if="item.showText">
-                  {{ item.m.text }}<small v-if="item.m.edited" style="opacity:.7;margin-left:4px">已编辑</small>
+                  {{ item.m.text }}<small v-if="item.m.edited" style="opacity:.7;margin-left:4px">(已编辑)</small>
                 </span>
                 <span v-if="!item.stickerOnly && !item.mediaOnly && !item.reactions.length" class="cfw-meta-spacer" aria-hidden="true"></span>
 

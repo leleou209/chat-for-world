@@ -406,11 +406,14 @@ async function requestMobileAttachmentPull(fileId,attempt){
     if(m2&&m2.attachment&&String(m2.attachment.transferState)==='pulling')scheduleMobileWaitingPull(fid,(Number(attempt)||0)+1);
   },20000);
 }
+const mobileOutboxReflush={};
 async function flushMobileOutbox(fp,notify){
-  if(!fp||mobileOutboxLocks[fp]||!window.MobileNet)return;
+  if(!fp||!window.MobileNet)return;
+  if(mobileOutboxLocks[fp]){mobileOutboxReflush[fp]=true;return;}
   const pending=state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&task.fp===fp&&Number(task.nextAt||0)<=Date.now());
   if(!pending.length)return;
   mobileOutboxLocks[fp]=true;
+  delete mobileOutboxReflush[fp];
   try{
     for(const task of pending){
       if(task.kind==='attachment'&&task.paused)continue;
@@ -449,7 +452,11 @@ async function flushMobileOutbox(fp,notify){
         break;
       }finally{if(releaseAttachmentSlot)releaseAttachmentSlot()}
     }
-  }finally{delete mobileOutboxLocks[fp]}
+  }finally{
+    delete mobileOutboxLocks[fp];
+    const hasMore=mobileOutboxReflush[fp]||state.outbox.some(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&task.fp===fp&&Number(task.nextAt||0)<=Date.now());
+    if(hasMore){delete mobileOutboxReflush[fp];setTimeout(()=>flushMobileOutbox(fp,false).catch(()=>{}),0);}
+  }
 }
 function flushAllMobileOutbox(){
   const now=Date.now();
@@ -991,6 +998,54 @@ async function onMobileMessage(fp,object){
     const target=(s.messages||[]).find(m=>m.mid===object.id);
     const safeEm=safeReactionEmoji(object.emoji);
     if(target&&safeEm){target.reactions=target.reactions||{};const arr=target.reactions[safeEm]||(target.reactions[safeEm]=[]);const idx=arr.indexOf(String(fp));if(idx>=0)arr.splice(idx,1);else arr.push(String(fp));persist();if(state.page==='chat'&&state.chatId===f.id)renderChat();}
+  }else if(object.t==='g-invite'&&object.group&&object.group.name){
+    const gname=String(object.group.name).slice(0,32);
+    if(!state.friends.some(x=>x.group&&x.name===gname)){
+      state.pendingGroupInvite={fromFp:fp,fromName:f.cloudNick||f.localNick||f.name||'好友',group:{name:gname,vc:String(object.group.vc||''),memberFps:Array.isArray(object.group.memberFps)?object.group.memberFps:[]}};
+      if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('group-invite',state.pendingGroupInvite);}
+      else{showToast(`收到群聊「${gname}」邀请，验证码校验后可加入`);}
+      notifyF7('group-invite');
+    }
+  }else if(object.t==='g-join'&&object.gid){
+    const g=state.friends.find(x=>x.group&&x.name===object.gid);
+    if(g){
+      const mName=String(object.member||f.cloudNick||f.localNick||f.name||'成员').slice(0,32);
+      const mFp=object.memberFp||fp;
+      g.members=Array.isArray(g.members)?g.members:[];
+      g.memberFps=Array.isArray(g.memberFps)?g.memberFps:[];
+      if(!g.members.includes(mName))g.members.push(mName);
+      if(mFp&&!g.memberFps.includes(mFp))g.memberFps.push(mFp);
+      const myNick=currentMobileDisplayNick();
+      const allMembers=[myNick].concat(g.members);
+      const allFps=Array.from(new Set([state.me.fp].concat(g.memberFps).filter(Boolean)));
+      g.memberFps.forEach(tfp=>{if(tfp&&tfp!==state.me.fp&&window.MobileNet)MobileNet.sendTo(tfp,{t:'g-members',gid:g.name,members:allMembers,memberFps:allFps}).catch(()=>{});});
+      persist();render();showToast(`${mName} 加入了群聊「${g.name}」`);
+    }
+  }else if(object.t==='g-members'&&object.gid){
+    const g=state.friends.find(x=>x.group&&x.name===object.gid);
+    if(g){
+      const myNick=currentMobileDisplayNick();
+      g.members=(object.members||[]).filter(m=>m&&m!==myNick);
+      if(Array.isArray(object.memberFps))g.memberFps=object.memberFps.filter(x=>x&&x!==state.me.fp);
+      persist();render();
+    }
+  }else if(object.t==='gmsg'&&object.gid){
+    let g=state.friends.find(x=>x.group&&x.name===object.gid);
+    if(!g){
+      // 自动落地来自已建立关系好友的群会话
+      const gid='grp:'+Date.now().toString(36)+Math.floor(Math.random()*1e3);
+      g={id:gid,name:String(object.gid).slice(0,32),group:true,online:true,mode:'群聊加密扇出',members:[String(object.from||f.cloudNick||f.name||'成员')],memberFps:[fp],ownerFp:fp,fp:gid,real:false,whale:true};
+      state.friends.push(g);
+      state.sessions[gid]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]};
+    }
+    const gs=state.sessions[g.id]||(state.sessions[g.id]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+    const sender=String(object.from||f.cloudNick||f.name||'成员');
+    const txt=String(object.text||'');
+    const gMsg={who:'them',from:sender,text:txt,replyTo:object.replyTo||null,time:nowTime(),ts:Date.now(),mid:object.id||('gm:'+Date.now()),read:state.page==='chat'&&state.chatId===g.id};
+    gs.messages=gs.messages||[];gs.messages.push(gMsg);
+    gs.last=`${sender}: ${txt}`;gs.time=nowTime();gs.lastTs=Date.now();
+    if(!(state.page==='chat'&&state.chatId===g.id))gs.unread=(gs.unread||0)+1;
+    persist();render();
   }else if(object.t==='attachment-pull'){ // 对方点击缩略图，按需推送完整媒体
     const message=(s.messages||[]).find(item=>item.attachment&&String(item.attachment.fileId)===String(object.fileId));
     if(!message||!message.attachment)return; // 本机已没有该附件：不回执，由对方超时提示
@@ -2177,7 +2232,94 @@ async function saveSpace(){
   }
   persist();render();broadcastMobileSpace();showToast(cur.kind==='cloud'?'云端空间已保存并同步（未影响本地资料）':'本地空间已保存（未上传云端）');
 }
-function sendMessage(event){event.preventDefault();const input=document.getElementById('messageInput'),text=(input?.value||'').trim();if(!text||!state.chatId)return;if(input)input.value='';const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,now=Date.now(),message={who:'me',text,replyTo,time:nowTime(),ts:now,mid,receipt:'blocked'};window.__mobileReplyTo=null;state.stickerOpen=false;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();s.lastTs=now;persist();renderChat();document.getElementById('messageInput')?.focus();if(f?.real&&window.MobileNet){queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'text',id:mid,text,replyTo,ts:now});flushMobileOutbox(f.fp,true).catch(()=>{});}}
+function currentMobileDisplayNick(){
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  if(cur&&cur.kind==='cloud')return cur.cloudNick||state.me.name||'云端成员';
+  return state.me.localNick||state.me.name||'本地账户';
+}
+function openCreateGroup(){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('create-group');return;}
+}
+function createMobileGroup(rawName,memberIds){
+  const myNick=currentMobileDisplayNick();
+  const name=String(rawName||'').trim().slice(0,24)||`${myNick}的群聊`;
+  const vc=String(Math.floor(100000+Math.random()*900000));
+  const selected=(Array.isArray(memberIds)?memberIds:[]).map(id=>friend(id)).filter(x=>x&&!x.group&&x.real&&x.fp);
+  const gid='grp:'+Date.now().toString(36)+Math.floor(Math.random()*1e3);
+  const memberNames=selected.map(x=>state.activeWsId==='local'?(x.localNick||x.name):(x.cloudNick||x.name));
+  const memberFps=selected.map(x=>x.fp);
+  const g={id:gid,name,group:true,online:true,mode:'群聊加密扇出',members:memberNames,memberFps,vc,owner:true,fp:gid,real:false,whale:true};
+  state.friends.unshift(g);
+  state.sessions[gid]={unread:0,last:'群聊已创建',time:nowTime(),lastTs:Date.now(),messages:[{who:'them',from:'群助手',text:`群聊「${name}」已创建（验证码 ${vc}）。${selected.length?'已向 '+selected.length+' 位成员发送加密群邀请。':'可在聊天中发消息。'}`,time:nowTime(),ts:Date.now(),mid:'sys:'+Date.now(),read:true}]};
+  selected.forEach(peer=>{
+    if(window.MobileNet){
+      MobileNet.sendTo(peer.fp,{t:'g-invite',group:{name,vc,memberFps}}).catch(()=>{});
+    }
+  });
+  closeModal();
+  state.chatId=gid;
+  setPage('chat');
+  persist();render();
+  showToast(`已创建群聊「${name}」`);
+  return g;
+}
+function acceptMobileGroupInvite(enteredCode){
+  const inv=state.pendingGroupInvite;if(!inv)return false;
+  const entered=String(enteredCode||'').replace(/\s+/g,'');
+  const expected=String(inv.group?.vc||'').replace(/\s+/g,'');
+  if(!entered||entered!==expected){showToast('群验证码不正确，请核对后重试',true);return false;}
+  const gname=inv.group.name;
+  let g=state.friends.find(x=>x.group&&x.name===gname);
+  if(!g){
+    const gid='grp:'+Date.now().toString(36)+Math.floor(Math.random()*1e3);
+    g={id:gid,name:gname,group:true,online:true,mode:'群聊加密扇出',members:[inv.fromName||'群主'],memberFps:inv.fromFp?[inv.fromFp]:[],ownerFp:inv.fromFp,vc:inv.group.vc,fp:gid,real:false,whale:true};
+    state.friends.unshift(g);
+    state.sessions[gid]={unread:0,last:'已加入群聊',time:nowTime(),lastTs:Date.now(),messages:[]};
+  }
+  const myNick=currentMobileDisplayNick();
+  if(inv.fromFp&&window.MobileNet){
+    MobileNet.sendTo(inv.fromFp,{t:'g-join',gid:gname,member:myNick,memberFp:state.me.fp}).catch(()=>{});
+  }
+  state.pendingGroupInvite=null;
+  closeModal();
+  state.chatId=g.id;
+  setPage('chat');
+  persist();render();
+  showToast(`已加入群聊「${gname}」`);
+  return true;
+}
+function dismissMobileGroupInvite(){
+  state.pendingGroupInvite=null;
+  closeModal();
+}
+function sendMessage(event){
+  event.preventDefault();
+  const input=document.getElementById('messageInput'),text=(input?.value||'').trim();
+  if(!text||!state.chatId)return;
+  if(input)input.value='';
+  const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,now=Date.now(),message={who:'me',text,replyTo,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  window.__mobileReplyTo=null;state.stickerOpen=false;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();s.lastTs=now;
+  if(f&&f.group){
+    const myNick=currentMobileDisplayNick();
+    const targetFps=new Set();
+    (f.memberFps||[]).forEach(tfp=>{if(tfp&&tfp!==state.me.fp)targetFps.add(tfp);});
+    if(f.ownerFp&&f.ownerFp!==state.me.fp)targetFps.add(f.ownerFp);
+    (f.members||[]).forEach(mn=>{
+      const mf=(state.friends||[]).find(x=>x&&!x.group&&x.real&&x.fp&&(x.cloudNick===mn||x.localNick===mn||x.name===mn));
+      if(mf&&mf.fp!==state.me.fp)targetFps.add(mf.fp);
+    });
+    let sent=0;
+    targetFps.forEach(tfp=>{
+      if(window.MobileNet){MobileNet.sendTo(tfp,{t:'gmsg',gid:f.name,from:myNick,text,id:mid,replyTo}).catch(()=>{});sent++;}
+    });
+    if(sent){message.receipt='delivered';showToast(`已加密发往 ${sent} 位群成员`);}
+    else{showToast('群内暂无其他可达成员',true);}
+    persist();renderChat();document.getElementById('messageInput')?.focus();
+    return;
+  }
+  persist();renderChat();document.getElementById('messageInput')?.focus();
+  if(f?.real&&window.MobileNet){queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'text',id:mid,text,replyTo,ts:now});flushMobileOutbox(f.fp,true).catch(()=>{});}
+}
 function addLocalFile(file){
   if(!file||!state.chatId)return;
   const targetChatId=state.chatId,targetWsId=state.activeWsId,wss=ensureMobileWorkspaces(),targetWs=wss[targetWsId]||wss.local;
@@ -2575,7 +2717,7 @@ window.CFWEngine={
     const a=document.createElement('a');a.href=src;a.download='cfw-'+Date.now()+'.png';a.click();
     showToast('已触发图片下载');
   },
-  openMobileMsgSheet,openMobileChatInfoSheet,openAddContact,openBootstrap,openSearch,openSettings,
+  openMobileMsgSheet,openMobileChatInfoSheet,openAddContact,openCreateGroup,createMobileGroup,acceptMobileGroupInvite,dismissMobileGroupInvite,openBootstrap,openSearch,openSettings,
   openCurrentAccountSettings,openAccountDrawer,openDevices,openDiagnostics,openLocalBackup,openAccountSwitch,
   exportMobileLocalBackup,importMobileLocalBackup,switchMobileAccount,createMobileAccount,resetLocalData,
   renameMobileDevice,revokeMobileDevice,closeModal,showToast,persist,render,renderChat,renderContacts,renderSpace,renderFiles,

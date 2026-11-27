@@ -5,7 +5,10 @@
         <button class="cfw-search-pill" type="button" data-action="open-search" @click="openSearch">
           <Search :size="15" /> 搜索{{ isLocal ? '本地联系人' : '当前服务器成员' }}
         </button>
-        <button class="cfw-icon-btn accent-ghost" type="button" data-action="add-contact" aria-label="添加联系人" @click="openAdd">
+        <button class="cfw-icon-btn accent-ghost" type="button" data-action="create-group" aria-label="创建群聊" title="创建群聊" @click="openCreateGroup">
+          <Users :size="19" :stroke-width="1.9" />
+        </button>
+        <button class="cfw-icon-btn accent-ghost" type="button" data-action="add-contact" aria-label="添加联系人" title="添加联系人" @click="openAdd">
           <UserPlus :size="20" :stroke-width="1.9" />
         </button>
       </div>
@@ -36,7 +39,7 @@
             @click="selectContact(f.id)"
           >
             <div class="cfw-avatar" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
-              <img v-if="f.whale" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+              <img v-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
               <span v-else>{{ initialOf(displayName(f)) }}</span>
             </div>
             <div class="cfw-row-main">
@@ -187,7 +190,11 @@
       </div>
 
       <div v-else class="cfw-empty-state qq-empty">
-        <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+        <div class="cfw-empty-medallion">
+          <span class="cfw-empty-ripple r1" aria-hidden="true"></span>
+          <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
+          <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
+        </div>
         <p>{{ emptyMsg }}</p>
       </div>
     </div>
@@ -196,7 +203,7 @@
 
 <script setup>
 import { computed, nextTick, watchEffect } from 'vue';
-import { ChevronRight, FolderOpen, MessageCircle, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus } from 'lucide-vue-next';
+import { ChevronRight, FolderOpen, MessageCircle, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus, Users } from 'lucide-vue-next';
 import { avatarGradient, bumpUI, eng, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
@@ -260,6 +267,7 @@ function selectContact(id) {
 }
 function openSearch() { eng()?.openSearch(); }
 function openAdd() { eng()?.openAddContact(); }
+function openCreateGroup() { eng()?.openCreateGroup(); }
 function openChat(id) { eng()?.openChatSession(id); }
 function openSpace(id) {
   eng().state.spaceId = id;

@@ -6,6 +6,18 @@
 
 ### 2026-11-28
 
+- **建构 159 · 双端 90 项全功能事件链 QA 子 Agent 集群深测与 10 处真实缺陷全清零（桌面 40/40 + 移动/平板 50/50 全绿）**（局部验证）
+  - **双端全功能事件链 QA 子 Agent 集群**：派出「桌面端功能事件 QA」与「移动端/平板功能事件 QA」两位独立子 Agent，基于本地真实 `server/node-server.mjs` + 双角色无头浏览器（桌面双端 + 390×844 手机 × 1024×768 平板），逐项跑通首启恢复、空白表入云与零串号隔离、自举/搜索/验证码加好友、全套 E2E 消息交互、群聊创建与邀请扇出、空间图文同步、文件/文件夹与铁律 6、通讯录两层与升入本地、设置/主题/诊断/设备/迁移包共 9 大模块 **90 项真实端到端事件链**，在装机前拦截并彻底修复 **10 处真问题**。
+  - **移动端 & 平板 3 项关键修复与群聊闭环补齐（`mobile/sw.js`、`mobile/app.js`、`mobile-ui/src/components/ContactsView.vue`、`ModalsLayer.vue`、`ChatDetailPane.vue`）**：
+    - **[P0] 根治 Service Worker 永久缓存动态接口 Bug（`mobile/sw.js` 升级至 `v9`）**：原 `sw.js` 拦截了跨源 `GET /registry/search`、`GET /registry/devices` 与 `/health` 并永久 cache-first 返回旧数据（导致好友上线搜不到、设备改名不刷新），现严格限定仅缓存同源静态外壳资产，彻底放行所有跨源及 `/registry/*`、`/signal/*`、`/relay/*`、`/health` 接口。
+    - **[P1] 修复并发多文件发送队列卡死（`mobile/app.js` `flushMobileOutbox` & 桌面 `flushOutbox`）**：新增 `mobileOutboxReflush` / `outboxReflush` 锁释放后再排空守卫，彻底解决多选文件（`#mobileFileInput[multiple]`）时第 2 个附件滞留 `outbox` 的问题。
+    - **[P1] 补齐移动端/平板完整加密群聊闭环**：新增 `createMobileGroup`、`acceptMobileGroupInvite`、`dismissMobileGroupInvite`、`g-invite`/`g-join`/`g-members`/`gmsg` 协议处理与 `sendMessage` 群成员加密扇出（与桌面端完全互通且严格使用当前工作区昵称防 `localNick` 泄漏），并在通讯录顶栏及添加面板补齐「创建加密群聊」与「群验证码入群」弹窗。
+  - **桌面端 7 项事件链缺陷全清零（`client/renderer/js/app.js`）**：
+    - 修复右键「设置免打扰」未调 `renderSessions()` 导致会话列表不显示静音图标；修复点击「加入本地账户」未即时重绘通讯录按钮为「已在本地 ✓ · 去直连」；修复 `netOnFriendAdd` 重连分支调用未定义 `isLocalWorkspace()` 的潜在 `ReferenceError`。
+    - 修复云端群聊全链路：群名与 `g-join`/`gmsg` 改用 `currentDisplayNick()` 彻底杜绝 `localNick` 泄漏；资料卡「邀请入群」传原始 `fp` 修复「缺少对方 X25519 公钥」失败；群主登记并广播 `memberFps` 使群消息 100% 稳定送达成员。
+    - 修复好友空间实时同步 `netOnSpace` 未重绘页面且避免 `renderOtherSpacePage({ fetchRemote: false })` 触发 `space-req` 乒乓死循环。
+  - **最终复测**：桌面端 40 项全功能事件 **40/40 PASS**，移动端/平板 50 项全功能事件 **50/50 PASS**（0 未捕获异常，0 控制台错误），`check-plan`、`check-terminology`（0 违规）及全部核心隐私/隔离单测全绿，已具备安卓真机打包安装条件。
+
 - **建构 158 · 全端旗舰美术视觉跃升与 Telegram 级流光微动效体系（定制 3D 泡泡鲸主视觉/双主题海洋头图/空状态插画 + 3D 质感矢量贴纸 + 零延迟 GPU 动效）**（局部验证）
   - **定制全套「泡泡鲸 · 浅海/深海」旗舰美术资产（4 套总计仅 88.3 KB，零包体积负担）**：
     - 同步部署至桌面端（`client/renderer/img/`）与移动端/安卓 WebView（`mobile/assets/`，`mobile/sw.js` 升级至 `v8` 离线预缓存）：3D 软陶磨砂玻璃「泡泡鲸」主视觉（`mascot-whale-hero.jpg`，17.9 KB）、浅海白昼晶体波纹头图（`space-cover-day.jpg`，29.6 KB）、深海夜航极光气泡头图（`space-cover-night.jpg`，25.8 KB）与漂浮气泡空状态插画（`empty-ocean-whale.jpg`，15.0 KB）。

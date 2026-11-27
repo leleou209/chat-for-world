@@ -113,7 +113,68 @@
               <b style="display:block;font-size:15px;margin-bottom:3px">搜索成员</b>
               <small style="color:var(--tg-muted)">查找当前服务器</small>
             </button>
+            <button class="cfw-card" style="grid-column:1 / -1;text-align:left;cursor:pointer;display:flex;align-items:center;gap:12px" type="button" data-action="create-group" @click="openCreateGroup">
+              <Users :size="20" style="color:var(--tg-accent-ink);flex:none" />
+              <span>
+                <b style="display:block;font-size:15px;margin-bottom:2px">创建加密群聊</b>
+                <small style="color:var(--tg-muted)">选择当前工作区好友建群并发送群验证码邀请</small>
+              </span>
+            </button>
           </div>
+        </template>
+
+        <!-- 2b. 创建群聊 -->
+        <template v-else-if="modal.type === 'create-group'">
+          <div class="cfw-sheet-head">
+            <h3>创建加密群聊</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <form id="createGroupForm" @submit.prevent="onCreateGroup">
+            <div class="cfw-field">
+              <label for="groupNameInput">群聊名称</label>
+              <input id="groupNameInput" v-model="groupNameDraft" maxlength="24" placeholder="例如：核心讨论组（留空使用默认群名）" />
+            </div>
+            <div class="cfw-field">
+              <label>邀请当前工作区成员（{{ groupMemberIds.length }} 已选）</label>
+              <div v-if="groupCandidates.length" class="cfw-inset-list" style="max-height:200px;overflow-y:auto">
+                <label
+                  v-for="f in groupCandidates"
+                  :key="f.id"
+                  class="cfw-list-row"
+                  style="cursor:pointer"
+                >
+                  <input type="checkbox" :value="f.id" v-model="groupMemberIds" style="width:18px;height:18px;accent-color:var(--tg-accent);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title cfw-ellipsis">{{ isLocal ? (f.localNick || f.name) : (f.cloudNick || f.name) }}</div>
+                    <div class="cfw-row-sub">{{ f.online ? '在线' : '离线' }}</div>
+                  </div>
+                </label>
+              </div>
+              <p v-else style="font-size:12.5px;color:var(--tg-muted);margin:6px 0 0">当前工作区暂无可邀请好友，你仍可先创建空群稍后邀请。</p>
+            </div>
+            <button class="cfw-btn primary full" type="submit" data-action="submit-create-group">创建群聊</button>
+          </form>
+        </template>
+
+        <!-- 2c. 收到群聊邀请 -->
+        <template v-else-if="modal.type === 'group-invite'">
+          <div class="cfw-sheet-head">
+            <h3>加入加密群聊</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="dismissGroupInvite"><X :size="18" /></button>
+          </div>
+          <p style="font-size:13.5px;color:var(--tg-muted);line-height:1.6;margin:0 0 12px">
+            「{{ state.pendingGroupInvite?.fromName || '好友' }}」邀请你加入群聊 <b>{{ state.pendingGroupInvite?.group?.name || '' }}</b>。请输入群验证码完成加入。
+          </p>
+          <form id="groupInviteForm" @submit.prevent="onAcceptGroupInvite">
+            <div class="cfw-field">
+              <label for="mobileGroupInviteCode">群验证码</label>
+              <input id="mobileGroupInviteCode" v-model="groupInviteCode" placeholder="输入 6 位群验证码" required />
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="cfw-btn ghost" style="flex:1" type="button" @click="dismissGroupInvite">忽略</button>
+              <button class="cfw-btn primary" style="flex:2" type="submit" data-action="accept-group-invite">验证并加入</button>
+            </div>
+          </form>
         </template>
 
         <!-- 3. 搜索成员 / 本地联系人查找 -->
@@ -475,12 +536,21 @@ watch(() => uiStore.lightboxSrc, () => { lightboxZoom.value = 1; });
 
 const bootNick = ref('');
 const bootVc = ref('');
+const groupNameDraft = ref('');
+const groupMemberIds = ref([]);
+const groupInviteCode = ref('');
+const groupCandidates = computed(() => (state.value.friends || []).filter(f => f && !f.group && f.real && f.fp));
 watch(() => modal.value?.type, (t) => {
   if (t === 'bootstrap') {
     const wss = eng()?.ensureMobileWorkspaces();
     const cur = wss?.[state.value.activeWsId];
     bootNick.value = (cur && cur.kind === 'cloud' && cur.cloudNick) || '';
     bootVc.value = state.value.me?.vc || '';
+  } else if (t === 'create-group') {
+    groupNameDraft.value = '';
+    groupMemberIds.value = [];
+  } else if (t === 'group-invite') {
+    groupInviteCode.value = '';
   }
 });
 
@@ -555,6 +625,10 @@ function openAcctSwitch() { eng()?.openAccountSwitch(); }
 function openSettings() { eng()?.openSettings(); }
 function openBootstrap() { eng()?.openBootstrap(); }
 function openSearch() { eng()?.openSearch(); }
+function openCreateGroup() { eng()?.openCreateGroup(); }
+function onCreateGroup() { eng()?.createMobileGroup(groupNameDraft.value, groupMemberIds.value); }
+function onAcceptGroupInvite() { eng()?.acceptMobileGroupInvite(groupInviteCode.value); }
+function dismissGroupInvite() { eng()?.dismissMobileGroupInvite(); }
 function openDevices() { eng()?.openDevices(); }
 function openDiagnostics() { eng()?.openDiagnostics(); }
 function pickLocalFriend(id) { close(); eng()?.openChatSession(id); }
