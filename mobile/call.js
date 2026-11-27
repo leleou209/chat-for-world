@@ -54,7 +54,7 @@
       const style = document.createElement('style');
       style.id = 'cfwCallStyle';
       style.textContent = `
-        .cfw-call-ov { position:fixed; inset:0; z-index:9990; background:rgba(9,16,28,.96); color:#f8fafc; display:flex; flex-direction:column; align-items:center; justify-content:space-between; padding:calc(env(safe-area-inset-top, 16px) + 18px) 16px calc(env(safe-area-inset-bottom, 16px) + 24px); }
+        .cfw-call-ov { position:fixed; inset:0; z-index:14000; background:rgba(9,16,28,.96); color:#f8fafc; display:flex; flex-direction:column; align-items:center; justify-content:space-between; padding:calc(env(safe-area-inset-top, 16px) + 18px) 16px calc(env(safe-area-inset-bottom, 16px) + 24px); }
         .cfw-call-ov.hidden { display:none; }
         .cfw-call-head { text-align:center; z-index:2; }
         .cfw-call-name { font-size:22px; font-weight:700; margin-bottom:6px; }

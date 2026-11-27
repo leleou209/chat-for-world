@@ -562,7 +562,7 @@ function loadPersisted(){
     if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}));
   }catch(e){mobileVaultDelete(STATE_KEY)}
 }
-function setPage(page){state.page=page;if(page!=='chat')state.chatId=null;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));render();window.scrollTo({top:0,behavior:'smooth'})}
+function setPage(page){state.page=page;if(page!=='chat')state.chatId=null;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));render();const m=document.getElementById('main');if(m)m.scrollTop=0;else window.scrollTo({top:0,behavior:'smooth'})}
 function friendlyServerLabel(url){
   const u=normServerKey(url);
   if(!u)return '云端服务';
@@ -598,7 +598,7 @@ function removeMobileCloudWorkspace(wsId){
     const local=wss.local;
     state.friends=local.friends||[];
     state.sessions=local.sessions||{};
-    state.chatId=null;state.contactId=null;window.__mobileReplyTo=null;
+    state.chatId=null;state.contactId=null;state.spaceId='me';state.fileFilter='all';window.__mobileReplyTo=null;
     state.me.sign=(local.space&&local.space.sign)||'';
     state.me.name=state.me.localNick||local.name||'本地账户';
     state.me.code=null;state.me.credentialCode=null;state.me.vc=null;state.me.bootstrapped=false;
@@ -644,7 +644,7 @@ function switchMobileWorkspace(targetId){
   state.friends=next.friends||[];
   state.sessions=next.sessions||{};
   state.me.sign=(next.space&&next.space.sign)||'';
-  state.chatId=null;state.contactId=null;window.__mobileReplyTo=null;
+  state.chatId=null;state.contactId=null;state.spaceId='me';state.fileFilter='all';window.__mobileReplyTo=null;
   if(next.kind==='local'){
     state.me.name=state.me.localNick||next.name||'本地账户';
     state.me.code=null;state.me.credentialCode=null;state.me.vc=null;state.me.bootstrapped=false;
@@ -1816,7 +1816,7 @@ async function joinMobileCloudServer(event){
     state.me.sign=(wss[cid].space&&wss[cid].space.sign)||'';
     state.me.fp=id.fp;state.me.pub=id.pub;state.me.deviceId=id.deviceId;
     state.me.code=finalCode;state.me.credentialCode=finalCred;state.me.name=finalNick;state.me.vc=vc||null;state.me.bootstrapped=finalBootstrapped;
-    state.chatId=null;state.contactId=null;window.__mobileReplyTo=null;
+    state.chatId=null;state.contactId=null;state.spaceId='me';state.fileFilter='all';window.__mobileReplyTo=null;
     wireMobileNetHooks();
     syncMobileWorkspacePeers();
     MobileNet.setApi(API);
@@ -2420,7 +2420,7 @@ document.addEventListener('click',event=>{
  document.getElementById('accountButton')?.addEventListener('click',()=>{if(!window.__CFW_F7_ACTIVE__)openAccountDrawer();});
 document.getElementById('modalRoot')?.addEventListener('click',event=>{if(!window.__CFW_F7_ACTIVE__&&event.target===event.currentTarget)closeModal()});
 document.getElementById('modalRoot')?.addEventListener('focusin',event=>{if(window.__CFW_F7_ACTIVE__)return;const el=event.target;if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA'))setTimeout(()=>{try{el.scrollIntoView({block:'center',behavior:'smooth'});}catch{}},180);});
-document.addEventListener('keydown',event=>{if(event.key==='Escape')closeModal()});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(typeof window.__cfwF7Lightbox==='function')window.__cfwF7Lightbox(null);closeModal();}});
 document.getElementById('mobileFileInput').addEventListener('change',event=>{
   Array.from(event.target.files||[]).forEach(file=>addLocalFile(file));
   event.target.value='';
@@ -2445,7 +2445,7 @@ document.getElementById('mobileSpaceImgInput')?.addEventListener('change',async 
   };
   rd.readAsDataURL(file);
 });
-window.addEventListener('resize',()=>{if(state.authenticated&&state.page==='chat')renderChat();});
+window.addEventListener('resize',()=>{if(!window.__CFW_F7_ACTIVE__&&state.authenticated&&state.page==='chat')renderChat();});
 loadPersisted();render();
 hydrateMobileAttachments().catch(()=>{});
 startMobileNetwork();
@@ -2490,6 +2490,7 @@ async function toggleMobileVoiceRecord(){
     rec.onstop=()=>{
       stream.getTracks().forEach(t=>t.stop());
       mobileVoiceRec=null;
+      if(typeof window.__cfwF7VoiceRec==='function')window.__cfwF7VoiceRec(false);
       const blob=new Blob(mobileVoiceChunks,{type:mime||rec.mimeType||'audio/webm'});
       if(blob.size<200)return showToast('录音时间太短');
       const rd=new FileReader();
@@ -2562,6 +2563,18 @@ window.CFWEngine={
   saveBootstrap,cancelBootstrap,saveSpace,publishSpacePost,deleteSpacePost,
   sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileVoiceRecord,
   downloadMobileFile,shareMobileAttachment,createMobileFolder,deleteMobileFolder,openMoveFileFolderModal,
+  pauseMobileAttachment,resumeMobileAttachment,cancelMobileAttachment,retryMobileAttachment,
+  cancelMobileAttachmentPull,mobileAttachmentTask,deviceSeenText,
+  saveImageToGallery(src){
+    if(!src||!/^data:image\//i.test(String(src)))return showToast('图片尚未就绪，无法保存',true);
+    if(window.CfwNative&&typeof window.CfwNative.saveImage==='function'){
+      const name='cfw-'+Date.now()+'.'+(String(src).startsWith('data:image/png')?'png':'jpg');
+      const ok=window.CfwNative.saveImage(String(src),name);
+      return showToast(ok?'已保存到系统相册':'保存失败',!ok);
+    }
+    const a=document.createElement('a');a.href=src;a.download='cfw-'+Date.now()+'.png';a.click();
+    showToast('已触发图片下载');
+  },
   openMobileMsgSheet,openMobileChatInfoSheet,openAddContact,openBootstrap,openSearch,openSettings,
   openCurrentAccountSettings,openAccountDrawer,openDevices,openDiagnostics,openLocalBackup,openAccountSwitch,
   exportMobileLocalBackup,importMobileLocalBackup,switchMobileAccount,createMobileAccount,resetLocalData,

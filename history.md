@@ -4,6 +4,19 @@
 >
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 
+### 2026-11-28
+
+- **建构 156 · 三人子 Agent 审查团交叉检验与 Telegram 级移动端视觉/架构/隐私全面精修（包体积削减 85.2% + Telegram 气泡/壁纸/双栏美学 + 遗漏功能全回归）**（局部验证）
+  - **三人子 Agent 交叉审查团**：组建「Telegram 视觉审美首席评审官」「移动端交互与暗色 QA 审查官」「前端架构/包体积与 6 条设计铁律审查官」，对照 Telegram iOS / Web A 规范与 11 张日/夜/平板实拍截图输出联合 P0/P1/P2 改造清单并逐项收口。
+  - **Telegram 级视觉与交互精修（`mobile-ui/src/styles/theme.css`、`App.vue`、`ChatDetailPane.vue`、`ChatSessionList.vue`、`ChatView.vue`、`WelcomeView.vue`）**：
+    - **根治手机聊天双重顶栏与平板双栏错位**：手机进入单聊与登录欢迎页隐藏全局顶栏，单层 54px 磨砂聊天顶栏含 `< 未读数` 返回角标与透明 Ghost 图标；平板 `>=820px` 升级为全屏真双栏（左栏自含 54px 顶栏 + 会话列表 + 独立底栏，右栏 54px 顶栏完美齐平且输入栏贴底）。
+    - **Telegram 气泡与画布灵魂**：时间戳与 SVG 双勾（`CheckCheck`/`Check`/`Clock`）内嵌气泡右下角（贴纸与媒体改为毛玻璃深色胶囊），彻底移除常驻 `···`；新增连续消息分组动态圆角 + 9×16px 贝塞尔气泡尾巴 + 1v1 隐藏冗余头像；日间采用柔和海洋渐变 + 离线 SVG 矢量底纹，深海夜航严格对齐 Telegram Classic Dark 表面阶梯（`#0e1621` 画布 / `#17212b` 导航与列表 / `#182533` 接收气泡 / `#2b5278` 发出气泡），深色主按钮与分段控件全部达标高对比度。
+    - **全宽会话列表 + 智能输入栏 + 底部单条 Toast**：升级为全宽 52px 六色确定性渐变头像会话列表，支持左滑置顶/清空（`ChatSessionList.vue`）；输入框重构为 Telegram 悬浮胶囊（左回形针 + 内嵌笑脸 + 右侧语音/发送智能切换）；Toast 移至底部安全区且单条替换绝不遮挡顶栏与抽屉；全站消除残留 Emoji/Unicode 控件，统一为 Lucide 矢量图标并配齐 Vue Transition 进退场动效。
+  - **85.2% 极限打包瘦身与架构/功能回归补齐（`mobile-ui/src/main.js`、`vite.config.js`、`mobile/app.js`、`mobile/call.js`、`mobile/sw.js`）**：
+    - 移除未使用的全量 Framework7 打包冗余，产物体积从 **1,610 KB 降至 239 KB**（`f7-ui.css` 546 KB → **28.1 KB**，`f7-ui.js` 1,063 KB → **210.8 KB**，gzip 合计仅 **72 KB**），彻底消除全局 `button { width: 100% }` 对 `mobile/call.js` 通话浮层的样式污染，并将来电浮层提至 `z-index: 14000`。
+    - 补齐 4 项遗漏旧功能与 2 处铁律边界隐患：恢复文件页传输进度条与暂停/继续/重试/取消控件及网格视图完整动作；恢复图片灯箱「保存图片」与双击缩放并提至 `z-index: 13500`；补齐连接诊断联系人列表、设备详情字段、语音未缓存降级与录音态复位；切工作区强制重置 `state.spaceId = 'me'` 与 `state.fileFilter = 'all'`，空间资料编辑改为默认折叠 + `:key="activeWsId"` 受控 `ref` 彻底杜绝脏输入跨区泄漏与后台心跳覆写；升级 `sw.js` 缓存至 `v7`。
+  - **全量本地回归与视觉复核**：`check-plan`、`check-terminology`（0 违规）、4 组核心单测、`test-mobile-contacts-local.mjs`（5/5）、`test-mobile-polish-local.mjs`（5/5）全绿，11 张日/夜/平板/弹窗截图逐帧复核通过。
+
 ### 2026-11-27
 
 - **建构 155 · 移动端 UI 框架全面重构：Framework7 v8 + Vue 3 + Lucide 矢量图标体系（零侵入复用 E2E 底层与工作区隔离，手机/平板成品级 iOS/Telegram 质感）**（局部验证）

@@ -10,7 +10,7 @@ export default defineConfig({
     outDir: path.resolve(__dirname, '../mobile/ui'),
     emptyOutDir: true,
     cssCodeSplit: false,
-    assetsInlineLimit: 100000,
+    assetsInlineLimit: 4096,
     rollupOptions: {
       input: path.resolve(__dirname, 'src/main.js'),
       output: {

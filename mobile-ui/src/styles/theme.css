@@ -1,124 +1,133 @@
-/* chat for world · Framework7 iOS 原生海洋质感视觉系统（浅海白昼 + 深海夜航） */
+/* chat for world · Telegram iOS / Web A 级移动端设计系统（浅海白昼 + Telegram Night 深海夜航） */
 :root {
-  --f7-theme-color: #0284c7;
-  --f7-theme-color-rgb: 2, 132, 199;
-  --f7-theme-color-shade: #0369a1;
-  --f7-theme-color-tint: #38bdf8;
-  --f7-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
-  --f7-page-bg-color: #f2f5f9;
-  --f7-bars-bg-color: rgba(255, 255, 255, 0.86);
-  --f7-bars-translucent-blur: 22px;
-  --f7-bars-border-color: rgba(15, 23, 42, 0.08);
-  --f7-list-bg-color: #ffffff;
-  --f7-list-border-color: rgba(15, 23, 42, 0.07);
-  --f7-list-item-border-color: rgba(15, 23, 42, 0.07);
-  --f7-list-inset-border-radius: 16px;
-  --f7-card-border-radius: 16px;
-  --f7-card-box-shadow: 0 2px 14px rgba(15, 23, 42, 0.045);
-  --f7-block-title-text-color: #64748b;
-  --f7-message-sent-bg-color: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-  --f7-message-received-bg-color: #ffffff;
-  --f7-message-received-text-color: #0f172a;
-  --f7-tabbar-height: 54px;
-  --cfw-surface: #ffffff;
-  --cfw-surface-soft: #f1f5f9;
-  --cfw-ink: #0f172a;
-  --cfw-muted: #64748b;
-  --cfw-border: rgba(15, 23, 42, 0.08);
-  --cfw-accent-soft: rgba(2, 132, 199, 0.11);
-  --cfw-accent-ink: #0369a1;
-  --cfw-bubble-sent-bg: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
-  --cfw-bubble-sent-text: #ffffff;
-  --cfw-bubble-recv-bg: #ffffff;
-  --cfw-bubble-recv-text: #0f172a;
-  --cfw-chat-bg: #edf2f7;
+  color-scheme: light;
+  --tg-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --tg-accent: #2481cc;
+  --tg-accent-hover: #1e73b8;
+  --tg-accent-soft: rgba(36, 129, 204, 0.11);
+  --tg-accent-ink: #1b6eb3;
+  --tg-bg: #f1f4f8;
+  --tg-surface: #ffffff;
+  --tg-surface-soft: #eff2f5;
+  --tg-surface-elevated: #ffffff;
+  --tg-bar-bg: rgba(255, 255, 255, 0.88);
+  --tg-ink: #0f172a;
+  --tg-muted: #707d8b;
+  --tg-sep: rgba(15, 23, 42, 0.08);
+  --tg-card-shadow: 0 1px 10px rgba(15, 23, 42, 0.045);
+  --tg-pinned-bg: #f7f9fc;
+  --tg-selected-row: #e7f3fc;
+  --tg-online: #31b545;
+  --tg-danger: #e53935;
+  --tg-danger-soft: rgba(229, 57, 53, 0.10);
+  --tg-success: #16a34a;
+  --tg-success-soft: rgba(22, 163, 74, 0.12);
+  --tg-badge-red: #ff3b30;
+
+  /* 聊天画布与气泡（浅海白昼） */
+  --tg-chat-canvas: linear-gradient(145deg, #dceaf5 0%, #ebf3f8 46%, #ddf0ec 100%);
+  --tg-pattern-opacity: 0.22;
+  --tg-bubble-sent: #2b8ce0;
+  --tg-bubble-sent-grad: linear-gradient(180deg, #3b9ef5 0%, #2481cc 100%);
+  --tg-bubble-sent-ink: #ffffff;
+  --tg-bubble-sent-meta: rgba(255, 255, 255, 0.78);
+  --tg-bubble-recv: #ffffff;
+  --tg-bubble-recv-ink: #0f172a;
+  --tg-bubble-recv-meta: #8e99a4;
+  --tg-bubble-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --tg-date-pill: rgba(30, 56, 82, 0.26);
+  --tg-seg-track: rgba(118, 118, 128, 0.12);
+  --tg-seg-active: #ffffff;
 }
 
 .dark,
 body[data-theme="deep"] {
-  --f7-theme-color: #38bdf8;
-  --f7-theme-color-rgb: 56, 189, 248;
-  --f7-theme-color-shade: #0ea5e9;
-  --f7-theme-color-tint: #7dd3fc;
-  --f7-page-bg-color: #0b1220;
-  --f7-bars-bg-color: rgba(15, 23, 42, 0.86);
-  --f7-bars-text-color: #f1f5f9;
-  --f7-bars-border-color: rgba(148, 163, 184, 0.14);
-  --f7-list-bg-color: #131f34;
-  --f7-list-border-color: rgba(148, 163, 184, 0.12);
-  --f7-list-item-border-color: rgba(148, 163, 184, 0.1);
-  --f7-card-bg-color: #131f34;
-  --f7-card-box-shadow: 0 4px 20px rgba(0, 0, 0, 0.28);
-  --f7-block-title-text-color: #94a3b8;
-  --f7-text-color: #f1f5f9;
-  --f7-message-received-bg-color: #1b2a44;
-  --f7-message-received-text-color: #f1f5f9;
-  --cfw-surface: #131f34;
-  --cfw-surface-soft: #1b2a44;
-  --cfw-ink: #f1f5f9;
-  --cfw-muted: #94a3b8;
-  --cfw-border: rgba(148, 163, 184, 0.14);
-  --cfw-accent-soft: rgba(56, 189, 248, 0.15);
-  --cfw-accent-ink: #7dd3fc;
-  --cfw-bubble-sent-bg: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-  --cfw-bubble-sent-text: #ffffff;
-  --cfw-bubble-recv-bg: #1b2a44;
-  --cfw-bubble-recv-text: #f1f5f9;
-  --cfw-chat-bg: #0a101d;
+  color-scheme: dark;
+  --tg-accent: #3390ec;
+  --tg-accent-hover: #2b7fd1;
+  --tg-accent-soft: rgba(106, 178, 242, 0.15);
+  --tg-accent-ink: #6ab2f2;
+  --tg-bg: #0e1621;
+  --tg-surface: #17212b;
+  --tg-surface-soft: #242f3d;
+  --tg-surface-elevated: #1e2c3a;
+  --tg-bar-bg: rgba(23, 33, 43, 0.9);
+  --tg-ink: #f5f7fa;
+  --tg-muted: #7f8b99;
+  --tg-sep: rgba(255, 255, 255, 0.07);
+  --tg-card-shadow: 0 2px 14px rgba(0, 0, 0, 0.28);
+  --tg-pinned-bg: #1c2733;
+  --tg-selected-row: #203245;
+  --tg-online: #4dcd5e;
+  --tg-danger: #f87171;
+  --tg-danger-soft: rgba(248, 113, 113, 0.16);
+  --tg-success: #4ade80;
+  --tg-success-soft: rgba(74, 222, 128, 0.16);
+  --tg-badge-red: #ff453a;
+
+  /* 聊天画布与气泡（Telegram Classic Dark Night Navy） */
+  --tg-chat-canvas: #0e1621;
+  --tg-pattern-opacity: 0.06;
+  --tg-bubble-sent: #2b5278;
+  --tg-bubble-sent-grad: linear-gradient(135deg, #2f5b86 0%, #274a6d 100%);
+  --tg-bubble-sent-ink: #ffffff;
+  --tg-bubble-sent-meta: #7da7d1;
+  --tg-bubble-recv: #182533;
+  --tg-bubble-recv-ink: #f5f7fa;
+  --tg-bubble-recv-meta: #6c7f93;
+  --tg-bubble-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --tg-date-pill: rgba(24, 37, 51, 0.82);
+  --tg-seg-track: rgba(2, 6, 23, 0.45);
+  --tg-seg-active: #243447;
 }
 
-html, body, #f7-app-root {
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body, #f7-app-root, #cfw-app {
   height: 100%;
   margin: 0;
   padding: 0;
-  background: var(--f7-page-bg-color);
-  color: var(--cfw-ink);
+  font-family: var(--tg-font);
+  background: var(--tg-bg);
+  color: var(--tg-ink);
   -webkit-font-smoothing: antialiased;
-}
-#f7-app-root *, #f7-app-root *::before, #f7-app-root *::after {
-  box-sizing: border-box;
-}
-/* 覆盖 Framework7 全局 button { width: 100% } 与 .view { z-index: 5000 } 避免破坏内联按钮和全局浮层层级 */
-#f7-app-root button {
-  width: auto;
-  max-width: 100%;
-}
-#f7-app-root .cfw-tab-item,
-#f7-app-root .cfw-seg-btn,
-#f7-app-root .cfw-sticker-cell {
-  width: 100%;
-}
-#f7-app-root .view {
-  position: static;
-  z-index: auto;
-  overflow: visible;
-  width: 100%;
-  height: auto;
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* Framework7 壳层容器 */
+button, input, textarea { font-family: inherit; }
+button:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--tg-accent);
+  outline-offset: 2px;
+}
+
+/* 极细现代滚动条 */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(127, 139, 153, 0.28); border-radius: 999px; }
+
+/* 主应用壳层 */
 .cfw-shell {
   display: flex;
   flex-direction: column;
   height: 100dvh;
   width: 100%;
   overflow: hidden;
-  background: var(--f7-page-bg-color);
+  background: var(--tg-bg);
 }
 
-/* 顶部 iOS 磨砂导航栏 */
+/* 顶栏（仅非手机聊天页、非平板双栏、非登录页时展示，彻底根治双重顶栏） */
 .cfw-navbar {
   flex: none;
-  height: calc(56px + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) 14px 0;
+  height: calc(54px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 12px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  background: var(--f7-bars-bg-color);
-  backdrop-filter: saturate(180%) blur(22px);
-  -webkit-backdrop-filter: saturate(180%) blur(22px);
-  border-bottom: 0.5px solid var(--f7-bars-border-color);
+  gap: 8px;
+  background: var(--tg-bar-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 0.5px solid var(--tg-sep);
   z-index: 40;
 }
 
@@ -133,41 +142,40 @@ html, body, #f7-app-root {
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  max-width: calc(100vw - 88px);
-  color: var(--cfw-ink);
-  transition: opacity 0.15s;
+  max-width: calc(100% - 88px);
+  color: var(--tg-ink);
+  transition: opacity 0.14s;
 }
 .cfw-acct-btn:active { opacity: 0.65; }
 
+/* 头像体系（支持 52px Telegram 会话大头像 + 6 色确定性渐变） */
 .cfw-avatar {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-weight: 700;
-  font-size: 16px;
+  font-size: 17px;
   overflow: hidden;
-  background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+  background: linear-gradient(135deg, #72d5fd 0%, #2a9ef1 100%);
   color: #fff;
-  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.22);
+  user-select: none;
 }
-.cfw-avatar.sm { width: 32px; height: 32px; font-size: 13px; }
-.cfw-avatar.lg { width: 52px; height: 52px; font-size: 20px; }
+.cfw-avatar.xs { width: 30px; height: 30px; font-size: 12px; }
+.cfw-avatar.sm { width: 36px; height: 36px; font-size: 14px; }
+.cfw-avatar.chat-lg { width: 52px; height: 52px; font-size: 20px; }
+.cfw-avatar.lg { width: 56px; height: 56px; font-size: 22px; }
 .cfw-avatar.local-av {
-  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
+  background: linear-gradient(135deg, #dff3ff 0%, #bae6fd 100%);
   color: #0369a1;
-  border: 1.5px solid rgba(2, 132, 199, 0.25);
+  border: 1px solid rgba(36, 129, 204, 0.22);
 }
-.cfw-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.cfw-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-.cfw-head-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
+.cfw-head-meta { display: flex; flex-direction: column; min-width: 0; }
 .cfw-head-meta strong {
   font-size: 16px;
   font-weight: 700;
@@ -179,32 +187,35 @@ html, body, #f7-app-root {
 }
 .cfw-head-meta small {
   font-size: 11.5px;
-  color: var(--cfw-muted);
+  color: var(--tg-muted);
   line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* 按钮体系（透明 Ghost 图标优先，消除满屏圆灰球噪点） */
 .cfw-icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   border: 0;
-  background: var(--cfw-surface-soft);
-  color: var(--cfw-ink);
+  background: transparent;
+  color: var(--tg-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   position: relative;
   flex: none;
-  transition: transform 0.12s, background 0.15s;
+  transition: transform 0.12s, background 0.14s, color 0.14s;
 }
-.cfw-icon-btn:active { transform: scale(0.92); background: var(--cfw-accent-soft); }
-.cfw-icon-btn.primary { background: var(--f7-theme-color); color: #fff; }
-.cfw-icon-btn.active { background: var(--cfw-accent-soft); color: var(--f7-theme-color); }
-.cfw-icon-btn.dimmed { opacity: 0.38; }
+.cfw-icon-btn:active { transform: scale(0.92); background: rgba(127, 139, 153, 0.16); }
+.cfw-icon-btn.soft { background: var(--tg-surface-soft); color: var(--tg-ink); }
+.cfw-icon-btn.primary { background: var(--tg-accent); color: #ffffff; }
+.cfw-icon-btn.accent-ghost { color: var(--tg-accent); }
+.cfw-icon-btn.active { color: var(--tg-accent); background: var(--tg-accent-soft); }
+.cfw-icon-btn.dimmed { opacity: 0.36; }
 .cfw-icon-btn.recording { background: #ef4444; color: #fff; animation: cfw-pulse 1.2s infinite; }
 
 @keyframes cfw-pulse {
@@ -213,16 +224,16 @@ html, body, #f7-app-root {
 }
 
 .cfw-status-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #94a3b8;
   display: inline-block;
   flex: none;
 }
 .cfw-status-dot.online,
-.cfw-status-dot.connected { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18); }
-.cfw-status-dot.local { background: #0ea5e9; box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18); }
+.cfw-status-dot.connected { background: var(--tg-online); box-shadow: 0 0 0 3px rgba(49, 181, 69, 0.2); }
+.cfw-status-dot.local { background: var(--tg-accent); box-shadow: 0 0 0 3px var(--tg-accent-soft); }
 .cfw-status-dot.connecting { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2); }
 
 .cfw-gear-btn {
@@ -232,10 +243,11 @@ html, body, #f7-app-root {
   height: 36px;
   padding: 0 11px;
   border-radius: 999px;
-  border: 0.5px solid var(--cfw-border);
-  background: var(--cfw-surface);
-  color: var(--cfw-ink);
+  border: 0.5px solid var(--tg-sep);
+  background: var(--tg-surface-soft);
+  color: var(--tg-ink);
   cursor: pointer;
+  flex: none;
 }
 .cfw-gear-btn:active { opacity: 0.72; }
 
@@ -253,30 +265,30 @@ html, body, #f7-app-root {
   display: flex;
   flex-direction: column;
 }
-
 .cfw-page-inner {
-  max-width: 960px;
+  max-width: 920px;
   margin: 0 auto;
-  padding: 12px 14px 24px;
+  padding: 12px 14px 28px;
 }
 
 /* 底部 iOS Tabbar */
 .cfw-tabbar {
   flex: none;
-  height: calc(56px + env(safe-area-inset-bottom));
-  padding: 4px 8px env(safe-area-inset-bottom);
+  height: calc(54px + env(safe-area-inset-bottom));
+  padding: 4px 6px env(safe-area-inset-bottom);
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  background: var(--f7-bars-bg-color);
-  backdrop-filter: saturate(180%) blur(22px);
-  -webkit-backdrop-filter: saturate(180%) blur(22px);
-  border-top: 0.5px solid var(--f7-bars-border-color);
+  background: var(--tg-bar-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top: 0.5px solid var(--tg-sep);
   z-index: 40;
 }
 .cfw-tab-item {
+  width: 100%;
   border: 0;
   background: transparent;
-  color: var(--cfw-muted);
+  color: var(--tg-muted);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -286,66 +298,138 @@ html, body, #f7-app-root {
   font-weight: 600;
   cursor: pointer;
   position: relative;
-  border-radius: 12px;
-  transition: color 0.15s;
+  border-radius: 10px;
+  transition: color 0.14s, transform 0.1s;
 }
-.cfw-tab-item.active { color: var(--f7-theme-color); }
+.cfw-tab-item:active { transform: scale(0.94); }
+.cfw-tab-item.active { color: var(--tg-accent); }
 .cfw-tab-badge {
   position: absolute;
-  top: 3px;
+  top: 2px;
   left: calc(50% + 6px);
-  min-width: 17px;
-  height: 17px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: #ef4444;
+  background: var(--tg-badge-red);
   color: #fff;
   font-size: 10px;
   font-weight: 700;
+  border: 2px solid var(--tg-surface);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 1px 4px rgba(239, 68, 68, 0.4);
+  font-variant-numeric: tabular-nums;
 }
 
-/* 通用搜索 + 新增顶条（Telegram 风格） */
-.cfw-search-row {
+/* Telegram 全宽会话列表 + 内嵌搜索槽 + 左滑操作 */
+.cfw-chat-list-page {
+  min-height: 100%;
+  background: var(--tg-surface);
+}
+.cfw-tg-search-wrap {
+  padding: 8px 12px 10px;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  background: var(--tg-surface);
+  border-bottom: 0.5px solid var(--tg-sep);
 }
 .cfw-search-pill {
   flex: 1;
-  height: 38px;
-  border-radius: 12px;
+  height: 36px;
+  border-radius: 18px;
   border: 0;
-  background: var(--cfw-surface);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  color: var(--cfw-muted);
-  font-size: 13.5px;
+  background: var(--tg-surface-soft);
+  color: var(--tg-muted);
+  font-size: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   cursor: pointer;
-  padding: 0 12px;
+  padding: 0 14px;
 }
-.cfw-search-pill:active { background: var(--cfw-accent-soft); color: var(--f7-theme-color); }
+.cfw-search-pill:active { opacity: 0.78; }
 
-/* iOS Inset 分组卡片列表 */
+.cfw-swipe-wrap {
+  position: relative;
+  overflow: hidden;
+  background: var(--tg-surface);
+}
+.cfw-swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.cfw-swipe-wrap.swiping .cfw-swipe-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.cfw-swipe-act {
+  border: 0;
+  color: #fff;
+  padding: 0 16px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+}
+.cfw-swipe-act.pin { background: #3390ec; }
+.cfw-swipe-act.clear { background: #e53935; }
+
+.cfw-chat-row {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  border: 0;
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  min-height: 72px;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.12s;
+}
+.cfw-chat-row.pinned { background: var(--tg-pinned-bg); }
+.cfw-chat-row.selected { background: var(--tg-selected-row); }
+.cfw-chat-row:active { background: var(--tg-selected-row); }
+.cfw-swipe-wrap:not(:last-child) .cfw-chat-row::after {
+  content: '';
+  position: absolute;
+  left: 78px;
+  right: 0;
+  bottom: 0;
+  height: 0.5px;
+  background: var(--tg-sep);
+}
+
+/* iOS Inset 分组列表（通讯录、文件、弹窗等） */
 .cfw-inset-list {
-  background: var(--cfw-surface);
+  background: var(--tg-surface);
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: var(--f7-card-box-shadow);
-  border: 0.5px solid var(--cfw-border);
+  box-shadow: var(--tg-card-shadow);
+  border: 0.5px solid var(--tg-sep);
 }
 .cfw-list-row {
-  width: 100% !important;
+  width: 100%;
   border: 0;
   background: transparent;
-  color: var(--cfw-ink);
+  color: var(--tg-ink);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -358,15 +442,14 @@ html, body, #f7-app-root {
 .cfw-list-row:not(:last-child)::after {
   content: '';
   position: absolute;
-  left: 66px;
+  left: 68px;
   right: 0;
   bottom: 0;
   height: 0.5px;
-  background: var(--cfw-border);
+  background: var(--tg-sep);
 }
 .cfw-list-row:active,
-.cfw-list-row.selected { background: var(--cfw-accent-soft); }
-.cfw-list-row.pinned { background: rgba(2, 132, 199, 0.04); }
+.cfw-list-row.selected { background: var(--tg-accent-soft); }
 
 .cfw-row-main { flex: 1; min-width: 0; }
 .cfw-row-top {
@@ -375,24 +458,32 @@ html, body, #f7-app-root {
   justify-content: space-between;
   gap: 8px;
 }
-.cfw-row-title {
-  font-size: 15px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: inline-flex;
+.cfw-row-title-wrap {
+  display: flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  flex: 1;
 }
-.cfw-row-time { font-size: 11.5px; color: var(--cfw-muted); flex: none; }
-.cfw-row-sub {
-  margin-top: 2px;
-  font-size: 13px;
-  color: var(--cfw-muted);
-  white-space: nowrap;
+.cfw-ellipsis {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cfw-row-title { font-size: 15.5px; font-weight: 600; color: var(--tg-ink); }
+.cfw-row-time {
+  font-size: 12px;
+  color: var(--tg-muted);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.cfw-row-sub {
+  margin-top: 3px;
+  font-size: 14px;
+  line-height: 1.32;
+  color: var(--tg-muted);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -403,68 +494,116 @@ html, body, #f7-app-root {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 6px;
-  background: var(--cfw-accent-soft);
-  color: var(--cfw-accent-ink);
-  font-size: 10.5px;
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent-ink);
+  font-size: 11px;
   font-weight: 600;
   flex: none;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.cfw-pill-tag.neutral {
-  background: var(--cfw-surface-soft);
-  color: var(--cfw-muted);
-}
+.cfw-pill-tag.neutral { background: var(--tg-surface-soft); color: var(--tg-muted); }
+
 .cfw-unread-pill {
-  min-width: 20px;
-  height: 20px;
+  min-width: 21px;
+  height: 21px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--f7-theme-color);
+  background: var(--tg-accent);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 空态卡片 */
+.cfw-empty-state {
+  margin: 28px auto;
+  max-width: 360px;
+  padding: 34px 24px;
+  text-align: center;
+  background: var(--tg-surface);
+  border-radius: 20px;
+  border: 0.5px solid var(--tg-sep);
+  box-shadow: var(--tg-card-shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.cfw-empty-state img { width: 72px; height: 72px; opacity: 0.78; }
+.cfw-empty-state p { margin: 0; color: var(--tg-muted); font-size: 13.5px; line-height: 1.6; }
+
+/* ═════════ Telegram 聊天详情页 ═════════ */
+.cfw-chat-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  background: var(--tg-chat-canvas);
+  isolation: isolate;
+}
+/* 极克制海洋几何矢量底纹（离线 Data URI，零网络请求） */
+.cfw-chat-wrap::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: var(--tg-pattern-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%235488b4' stroke-width='1.1' stroke-linecap='round'%3E%3Ccircle cx='24' cy='24' r='6'/%3E%3Ccircle cx='92' cy='28' r='3'/%3E%3Cpath d='M12 72 q12 -8 24 0 t24 0'/%3E%3Cpath d='M68 88 q10 -7 20 0 t20 0'/%3E%3Ccircle cx='66' cy='46' r='2'/%3E%3Cpath d='M42 18 l4 4 m0 -4 l-4 4'/%3E%3Cpath d='M98 62 l3 3 m0 -3 l-3 3'/%3E%3Ccircle cx='26' cy='102' r='4'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 150px 150px;
+}
+
+.cfw-chat-head {
+  position: relative;
+  z-index: 10;
+  flex: none;
+  min-height: calc(54px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 6px 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--tg-bar-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 0.5px solid var(--tg-sep);
+}
+.cfw-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 38px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-accent);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+}
+.cfw-back-badge {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--tg-accent);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
-}
-
-/* 空态卡片 */
-.cfw-empty-state {
-  margin: 28px auto;
-  max-width: 380px;
-  padding: 36px 24px;
-  text-align: center;
-  background: var(--cfw-surface);
-  border-radius: 20px;
-  border: 0.5px solid var(--cfw-border);
-  box-shadow: var(--f7-card-box-shadow);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-.cfw-empty-state img { width: 72px; height: 72px; opacity: 0.72; }
-.cfw-empty-state p { margin: 0; color: var(--cfw-muted); font-size: 13.5px; line-height: 1.6; }
-
-/* 聊天详情页（Telegram / iMessage 质感） */
-.cfw-chat-wrap {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  background: var(--cfw-chat-bg);
-}
-.cfw-chat-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  background: var(--f7-bars-bg-color);
-  backdrop-filter: blur(20px);
-  border-bottom: 0.5px solid var(--f7-bars-border-color);
 }
 .cfw-chat-head-info {
   flex: 1;
@@ -473,36 +612,44 @@ html, body, #f7-app-root {
   background: transparent;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   text-align: left;
-  padding: 0;
+  padding: 4px 2px;
   cursor: pointer;
-  color: var(--cfw-ink);
+  color: var(--tg-ink);
 }
 .cfw-chat-head-info h2 {
   margin: 0;
   font-size: 15.5px;
   font-weight: 700;
+  line-height: 1.22;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .cfw-chat-head-info p {
   margin: 1px 0 0;
-  font-size: 11.5px;
-  color: var(--cfw-muted);
+  font-size: 12px;
+  color: var(--tg-muted);
   display: flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.cfw-chat-head-info p.typing { color: var(--tg-accent-ink); font-weight: 500; }
+
 .cfw-chat-search {
+  position: relative;
+  z-index: 9;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
-  background: var(--cfw-surface);
-  border-bottom: 0.5px solid var(--cfw-border);
+  background: var(--tg-surface);
+  border-bottom: 0.5px solid var(--tg-sep);
 }
 .cfw-chat-search input {
   flex: 1;
@@ -510,299 +657,439 @@ html, body, #f7-app-root {
   border: 0;
   background: transparent;
   outline: none;
-  color: var(--cfw-ink);
-  font-size: 13.5px;
+  color: var(--tg-ink);
+  font-size: 14px;
 }
-.cfw-chat-search span { font-size: 11.5px; color: var(--cfw-muted); white-space: nowrap; }
+.cfw-chat-search span { font-size: 12px; color: var(--tg-muted); white-space: nowrap; }
 
 .cfw-msg-scroll {
+  position: relative;
+  z-index: 2;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 12px 14px;
+  padding: 8px 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-.cfw-date-divider {
-  align-self: center;
-  margin: 6px 0 4px;
-  padding: 3px 12px;
-  border-radius: 999px;
-  background: rgba(100, 116, 139, 0.14);
-  color: var(--cfw-muted);
-  font-size: 11px;
-  font-weight: 600;
 }
 
+.cfw-date-divider {
+  align-self: center;
+  position: sticky;
+  top: 6px;
+  z-index: 4;
+  margin: 10px 0 6px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: var(--tg-date-pill);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+/* 消息分组与气泡（动态圆角 + 真实 SVG 尾巴 + 内嵌时间戳） */
 .cfw-msg-row {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
-  max-width: 84%;
+  gap: 6px;
+  max-width: 82%;
+  margin-top: 9px;
+  animation: cfw-msg-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
+.cfw-msg-row.group-cont { margin-top: 2px; }
 .cfw-msg-row.me {
   align-self: flex-end;
   flex-direction: row-reverse;
 }
-.cfw-msg-col {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 0;
+@keyframes cfw-msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
-.cfw-msg-row.me .cfw-msg-col { align-items: flex-end; }
 
 .cfw-bubble {
-  padding: 9px 13px;
-  border-radius: 18px 18px 18px 5px;
-  background: var(--cfw-bubble-recv-bg);
-  color: var(--cfw-bubble-recv-text);
-  font-size: 14.5px;
-  line-height: 1.48;
+  position: relative;
+  padding: 7px 11px 8px;
+  border-radius: 16px;
+  background: var(--tg-bubble-recv);
+  color: var(--tg-bubble-recv-ink);
+  font-size: 15px;
+  line-height: 1.4;
   word-break: break-word;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--tg-bubble-shadow);
   cursor: pointer;
 }
 .cfw-msg-row.me .cfw-bubble {
-  border-radius: 18px 18px 5px 18px;
-  background: var(--cfw-bubble-sent-bg);
-  color: var(--cfw-bubble-sent-text);
-  box-shadow: 0 3px 12px rgba(2, 132, 199, 0.22);
+  background: var(--tg-bubble-sent-grad);
+  color: var(--tg-bubble-sent-ink);
 }
+
+/* Telegram 动态分组圆角 */
+.cfw-msg-row:not(.me).pos-single .cfw-bubble { border-radius: 16px 16px 16px 3px; }
+.cfw-msg-row:not(.me).pos-first .cfw-bubble  { border-radius: 16px 16px 16px 5px; }
+.cfw-msg-row:not(.me).pos-mid .cfw-bubble    { border-radius: 5px 16px 16px 5px; }
+.cfw-msg-row:not(.me).pos-last .cfw-bubble   { border-radius: 5px 16px 16px 3px; }
+
+.cfw-msg-row.me.pos-single .cfw-bubble { border-radius: 16px 16px 3px 16px; }
+.cfw-msg-row.me.pos-first .cfw-bubble  { border-radius: 16px 16px 5px 16px; }
+.cfw-msg-row.me.pos-mid .cfw-bubble    { border-radius: 16px 5px 5px 16px; }
+.cfw-msg-row.me.pos-last .cfw-bubble   { border-radius: 16px 5px 3px 16px; }
+
+/* 贝塞尔气泡小尾巴（仅每组最后一条非贴纸/非纯图气泡） */
+.cfw-tail {
+  position: absolute;
+  bottom: 0;
+  width: 9px;
+  height: 16px;
+  pointer-events: none;
+}
+.cfw-msg-row:not(.me) .cfw-tail { left: -6px; color: var(--tg-bubble-recv); }
+.cfw-msg-row.me .cfw-tail { right: -6px; color: var(--tg-bubble-sent); transform: scaleX(-1); }
+
 .cfw-bubble.sticker-only {
   padding: 2px;
   background: transparent !important;
   box-shadow: none !important;
+  border-radius: 16px !important;
 }
 .cfw-bubble.media-only {
-  padding: 3px;
+  padding: 2px;
   background: transparent !important;
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14) !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16) !important;
   border-radius: 15px !important;
   overflow: hidden;
 }
 .cfw-bubble .sticker-img {
-  width: 132px;
-  height: 132px;
+  width: 136px;
+  height: 136px;
   display: block;
   object-fit: contain;
   border-radius: 16px;
-  filter: drop-shadow(0 5px 12px rgba(15, 23, 42, 0.14));
+  filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.14));
 }
 .cfw-bubble .msg-media-img {
   display: block;
-  max-width: 230px;
-  max-height: 280px;
-  border-radius: 12px;
+  max-width: 240px;
+  max-height: 290px;
+  border-radius: 13px;
   object-fit: cover;
   cursor: zoom-in;
 }
+
+/* 气泡内嵌时间与 SVG 双勾 */
+.cfw-meta-spacer {
+  display: inline-block;
+  width: 46px;
+  height: 1px;
+  vertical-align: bottom;
+}
+.cfw-msg-row.me .cfw-meta-spacer { width: 64px; }
+
 .cfw-msg-meta {
-  display: flex;
+  position: absolute;
+  right: 9px;
+  bottom: 5px;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  margin-top: 3px;
-  padding: 0 4px;
-  font-size: 10.5px;
-  color: var(--cfw-muted);
-}
-.cfw-more-dots {
-  border: 0;
-  background: transparent;
-  color: var(--cfw-muted);
-  cursor: pointer;
-  padding: 0 4px;
-  font-size: 13px;
+  gap: 3px;
+  font-size: 11px;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  color: var(--tg-bubble-recv-meta);
 }
+.cfw-msg-row.me .cfw-msg-meta { color: var(--tg-bubble-sent-meta); }
+.cfw-msg-meta.inline-foot {
+  position: static;
+  margin-left: auto;
+  padding-left: 6px;
+}
+.cfw-bubble.sticker-only .cfw-msg-meta,
+.cfw-bubble.media-only .cfw-msg-meta {
+  right: 6px;
+  bottom: 6px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #ffffff;
+}
+
+/* 引用块（圆头色条 + 单行省略） */
 .cfw-quote-box {
-  padding: 5px 8px;
+  position: relative;
+  padding: 4px 8px 4px 10px;
   margin-bottom: 6px;
-  border-left: 2.5px solid var(--f7-theme-color);
-  background: rgba(2, 132, 199, 0.08);
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: 7px;
+  background: rgba(36, 129, 204, 0.09);
+  max-width: 100%;
+  overflow: hidden;
 }
-.cfw-msg-row.me .cfw-quote-box {
-  background: rgba(255, 255, 255, 0.16);
-  border-left-color: #e0f2fe;
+.cfw-quote-box::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--tg-accent);
 }
-.cfw-react-row {
+.cfw-msg-row.me .cfw-quote-box { background: rgba(255, 255, 255, 0.14); }
+.cfw-msg-row.me .cfw-quote-box::before { background: rgba(255, 255, 255, 0.85); }
+.cfw-quote-nick { font-weight: 600; font-size: 12px; color: var(--tg-accent-ink); line-height: 1.25; }
+.cfw-msg-row.me .cfw-quote-nick { color: #e0f2fe; }
+.cfw-quote-text {
+  font-size: 12.5px;
+  line-height: 1.3;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 反应胶囊 + 时间同行右贴 */
+.cfw-bubble-foot {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
   margin-top: 5px;
 }
 .cfw-react-pill {
-  padding: 1px 7px;
+  border: 0;
+  height: 24px;
+  padding: 0 8px;
   border-radius: 999px;
-  font-size: 11px;
-  background: rgba(15, 23, 42, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(36, 129, 204, 0.12);
+  color: var(--tg-accent-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
 }
-.cfw-msg-row.me .cfw-react-pill { background: rgba(255, 255, 255, 0.2); }
+.cfw-react-pill.mine { background: var(--tg-accent); color: #fff; }
+.cfw-msg-row.me .cfw-react-pill { background: rgba(255, 255, 255, 0.2); color: #fff; }
+.cfw-msg-row.me .cfw-react-pill.mine { background: #ffffff; color: #24507a; }
 
-/* 底部输入栏 + 表情抽屉 */
+/* ═════════ Telegram 悬浮智能输入栏 ═════════ */
 .cfw-reply-bar {
+  position: relative;
+  z-index: 8;
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 7px 14px;
-  background: var(--cfw-surface);
-  border-top: 0.5px solid var(--cfw-border);
+  background: var(--tg-surface);
+  border-top: 0.5px solid var(--tg-sep);
   font-size: 12.5px;
-  color: var(--cfw-muted);
+  color: var(--tg-muted);
 }
 .cfw-composer {
+  position: relative;
+  z-index: 8;
   flex: none;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 7px;
-  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
-  background: var(--f7-bars-bg-color);
-  backdrop-filter: blur(20px);
-  border-top: 0.5px solid var(--f7-bars-border-color);
+  padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  background: transparent;
 }
-.cfw-composer input {
+.cfw-composer.drawer-open { padding-bottom: 6px; }
+.cfw-composer-pill {
   flex: 1;
   min-width: 0;
-  height: 38px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 0.5px solid var(--cfw-border);
-  background: var(--cfw-surface);
-  color: var(--cfw-ink);
-  font-size: 14.5px;
+  min-height: 42px;
+  padding: 2px 4px 2px 6px;
+  border-radius: 22px;
+  background: var(--tg-surface);
+  border: 0.5px solid var(--tg-sep);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.cfw-composer-pill input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-size: 15px;
   outline: none;
 }
-.cfw-composer input:focus { border-color: var(--f7-theme-color); }
+.cfw-composer-pill input::placeholder { color: var(--tg-muted); }
 
-.cfw-sticker-drawer {
+.cfw-send-orb {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--tg-accent);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
   flex: none;
-  background: var(--cfw-surface);
-  border-top: 0.5px solid var(--cfw-border);
-  padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+  box-shadow: 0 2px 10px rgba(36, 129, 204, 0.3);
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s;
+}
+.cfw-send-orb:active { transform: scale(0.92); }
+.cfw-send-orb.mic-idle {
+  background: var(--tg-surface);
+  color: var(--tg-muted);
+  border: 0.5px solid var(--tg-sep);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+}
+.cfw-send-orb.recording { background: #ef4444; color: #fff; animation: cfw-pulse 1.2s infinite; }
+
+/* 无框 5 列 Telegram 贴纸面板 */
+.cfw-sticker-drawer {
+  position: relative;
+  z-index: 8;
+  flex: none;
+  height: min(36dvh, 286px);
+  display: flex;
+  flex-direction: column;
+  background: var(--tg-surface);
+  border-top: 0.5px solid var(--tg-sep);
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
 }
 .cfw-sticker-tabs {
+  flex: none;
   display: flex;
-  gap: 6px;
+  gap: 4px;
   margin-bottom: 8px;
+  border-bottom: 0.5px solid var(--tg-sep);
+  padding-bottom: 6px;
 }
-.cfw-chip-btn {
-  border: 0.5px solid var(--cfw-border);
-  background: var(--cfw-surface-soft);
-  color: var(--cfw-muted);
-  padding: 5px 12px;
+.cfw-sticker-tab {
+  border: 0;
+  background: transparent;
+  color: var(--tg-muted);
+  padding: 5px 11px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  white-space: nowrap;
+  gap: 5px;
 }
-.cfw-chip-btn.active {
-  background: var(--cfw-accent-soft);
-  color: var(--f7-theme-color);
-  border-color: rgba(2, 132, 199, 0.3);
-}
+.cfw-sticker-tab.active { background: var(--tg-accent-soft); color: var(--tg-accent-ink); }
 .cfw-sticker-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  max-height: 196px;
-  overflow-y: auto;
+  gap: 6px;
+  align-content: start;
 }
 .cfw-emoji-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
   grid-template-columns: repeat(8, 1fr);
-  gap: 4px;
-  max-height: 176px;
-  overflow-y: auto;
+  gap: 2px;
+  align-content: start;
 }
 .cfw-sticker-cell {
   position: relative;
-  border: 0.5px solid var(--cfw-border);
-  background: var(--cfw-surface-soft);
-  border-radius: 13px;
-  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  border-radius: 14px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  justify-content: center;
   cursor: pointer;
-  color: var(--cfw-ink);
+  color: var(--tg-ink);
+  transition: transform 0.12s, background 0.12s;
 }
-.cfw-sticker-cell:active { transform: scale(0.95); background: var(--cfw-accent-soft); }
-.cfw-sticker-cell img { width: 60px; height: 60px; object-fit: contain; border-radius: 10px; }
-.cfw-sticker-cell small { font-size: 10px; color: var(--cfw-muted); max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfw-sticker-cell:active { transform: scale(0.92); background: var(--tg-accent-soft); }
+.cfw-sticker-cell img { width: 68px; height: 68px; object-fit: contain; border-radius: 12px; }
 .cfw-sticker-del {
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 19px;
-  height: 19px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   border: 0;
-  background: rgba(15, 23, 42, 0.72);
+  background: rgba(15, 23, 42, 0.76);
   color: #fff;
-  font-size: 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
 }
 
-/* iOS Segmented 控件 */
+/* iOS Segmented 控件（深色高对比轨道） */
 .cfw-segmented {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   padding: 3px;
   border-radius: 11px;
-  background: rgba(118, 118, 128, 0.12);
+  background: var(--tg-seg-track);
+  border: 0.5px solid var(--tg-sep);
   margin-bottom: 12px;
 }
 .cfw-seg-btn {
+  width: 100%;
   border: 0;
   background: transparent;
-  color: var(--cfw-muted);
-  font-size: 12.5px;
+  color: var(--tg-muted);
+  font-size: 13px;
   font-weight: 600;
-  padding: 6px 8px;
+  padding: 7px 8px;
   border-radius: 8.5px;
   cursor: pointer;
-  transition: all 0.15s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.14s, color 0.14s;
 }
 .cfw-seg-btn.active {
-  background: var(--cfw-surface);
-  color: var(--cfw-ink);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+  background: var(--tg-seg-active);
+  color: var(--tg-ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
 }
 
-/* 卡片与表单通用规范 */
+/* 卡片、筛选芯片、按钮、表单 */
 .cfw-card {
-  background: var(--cfw-surface);
+  background: var(--tg-surface);
   border-radius: 16px;
-  border: 0.5px solid var(--cfw-border);
-  box-shadow: var(--f7-card-box-shadow);
+  border: 0.5px solid var(--tg-sep);
+  box-shadow: var(--tg-card-shadow);
   padding: 15px;
 }
 .cfw-section-title {
   margin: 14px 4px 7px;
   font-size: 12px;
   font-weight: 700;
-  color: var(--cfw-muted);
+  color: var(--tg-muted);
   letter-spacing: 0.02em;
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 .cfw-info-list {
-  background: var(--cfw-surface-soft);
+  background: var(--tg-surface-soft);
   border-radius: 12px;
   overflow: hidden;
 }
@@ -812,20 +1099,41 @@ html, body, #f7-app-root {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  font-size: 13px;
-  border-bottom: 0.5px solid var(--cfw-border);
+  font-size: 13.5px;
+  border-bottom: 0.5px solid var(--tg-sep);
 }
 .cfw-info-row:last-child { border-bottom: 0; }
-.cfw-info-row span:first-child { color: var(--cfw-muted); flex: none; }
+.cfw-info-row span:first-child { color: var(--tg-muted); flex: none; }
 .cfw-info-row span:last-child { text-align: right; word-break: break-all; font-weight: 500; }
 
+.cfw-chip-btn {
+  border: 0.5px solid var(--tg-sep);
+  background: var(--tg-surface);
+  color: var(--tg-muted);
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex: none;
+}
+.cfw-chip-btn.active {
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent-ink);
+  border-color: rgba(51, 144, 236, 0.35);
+}
+
 .cfw-btn {
-  border: 0.5px solid var(--cfw-border);
-  background: var(--cfw-surface-soft);
-  color: var(--cfw-ink);
-  border-radius: 11px;
-  padding: 9px 14px;
-  font-size: 13px;
+  border: 0.5px solid var(--tg-sep);
+  background: var(--tg-surface-soft);
+  color: var(--tg-ink);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
@@ -835,31 +1143,37 @@ html, body, #f7-app-root {
   transition: opacity 0.12s, transform 0.1s;
 }
 .cfw-btn:active { opacity: 0.78; transform: scale(0.98); }
-.cfw-btn.primary { background: var(--f7-theme-color); color: #fff; border-color: transparent; }
-.cfw-btn.danger { background: rgba(239, 68, 68, 0.1); color: #ef4444; border-color: transparent; }
-.cfw-btn.success { background: rgba(34, 197, 94, 0.12); color: #16a34a; border-color: transparent; }
-.cfw-btn.full { width: 100% !important; }
+.cfw-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.cfw-btn.primary { background: var(--tg-accent); color: #ffffff; border-color: transparent; }
+.cfw-btn.danger { background: var(--tg-danger-soft); color: var(--tg-danger); border-color: transparent; }
+.cfw-btn.success { background: var(--tg-success-soft); color: var(--tg-success); border-color: transparent; }
+.cfw-btn.ghost { background: transparent; border-color: transparent; color: var(--tg-accent-ink); }
+.cfw-btn.full { width: 100%; }
 .cfw-btn.sm { padding: 7px 11px; font-size: 12.5px; border-radius: 10px; }
 
-.cfw-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
-.cfw-field label { font-size: 12px; font-weight: 600; color: var(--cfw-muted); }
+.cfw-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
+.cfw-field label { font-size: 12.5px; font-weight: 600; color: var(--tg-muted); }
 .cfw-field input,
 .cfw-field textarea {
   width: 100%;
-  box-sizing: border-box;
-  border: 0.5px solid var(--cfw-border);
-  background: var(--cfw-surface-soft);
-  color: var(--cfw-ink);
+  border: 1px solid var(--tg-sep);
+  background: var(--tg-surface-soft);
+  color: var(--tg-ink);
   border-radius: 12px;
-  padding: 10px 12px;
-  font-size: 14px;
-  font-family: inherit;
+  padding: 11px 13px;
+  font-size: 14.5px;
   outline: none;
+  transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
 }
 .cfw-field input:focus,
-.cfw-field textarea:focus { border-color: var(--f7-theme-color); background: var(--cfw-surface); }
+.cfw-field textarea:focus {
+  border-color: var(--tg-accent);
+  background: var(--tg-surface);
+  box-shadow: 0 0 0 3px var(--tg-accent-soft);
+}
+.cfw-field small { font-size: 11.5px; color: var(--tg-muted); line-height: 1.4; }
 
-/* 文件网格与列表 */
+/* 文件传输进度条与网格 */
 .cfw-scroll-strip {
   display: flex;
   gap: 7px;
@@ -868,78 +1182,78 @@ html, body, #f7-app-root {
   scrollbar-width: none;
 }
 .cfw-scroll-strip::-webkit-scrollbar { display: none; }
+.cfw-progress {
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--tg-surface-soft);
+  overflow: hidden;
+}
+.cfw-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tg-accent);
+  transition: width 0.2s;
+}
 .cfw-file-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 .cfw-file-tile {
-  background: var(--cfw-surface);
+  background: var(--tg-surface);
   border-radius: 15px;
-  border: 0.5px solid var(--cfw-border);
-  box-shadow: var(--f7-card-box-shadow);
+  border: 0.5px solid var(--tg-sep);
+  box-shadow: var(--tg-card-shadow);
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 .cfw-file-tile-media {
   aspect-ratio: 4/3;
-  background: var(--cfw-surface-soft);
+  background: var(--tg-surface-soft);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--f7-theme-color);
+  color: var(--tg-accent-ink);
   overflow: hidden;
   cursor: pointer;
 }
 .cfw-file-tile-media img { width: 100%; height: 100%; object-fit: cover; }
 
-/* 侧边栏与弹窗（Framework7 风格平滑遮罩与表单） */
+/* 抽屉与底部 Sheet + Vue 进退场转场 */
 .cfw-backdrop {
   position: fixed;
   inset: 0;
   z-index: 12000;
-  background: rgba(15, 23, 42, 0.44);
+  background: rgba(8, 15, 28, 0.48);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  animation: cfw-fade 0.18s ease;
 }
-.cfw-backdrop.left {
-  align-items: stretch;
-  justify-content: flex-start;
-}
-.cfw-backdrop.center {
-  align-items: center;
-  padding: 18px;
-}
-@keyframes cfw-fade { from { opacity: 0; } to { opacity: 1; } }
+.cfw-backdrop.left { align-items: stretch; justify-content: flex-start; }
+.cfw-backdrop.center { align-items: center; padding: 18px; }
+.cfw-backdrop.hidden { display: none; }
 
 .cfw-drawer {
   width: min(84vw, 330px);
   height: 100%;
-  background: var(--f7-page-bg-color);
+  background: var(--tg-bg);
   padding: calc(16px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom));
-  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  box-shadow: 12px 0 36px rgba(15, 23, 42, 0.22);
-  animation: cfw-slide-right 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.26);
 }
-@keyframes cfw-slide-right { from { transform: translateX(-28px); opacity: 0.5; } to { transform: none; opacity: 1; } }
-
 .cfw-sheet {
   width: min(100%, 480px);
   max-height: 86dvh;
   overflow-y: auto;
-  background: var(--cfw-surface);
+  background: var(--tg-surface);
   border-radius: 22px 22px 0 0;
   padding: 10px 16px calc(20px + env(safe-area-inset-bottom));
-  box-sizing: border-box;
-  box-shadow: 0 -10px 36px rgba(15, 23, 42, 0.22);
-  animation: cfw-slide-up 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.24);
 }
 .cfw-sheet-handle {
   width: 38px;
@@ -948,8 +1262,6 @@ html, body, #f7-app-root {
   background: rgba(148, 163, 184, 0.45);
   margin: 0 auto 12px;
 }
-@keyframes cfw-slide-up { from { transform: translateY(28px); opacity: 0.5; } to { transform: none; opacity: 1; } }
-
 .cfw-sheet-head {
   display: flex;
   align-items: center;
@@ -958,66 +1270,91 @@ html, body, #f7-app-root {
 }
 .cfw-sheet-head h3 { margin: 0; font-size: 17px; font-weight: 700; }
 
-/* Toast 悬浮胶囊 */
+/* Vue Transition 动效 */
+.fade-enter-active, .fade-leave-active { transition: opacity 0.18s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+.drawer-enter-active, .drawer-leave-active { transition: opacity 0.2s ease; }
+.drawer-enter-active .cfw-drawer, .drawer-leave-active .cfw-drawer { transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.drawer-enter-from, .drawer-leave-to { opacity: 0; }
+.drawer-enter-from .cfw-drawer, .drawer-leave-to .cfw-drawer { transform: translateX(-100%); }
+.sheet-enter-active, .sheet-leave-active { transition: opacity 0.18s ease; }
+.sheet-enter-active .cfw-sheet, .sheet-leave-active .cfw-sheet { transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.sheet-enter-from, .sheet-leave-to { opacity: 0; }
+.sheet-enter-from .cfw-sheet, .sheet-leave-to .cfw-sheet { transform: translateY(48px); }
+
+/* 底部悬浮单条 Toast（绝不遮挡顶部导航、搜索栏或抽屉！） */
 .cfw-toast-stack {
   position: fixed;
-  top: calc(64px + env(safe-area-inset-top));
+  bottom: calc(68px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   z-index: 15000;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
   pointer-events: none;
   max-width: calc(100vw - 28px);
 }
 .cfw-toast-pill {
+  pointer-events: auto;
+  cursor: pointer;
   padding: 9px 16px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.9);
+  border-radius: 12px;
+  background: rgba(23, 33, 43, 0.94);
   color: #fff;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.25);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
   backdrop-filter: blur(12px);
   text-align: center;
+  line-height: 1.38;
 }
-.cfw-toast-pill.err { background: rgba(220, 38, 38, 0.94); }
+.cfw-toast-pill.err { background: rgba(220, 38, 38, 0.95); }
 
-/* 平板响应适配（双栏聊天 + 双栏通讯录 + 居中弹框 + 4 列文件网格） */
-.cfw-split-chat {
+/* 平板全屏双栏（>=820px：左栏承载 56px 顶栏+会话列表+独立底部 Tabbar，右栏 56px 顶栏完美齐平 + 贴底输入栏） */
+.cfw-tablet-split {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: 336px minmax(0, 1fr);
   height: 100%;
-  min-height: 0;
-  max-width: 1180px;
-  margin: 0 auto;
   width: 100%;
+  min-height: 0;
 }
-.cfw-split-left {
-  border-right: 0.5px solid var(--cfw-border);
-  overflow-y: auto;
-  padding: 12px;
-  background: var(--f7-page-bg-color);
+.cfw-tablet-left {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--tg-surface);
+  border-right: 0.5px solid var(--tg-sep);
 }
-.cfw-split-right {
+.cfw-tablet-right {
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.cfw-tablet-left-head {
+  flex: none;
+  height: 54px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 0.5px solid var(--tg-sep);
+}
+.cfw-tablet-left-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .cfw-contacts-grid { display: block; }
 @media (min-width: 700px) {
   .cfw-file-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .cfw-backdrop:not(.left) { align-items: center; padding: 24px; }
-  .cfw-sheet { border-radius: 22px; }
+  .cfw-sheet { border-radius: 20px; }
 }
 @media (min-width: 780px) {
   .cfw-contacts-grid.has-detail {
     display: grid;
-    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+    grid-template-columns: minmax(290px, 340px) minmax(0, 1fr);
     gap: 16px;
     align-items: start;
   }

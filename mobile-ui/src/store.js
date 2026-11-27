@@ -4,9 +4,9 @@ export const uiStore = reactive({
   tick: 0,
   theme: 'paper', // 'paper' | 'deep'
   width: typeof window !== 'undefined' ? window.innerWidth : 390,
-  modal: null, // { type: string, payload?: any }
+  modal: null,
   panelOpen: false,
-  toasts: [],
+  toast: null, // 单条替换胶囊，绝不堆叠遮挡导航或正文
   lightboxSrc: null,
   searchLoading: false,
   searchError: '',
@@ -14,13 +14,11 @@ export const uiStore = reactive({
   devicesLoading: false,
   devicesError: '',
   localSearchQuery: '',
-  friendAddStatus: '',
-  friendAddBusy: false,
-  joinBusy: false,
-  bootstrapBusy: false,
   voiceRecording: false,
   replyTo: null
 });
+
+let toastTimer = null;
 
 export function eng() {
   return window.CFWEngine || null;
@@ -36,25 +34,26 @@ export function bumpUI() {
 }
 
 export function showUiToast(text, isError = false) {
+  clearTimeout(toastTimer);
   const id = Date.now() + Math.random();
-  uiStore.toasts.push({ id, text: String(text || ''), isError: !!isError });
-  if (uiStore.toasts.length > 2) uiStore.toasts.shift();
-  setTimeout(() => {
-    const idx = uiStore.toasts.findIndex(t => t.id === id);
-    if (idx >= 0) uiStore.toasts.splice(idx, 1);
-  }, 2600);
+  uiStore.toast = { id, text: String(text || ''), isError: !!isError };
+  toastTimer = setTimeout(() => {
+    if (uiStore.toast && uiStore.toast.id === id) uiStore.toast = null;
+  }, isError ? 3000 : 1900);
+}
+
+export function clearUiToast() {
+  clearTimeout(toastTimer);
+  uiStore.toast = null;
 }
 
 export function openUiModal(type, payload = {}) {
+  if (uiStore.toast && !uiStore.toast.isError) clearUiToast();
   if (type === 'account-drawer') {
     uiStore.panelOpen = true;
     return;
   }
   uiStore.modal = { type, payload };
-  uiStore.friendAddStatus = '';
-  uiStore.friendAddBusy = false;
-  uiStore.joinBusy = false;
-  uiStore.bootstrapBusy = false;
   uiStore.searchError = '';
   uiStore.localSearchQuery = '';
   if (type === 'devices') loadDevices();
@@ -82,8 +81,30 @@ export async function loadDevices() {
   }
 }
 
+// Telegram 6 色确定性渐变头像色板
+const AVATAR_GRADIENTS = [
+  'linear-gradient(135deg, #ff885e 0%, #ff516a 100%)',
+  'linear-gradient(135deg, #ffcd6a 0%, #ffa85c 100%)',
+  'linear-gradient(135deg, #82b1ff 0%, #665fff 100%)',
+  'linear-gradient(135deg, #a0de7e 0%, #54cb68 100%)',
+  'linear-gradient(135deg, #53edd6 0%, #28c9b7 100%)',
+  'linear-gradient(135deg, #72d5fd 0%, #2a9ef1 100%)'
+];
+
+export function avatarGradient(seed) {
+  const str = String(seed || '0');
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
+  return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+}
+
 if (typeof window !== 'undefined') {
+  let rafId = 0;
   window.addEventListener('resize', () => {
-    uiStore.width = window.innerWidth;
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      uiStore.width = window.innerWidth;
+    });
   });
 }

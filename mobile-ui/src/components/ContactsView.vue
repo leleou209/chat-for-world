@@ -1,12 +1,12 @@
 <template>
   <div id="view-contacts" class="view active" data-view="contacts">
     <div class="cfw-page-inner">
-      <div class="cfw-search-row">
+      <div class="cfw-tg-search-wrap" style="border-radius:14px;border:0.5px solid var(--tg-sep);margin-bottom:12px">
         <button class="cfw-search-pill" type="button" data-action="open-search" @click="openSearch">
           <Search :size="15" /> 搜索{{ isLocal ? '本地联系人' : '当前服务器成员' }}
         </button>
-        <button class="cfw-icon-btn primary" type="button" data-action="add-contact" aria-label="添加" @click="openAdd">
-          <Plus :size="18" />
+        <button class="cfw-icon-btn accent-ghost" type="button" data-action="add-contact" aria-label="添加联系人" @click="openAdd">
+          <UserPlus :size="20" :stroke-width="1.9" />
         </button>
       </div>
 
@@ -35,20 +35,20 @@
             :data-contact="f.id"
             @click="selectContact(f.id)"
           >
-            <div class="cfw-avatar">
+            <div class="cfw-avatar" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
               <img v-if="f.whale" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
               <span v-else>{{ initialOf(displayName(f)) }}</span>
             </div>
             <div class="cfw-row-main">
               <div class="cfw-row-top">
-                <span class="cfw-row-title">
-                  {{ displayName(f) }}
+                <span class="cfw-row-title-wrap">
+                  <span class="cfw-row-title cfw-ellipsis">{{ displayName(f) }}</span>
                   <span v-if="f.selfDevice" class="cfw-pill-tag">自有设备</span>
                 </span>
-                <ChevronRight :size="16" style="color:var(--cfw-muted);flex:none" />
+                <ChevronRight :size="16" style="color:var(--tg-muted);flex:none" />
               </div>
               <div class="cfw-row-sub">
-                <span style="display:inline-flex;align-items:center;gap:5px;overflow:hidden;text-overflow:ellipsis">
+                <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
                   <span class="cfw-status-dot" :class="{ online: f.online }"></span>
                   {{ f.group ? (f.members?.length || 0) + 1 + ' 人' : (f.online ? (f.mode || '在线') : '离线') }}
                   <template v-if="f.sign"> · {{ f.sign }}</template>
@@ -62,13 +62,13 @@
           <div class="cfw-section-title">联系人档案</div>
           <article class="cfw-card detail-card">
             <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
-              <div class="cfw-avatar lg">
+              <div class="cfw-avatar lg" :style="selected.whale ? {} : { background: avatarGradient(selected.id) }">
                 <img v-if="selected.whale" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
                 <span v-else>{{ initialOf(displayName(selected)) }}</span>
               </div>
               <div style="min-width:0;flex:1">
-                <h2 style="margin:0;font-size:18px;font-weight:800">{{ displayName(selected) }}</h2>
-                <p style="margin:3px 0 0;font-size:12.5px;color:var(--cfw-muted);display:flex;align-items:center;gap:5px">
+                <h2 class="cfw-ellipsis" style="margin:0;font-size:18px;font-weight:800">{{ displayName(selected) }}</h2>
+                <p style="margin:3px 0 0;font-size:12.5px;color:var(--tg-muted);display:flex;align-items:center;gap:5px">
                   <span class="cfw-status-dot" :class="{ online: selected.online }"></span>
                   {{ selected.group ? '群聊 · ' + ((selected.members?.length || 0) + 1) + ' 人' : (selected.online ? selected.mode : '离线') }}
                 </p>
@@ -77,13 +77,13 @@
 
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
               <button class="cfw-btn primary sm" type="button" :data-chat="selected.id" @click="openChat(selected.id)">
-                <MessageCircle :size="14" /> 发消息
+                <MessageCircle :size="15" /> 发消息
               </button>
               <button v-if="!selected.group" class="cfw-btn sm" type="button" :data-space="selected.id" @click="openSpace(selected.id)">
-                <Sparkles :size="14" /> 查看空间
+                <Sparkles :size="15" /> 查看空间
               </button>
               <button class="cfw-btn sm" type="button" :data-file-session="selected.id" @click="openFiles(selected.id)">
-                <FolderOpen :size="14" /> 会话文件
+                <FolderOpen :size="15" /> 会话文件
               </button>
               <button
                 v-if="!selected.group && !isLocal && selected.fp && alreadyLocal(selected)"
@@ -93,7 +93,7 @@
                 :data-fp="selected.fp"
                 @click="openInLocal(selected.fp)"
               >
-                <ShieldCheck :size="14" /> 已在本地 ✓ · 去直连
+                <ShieldCheck :size="15" /> 已在本地 · 去直连
               </button>
               <button
                 v-else-if="!selected.group && !isLocal && selected.fp"
@@ -103,7 +103,7 @@
                 :data-fp="selected.fp"
                 @click="promote(selected.fp)"
               >
-                <UserPlus :size="14" /> 加入本地账户
+                <UserPlus :size="15" /> 加入本地账户
               </button>
               <button
                 v-if="!selected.group"
@@ -144,14 +144,16 @@
                 </div>
                 <div class="cfw-info-row">
                   <span>本地指纹（fp）</span>
-                  <span
-                    style="font-family:monospace;font-size:11.5px;color:var(--f7-theme-color);cursor:pointer"
+                  <button
+                    type="button"
+                    style="border:0;background:transparent;padding:0;font-family:monospace;font-size:12px;color:var(--tg-accent-ink);cursor:pointer;text-align:right;word-break:break-all"
                     data-action="copy-fp"
                     :data-fp="selected.fp || ''"
+                    title="点击复制指纹"
                     @click="copyFp(selected.fp)"
                   >
                     {{ selected.fp || '未交换' }}
-                  </span>
+                  </button>
                 </div>
               </div>
 
@@ -173,12 +175,12 @@
 
               <div class="cfw-section-title">空间动态</div>
               <div v-if="(selected.space?.posts || []).length" style="display:flex;flex-direction:column;gap:8px">
-                <div v-for="(p, i) in selected.space.posts" :key="i" style="padding:10px 12px;border-radius:12px;background:var(--cfw-surface-soft);font-size:13px">
+                <div v-for="(p, i) in selected.space.posts" :key="i" style="padding:10px 12px;border-radius:12px;background:var(--tg-surface-soft);font-size:13.5px;white-space:pre-wrap;word-break:break-word">
                   <div>{{ p.text }}</div>
-                  <small style="color:var(--cfw-muted);font-size:11px">{{ p.t }}</small>
+                  <small style="color:var(--tg-muted);font-size:11px">{{ p.t }}</small>
                 </div>
               </div>
-              <div v-else style="text-align:center;padding:12px;color:var(--cfw-muted);font-size:12.5px">还没有动态</div>
+              <div v-else style="text-align:center;padding:12px;color:var(--tg-muted);font-size:12.5px">还没有动态</div>
             </template>
           </article>
         </div>
@@ -193,9 +195,9 @@
 </template>
 
 <script setup>
-import { computed, nextTick } from 'vue';
-import { ChevronRight, FolderOpen, MessageCircle, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus } from 'lucide-vue-next';
-import { bumpUI, eng, uiStore } from '../store';
+import { computed, nextTick, watchEffect } from 'vue';
+import { ChevronRight, FolderOpen, MessageCircle, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus } from 'lucide-vue-next';
+import { avatarGradient, bumpUI, eng, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');
@@ -218,15 +220,21 @@ const selected = computed(() => {
   void uiStore.tick;
   const list = filteredList.value;
   const hit = list.find(f => f.id === state.value.contactId) || list[0] || null;
-  if (eng()?.state) eng().state.contactId = hit ? hit.id : null;
   return hit ? { ...hit } : null;
+});
+
+watchEffect(() => {
+  const raw = eng()?.state;
+  if (!raw) return;
+  const nextId = selected.value ? selected.value.id : null;
+  if (raw.contactId !== nextId) raw.contactId = nextId;
 });
 
 const emptyMsg = computed(() => {
   if (state.value.contactFilter === 'groups') return '暂无群聊';
   return isLocal.value
     ? '本地账户暂无好友 · 从云端好友资料页点「加入本地账户」即可直连'
-    : '暂无联系人 · 点击右上「＋」搜索或自举添加';
+    : '暂无联系人 · 点击上方「＋」搜索或自举添加';
 });
 
 function displayName(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }
@@ -236,7 +244,7 @@ function alreadyLocal(f) {
   return !!(wss?.local?.friends && f.fp && wss.local.friends.some(x => x && x.fp === f.fp));
 }
 function localNickText(f) {
-  if (f.localExchanged && f.localNick) return `${f.localNick} · 已交换 ✓`;
+  if (f.localExchanged && f.localNick) return `${f.localNick} · 已交换`;
   return isLocal.value ? `${f.localNick || f.name} · 等待交换` : '未交换（加入本地账户后交换）';
 }
 function serverLabel(f) {
