@@ -4,7 +4,7 @@
     <header v-if="showGlobalNavbar" class="cfw-navbar mobile-header">
       <button id="accountButton" class="cfw-acct-btn account-button" type="button" aria-label="打开账户侧边栏" @click="openDrawer">
         <span id="accountAvatar" class="cfw-avatar sm" :class="{ 'local-av': isLocal || !isAuth }">
-          <img v-if="isLocal || !isAuth" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+          <img v-if="isLocal || !isAuth" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
           <span v-else>{{ accountInitial }}</span>
         </span>
         <span class="cfw-head-meta">
@@ -27,21 +27,23 @@
       </button>
     </header>
 
-    <!-- 主内容区 -->
+    <!-- 主内容区（零延迟瞬时挂载 + 丝滑入场动效） -->
     <main id="main" class="cfw-main" :class="{ 'no-scroll': isChatScrollLocked }">
       <WelcomeView v-if="!isAuth" />
       <template v-else>
         <ChatView
           v-if="page === 'chat'"
+          key="chat"
+          class="cfw-anim-page"
           :account-title="accountTitle"
           :account-initial="accountInitial"
           :status-subtitle="statusSubtitle"
           :status-class="statusClass"
           :total-unread="totalUnread"
         />
-        <ContactsView v-else-if="page === 'contacts'" />
-        <SpaceView v-else-if="page === 'space'" />
-        <FilesView v-else-if="page === 'files'" />
+        <ContactsView v-else-if="page === 'contacts'" key="contacts" class="cfw-anim-page" />
+        <SpaceView v-else-if="page === 'space'" key="space" class="cfw-anim-page" />
+        <FilesView v-else-if="page === 'files'" key="files" class="cfw-anim-page" />
       </template>
     </main>
 

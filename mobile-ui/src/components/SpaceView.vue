@@ -1,16 +1,19 @@
 <template>
   <div id="view-space" class="view active" data-view="space">
     <div class="cfw-page-inner">
-      <!-- 我的空间紧凑档案卡（默认收起编辑表单，让动态编辑器与动态流直上首屏！） -->
-      <article class="cfw-card detail-card" style="margin-bottom:12px">
-        <div style="display:flex;align-items:center;gap:12px">
-          <div class="cfw-avatar lg local-av">
-            <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+      <!-- 我的空间海洋封面档案卡（默认收起编辑表单，让动态编辑器与动态流直上首屏！） -->
+      <article class="cfw-card detail-card cfw-space-hero-card" style="margin-bottom:12px">
+        <div class="cfw-space-banner">
+          <div class="cfw-space-banner-bg" aria-hidden="true"></div>
+          <span class="cfw-space-banner-pill">{{ scopeTag }}</span>
+        </div>
+        <div class="cfw-space-hero-row">
+          <div class="cfw-avatar lg local-av cfw-space-hero-av">
+            <img src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
           </div>
-          <div style="min-width:0;flex:1">
+          <div style="min-width:0;flex:1;padding-top:4px">
             <h2 class="cfw-ellipsis" style="margin:0;font-size:18px;font-weight:800">{{ state.me.name || '我' }}</h2>
-            <span class="cfw-pill-tag" style="margin-top:4px;max-width:100%">{{ scopeTag }}</span>
-            <p v-if="isMe && !editingProfile" class="cfw-ellipsis" style="margin:5px 0 0;font-size:13px;color:var(--tg-muted)">
+            <p v-if="isMe && !editingProfile" class="cfw-ellipsis" style="margin:4px 0 0;font-size:13px;color:var(--tg-muted)">
               {{ state.me.sign || '点击右侧编辑你的个性签名…' }}
             </p>
           </div>
@@ -90,13 +93,17 @@
       </template>
 
       <!-- 好友空间详情 -->
-      <article v-else-if="selectedFriend" class="cfw-card detail-card" style="margin-bottom:12px">
-        <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
-          <div class="cfw-avatar" :style="selectedFriend.whale ? {} : { background: avatarGradient(selectedFriend.id) }">
-            <img v-if="selectedFriend.whale" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+      <article v-else-if="selectedFriend" class="cfw-card detail-card cfw-space-hero-card" style="margin-bottom:12px">
+        <div class="cfw-space-banner">
+          <div class="cfw-space-banner-bg" aria-hidden="true"></div>
+          <span class="cfw-space-banner-pill">只读 · 加密通道</span>
+        </div>
+        <div class="cfw-space-hero-row" style="margin-bottom:12px">
+          <div class="cfw-avatar lg cfw-space-hero-av" :style="selectedFriend.whale ? {} : { background: avatarGradient(selectedFriend.id) }">
+            <img v-if="selectedFriend.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
             <span v-else>{{ initialOf(displayName(selectedFriend)) }}</span>
           </div>
-          <div style="min-width:0;flex:1">
+          <div style="min-width:0;flex:1;padding-top:4px">
             <h2 class="cfw-ellipsis" style="margin:0;font-size:17px;font-weight:700">{{ displayName(selectedFriend) }}</h2>
             <small style="color:var(--tg-muted)">{{ selectedFriend.online ? selectedFriend.mode : '离线' }}</small>
           </div>
@@ -140,7 +147,7 @@
             @click="openFriendSpace(f)"
           >
             <div class="cfw-avatar" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
-              <img v-if="f.whale" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+              <img v-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
               <span v-else>{{ initialOf(displayName(f)) }}</span>
             </div>
             <div class="cfw-row-main">

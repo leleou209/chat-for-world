@@ -67,8 +67,8 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 /* ===== 自定义窗口标题栏（Electron frame:false） ===== */
 .window-chrome{position:fixed;top:0;left:0;right:0;height:44px;display:flex;align-items:center;gap:16px;padding:0 8px 0 14px;background:var(--card);border-bottom:1px solid var(--line);z-index:300;user-select:none;-webkit-app-region:drag}
 .chrome-brand{display:flex;align-items:center;gap:8px;min-width:178px;color:var(--primary);font-size:13px;font-weight:700;letter-spacing:.2px}
-.chrome-logo{width:29px;height:29px;border-radius:9px;background:transparent;color:var(--accent-ink);display:flex;align-items:center;justify-content:center;padding:0}
-.chrome-logo img{width:29px;height:29px;display:block;object-fit:contain;border-radius:9px}
+.chrome-logo{width:30px;height:30px;border-radius:50%;background:var(--accent-dim);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;padding:0;overflow:hidden;box-shadow:0 0 0 1.5px var(--line)}
+.chrome-logo img{width:100%;height:100%;display:block;object-fit:cover;border-radius:50%}
 .chrome-title em{font-style:normal;color:var(--accent-ink)}
 .chrome-tabs{height:100%;display:flex;align-items:center;gap:4px;-webkit-app-region:no-drag}
 .chrome-tab{position:relative;height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:999px;color:var(--muted);font-size:12.5px;font-weight:500;white-space:nowrap;transition:background var(--d1),color var(--d1)}
@@ -694,3 +694,91 @@ body.app-ready .side-me{display:none}
 .post-compose-row input{flex:1;min-width:0}
 .post-compose-row .btn-mini{flex:none;white-space:nowrap}
 .post .msg-img{margin-top:8px;border-radius:12px;max-width:260px;max-height:200px;object-fit:cover}
+
+/* ===== 建构 158：旗舰美术视觉 + Telegram 级流光微动效体系 ===== */
+@keyframes bubbleRise{
+  0%{transform:translateY(20px) scale(.7);opacity:0}
+  18%{opacity:.55}
+  82%{opacity:.35}
+  100%{transform:translateY(-110vh) translateX(18px) scale(1.15);opacity:0}
+}
+@keyframes coverDrift{
+  0%,100%{transform:scale(1.03) translate3d(0,0,0)}
+  50%{transform:scale(1.09) translate3d(-1.4%,-1.2%,0)}
+}
+@keyframes ripplePulse{
+  0%{transform:scale(.82);opacity:.55}
+  70%{transform:scale(1.36);opacity:0}
+  100%{transform:scale(1.36);opacity:0}
+}
+@keyframes msgPopLeft{
+  0%{opacity:0;transform:translate3d(-10px,8px,0) scale(.95)}
+  100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
+}
+@keyframes msgPopRight{
+  0%{opacity:0;transform:translate3d(10px,8px,0) scale(.95)}
+  100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
+}
+@keyframes stickerBounce{
+  0%{opacity:0;transform:scale(.68) rotate(-5deg)}
+  62%{opacity:1;transform:scale(1.05) rotate(2deg)}
+  100%{opacity:1;transform:scale(1) rotate(0)}
+}
+@keyframes pageReveal{
+  0%{opacity:0;transform:translate3d(0,8px,0)}
+  100%{opacity:1;transform:translate3d(0,0,0)}
+}
+@keyframes typingDotWave{
+  0%,60%,100%{transform:translateY(0);opacity:.4}
+  30%{transform:translateY(-3.5px);opacity:1}
+}
+@keyframes wsPillGlow{
+  0%{box-shadow:0 0 0 0 rgba(51,144,236,.42)}
+  100%{box-shadow:0 0 0 11px rgba(51,144,236,0)}
+}
+.ocean-bubbles{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+.ocean-bubbles span{position:absolute;bottom:-60px;border-radius:50%;background:radial-gradient(circle at 32% 30%,rgba(255,255,255,.85),rgba(56,189,248,.16) 60%,rgba(36,129,204,.08));border:1px solid rgba(255,255,255,.45);animation:bubbleRise 14s linear infinite}
+.ocean-bubbles span:nth-child(1){left:12%;width:22px;height:22px;animation-duration:13s;animation-delay:0s}
+.ocean-bubbles span:nth-child(2){left:28%;width:36px;height:36px;animation-duration:17s;animation-delay:2.5s}
+.ocean-bubbles span:nth-child(3){left:54%;width:16px;height:16px;animation-duration:11s;animation-delay:4s}
+.ocean-bubbles span:nth-child(4){left:74%;width:28px;height:28px;animation-duration:15s;animation-delay:1.2s}
+.ocean-bubbles span:nth-child(5){left:88%;width:20px;height:20px;animation-duration:12s;animation-delay:6s}
+.wiz-card{overflow:hidden;padding-top:26px}
+.wiz-hero-banner{margin:-26px -52px 22px;height:126px;background:url('../img/space-cover-day.jpg') center/cover no-repeat;position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
+body[data-theme="deep"] .wiz-hero-banner{background-image:url('../img/space-cover-night.jpg')}
+.wiz-hero-banner::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,transparent 30%,var(--card) 100%)}
+.brand .mark-ring{width:66px;height:66px;border-radius:50%;padding:3px;background:linear-gradient(135deg,#38bdf8,#2481cc);box-shadow:0 10px 26px rgba(36,129,204,.28);animation:swim 4.4s var(--e-std) infinite;flex:none}
+.brand .mark-ring .mark{width:100%;height:100%;border-radius:50%;object-fit:cover;background:#fff}
+.empty-art-stage{position:relative;width:184px;height:142px;border-radius:28px;padding:6px;background:var(--card);border:1px solid var(--line);box-shadow:0 16px 40px rgba(15,23,42,.12);display:flex;align-items:center;justify-content:center;animation:swim 5.2s var(--e-std) infinite}
+.empty-art-img{width:100%;height:100%;border-radius:22px;object-fit:cover;display:block;position:relative;z-index:2}
+.empty-ripple{position:absolute;inset:-8px;border-radius:34px;border:1.5px solid var(--accent);opacity:0;pointer-events:none;animation:ripplePulse 3.6s var(--e-std) infinite}
+.empty-ripple.r2{animation-delay:1.8s}
+.space-cover-banner{position:relative;height:152px;border-radius:18px;overflow:hidden;margin-bottom:20px;border:1px solid var(--line);box-shadow:var(--sh);background:var(--card2)}
+.space-cover-bg{position:absolute;inset:0;background:url('../img/space-cover-day.jpg') center 76%/cover no-repeat;animation:coverDrift 18s ease-in-out infinite}
+body[data-theme="deep"] .space-cover-bg{background-image:url('../img/space-cover-night.jpg');background-position:center 42%}
+.space-cover-banner::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(14,42,71,.02) 0%,rgba(14,42,71,.44) 100%)}
+body[data-theme="deep"] .space-cover-banner::after{background:linear-gradient(180deg,rgba(14,22,33,.04) 0%,rgba(14,22,33,.56) 100%)}
+.space-cover-content{position:absolute;left:18px;right:18px;bottom:14px;z-index:2;display:flex;align-items:flex-end;gap:14px;color:#fff}
+.space-cover-content .avatar{width:64px;height:64px;border:3px solid rgba(255,255,255,.88);box-shadow:0 8px 22px rgba(0,0,0,.28);background:#fff}
+.space-cover-name{font-size:20px;font-weight:800;text-shadow:0 2px 10px rgba(0,0,0,.35);line-height:1.2}
+.space-cover-sign{font-size:12.5px;color:rgba(255,255,255,.88);margin-top:4px;text-shadow:0 1px 6px rgba(0,0,0,.35)}
+.space-cover-badge{margin-left:auto;padding:4px 11px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(15,23,42,.42);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.2);color:#fff;white-space:nowrap}
+.page-reveal{animation:pageReveal 240ms var(--e-std) both}
+.msg.them.is-fresh .mbub{animation:msgPopLeft 260ms var(--e-spring) both}
+.msg.me.is-fresh .mbub{animation:msgPopRight 260ms var(--e-spring) both}
+.msg.is-fresh .sticker-img{animation:stickerBounce 360ms var(--e-spring) both}
+.sticker-img{transition:transform 220ms var(--e-spring),filter 200ms}
+.sticker-img:hover{transform:scale(1.06) rotate(-1.5deg);filter:drop-shadow(0 10px 22px rgba(15,23,42,.24))}
+.typing-dots{display:inline-flex;align-items:center;gap:3px;margin-left:5px;vertical-align:1px}
+.typing-dots i{width:4px;height:4px;border-radius:50%;background:currentColor;display:inline-block;animation:typingDotWave 1.1s ease-in-out infinite}
+.typing-dots i:nth-child(2){animation-delay:.16s}
+.typing-dots i:nth-child(3){animation-delay:.32s}
+.ws-btn.active{animation:wsPillGlow .7s ease-out}
+.btn-primary:active,.btn-ghost:active,.btn-mini:active,.chrome-tab:active,.btn-send:active,.ws-btn:active,.at-btn:active,.file-folder-chip:active{transform:scale(.95)}
+.sess,.file-row,.file-grid-card,.post{transition:transform 180ms var(--e-std),background var(--d1),border-color var(--d1),box-shadow 180ms var(--e-std)}
+.file-row:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(15,23,42,.08)}
+.post{animation:pageReveal 260ms var(--e-std) both}
+.file-grid-card{animation:pageReveal 260ms var(--e-std) both}
+.file-grid-card:nth-child(2){animation-delay:35ms}
+.file-grid-card:nth-child(3){animation-delay:70ms}
+.file-grid-card:nth-child(4){animation-delay:105ms}

@@ -13,7 +13,7 @@
 <header id="window-chrome" class="window-chrome">
   <div class="chrome-brand">
     <button type="button" id="chromeAcctBtn" class="chrome-acct-btn" onclick="openAccountSettings()" title="当前账户设置">
-      <span class="chrome-logo" id="chromeAcctAv" aria-label="当前账户头像"><img src="../build/brand/mascot-bubble-whale.png" alt="" onerror="this.outerHTML='<svg class=&quot;wav&quot; viewBox=&quot;0 0 96 96&quot;><use href=&quot;#av-whale&quot;/></svg>'"></span>
+      <span class="chrome-logo" id="chromeAcctAv" aria-label="当前账户头像"><img src="img/mascot-whale-hero.jpg" alt="" onerror="this.outerHTML='<svg class=&quot;wav&quot; viewBox=&quot;0 0 96 96&quot;><use href=&quot;#av-whale&quot;/></svg>'"></span>
       <span class="chrome-title" id="chromeAcctName">chat <em>for</em> world</span>
     </button>
     <div class="chrome-status"><span class="chrome-status-dot"></span><span id="chromeMeta">本地账户 · 仅 P2P</span></div>
@@ -108,11 +108,13 @@
 
 <!-- 首启向导（纯本地账户创建 · 零远端请求） -->
 <div id="wizard" class="anchor">
+  <div class="ocean-bubbles" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
   <span class="dev-tag" style="top:16px;right:22px">本地账户向导 · 零云端串联</span>
   <div class="float-card fc1"><span class="fc-t"><svg class="ic"><use href="#i-lock"/></svg>本地优先</span>首启仅建本地身份 · 绝不上传云端<b>Local-First</b></div>
   <div class="float-card fc2"><span class="fc-t"><span class="dot on" style="width:9px;height:9px"></span>P2P 直连</span>端到端加密 · 服务器只见密文<b>AES-256 · DTLS</b></div>
   <div class="wiz-card rise">
-    <div class="brand"><img class="mark" src="../build/brand/mascot-bubble-whale.png" alt="" onerror="this.outerHTML='<svg class=&quot;mark&quot; viewBox=&quot;0 0 120 96&quot;><use href=&quot;#i-whale&quot;/></svg>'"><div class="logo serif">chat <em>for</em> world</div></div>
+    <div class="wiz-hero-banner" aria-hidden="true"></div>
+    <div class="brand"><div class="mark-ring"><img class="mark" src="img/mascot-whale-hero.jpg" alt="" onerror="this.outerHTML='<svg class=&quot;mark&quot; viewBox=&quot;0 0 120 96&quot;><use href=&quot;#i-whale&quot;/></svg>'"></div><div class="logo serif">chat <em>for</em> world</div></div>
     <div class="logo-sub">本 地 优 先 · 严 格 隔 离 · 端 到 端 加 密</div>
 
     <div id="wz1">
@@ -176,7 +178,11 @@
   <main id="chat" class="anchor">
     <span class="dev-tag">L2 · 传输状态 · L3 · 消息协议</span>
     <div id="chatEmpty" class="empty-chat">
-      <img class="empty-mascot" src="../build/brand/mascot-bubble-whale.png" alt="泡泡鲸" onerror="this.outerHTML='<svg class=&quot;empty-mascot&quot; viewBox=&quot;0 0 120 96&quot;><use href=&quot;#i-whale&quot;/></svg>'">
+      <div class="empty-art-stage">
+        <span class="empty-ripple r1" aria-hidden="true"></span>
+        <span class="empty-ripple r2" aria-hidden="true"></span>
+        <img class="empty-art-img" src="img/empty-ocean-whale.jpg" alt="泡泡鲸" onerror="this.outerHTML='<svg class=&quot;empty-mascot&quot; viewBox=&quot;0 0 120 96&quot;><use href=&quot;#i-whale&quot;/></svg>'">
+      </div>
       <div class="ec-pill">选择一个会话开始端到端加密聊天</div>
     </div>
     <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">

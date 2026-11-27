@@ -204,7 +204,12 @@ function showPage(page){
   if((page==='space'||page==='contacts'||page==='files')&&!me)return;
   currentPage=['chat','contacts','space','files'].includes(page)?page:'chat';
   const pages={chat:$('chat'),space:$('space-page'),contacts:$('contacts-page'),files:$('files-page')};
-  Object.entries(pages).forEach(([name,el])=>{if(el)el.classList.toggle('hidden',name!==currentPage)});
+  Object.entries(pages).forEach(([name,el])=>{
+    if(!el)return;
+    const active=name===currentPage;
+    el.classList.toggle('hidden',!active);
+    if(active){el.classList.remove('page-reveal');void el.offsetWidth;el.classList.add('page-reveal');}
+  });
   const sideViews={chat:$('side-chat'),contacts:$('side-contacts'),space:$('side-space'),files:$('side-files')};
   Object.entries(sideViews).forEach(([name,el])=>{if(el)el.classList.toggle('hidden',name!==currentPage)});
   document.querySelectorAll('.chrome-tab[data-page]').forEach(tab=>{
@@ -1143,7 +1148,7 @@ function renderChatHeaderSub(){
   const f=friend(current),signEl=$('peerSign');
   if(!f||!signEl)return;
   if(__deskPeerTypingState[current]){
-    signEl.textContent='正在输入…';
+    signEl.innerHTML='正在输入<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
     signEl.classList.add('typing-live');
   }else{
     signEl.classList.remove('typing-live');
@@ -1234,8 +1239,9 @@ function renderMessages(){
     const hideAv=!showGroupAv;
     const avSpacer=showGroupAv&&!showTail;
     const av=m.who==='me'?avatarHTML(me.space,currentDisplayNick()):(m.from?avatarHTML(avatarOf(m.from),m.from):avatarHTML(f||{},f&&f.name));
+    const isFresh=idx===filtered.length-1&&(m.ts&&Date.now()-Number(m.ts)<2500);
     const d=document.createElement('div');
-    d.className='msg '+m.who+' '+pos+(hideAv?' no-av':'')+(avSpacer?' grp-spacer':'');
+    d.className='msg '+m.who+' '+pos+(hideAv?' no-av':'')+(avSpacer?' grp-spacer':'')+(isFresh?' is-fresh':'');
     if(m.mid)d.dataset.mid=m.mid;
     let inner='';
     if(m.recall){inner+='<i style="opacity:.65">此消息已撤回</i>';}
@@ -1961,7 +1967,18 @@ function renderOtherSpacePage(p){
   if(p.real&&window.NET)NET.sendTo(p.fp,{t:'space-req'}).catch(()=>{});
   const sp=p.space||{avatar:p.avatar,sign:'（对方未设置）',since:'—',posts:[]};
   const posts=sp.posts||[];
-  body.innerHTML=`<div class="detail-page space-detail-page"><div class="detail-hero"><div class="avatar">${avatarHTML(p)}</div><div style="min-width:0"><div class="name">${esc(p.name)}</div><div class="sign">${esc(sp.sign||'（对方未设置签名）')}</div><div style="margin-top:7px">${badgeHTML(p)}</div></div></div>
+  body.innerHTML=`<div class="detail-page space-detail-page">
+    <div class="space-cover-banner">
+      <div class="space-cover-bg" aria-hidden="true"></div>
+      <div class="space-cover-content">
+        <div class="avatar">${avatarHTML(p,p.name)}</div>
+        <div style="min-width:0;flex:1">
+          <div class="space-cover-name">${esc(p.name)}</div>
+          <div class="space-cover-sign">${esc(sp.sign||'（对方未设置签名）')}</div>
+        </div>
+        <span class="space-cover-badge">${p.online?'在线 · 加密读取':'离线 · 本地缓存'}</span>
+      </div>
+    </div>
     <div class="detail-actions"><button class="btn-mini acc" type="button" onclick="showPage('chat');openSession('${esc(friendId(p))}')"><svg class="ic"><use href="#i-chat"/></svg>发消息</button><button class="btn-mini" type="button" onclick="showPage('contacts');contactsTarget='${esc(friendId(p))}';renderContactsPage()"><svg class="ic"><use href="#i-contacts"/></svg>查看资料</button></div>
     <div class="detail-section-title">资料</div><div class="detail-kv"><span>签名</span><span>${esc(sp.sign||'（对方未设置）')}</span></div><div class="detail-kv"><span>加入时间</span><span>${esc(sp.since||'—')}</span></div>
     <div class="detail-section-title">TA 的晒晒</div>${posts.length?posts.map(p2=>{const text=typeof p2==='string'?p2:p2.text||'';const time=typeof p2==='string'?'历史':p2.t||'';const imgSrc=typeof p2!=='string'?(p2.thumb||p2.img):null;return '<div class="post"><div class="pt">'+esc(text)+(imgSrc?'<img class="msg-img" src="'+esc(imgSrc)+'" onclick="showImageLightbox(\''+esc(imgSrc)+'\')">':'')+'<div class="ptm">'+esc(time)+'</div></div></div>'}).join(''):'<div class="hint mut">还没有动态</div>'}</div>`;
@@ -1972,9 +1989,20 @@ function viewSpaceInPage(key){spaceTarget=key;showPage('space')}
 function renderMySpacePage(){
   const body=$('spacePageBody');
   if(!body||!me)return;
+  const isCloud=activeWorkspace()?.kind==='cloud';
   body.innerHTML=`
-    <div class="sp-head">
-      <div class="avatar sp-avatar" id="spAvPrev"></div>
+    <div class="space-cover-banner">
+      <div class="space-cover-bg" aria-hidden="true"></div>
+      <div class="space-cover-content">
+        <div class="avatar" id="spAvPrev"></div>
+        <div style="min-width:0;flex:1">
+          <div class="space-cover-name">${esc(currentDisplayNick())}</div>
+          <div class="space-cover-sign">${esc(me.space.sign||'点击下方编辑签名，记录此刻…')}</div>
+        </div>
+        <span class="space-cover-badge">${isCloud?'云端独立空间':'本机私有空间'}</span>
+      </div>
+    </div>
+    <div class="sp-head" style="margin-bottom:14px">
       <div style="flex:1">
         <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-cam"/></svg>上传图片头像<input type="file" accept="image/*" hidden onchange="loadAvatar(this)"></label>
         <button class="btn-mini" style="margin-left:6px" onclick="clearAvatarImg()">清除上传图片</button>

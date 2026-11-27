@@ -37,7 +37,7 @@
           @click="onRowClick(f.id)"
         >
           <div class="cfw-avatar chat-lg" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
-            <img v-if="f.whale" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+            <img v-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
             <span v-else>{{ initialOf(displayName(f)) }}</span>
           </div>
 
@@ -63,7 +63,11 @@
     </div>
 
     <div v-else class="cfw-empty-state qq-empty">
-      <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+      <div class="cfw-empty-medallion">
+        <span class="cfw-empty-ripple r1" aria-hidden="true"></span>
+        <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
+        <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
+      </div>
       <p v-if="isLocal">当前为本地账户 · 仅 P2P 直连<br />点左上头像可接入云服，或从云端好友「加入本地账户」</p>
       <p v-else>暂无会话 · 点击右上编辑按钮搜索或自举添加好友</p>
     </div>

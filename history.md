@@ -6,6 +6,16 @@
 
 ### 2026-11-28
 
+- **建构 158 · 全端旗舰美术视觉跃升与 Telegram 级流光微动效体系（定制 3D 泡泡鲸主视觉/双主题海洋头图/空状态插画 + 3D 质感矢量贴纸 + 零延迟 GPU 动效）**（局部验证）
+  - **定制全套「泡泡鲸 · 浅海/深海」旗舰美术资产（4 套总计仅 88.3 KB，零包体积负担）**：
+    - 同步部署至桌面端（`client/renderer/img/`）与移动端/安卓 WebView（`mobile/assets/`，`mobile/sw.js` 升级至 `v8` 离线预缓存）：3D 软陶磨砂玻璃「泡泡鲸」主视觉（`mascot-whale-hero.jpg`，17.9 KB）、浅海白昼晶体波纹头图（`space-cover-day.jpg`，29.6 KB）、深海夜航极光气泡头图（`space-cover-night.jpg`，25.8 KB）与漂浮气泡空状态插画（`empty-ocean-whale.jpg`，15.0 KB）。
+    - **全端贴纸包美术升维（`client/renderer/js/stickers.js`、`mobile/stickers.js`）**：为 8 枚原生「泡泡鲸」贴纸全面升级 3D 径向高光着色、立体投影、折射气泡与磨砂标签胶囊，保持双端完全离线秒开与协议互通。
+  - **全场景视觉氛围与 GPU 加速微动效（`client/renderer/` & `mobile-ui/` → `mobile/ui/f7-ui.css` 34.7 KB + `f7-ui.js` 211.8 KB）**：
+    - **桌面端与移动端开屏/向导**：新增海洋封面头图、缓慢升腾的半透明海洋气泡粒子层与悬浮发光 3D 泡泡鲸徽章。
+    - **个人空间与好友空间**：新增随「浅海 · 白昼 / 深海 · 夜航」自动切换的宽幅海洋封面头图，配 18 秒缓动视差漂移（`coverDrift`）、重叠圆形头像与磨砂隔离范围胶囊。
+    - **空状态与全站微交互**：桌面端空聊天页与移动端/平板空态统一升级为发光磨砂相框 + 双重水波扩散涟漪动画；新增零阻塞页面切入动效（桌面端 `pageReveal` + 移动端 `cfwPageIn`/`cfwSlideIn`）、新消息方向性弹簧入场、贴纸悬停/点击弹性回弹、底部导航图标弹跳、工作区激活光环脉冲、按钮触感按压回弹与顶栏三点波浪「正在输入」动效，并完整适配 `prefers-reduced-motion`。
+  - **全本地回归与双端视觉复核**：`node --check`、`check-plan`、`check-terminology`（0 违规）、4 组核心隐私/隔离单测、`test-mobile-polish-local.mjs`（5/5）、`test-mobile-contacts-local.mjs`（5/5）、`test-desktop-ui-e2e.mjs`（5/5）全绿，9 张桌面/移动日夜实拍截图（0 控制台异常）逐帧核验通过。
+
 - **建构 157 · 桌面端 Telegram Desktop 视觉体系全面重构、Bug 修复与全端功能对齐**（局部验证）
   - **双子 Agent 桌面端交叉审查与 P0 缺陷收口**：
     - 组建「Telegram Desktop 视觉审美评审官」与「桌面端功能对齐/UX 审查官」深度审查 `client/renderer/`（`index.html`、`css/app.css`、`js/app.js`），将建构 154–156 在移动端验证成熟的 Telegram 视觉系统、矢量图标体系与文件/空间功能完整同步至 Windows Electron 桌面端。

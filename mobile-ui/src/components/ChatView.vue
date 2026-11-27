@@ -6,7 +6,7 @@
         <div class="cfw-tablet-left-head">
           <button id="accountButton" class="cfw-acct-btn account-button" type="button" aria-label="打开账户侧边栏" @click="openDrawer">
             <span id="accountAvatar" class="cfw-avatar sm" :class="{ 'local-av': isLocal }">
-              <img v-if="isLocal" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+              <img v-if="isLocal" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
               <span v-else>{{ accountInitial }}</span>
             </span>
             <span class="cfw-head-meta">
@@ -45,18 +45,20 @@
         <ChatDetailPane v-if="activeFriend" :is-tablet="true" />
         <div v-else class="cfw-chat-wrap" style="align-items:center;justify-content:center">
           <div class="cfw-empty-state" style="position:relative;z-index:2">
-            <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
-            <p>从左侧选择一个会话开始端到端加密聊天</p>
+            <div class="cfw-empty-medallion">
+              <span class="cfw-empty-ripple r1" aria-hidden="true"></span>
+              <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
+              <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
+            </div>
+            <p class="cfw-empty-pill">从左侧选择一个会话开始端到端加密聊天</p>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 手机端：全屏聊天详情（无全局双重顶栏） -->
-    <ChatDetailPane v-else-if="activeFriend" :is-tablet="false" />
-
-    <!-- 手机端：全宽 Telegram 会话列表 -->
-    <ChatSessionList v-else />
+    <!-- 手机端：零延迟瞬时挂载 + Telegram 推入动效 -->
+    <ChatDetailPane v-else-if="activeFriend" key="detail" class="cfw-anim-slide" :is-tablet="false" />
+    <ChatSessionList v-else key="list" class="cfw-anim-page" />
   </div>
 </template>
 

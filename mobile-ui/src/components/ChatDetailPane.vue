@@ -9,14 +9,14 @@
 
       <button class="cfw-chat-head-info" type="button" data-action="open-chat-info" @click="openChatInfo">
         <div class="cfw-avatar sm" :style="friendAvatarStyle">
-          <img v-if="activeFriend.whale" src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
+          <img v-if="activeFriend.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
           <span v-else>{{ initialOf(displayName(activeFriend)) }}</span>
         </div>
         <div class="sub-head-meta" style="min-width:0;flex:1">
           <h2>{{ displayName(activeFriend) }}</h2>
           <p :class="{ typing: activeFriend.typing }">
             <span class="cfw-status-dot online-dot" :class="{ online: activeFriend.online || activeFriend.typing, on: activeFriend.online || activeFriend.typing }"></span>
-            {{ subText }}
+            {{ subText }}<span v-if="activeFriend.typing" class="cfw-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           </p>
         </div>
       </button>
