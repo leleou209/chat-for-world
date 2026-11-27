@@ -614,6 +614,7 @@ function syncMobileWorkspacePeers(){
 function switchMobileWorkspace(targetId){
   const wss=ensureMobileWorkspaces();
   if(!wss[targetId]||state.activeWsId===targetId)return;
+  if(typeof mobileNetEpoch!=='undefined')mobileNetEpoch++;
   snapshotMobileActiveWorkspace();
   if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
   state.activeWsId=targetId;
@@ -944,12 +945,17 @@ function wireMobileNetHooks(){
     });
   }
 }
+let mobileNetEpoch=0;
 async function startMobileNetwork({registerIfMissing=false}={}){
   if(!state.authenticated||!window.MobileNet)return;
+  const epoch=++mobileNetEpoch;
+  const startApi=API;
+  const startWsId=state.activeWsId;
   wireMobileNetHooks();
   if(!state.me.code&&!registerIfMissing){
     try{
       const id=await MobileNet.ensureIdentity();
+      if(epoch!==mobileNetEpoch)return;
       state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
       syncMobileWorkspacePeers();
       persist();
@@ -959,41 +965,46 @@ async function startMobileNetwork({registerIfMissing=false}={}){
   try{
     window.__mobileNetError=false;
     const id=await MobileNet.ensureIdentity();
+    if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
     state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
     // P0-B：携带已有 code 调用 /registry/identity 前必须先完成 X25519 鉴权；若服务端明确返回 404（例如服务器重置/清退）则自动无 code 重建并重自举，避免永久卡在“连接中…”
-    MobileNet.setApi(API);
+    MobileNet.setApi(startApi);
     let sendCode=state.me.code||undefined;
     let reissuedFromReset=false;
     if(sendCode){
       MobileNet.setMe({code:sendCode,fp:id.fp,pub:id.pub,nick:state.me.name||'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
       const tok=await MobileNet.authenticate(true).catch(()=>null);
+      if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
       if(!tok&&MobileNet.lastAuthStatus===404){
         sendCode=undefined;
         reissuedFromReset=true;
       }
     }
-    const identityResponse=await mobFetch(`${API}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:sendCode,fp:state.me.fp,pub:state.me.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
+    const identityResponse=await mobFetch(`${startApi}/registry/identity`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:sendCode,fp:state.me.fp,pub:state.me.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'})});
     const identity=await identityResponse.json();
+    if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
     if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
     if(identity.previousCode)await applyMobileRouteChange(identity,{reconnect:false});
     else if(identity.code&&identity.code!==state.me.code){state.me.code=identity.code;state.me.bootstrapped=false;}
     if(identity.credentialCode)state.me.credentialCode=identity.credentialCode;
-    MobileNet.setApi(API);
+    MobileNet.setApi(startApi);
     MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name||'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
     if(!MobileNet.sessionToken||reissuedFromReset){
       await MobileNet.authenticate(true).catch(()=>null);
+      if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
     }
     if(reissuedFromReset&&state.me.name&&state.me.code){
-      const bootRes=await mobFetch(`${API}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,nick:state.me.name,vc:state.me.vc||''})}).catch(()=>null);
+      const bootRes=await mobFetch(`${startApi}/registry/bootstrap`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,nick:state.me.name,vc:state.me.vc||''})}).catch(()=>null);
       const bootData=bootRes?await bootRes.json().catch(()=>null):null;
+      if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
       if(bootRes&&bootRes.ok&&bootData&&bootData.ok)state.me.bootstrapped=true;
       showToast('服务器原账号已重置，已自动重新接入');
     }
     syncCurrentServerRecord();
     const wss=ensureMobileWorkspaces();
-    const cid='cloud:'+normServerKey(API);
+    const cid='cloud:'+normServerKey(startApi);
     if(!wss[cid]){
-      wss[cid]={id:cid,kind:'cloud',serverUrl:API,cloudNick:state.me.name||'',code:state.me.code,credentialCode:state.me.credentialCode||null,vc:state.me.vc||null,bootstrapped:!!state.me.bootstrapped,space:{sign:'',posts:[]},friends:[],sessions:{}};
+      wss[cid]={id:cid,kind:'cloud',serverUrl:startApi,cloudNick:state.me.name||'',code:state.me.code,credentialCode:state.me.credentialCode||null,vc:state.me.vc||null,bootstrapped:!!state.me.bootstrapped,space:{sign:'',posts:[]},friends:[],sessions:{}};
     }else{
       wss[cid].code=state.me.code;
       if(state.me.credentialCode)wss[cid].credentialCode=state.me.credentialCode;
@@ -1005,12 +1016,12 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     state.sessions=wss[cid].sessions;
     persist();render();
     MobileNet.init({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name||'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
-    probeMobileServerHealth(API);
+    probeMobileServerHealth(startApi);
     setTimeout(flushAllMobileOutbox,500);
     restartMobileHeartbeat();
     syncMobileWorkspacePeers();
-    (async()=>{for(let attempt=1;attempt<=3;attempt++){try{await syncOwnDeviceSessions();return}catch(error){if(attempt===3)showToast(`自有设备同步失败：${error.message}`,true);else await new Promise(r=>setTimeout(r,1500*attempt))}}})();
-  }catch(error){window.__mobileNetError=true;updateHeader();showToast(`网络初始化失败：${formatNetworkError(error,API)}`,true);}
+    (async()=>{for(let attempt=1;attempt<=3;attempt++){if(epoch!==mobileNetEpoch)return;try{await syncOwnDeviceSessions();return}catch(error){if(attempt===3)showToast(`自有设备同步失败：${error.message}`,true);else await new Promise(r=>setTimeout(r,1500*attempt))}}})();
+  }catch(error){if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;window.__mobileNetError=true;updateHeader();showToast(`网络初始化失败：${formatNetworkError(error,startApi)}`,true);}
 }
 let welcomeMode='register';
 function renderWelcome(){
