@@ -77,6 +77,21 @@ body:not(.app-ready) .chrome-actions{margin-left:auto}
 .msg.me .t .msg-act,.msg.me .t .st{color:#cbd5e1}
 .mbub.media-only{padding:5px 6px 6px;border-radius:15px}
 .mbub.media-only .msg-img{max-width:250px;max-height:240px;margin:0;border-radius:11px}
+.mbub.sticker-only{padding:4px 6px 4px !important;background:transparent !important;border:0 !important;box-shadow:none !important}
+.sticker-img{width:132px;height:132px;display:block;object-fit:contain;border-radius:18px;filter:drop-shadow(0 6px 14px rgba(15,23,42,.14))}
+.desk-sticker-pop{position:absolute;left:16px;bottom:76px;width:360px;max-width:calc(100% - 32px);background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh-f);padding:10px 12px 12px;z-index:85;animation:pop var(--d1) var(--e-spring) both}
+.st-tabs{display:flex;gap:6px;padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.st-tab{padding:5px 10px;border-radius:999px;font-size:12px;color:var(--muted);background:var(--card2);font-weight:600}
+.st-tab.sel{background:var(--accent-dim);color:var(--accent-ink)}
+.st-emoji-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;max-height:200px;overflow-y:auto}
+.st-emoji-cell{height:34px;border-radius:8px;font-size:19px;display:flex;align-items:center;justify-content:center}
+.st-emoji-cell:hover{background:var(--card2)}
+.st-whale-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;max-height:220px;overflow-y:auto}
+.st-whale-cell{display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px;border-radius:12px;border:1px solid transparent;position:relative}
+.st-whale-cell:hover{background:var(--card2);border-color:var(--line2)}
+.st-whale-cell img{width:66px;height:66px;object-fit:contain;border-radius:12px}
+.st-whale-cell small{font-size:10px;color:var(--muted);max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-del{position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;background:rgba(15,23,42,.65);color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center}
 
 /* ===== 动效（3 时长 + 2 缓动）===== */
 @keyframes rise{from{opacity:0;transform:translateY(16px)}}

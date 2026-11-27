@@ -180,8 +180,10 @@
         <span id="replyStripText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
         <button type="button" onclick="clearDesktopReply()" style="border:none;background:none;color:#64748b;cursor:pointer;font-size:13px;">✕</button>
       </div>
+      <div id="deskStickerPop" class="desk-sticker-pop hidden"></div>
       <div class="composer anchor">
         <span class="dev-tag">L3 · 发送（加密后入通道）· 附件 · 回执 ✓/✓✓</span>
+        <button class="at-btn" type="button" id="btnDeskSticker" onclick="toggleDesktopStickerPicker()" title="表情与泡泡鲸表情包" style="font-size:16px;">😀</button>
         <label class="at-btn" title="发送图片"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
         <label class="at-btn" title="发送文件"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
         <button class="at-btn" type="button" id="btnVoiceRec" onclick="toggleDesktopVoiceRecord()" title="录制语音消息" style="font-size:14px;">🎙</button>
@@ -523,6 +525,8 @@
 </div>
 
 <div id="toasts"></div>
+<input id="deskStickerFile" type="file" accept="image/*" hidden>
+<script src="js/stickers.js"></script>
 <script src="js/workspaces.js"></script>
 <script src="js/net.js"></script>
 <script src="js/call.js"></script>

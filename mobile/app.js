@@ -75,14 +75,20 @@ if(window.MobileNet&&MobileNet.setAccountScope)MobileNet.setAccountScope(activeA
 
 const state={
   page:'chat',chatId:null,contactFilter:'all',contactId:null,spaceId:'me',fileFilter:'all',
+  fileViewMode:'list',fileQuery:'',
+  chatSearchOpen:false,chatSearchQuery:'',
+  stickerOpen:false,stickerTab:'whale',
+  spaceDraftImg:null,
   activeWsId:'local',
   workspaces:null,
   searchMatches:[],
   authenticated:false,
   me:{name:'',localNick:'',sign:'',code:null,credentialCode:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()},
   servers:[],
-  friends:[], sessions:{}, files:[], outbox:[]
+  friends:[], sessions:{}, files:[], folders:[], outbox:[]
 };
+const mobileTypingTimers={};
+let mobileLastTypingSentAt=0;
 const mobileAttachmentProgressLast={};
 const ATTACH_DB=activeAccountId==='default'?'cfw-mobile-attachments-v1':('cfw-mobile-attachments-v1::'+activeAccountId);
 let shareConcurrency=1,activeAttachmentTransfers=0;
@@ -490,8 +496,9 @@ function persist(){
   const sessions=stripHeavyMedia(state.sessions);
   const workspaces=stripHeavyMedia(state.workspaces||{});
   const files=state.files.map(file=>{const copy={...file};delete copy.data;return copy});
+  const folders=Array.isArray(state.folders)?state.folders.filter(f=>f&&f.id&&f.name):[];
   const outbox=state.outbox.map(task=>({id:task.id,kind:task.kind,sessionId:task.sessionId,fp:task.fp,mid:task.mid,fileId:task.fileId||null,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()}));
-  mobileVaultWrite(STATE_KEY,JSON.stringify({version:4,activeWsId:state.activeWsId,workspaces,me:state.me,servers:state.servers||[],friends:state.friends.filter(f=>f.real),sessions,files,outbox}));
+  mobileVaultWrite(STATE_KEY,JSON.stringify({version:4,activeWsId:state.activeWsId,workspaces,me:state.me,servers:state.servers||[],friends:state.friends.filter(f=>f.real),sessions,files,folders,outbox}));
   const reg=readAccountRegistry();
   let cur=reg.accounts.find(a=>a.id===activeAccountId);
   if(!cur){cur={id:activeAccountId,label:activeAccountId==='default'?'默认账户':activeAccountId,nick:'',fp:''};reg.accounts.push(cur);}
@@ -549,6 +556,7 @@ function loadPersisted(){
       if(saved.sessions)state.sessions=saved.sessions;
     }
     if(Array.isArray(saved.files))state.files=saved.files;
+    if(Array.isArray(saved.folders))state.folders=saved.folders.filter(f=>f&&f.id&&f.name);
     if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}));
   }catch(e){mobileVaultDelete(STATE_KEY)}
 }
@@ -917,7 +925,15 @@ async function onMobileMessage(fp,object){
     return;
   }
   const s=state.sessions[f.id]||(state.sessions[f.id]={unread:0,messages:[]});
+  if(object.t==='typing'){
+    f.typing=true;
+    clearTimeout(mobileTypingTimers[fp]);
+    mobileTypingTimers[fp]=setTimeout(()=>{f.typing=false;if(state.page==='chat'&&state.chatId===f.id){const sub=document.querySelector('#view-chat .sub-head-meta p');if(sub)sub.innerHTML=`<span class="online-dot ${f.online?'on':''}"></span>${esc(f.mode||'端到端加密')}`;}},3500);
+    if(state.page==='chat'&&state.chatId===f.id){const sub=document.querySelector('#view-chat .sub-head-meta p');if(sub)sub.innerHTML='<span class="online-dot on"></span>正在输入…';}
+    return;
+  }
   if(object.t==='msg'){
+    f.typing=false;
     const attachment=object.attachment||null;
     // 修复按需图片/视频拉取变 application/octet-stream：所有含 fileId 的附件元信息一律登记
     if(attachment&&attachment.fileId&&MobileNet.noteAttachmentMeta)MobileNet.noteAttachmentMeta(fp,attachment);
@@ -927,14 +943,15 @@ async function onMobileMessage(fp,object){
       if(state.chatId===f.id)MobileNet.sendTo(fp,{t:'read',mids:[object.id]}).catch(()=>{});
       return;
     }
+    const isSticker=object.kind==='sticker'||!!object.stickerId||!!object.sticker;
     const isVideo=object.kind==='video'||attachment?.kind==='video';
     const isImage=(object.kind==='img'||attachment?.kind==='img'),file=object.file||(attachment&&(attachment.kind==='file'||attachment.kind==='video')?{name:attachment.name||'未命名文件',size:attachment.size?Math.max(1,Math.round(attachment.size/1024))+' KB':'未知大小'}:null),isFile=!!file;
-    const text=isFile?(isVideo?'[视频] '+(file.name||'视频'):'[文件] '+(file.name||'文件')):isImage?'[图片]':String(object.text||'');
+    const text=isSticker?(String(object.text||'[表情包]')):isFile?(isVideo?'[视频] '+(file.name||'视频'):'[文件] '+(file.name||'文件')):isImage?'[图片]':String(object.text||'');
     const receivedAttachment=attachment?{...attachment,transferState:attachment.transferState||'receiving'}:null;
-    const message={who:'them',text:isImage?'[图片]':(object.kind==='audio'?'[语音]':text),time:nowTime(),mid:object.id||null,read:state.chatId===f.id,img:isImage&&typeof object.img==='string'?object.img:null,audio:object.audio||null,replyTo:object.replyTo||null,file:isFile?file:null,fileData:isFile&&typeof object.fileData==='string'?object.fileData:null,attachment:receivedAttachment};
+    const message={who:'them',text:isSticker?text:(isImage?'[图片]':(object.kind==='audio'?'[语音]':text)),time:nowTime(),ts:Number(object.ts)||Date.now(),mid:object.id||null,read:state.chatId===f.id,img:isImage&&typeof object.img==='string'?object.img:null,stickerId:object.stickerId||null,sticker:!!object.sticker,audio:object.audio||null,replyTo:object.replyTo||null,file:isFile?file:null,fileData:isFile&&typeof object.fileData==='string'?object.fileData:null,attachment:receivedAttachment};
     s.messages=s.messages||[];s.messages.push(message);s.last=object.kind==='audio'?'[语音]':text;s.time=nowTime();s.lastTs=Date.now();
     if(document.hidden&&window.CfwNative&&window.CfwNative.notify){window.CfwNative.notify(f.localNick||f.name||'新消息','收到一条新加密消息','msg');}
-    if(isFile||isImage){state.files.unshift({id:'remote-'+Date.now(),workspaceId:state.activeWsId,fileId:attachment?.fileId||null,session:f.id,name:file?.name||attachment?.name||'图片',size:file?.size|| (attachment?.size?Math.max(1,Math.round(attachment.size/1024))+' KB':'图片'),direction:'download',status:message.img||message.fileData?'已下载':(attachment&&(attachment.kind==='img'||attachment.kind==='video')?'等待下载 · 点击获取':'下载中 · 等待上传者'),data:message.img||message.fileData||null,meta:f.name+' · '+nowTime()});}
+    if((isFile||isImage)&&!object.sticker){state.files.unshift({id:'remote-'+Date.now(),workspaceId:state.activeWsId,fileId:attachment?.fileId||null,session:f.id,name:file?.name||attachment?.name||'图片',size:file?.size|| (attachment?.size?Math.max(1,Math.round(attachment.size/1024))+' KB':'图片'),mime:attachment?.mime||(isImage?'image/png':isVideo?'video/mp4':'application/octet-stream'),kind:isVideo?'video':isImage?'img':'file',folderId:null,direction:'download',status:message.img||message.fileData?'已下载':(attachment&&(attachment.kind==='img'||attachment.kind==='video')?'等待下载 · 点击获取':'下载中 · 等待上传者'),data:message.img||message.fileData||null,meta:f.name+' · '+nowTime()});}
     if(state.chatId!==f.id)s.unread=(s.unread||0)+1;
     const inline=object.img||object.fileData||object.audio;
     if(inline){
@@ -948,7 +965,7 @@ async function onMobileMessage(fp,object){
       // 输入框聚焦时只增量刷新消息列表，避免吞掉焦点或漏显新消息
       const ml=document.querySelector('#view-chat .message-list');
       if(ml&&document.activeElement?.id==='messageInput'){
-        ml.innerHTML=(s.messages||[]).map((m,idx)=>renderMessageBubbleHtml(f,m,idx)).join('');
+        ml.innerHTML=renderMessageTimelineHtml(f,s.messages||[]).html;
         ml.scrollTop=ml.scrollHeight;
       }else{renderChat();}
     }
@@ -1020,12 +1037,34 @@ function onMobileFriendAdd(fp,from){
   MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:f.name,allowP2P:false});
   persist();render();showToast(`收到「${f.name}」的好友请求`);
 }
-function onMobileSpace(fp,space){const f=mobileFriendByFp(fp);if(!f||!space)return;f.space={...(f.space||{}),...space};persist();}
+function onMobileSpace(fp,space){
+  const f=mobileFriendByFp(fp);if(!f||!space)return;
+  f.space={...(f.space||{}),...space};
+  persist();
+  if(state.page==='space')renderSpace();
+}
 function onMobileSpaceReq(fp){
-  if(!MobileNet||!state.me.code)return;
+  if(!window.MobileNet)return;
   const wss=ensureMobileWorkspaces(), cur=wss[state.activeWsId];
-  if(!cur||cur.kind!=='cloud')return; // 铁律 1：绝不向云端对端返回本地空间
-  MobileNet.sendTo(fp,{t:'space',space:{sign:(cur.space&&cur.space.sign)||'',posts:[]}}).catch(()=>{});
+  if(!cur)return;
+  if(cur.kind==='local'){
+    // 铁律 1+4：本地空间仅对已显式放行入本地账户的好友开放
+    const okLocal=!!(wss.local&&wss.local.friends&&wss.local.friends.some(x=>x&&x.fp===fp));
+    if(!okLocal)return;
+    MobileNet.sendTo(fp,{t:'space',space:{sign:(cur.space&&cur.space.sign)||'',posts:(cur.space&&cur.space.posts)||[]}}).catch(()=>{});
+    return;
+  }
+  if(!state.me.code)return;
+  MobileNet.sendTo(fp,{t:'space',space:{sign:(cur.space&&cur.space.sign)||'',posts:(cur.space&&cur.space.posts)||[]}}).catch(()=>{});
+}
+function broadcastMobileSpace(){
+  if(!window.MobileNet)return;
+  const wss=ensureMobileWorkspaces(), cur=wss[state.activeWsId];
+  if(!cur)return;
+  const payload={t:'space',space:{sign:(cur.space&&cur.space.sign)||'',posts:((cur.space&&cur.space.posts)||[]).slice(0,20)}};
+  (state.friends||[]).filter(f=>f&&f.real&&f.fp&&!f.group).forEach(f=>{
+    MobileNet.sendTo(f.fp,payload).catch(()=>{});
+  });
 }
 function wireMobileNetHooks(){
   if(!window.MobileNet)return;
@@ -1138,12 +1177,80 @@ function isStandaloneMediaMessage(m){
   const hasVid=!!(m.attachment&&m.attachment.kind==='video');
   if(!hasImg&&!hasVid)return false;
   const txt=String(m.text||'').trim();
-  return !txt||txt==='[图片]'||txt.startsWith('[视频]');
+  return !txt||txt==='[图片]'||txt==='[表情包]'||txt.startsWith('[视频]');
+}
+function isStandaloneStickerMessage(m){
+  if(!m||m.recall||m.replyTo||m.file)return false;
+  return !!(m.stickerId||(m.sticker&&m.img));
+}
+function formatDateDivider(ts){
+  const n=Number(ts);if(!Number.isFinite(n)||n<=0)return '';
+  const d=new Date(n),now=new Date();
+  const dayKey=dt=>`${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
+  if(dayKey(d)===dayKey(now))return '今天';
+  const y=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
+  if(dayKey(d)===dayKey(y))return '昨天';
+  return `${d.getMonth()+1}月${d.getDate()}日`;
 }
 function renderMessageBubbleHtml(f,m,idx){
-  const mediaOnly=isStandaloneMediaMessage(m)&&!!(m.img||m.fileData||mobileAttachmentThumbnailData(m.attachment));
+  const stickerOnly=isStandaloneStickerMessage(m);
+  const mediaOnly=!stickerOnly&&isStandaloneMediaMessage(m)&&!!(m.img||m.fileData||mobileAttachmentThumbnailData(m.attachment));
   const sheetAttr=m.recall?'':` data-msg-sheet="${idx}"`;
-  return `<div class="message ${m.who==='me'?'me':''}">${m.who!=='me'?avatar(f,'small'):''}<div class="message-content"><div class="message-bubble${mediaOnly?' media-only':''}"${sheetAttr}>${renderMessageContent(m)}</div><div class="message-meta"><span>${esc(m.time||'')}</span>${m.who==='me'?mobileReceipt(m):''}${m.recall?'':`<button class="msg-more-btn" type="button" data-action="mob-msg-sheet" data-idx="${idx}" aria-label="消息操作">···</button>`}</div></div></div>`;
+  const cls=stickerOnly?' sticker-only':(mediaOnly?' media-only':'');
+  return `<div class="message ${m.who==='me'?'me':''}">${m.who!=='me'?avatar(f,'small'):''}<div class="message-content"><div class="message-bubble${cls}"${sheetAttr}>${renderMessageContent(m)}</div><div class="message-meta"><span>${esc(m.time||'')}</span>${m.who==='me'?mobileReceipt(m):''}${m.recall?'':`<button class="msg-more-btn" type="button" data-action="mob-msg-sheet" data-idx="${idx}" aria-label="消息操作">···</button>`}</div></div></div>`;
+}
+function renderMessageTimelineHtml(f,messages){
+  const q=state.chatSearchOpen?String(state.chatSearchQuery||'').trim().toLowerCase():'';
+  let lastDay='',matched=0;
+  const out=[];
+  (messages||[]).forEach((m,idx)=>{
+    if(q&&!String(m.text||'').toLowerCase().includes(q))return;
+    matched++;
+    const day=m.ts?formatDateDivider(m.ts):'';
+    if(day&&day!==lastDay){lastDay=day;out.push(`<div class="date-divider">${esc(day)}</div>`);}
+    out.push(renderMessageBubbleHtml(f,m,idx));
+  });
+  return {html:out.join(''),matched};
+}
+function renderMobileStickerDrawer(){
+  if(!state.stickerOpen||!window.CFWStickers)return '';
+  const tabs=[['whale','🐳 泡泡鲸'],['emoji','😀 常用表情'],['custom','★ 我的收藏']].map(([k,t])=>`<button type="button" class="sticker-tab${state.stickerTab===k?' active':''}" data-action="sticker-tab" data-tab="${k}">${t}</button>`).join('');
+  let body='';
+  if(state.stickerTab==='emoji'){
+    body=`<div class="sticker-emoji-grid">${CFWStickers.EMOJIS.map(em=>`<button type="button" class="sticker-emoji-btn" data-action="insert-emoji" data-emoji="${esc(em)}">${em}</button>`).join('')}</div>`;
+  }else if(state.stickerTab==='whale'){
+    body=`<div class="sticker-pack-grid">${CFWStickers.WHALE_STICKERS.map(st=>`<button type="button" class="sticker-item-btn" data-action="send-whale-sticker" data-sticker-id="${esc(st.id)}"><img src="${st.src}" alt="${esc(st.label)}"><small>${esc(st.label)}</small></button>`).join('')}</div>`;
+  }else{
+    const list=CFWStickers.listCustom();
+    body=`<div class="sticker-pack-grid"><button type="button" class="sticker-item-btn sticker-add-tile" data-action="add-custom-sticker">＋ 添加表情</button>${list.map(st=>`<div class="sticker-item-btn" role="button" tabindex="0" data-action="send-custom-sticker" data-custom-id="${esc(st.id)}"><button type="button" class="sticker-item-del" data-action="del-custom-sticker" data-custom-id="${esc(st.id)}" aria-label="删除">×</button><img src="${st.src}" alt="${esc(st.label)}"><small>${esc(st.label)}</small></div>`).join('')}</div>`;
+  }
+  return `<div class="sticker-drawer">${`<div class="sticker-tabs">${tabs}</div>`}${body}</div>`;
+}
+function sendMobileSticker(stickerId){
+  const st=window.CFWStickers&&CFWStickers.getById(stickerId);
+  if(!st||!state.chatId)return;
+  const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]});
+  const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),label='[表情包] '+st.label,now=Date.now();
+  const message={who:'me',text:label,stickerId:st.id,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  s.messages=s.messages||[];s.messages.push(message);s.last=label;s.time=nowTime();s.lastTs=now;
+  state.stickerOpen=false;persist();renderChat();
+  if(f?.real&&window.MobileNet){
+    queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'sticker',id:mid,stickerId:st.id,text:label,ts:now});
+    flushMobileOutbox(f.fp,true).catch(()=>{});
+  }
+}
+function sendMobileCustomSticker(customId){
+  const item=(window.CFWStickers&&CFWStickers.listCustom()||[]).find(x=>x.id===customId);
+  if(!item||!state.chatId)return;
+  const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]});
+  const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),now=Date.now();
+  const message={who:'me',text:'[表情包]',img:item.src,sticker:true,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  s.messages=s.messages||[];s.messages.push(message);s.last='[表情包]';s.time=nowTime();s.lastTs=now;
+  state.stickerOpen=false;persist();renderChat();
+  if(f?.real&&window.MobileNet){
+    queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'img',sticker:true,id:mid,img:item.src,text:'[表情包]',ts:now});
+    flushMobileOutbox(f.fp,true).catch(()=>{});
+  }
 }
 function openMobileMsgSheet(idx){
   const s=state.sessions[state.chatId], m=s&&s.messages&&s.messages[Number(idx)];
@@ -1169,27 +1276,66 @@ function openMobileChatInfoSheet(){
 const MOB_SVG={
   phone:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.362 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.338 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>',
   video:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2.5"/></svg>',
+  search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+  smile:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>',
   mic:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>',
   plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
   send:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>'
 };
-function renderChat(){
-  const root=document.getElementById('view-chat');
-  document.body.classList.toggle('in-chat',!!(state.authenticated&&state.page==='chat'&&state.chatId));
-  if(state.chatId){
-    const f=friend(state.chatId),s=state.sessions[state.chatId]||{messages:[]};
-    const isCloudWs=state.activeWsId!=='local';
-    const callDim=isCloudWs&&!(f&&f.selfDevice)?' dimmed':'';
-    const replyBanner=window.__mobileReplyTo?`<div class="reply-banner"><span>回复 <b>${esc(window.__mobileReplyTo.nick)}</b>：${esc(window.__mobileReplyTo.preview)}</span><button type="button" data-action="mob-reply-clear" aria-label="取消回复">✕</button></div>`:'';
-    root.innerHTML=`<div class="chat-detail"><div class="sub-head"><button class="back" type="button" data-action="chat-back" aria-label="返回">‹</button><button type="button" data-action="open-chat-info" style="display:flex;align-items:center;gap:9px;flex:1;min-width:0;text-align:left;padding:0">${avatar(f)}<div class="sub-head-meta"><h2>${esc((state.activeWsId==='local'?(f?.localNick||f?.name):(f?.cloudNick||f?.name))||'会话')}</h2><p><span class="online-dot ${f?.online?'on':''}"></span>${f?.group?'群聊 · '+((f.members||[]).length+1)+' 人':esc(f?.mode||'端到端加密')}</p></div></button><div class="sub-head-actions"><button class="round-action call-btn${callDim}" type="button" data-action="call-voice" aria-label="语音通话" title="${callDim?'请先在资料页「加入本地账户」后开启 P2P 通话':'语音通话'}">${MOB_SVG.phone}</button><button class="round-action call-btn${callDim}" type="button" data-action="call-video" aria-label="视频通话" title="${callDim?'请先在资料页「加入本地账户」后开启 P2P 通话':'视频通话'}">${MOB_SVG.video}</button></div></div><div class="message-list">${(s.messages||[]).map((m,idx)=>renderMessageBubbleHtml(f,m,idx)).join('')||'<div class="empty">还没有消息，发一句打个招呼吧</div>'}</div>${replyBanner}<form class="composer" id="composer"><button class="round-action" type="button" data-action="pick-file" aria-label="发送图片或文件">${MOB_SVG.plus}</button><button class="round-action" type="button" data-action="mob-voice-rec" id="mobVoiceRecBtn" aria-label="语音消息">${MOB_SVG.mic}</button><input id="messageInput" autocomplete="off" placeholder="输入加密消息…"><button class="round-action send" type="submit" aria-label="发送">${MOB_SVG.send}</button></form></div>`;
-    const ml=root.querySelector('.message-list'); if(ml)ml.scrollTop=ml.scrollHeight;
-    return;
-  }
+function buildChatDetailHtml(){
+  const f=friend(state.chatId),s=state.sessions[state.chatId]||{messages:[]};
+  if(!f)return `<div class="chat-split-empty"><img src="${mascot}" alt="泡泡鲸"><span>选择一个会话开始加密聊天</span></div>`;
+  const isCloudWs=state.activeWsId!=='local';
+  const callDim=isCloudWs&&!(f&&f.selfDevice)?' dimmed':'';
+  const replyBanner=window.__mobileReplyTo?`<div class="reply-banner"><span>回复 <b>${esc(window.__mobileReplyTo.nick)}</b>：${esc(window.__mobileReplyTo.preview)}</span><button type="button" data-action="mob-reply-clear" aria-label="取消回复">✕</button></div>`:'';
+  const timeline=renderMessageTimelineHtml(f,s.messages||[]);
+  const searchBar=state.chatSearchOpen?`<div class="chat-search-bar"><input id="chatSearchInput" value="${esc(state.chatSearchQuery||'')}" placeholder="搜索本会话消息…"><span>${state.chatSearchQuery?timeline.matched+' 条匹配':''}</span><button type="button" data-action="close-chat-search" aria-label="关闭搜索">✕</button></div>`:'';
+  const subText=f.typing?'正在输入…':(f.group?'群聊 · '+((f.members||[]).length+1)+' 人':(f.mode||'端到端加密'));
+  return `<div class="chat-detail"><div class="sub-head"><button class="back" type="button" data-action="chat-back" aria-label="返回">‹</button><button type="button" data-action="open-chat-info" style="display:flex;align-items:center;gap:9px;flex:1;min-width:0;text-align:left;padding:0">${avatar(f)}<div class="sub-head-meta"><h2>${esc((state.activeWsId==='local'?(f?.localNick||f?.name):(f?.cloudNick||f?.name))||'会话')}</h2><p><span class="online-dot ${f?.online||f?.typing?'on':''}"></span>${esc(subText)}</p></div></button><div class="sub-head-actions"><button class="round-action call-btn" type="button" data-action="toggle-chat-search" aria-label="搜索消息" title="搜索聊天记录">${MOB_SVG.search}</button><button class="round-action call-btn${callDim}" type="button" data-action="call-voice" aria-label="语音通话" title="${callDim?'请先在资料页「加入本地账户」后开启 P2P 通话':'语音通话'}">${MOB_SVG.phone}</button><button class="round-action call-btn${callDim}" type="button" data-action="call-video" aria-label="视频通话" title="${callDim?'请先在资料页「加入本地账户」后开启 P2P 通话':'视频通话'}">${MOB_SVG.video}</button></div></div>${searchBar}<div class="message-list">${timeline.html||(state.chatSearchQuery?'<div class="empty">没有匹配的消息</div>':'<div class="empty">还没有消息，发一句打个招呼吧</div>')}</div>${replyBanner}<form class="composer" id="composer"><button class="round-action" type="button" data-action="pick-file" aria-label="发送图片或文件">${MOB_SVG.plus}</button><button class="round-action${state.stickerOpen?' active':''}" type="button" data-action="toggle-stickers" aria-label="表情包">${MOB_SVG.smile}</button><button class="round-action" type="button" data-action="mob-voice-rec" id="mobVoiceRecBtn" aria-label="语音消息">${MOB_SVG.mic}</button><input id="messageInput" autocomplete="off" placeholder="输入加密消息…"><button class="round-action send" type="submit" aria-label="发送">${MOB_SVG.send}</button></form>${renderMobileStickerDrawer()}</div>`;
+}
+function buildChatListHtml(){
   const sessions=state.friends.filter(f=>state.sessions[f.id]).sort((a,b)=>((state.sessions[b.id]?.pinned?1:0)-(state.sessions[a.id]?.pinned?1:0))||(Number(state.sessions[b.id]?.lastTs||0)-Number(state.sessions[a.id]?.lastTs||0)));
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
   const emptyTip=cur.kind==='local'?'当前为本地账户 · 仅 P2P 直连<br>点左上头像可接入云服，或从云端好友「加入本地账户」':'暂无会话 · 点击右上「＋」搜索或自举添加好友';
   const sessionTitle=f=>cur.kind==='local'?(f.localNick||f.name):(f.cloudNick||f.name);
-  root.innerHTML=`<div class="qq-search-bar"><button class="qq-search-pill" type="button" data-action="open-search">🔍 搜索${cur.kind==='local'?'本地联系人':'当前服务器成员'}</button><button class="qq-add-btn" type="button" data-action="add-contact" aria-label="添加">＋</button></div>${sessions.length?`<div class="session-list qq-flat-list">${sessions.map(f=>{const s=state.sessions[f.id];return `<button class="session-card qq-row${s.pinned?' pinned':''}" type="button" data-chat="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(sessionTitle(f))}${s.pinned?'<small class="pin-tag">置顶</small>':''}${f.group?'<small class="badge">群</small>':''}</span><span class="item-sub">${esc(s.last||'')}</span></span><span class="qq-row-right"><span class="item-time">${esc(s.time||'')}</span>${s.unread?`<span class="unread">${s.unread}</span>`:''}</span></button>`}).join('')}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${emptyTip}</p></div>`}`;
+  return `<div class="qq-search-bar"><button class="qq-search-pill" type="button" data-action="open-search">🔍 搜索${cur.kind==='local'?'本地联系人':'当前服务器成员'}</button><button class="qq-add-btn" type="button" data-action="add-contact" aria-label="添加">＋</button></div>${sessions.length?`<div class="session-list qq-flat-list">${sessions.map(f=>{const s=state.sessions[f.id];return `<button class="session-card qq-row${s.pinned?' pinned':''}${state.chatId===f.id?' selected':''}" type="button" data-chat="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(sessionTitle(f))}${s.pinned?'<small class="pin-tag">置顶</small>':''}${f.group?'<small class="badge">群</small>':''}</span><span class="item-sub">${esc(s.last||'')}</span></span><span class="qq-row-right"><span class="item-time">${esc(s.time||'')}</span>${s.unread?`<span class="unread">${s.unread}</span>`:''}</span></button>`}).join('')}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${emptyTip}</p></div>`}`;
+}
+function renderChat(){
+  const root=document.getElementById('view-chat');
+  const isTabletSplit=window.innerWidth>=820;
+  document.body.classList.toggle('in-chat',!!(!isTabletSplit&&state.authenticated&&state.page==='chat'&&state.chatId));
+  if(isTabletSplit){
+    root.innerHTML=`<div class="chat-split"><div class="chat-split-list">${buildChatListHtml()}</div><div class="chat-split-detail">${buildChatDetailHtml()}</div></div>`;
+  }else if(state.chatId){
+    root.innerHTML=buildChatDetailHtml();
+  }else{
+    root.innerHTML=buildChatListHtml();
+  }
+  const ml=root.querySelector('.message-list'); if(ml)ml.scrollTop=ml.scrollHeight;
+  const sInp=root.querySelector('#chatSearchInput');
+  if(sInp){
+    sInp.addEventListener('input',()=>{
+      state.chatSearchQuery=sInp.value;
+      const f=friend(state.chatId),s=state.sessions[state.chatId]||{messages:[]};
+      const tl=renderMessageTimelineHtml(f,s.messages||[]);
+      const box=root.querySelector('.message-list');
+      if(box)box.innerHTML=tl.html||'<div class="empty">没有匹配的消息</div>';
+      const cnt=root.querySelector('.chat-search-bar span');
+      if(cnt)cnt.textContent=state.chatSearchQuery?tl.matched+' 条匹配':'';
+    });
+  }
+  const msgInp=root.querySelector('#messageInput');
+  if(msgInp){
+    msgInp.addEventListener('input',()=>{
+      const f=friend(state.chatId);
+      if(!f||!f.real||!window.MobileNet||!msgInp.value.trim())return;
+      const now=Date.now();
+      if(now-mobileLastTypingSentAt>2500){
+        mobileLastTypingSentAt=now;
+        MobileNet.sendTo(f.fp,{t:'typing'}).catch(()=>{});
+      }
+    });
+  }
 }
 function renderMessageContent(message){
   if(message.recall)return '<i style="opacity:.65">此消息已撤回</i>';
@@ -1213,7 +1359,14 @@ function renderMessageContent(message){
   const pullAttrs=canPull?` data-action="pull-attachment" data-file-id="${esc(mediaAttachment.fileId)}" style="cursor:pointer"`:'';
   const waitCancel=imgTx==='waiting'&&mediaAttachment&&mediaAttachment.fileId?`<a class="message-wait-cancel" data-action="cancel-pull-attachment" data-file-id="${esc(mediaAttachment.fileId)}" style="display:inline-block;font-size:11px;color:var(--muted,#8a8f98);cursor:pointer;margin-top:4px">取消等待</a>`:'';
   const mediaTip=imgTx==='ready'?(message.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:imgTx==='waiting'?'等待对方上线后自动下载 · 点击立即重试':(message.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
-  if(videoAttachment){
+  if(message.stickerId&&window.CFWStickers&&CFWStickers.getById(message.stickerId)){
+    const stObj=CFWStickers.getById(message.stickerId);
+    html+=`<img class="sticker-img" src="${stObj.src}" alt="${esc(stObj.label)}" title="${esc(stObj.label)}">`;
+  }
+  else if(message.sticker&&message.img){
+    html+=`<img class="sticker-img" src="${esc(message.img)}" alt="表情包" data-action="preview-image" style="cursor:zoom-in">`;
+  }
+  else if(videoAttachment){
     if(message.fileData)html+=`<video class="message-image" src="${esc(message.fileData)}" controls preload="metadata"></video>`;
     else if(thumbData)html+=`<img class="message-image message-thumb" src="${esc(thumbData)}" alt="视频预览" title="${mediaTip}"${pullAttrs}>${imgTx==='waiting'?waitCancel:''}`;
     else html+=`<span class="message-attachment-placeholder${imgTx==='failed'?' failed':''}"${pullAttrs}>${imgTx==='failed'?'视频传输失败 · 点击重试':(imgTx==='waiting'?'视频 · 等待对方上线后自动下载 · 点击立即重试':(message.who==='me'?'视频发送中'+imgPct+'…':(imgTx==='pulling'?'视频下载中'+imgPct+'…':'视频 · 点击加载')))}</span>${imgTx==='waiting'?waitCancel:''}`;
@@ -1228,7 +1381,7 @@ function renderMessageContent(message){
     html+=message.fileData?`<button class="message-file" type="button" data-action="download-file" data-file-id="${fid}" data-file-name="${label}" style="text-align:left;cursor:pointer"><span>⌁</span><span>${label}</span><small>${size}</small></button>`:`<span class="message-file"><span>⌁</span><span>${label}</span><small>${size}${fileState}</small></span>`;
   }
   const text=String(message.text||'');
-  if(text&&!(imageAttachment&&text==='[图片]')&&!(videoAttachment&&text.startsWith('[视频]'))&&!(message.file&&text.startsWith('[文件]'))&&!(text==='[语音]')){html+=esc(text)+(message.edited?'<span style="font-size:10px;opacity:.6;margin-left:4px;">(已编辑)</span>':'');}
+  if(text&&!(message.stickerId)&&!(message.sticker&&text==='[表情包]')&&!(imageAttachment&&text==='[图片]')&&!(videoAttachment&&text.startsWith('[视频]'))&&!(message.file&&text.startsWith('[文件]'))&&!(text==='[语音]')){html+=esc(text)+(message.edited?'<span style="font-size:10px;opacity:.6;margin-left:4px;">(已编辑)</span>':'');}
   if(message.reactions&&Object.keys(message.reactions).length){
     const pills=Object.entries(message.reactions).filter(([em,arr])=>safeReactionEmoji(em)&&Array.isArray(arr)&&arr.length).map(([em,arr])=>`<span class="msg-react-pill">${esc(em)} ${arr.length}</span>`).join('');
     if(pills)html+=`<div class="msg-react-row">${pills}</div>`;
@@ -1334,12 +1487,37 @@ function contactDetail(f){
 function renderSpace(){
   const root=document.getElementById('view-space'),people=state.friends.filter(f=>!f.group),selected=state.spaceId==='me'?state.me:friend(state.spaceId)||state.me,isMe=state.spaceId==='me';
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  cur.space=cur.space||{sign:'',posts:[]};
+  const myPosts=Array.isArray(cur.space.posts)?cur.space.posts:[];
   const scopeTag=cur.kind==='local'?'本地空间 · 仅存本机不上传':`云端空间 · ${friendlyServerLabel(cur.serverUrl||API)}`;
-  const myHero=`<article class="card detail-card space-editor"><div class="profile-hero">${avatar(state.me,'me')}<div style="min-width:0;flex:1"><h2>${esc(state.me.name||'我')}</h2><p class="space-scope-badge">${esc(scopeTag)}</p></div>${!isMe?'<button class="detail-button" type="button" data-space="me">编辑我的</button>':''}</div>${isMe?`<div class="field"><label>${cur.kind==='local'?'本地自称（不上传）':'本服云端昵称（同步服务器目录）'}</label><input id="spaceNick" value="${esc(state.me.name)}" maxlength="16"></div><div class="field"><label>个性签名</label><textarea id="spaceSign" maxlength="80" placeholder="写一句签名…">${esc(state.me.sign||'')}</textarea></div><button class="save-button" type="button" data-action="save-space">保存修改</button>`:''}</article>`;
-  const friendsBlock=people.length?`<div class="section-label">好友空间</div><div class="space-list qq-flat-list">${people.map(f=>`<button class="space-card qq-row ${!isMe&&selected.id===f.id?'selected':''}" type="button" data-space="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(f.localNick||f.name)}</span><span class="item-sub">${f.online?'在线':'离线'}${f.space?.sign&&f.space.sign!=='（对方未设置）'?' · '+esc(f.space.sign):''}</span></span><span class="item-chevron">›</span></button>`).join('')}</div>`:'';
-  root.innerHTML=`${myHero}${!isMe?`<div style="margin-top:10px">${spaceDetail(selected)}</div>`:''}${friendsBlock}`;
+  const myHero=`<article class="card detail-card space-editor"><div class="profile-hero">${avatar(state.me,'me')}<div style="min-width:0;flex:1"><h2>${esc(state.me.name||'我')}</h2><p class="space-scope-badge">${esc(scopeTag)}</p></div>${!isMe?'<button class="detail-button" type="button" data-space="me">回到我的空间</button>':''}</div>${isMe?`<div class="field"><label>${cur.kind==='local'?'本地自称（不上传）':'本服云端昵称（同步服务器目录）'}</label><input id="spaceNick" value="${esc(state.me.name)}" maxlength="16"></div><div class="field"><label>个性签名</label><textarea id="spaceSign" maxlength="80" placeholder="写一句签名…">${esc(state.me.sign||'')}</textarea></div><button class="save-button" type="button" data-action="save-space">保存修改</button>`:''}</article>`;
+  const postComposer=isMe?`<article class="card space-composer"><textarea id="spacePostInput" maxlength="280" placeholder="发一条动态（仅同步至当前工作区好友）…"></textarea>${state.spaceDraftImg?`<div style="display:flex;align-items:center;gap:8px"><img class="space-post-thumb" src="${esc(state.spaceDraftImg)}" alt="配图"><button class="detail-button subtle" type="button" data-action="clear-space-img">移除配图</button></div>`:''}<div class="space-composer-foot"><button class="detail-button subtle" type="button" data-action="pick-space-img">📷 添加配图</button><button class="detail-button dark" type="button" data-action="publish-space-post">发布动态</button></div></article>`:'';
+  const myPostsBlock=isMe?`<div class="section-label">我的动态（${myPosts.length}）</div>${myPosts.length?`<div class="space-list">${myPosts.map((p,idx)=>`<article class="card space-post-card"><div class="space-post-text">${esc(p.text||'')}</div>${p.thumb?`<img class="space-post-img" src="${esc(p.thumb)}" alt="动态配图" data-action="preview-image">`:''}<div class="space-post-foot"><span>${esc(p.t||'')}</span><button class="detail-button danger" type="button" style="padding:4px 8px;font-size:10.5px" data-action="delete-space-post" data-post-idx="${idx}">删除</button></div></article>`).join('')}</div>`:'<div class="card empty">还没有动态，写一条记录此刻吧</div>'}`:'';
+  const friendsBlock=people.length?`<div class="section-label">好友空间</div><div class="space-list qq-flat-list">${people.map(f=>`<button class="space-card qq-row ${!isMe&&selected.id===f.id?'selected':''}" type="button" data-space="${f.id}">${avatar(f)}<span class="item-main"><span class="item-title">${esc(cur.kind==='local'?(f.localNick||f.name):(f.cloudNick||f.name))}</span><span class="item-sub">${f.online?'在线':'离线'}${f.space?.sign&&f.space.sign!=='（对方未设置）'?' · '+esc(f.space.sign):''}${(f.space?.posts||[]).length?' · '+f.space.posts.length+' 条动态':''}</span></span><span class="item-chevron">›</span></button>`).join('')}</div>`:'';
+  root.innerHTML=`${myHero}${postComposer}${myPostsBlock}${!isMe?`<div style="margin-top:10px">${spaceDetail(selected)}</div>`:''}${friendsBlock}`;
 }
-function spaceDetail(f){const posts=f?.space?.posts||[];return `<article class="card detail-card"><div class="profile-hero">${avatar(f)}<div><h2>${esc(f?.name||'联系人')}</h2><p>${esc(f?.online?f.mode:'离线')}</p></div></div><div class="info-list"><div class="info-row"><span>签名</span><span>${esc(f?.space?.sign||f?.sign||'未设置')}</span></div><div class="info-row"><span>空间权限</span><span>只读 · 加密通道</span></div></div><div class="section-label">TA 的动态</div>${posts.length?posts.map(p=>`<div class="post">${esc(p.text||'')}<small>${esc(p.t||'')}</small></div>`).join(''):'<div class="empty">还没有动态</div>'}</article>`}
+function spaceDetail(f){const posts=f?.space?.posts||[];const name=state.activeWsId==='local'?(f?.localNick||f?.name):(f?.cloudNick||f?.name);return `<article class="card detail-card"><div class="profile-hero">${avatar(f)}<div style="min-width:0;flex:1"><h2>${esc(name||'联系人')}</h2><p>${esc(f?.online?f.mode:'离线')}</p></div><button class="detail-button subtle" type="button" data-action="refresh-friend-space" data-fp="${esc(f?.fp||'')}">刷新</button></div><div class="info-list"><div class="info-row"><span>签名</span><span>${esc(f?.space?.sign||f?.sign||'未设置')}</span></div><div class="info-row"><span>空间权限</span><span>只读 · 加密通道</span></div></div><div class="section-label">TA 的动态（${posts.length}）</div>${posts.length?posts.map(p=>`<div class="post"><div>${esc(p.text||'')}</div>${p.thumb?`<img class="space-post-img" style="margin-top:6px" src="${esc(p.thumb)}" alt="动态配图" data-action="preview-image">`:''}<small>${esc(p.t||'')}</small></div>`).join(''):'<div class="empty">还没有动态</div>'}</article>`}
+function publishSpacePost(){
+  const inp=document.getElementById('spacePostInput');
+  const text=String(inp&&inp.value||'').trim().slice(0,280);
+  if(!text&&!state.spaceDraftImg){showToast('请输入动态内容或选择配图',true);return;}
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  cur.space=cur.space||{sign:'',posts:[]};
+  cur.space.posts=Array.isArray(cur.space.posts)?cur.space.posts:[];
+  const d=new Date(),stamp=`${d.getMonth()+1}月${d.getDate()}日 ${nowTime()}`;
+  cur.space.posts.unshift({id:'p-'+Date.now().toString(36),text,thumb:state.spaceDraftImg||null,t:stamp,ts:Date.now()});
+  if(cur.space.posts.length>50)cur.space.posts.length=50;
+  state.spaceDraftImg=null;
+  persist();renderSpace();broadcastMobileSpace();
+  showToast(cur.kind==='local'?'动态已发布（仅本机与本地好友可见）':'动态已发布至当前云服空间');
+}
+function deleteSpacePost(idx){
+  const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId]||wss.local;
+  if(!cur.space||!Array.isArray(cur.space.posts))return;
+  cur.space.posts.splice(Number(idx),1);
+  persist();renderSpace();broadcastMobileSpace();
+  showToast('动态已删除');
+}
 function mobileAttachmentTransferControls(file){
   if(!file.fileId)return '';
   const task=mobileAttachmentTask(file.fileId),tx=window.MobileNet&&MobileNet.attachmentTx&&MobileNet.attachmentTx[file.fileId];
@@ -1365,13 +1543,85 @@ function mobileFileProgressBar(f){
   const cls=st.includes('暂停')?'st-paused':st.includes('失败')?'st-failed':'';
   return '<div class="file-progress"><div class="bar '+cls+'" style="width:'+pct+'%"></div></div>';
 }
+function classifyMobileFile(f){
+  const k=String(f.kind||'').toLowerCase(),mime=String(f.mime||'').toLowerCase(),name=String(f.name||'').toLowerCase();
+  if(k==='img'||mime.startsWith('image/')||/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name))return 'img';
+  if(k==='video'||mime.startsWith('video/')||/\.(mp4|mov|webm|mkv|avi)$/i.test(name))return 'video';
+  if(k==='audio'||mime.startsWith('audio/')||/\.(mp3|wav|ogg|m4a|flac|webm)$/i.test(name)&&name.includes('语音'))return 'audio';
+  return 'doc';
+}
+function fileWorkspaceTag(wsId){
+  if(!wsId||wsId==='local')return '本地';
+  const wss=ensureMobileWorkspaces(),w=wss[wsId];
+  return w&&w.cloudNick?w.cloudNick:friendlyServerLabel(String(wsId).replace(/^cloud:/,''));
+}
+function createMobileFolder(){
+  const raw=window.prompt('新建文件夹名称（例如：工作资料、证件照片）','');
+  if(raw===null)return;
+  const name=raw.trim().slice(0,24);
+  if(!name){showToast('文件夹名称不能为空',true);return;}
+  if(state.folders.some(x=>x.name===name)){showToast('已存在同名文件夹',true);return;}
+  const f={id:'fld-'+Date.now().toString(36),name,createdAt:Date.now()};
+  state.folders.push(f);
+  state.fileFilter='folder:'+f.id;
+  persist();renderFiles();showToast(`已创建文件夹「${name}」`);
+}
+function deleteMobileFolder(folderId){
+  const folder=state.folders.find(x=>x.id===folderId);if(!folder)return;
+  if(!window.confirm(`确定删除文件夹「${folder.name}」？（里面的文件会保留在「全部」中，不会被删除）`))return;
+  state.folders=state.folders.filter(x=>x.id!==folderId);
+  state.files.forEach(f=>{if(f.folderId===folderId)f.folderId=null;});
+  if(state.fileFilter==='folder:'+folderId)state.fileFilter='all';
+  persist();renderFiles();showToast(`已删除文件夹「${folder.name}」`);
+}
+function openMoveFileFolderModal(fileKey){
+  const file=state.files.find(x=>String(x.id)===String(fileKey)||String(x.fileId||'')===String(fileKey));
+  if(!file)return;
+  const rows=state.folders.map(fld=>`<button class="msg-sheet-btn" type="button" data-action="assign-file-folder" data-file-key="${esc(file.id)}" data-folder-id="${esc(fld.id)}">📁 ${esc(fld.name)}${file.folderId===fld.id?' · 当前':''}</button>`).join('');
+  openModal(`<div class="modal-top"><h2>整理文件到文件夹</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><p>${esc(file.name||'文件')}</p><div class="msg-sheet-actions">${rows}${file.folderId?`<button class="msg-sheet-btn" type="button" data-action="assign-file-folder" data-file-key="${esc(file.id)}" data-folder-id="">📤 移出当前文件夹</button>`:''}<button class="msg-sheet-btn" type="button" data-action="create-folder-and-move" data-file-key="${esc(file.id)}">＋ 新建文件夹并移入</button></div>`);
+}
 function renderFiles(){
   const root=document.getElementById('view-files');
   // 铁律 6：云端工作区只看本云端工作区文件；本地账户查看本机全部账户的文件
-  const wsScoped=state.activeWsId==='local'?state.files:state.files.filter(f=>f.workspaceId===state.activeWsId);
-  const visible=state.fileFilter==='all'?wsScoped:state.fileFilter==='downloads'?wsScoped.filter(f=>f.direction==='download'):state.fileFilter==='shares'?wsScoped.filter(f=>f.direction==='share'):wsScoped.filter(f=>f.session===state.fileFilter);
+  const isLocal=state.activeWsId==='local';
+  const wsScoped=isLocal?state.files:state.files.filter(f=>f.workspaceId===state.activeWsId);
+  const q=String(state.fileQuery||'').trim().toLowerCase();
+  const byFilter=wsScoped.filter(f=>{
+    if(state.fileFilter==='all')return true;
+    if(state.fileFilter==='img'||state.fileFilter==='video'||state.fileFilter==='doc'||state.fileFilter==='audio')return classifyMobileFile(f)===state.fileFilter;
+    if(state.fileFilter==='downloads')return f.direction==='download';
+    if(state.fileFilter==='shares')return f.direction==='share';
+    if(String(state.fileFilter).startsWith('folder:'))return f.folderId===String(state.fileFilter).slice(7);
+    return f.session===state.fileFilter;
+  });
+  const visible=q?byFilter.filter(f=>String(f.name||'').toLowerCase().includes(q)||String(f.meta||'').toLowerCase().includes(q)):byFilter;
   const sessionNames=state.friends.filter(f=>state.sessions[f.id]);
-  root.innerHTML=`<div class="filter-row">${[['all','全部'],['downloads','下载'],['shares','我的共享']].map(([k,t])=>`<button class="filter ${state.fileFilter===k?'active':''}" type="button" data-file-filter="${k}">${t}</button>`).join('')}${sessionNames.map(f=>`<button class="filter ${state.fileFilter===f.id?'active':''}" type="button" data-file-filter="${f.id}">${esc(f.name)}</button>`).join('')}</div>${visible.length?`<div class="file-list">${visible.map(f=>{const p=friend(f.session),name=esc(f.name),fid=esc(f.fileId||''),download=f.data?`<button class="file-action" type="button" data-action="download-file" data-file-id="${fid}" data-file-name="${name}" aria-label="下载">↓</button>`:'',pull=!f.data&&f.fileId&&(String(f.status||'').includes('等待下载')||String(f.status||'').includes('失败'))?`<button class="file-action" type="button" data-action="pull-attachment" data-file-id="${fid}" aria-label="点击下载">↓</button>`:'',share=f.data?`<button class="file-action" type="button" data-action="share-file" data-file-id="${fid}" aria-label="分享">↗</button>`:'';return `<article class="file-card"><div class="file-icon">⌁</div><div class="item-main"><div class="item-title">${name}</div><div class="item-sub">${esc(f.meta||p?.name||'会话')} · ${esc(f.size)}</div>${mobileFileProgressBar(f)}</div><div class="file-status ${String(f.status||'').includes('下载中')||String(f.status||'').includes('暂停')||String(f.status||'').includes('等待下载')?'wait':''}">${esc(f.status||'')}</div>${download}${pull}${share}${mobileAttachmentTransferControls(f)}</article>`}).join('')}</div>`:`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${state.activeWsId==='local'?'暂无本机文件 · 所有账户收发的图片与文件都会汇总于此':'当前云端账户暂无文件 · 聊天中收发的媒体将自动保存在本机'}</p></div>`}`;
+  const activeFolderId=String(state.fileFilter).startsWith('folder:')?String(state.fileFilter).slice(7):null;
+  const activeFolder=activeFolderId?state.folders.find(x=>x.id===activeFolderId):null;
+  const folderBar=`<div class="folder-strip"><button class="folder-chip" type="button" data-action="create-folder">＋ 新建文件夹</button>${state.folders.map(fld=>{const cnt=wsScoped.filter(x=>x.folderId===fld.id).length;return `<button class="folder-chip${state.fileFilter==='folder:'+fld.id?' active':''}" type="button" data-file-filter="folder:${esc(fld.id)}">📁 ${esc(fld.name)} <small>${cnt}</small></button>`}).join('')}</div>`;
+  const summary=`<div class="file-summary"><span>${isLocal?'本地全局文件库（跨全部账户）':'当前云端工作区文件'} · 共 ${visible.length} 项</span>${activeFolder?`<button class="detail-button danger" type="button" style="padding:3px 8px;font-size:10px" data-action="delete-folder" data-folder-id="${esc(activeFolder.id)}">删除此文件夹</button>`:''}</div>`;
+  const toolbar=`<div class="file-toolbar"><input id="fileSearchInput" value="${esc(state.fileQuery||'')}" placeholder="🔍 按文件名搜索…"><button class="file-tool-btn${state.fileViewMode==='list'?' active':''}" type="button" data-action="set-file-view" data-mode="list" title="列表视图">☰</button><button class="file-tool-btn${state.fileViewMode==='grid'?' active':''}" type="button" data-action="set-file-view" data-mode="grid" title="网格视图">⊞</button></div>`;
+  const filterTabs=`<div class="filter-row">${[['all','全部'],['img','图片'],['video','视频'],['doc','文档'],['downloads','下载'],['shares','我的共享']].map(([k,t])=>`<button class="filter ${state.fileFilter===k?'active':''}" type="button" data-file-filter="${k}">${t}</button>`).join('')}${sessionNames.map(f=>`<button class="filter ${state.fileFilter===f.id?'active':''}" type="button" data-file-filter="${f.id}">${esc(f.name)}</button>`).join('')}</div>`;
+  const folderNameOf=fid=>state.folders.find(x=>x.id===fid)?.name||'';
+  let body='';
+  if(!visible.length){
+    body=`<div class="qq-empty"><img src="${mascot}" alt="泡泡鲸"><p>${activeFolder?`文件夹「${esc(activeFolder.name)}」暂无文件 · 点文件旁的 📁 即可归档进来`:(isLocal?'暂无本机文件 · 所有账户收发的图片与文件都会汇总于此':'当前云端账户暂无文件 · 聊天中收发的媒体将自动保存在本机')}</p></div>`;
+  }else if(state.fileViewMode==='grid'){
+    body=`<div class="file-grid">${visible.map(f=>{const kind=classifyMobileFile(f),name=esc(f.name),fid=esc(f.fileId||''),fn=folderNameOf(f.folderId),isImg=kind==='img'&&f.data;const media=isImg?`<img src="${esc(f.data)}" alt="${name}" data-action="preview-image">`:(kind==='video'?'🎬':kind==='audio'?'🎙':'📄');return `<article class="file-grid-tile"><div class="file-grid-media">${media}</div><div class="file-grid-meta"><b>${name}</b><small>${esc(f.size||'')}${isLocal?' · '+esc(fileWorkspaceTag(f.workspaceId)):''}</small></div><div class="file-grid-bar"><span>${fn?`<span class="file-folder-tag">📁 ${esc(fn)}</span>`:''}</span><span class="file-card-ops"><button class="file-action" type="button" data-action="move-file-folder" data-file-key="${esc(f.id)}" title="移至文件夹">📁</button>${f.data?`<button class="file-action" type="button" data-action="download-file" data-file-id="${fid}" data-file-name="${name}" aria-label="下载">↓</button>`:''}</span></div></article>`}).join('')}</div>`;
+  }else{
+    body=`<div class="file-list">${visible.map(f=>{const p=friend(f.session),kind=classifyMobileFile(f),name=esc(f.name),fid=esc(f.fileId||''),fn=folderNameOf(f.folderId),st=String(f.status||'');const iconHtml=kind==='img'&&f.data?`<img class="file-thumb-sm" src="${esc(f.data)}" alt="${name}" data-action="preview-image">`:`<div class="file-icon">${kind==='video'?'🎬':kind==='audio'?'🎙':'⌁'}</div>`;const download=f.data?`<button class="file-action" type="button" data-action="download-file" data-file-id="${fid}" data-file-name="${name}" aria-label="下载">↓</button>`:'',pull=!f.data&&f.fileId&&(st.includes('等待下载')||st.includes('失败'))?`<button class="file-action" type="button" data-action="pull-attachment" data-file-id="${fid}" aria-label="点击下载">↓</button>`:'',share=f.data?`<button class="file-action" type="button" data-action="share-file" data-file-id="${fid}" aria-label="分享">↗</button>`:'';const move=`<button class="file-action" type="button" data-action="move-file-folder" data-file-key="${esc(f.id)}" aria-label="移至文件夹" title="移至文件夹">📁</button>`;const waitCls=st.includes('下载中')||st.includes('暂停')||st.includes('等待下载')?' wait':'';return `<article class="file-card">${iconHtml}<div class="item-main"><div class="item-title">${name}</div><div class="item-sub">${isLocal?`<span class="file-ws-tag">${esc(fileWorkspaceTag(f.workspaceId))}</span>`:''}${fn?`<span class="file-folder-tag">📁 ${esc(fn)}</span>`:''}${st?`<span class="file-status-pill${waitCls}">${esc(st)}</span>`:''}<span>${esc(f.size||'')}</span></div>${mobileFileProgressBar(f)}</div><div class="file-card-ops">${move}${download}${pull}${share}${mobileAttachmentTransferControls(f)}</div></article>`}).join('')}</div>`;
+  }
+  root.innerHTML=`${toolbar}${filterTabs}${folderBar}${summary}${body}`;
+  const fSearch=root.querySelector('#fileSearchInput');
+  if(fSearch){
+    fSearch.addEventListener('input',()=>{
+      const pos=fSearch.selectionStart;
+      state.fileQuery=fSearch.value;
+      renderFiles();
+      const nextInp=document.querySelector('#view-files #fileSearchInput');
+      if(nextInp){nextInp.focus();try{nextInp.setSelectionRange(pos,pos);}catch{}}
+    });
+  }
 }
 
 function setModalScrollLock(on){document.body.style.overflow=on?'hidden':''}
@@ -1894,9 +2144,9 @@ async function saveSpace(){
     cur.cloudNick=nick;
     syncCurrentServerRecord();
   }
-  persist();render();showToast(cur.kind==='cloud'?'云端空间已保存并同步（未影响本地资料）':'本地空间已保存（未上传云端）');
+  persist();render();broadcastMobileSpace();showToast(cur.kind==='cloud'?'云端空间已保存并同步（未影响本地资料）':'本地空间已保存（未上传云端）');
 }
-function sendMessage(event){event.preventDefault();const input=document.getElementById('messageInput'),text=input.value.trim();if(!text||!state.chatId)return;const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,message={who:'me',text,replyTo,time:nowTime(),mid,receipt:'blocked'};window.__mobileReplyTo=null;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();s.lastTs=Date.now();persist();renderChat();document.getElementById('messageInput')?.focus();if(f?.real&&window.MobileNet){queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'text',id:mid,text,replyTo,ts:Date.now()});flushMobileOutbox(f.fp,true).catch(()=>{});}}
+function sendMessage(event){event.preventDefault();const input=document.getElementById('messageInput'),text=input.value.trim();if(!text||!state.chatId)return;const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,now=Date.now(),message={who:'me',text,replyTo,time:nowTime(),ts:now,mid,receipt:'blocked'};window.__mobileReplyTo=null;state.stickerOpen=false;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();s.lastTs=now;persist();renderChat();document.getElementById('messageInput')?.focus();if(f?.real&&window.MobileNet){queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'text',id:mid,text,replyTo,ts:now});flushMobileOutbox(f.fp,true).catch(()=>{});}}
 function addLocalFile(file){
   if(!file||!state.chatId)return;
   const targetChatId=state.chatId,targetWsId=state.activeWsId,wss=ensureMobileWorkspaces(),targetWs=wss[targetWsId]||wss.local;
@@ -1912,8 +2162,8 @@ function addLocalFile(file){
     }else{
       message={who:'me',text:'[文件] '+name,file:{name,size},fileData:data,time,mid,receipt:'blocked',attachment};s.messages.push(message);s.last='[文件] '+name;
     }
-    s.time=time;
-    state.files.unshift({id,workspaceId:targetWsId,fileId:attachment.fileId,session:targetChatId,name,size,direction:'share',status:isVideo?'等待对方下载 · 点击后传输':'共享中',data,meta:(f?.name||'会话')+' · '+time});
+    s.time=time;s.lastTs=Date.now();
+    state.files.unshift({id,workspaceId:targetWsId,fileId:attachment.fileId,session:targetChatId,name,size,mime:file.type||'application/octet-stream',kind:isImage?'img':isVideo?'video':'file',folderId:null,direction:'share',status:isVideo?'等待对方下载 · 点击后传输':'共享中',data,meta:(f?.name||'会话')+' · '+time});
     persist();render();showToast(isImage?'图片已发送，对方点击后下载原图':isVideo?'视频已发送，对方点击后开始传输':'文件已加入我的共享队列');
     if(f?.real&&window.MobileNet){
       if(isImage||isVideo){ // 媒体：只发消息+缩略图，完整数据等对方拉取
@@ -2055,6 +2305,46 @@ function handleAction(target){
   }
   if(action==='mob-voice-rec')return toggleMobileVoiceRecord();
   if(action==='pick-file'){document.getElementById('mobileFileInput').click();return}
+  if(action==='toggle-chat-search'){state.chatSearchOpen=!state.chatSearchOpen;if(!state.chatSearchOpen)state.chatSearchQuery='';renderChat();if(state.chatSearchOpen)document.getElementById('chatSearchInput')?.focus();return;}
+  if(action==='close-chat-search'){state.chatSearchOpen=false;state.chatSearchQuery='';renderChat();return;}
+  if(action==='toggle-stickers'){state.stickerOpen=!state.stickerOpen;renderChat();return;}
+  if(action==='sticker-tab'){state.stickerTab=target.dataset.tab||'whale';renderChat();return;}
+  if(action==='insert-emoji'){
+    const inp=document.getElementById('messageInput'),em=target.dataset.emoji||'';
+    if(inp&&em){const s=inp.selectionStart??inp.value.length,e=inp.selectionEnd??inp.value.length;inp.value=inp.value.slice(0,s)+em+inp.value.slice(e);inp.focus();}
+    return;
+  }
+  if(action==='send-whale-sticker')return sendMobileSticker(target.dataset.stickerId);
+  if(action==='send-custom-sticker')return sendMobileCustomSticker(target.dataset.customId);
+  if(action==='add-custom-sticker'){document.getElementById('mobileStickerInput')?.click();return;}
+  if(action==='del-custom-sticker'){window.CFWStickers&&CFWStickers.removeCustom(target.dataset.customId);renderChat();showToast('已删除表情');return;}
+  if(action==='pick-space-img'){document.getElementById('mobileSpaceImgInput')?.click();return;}
+  if(action==='clear-space-img'){state.spaceDraftImg=null;renderSpace();return;}
+  if(action==='publish-space-post')return publishSpacePost();
+  if(action==='delete-space-post')return deleteSpacePost(target.dataset.postIdx);
+  if(action==='refresh-friend-space'){
+    if(target.dataset.fp&&window.MobileNet){MobileNet.sendTo(target.dataset.fp,{t:'space-req'}).catch(()=>{});showToast('正在拉取好友最新空间…');}
+    return;
+  }
+  if(action==='create-folder')return createMobileFolder();
+  if(action==='delete-folder')return deleteMobileFolder(target.dataset.folderId);
+  if(action==='set-file-view'){state.fileViewMode=target.dataset.mode==='grid'?'grid':'list';renderFiles();return;}
+  if(action==='move-file-folder')return openMoveFileFolderModal(target.dataset.fileKey);
+  if(action==='assign-file-folder'){
+    const file=state.files.find(x=>String(x.id)===String(target.dataset.fileKey));
+    if(file){file.folderId=target.dataset.folderId||null;persist();closeModal();renderFiles();showToast(file.folderId?'已移入文件夹':'已移出文件夹');}
+    return;
+  }
+  if(action==='create-folder-and-move'){
+    const file=state.files.find(x=>String(x.id)===String(target.dataset.fileKey));
+    const raw=window.prompt('新建文件夹名称','');
+    if(!raw||!raw.trim())return;
+    const name=raw.trim().slice(0,24);
+    let fld=state.folders.find(x=>x.name===name);
+    if(!fld){fld={id:'fld-'+Date.now().toString(36),name,createdAt:Date.now()};state.folders.push(fld);}
+    if(file)file.folderId=fld.id;
+    persist();closeModal();renderFiles();showToast(`已移入文件夹「${name}」`);return;
+  }
   if(action==='save-space')return saveSpace();
 }
 document.addEventListener('click',event=>{
@@ -2082,7 +2372,12 @@ document.addEventListener('click',event=>{
     setTimeout(()=>{document.getElementById('contactDetailAnchor')?.scrollIntoView({behavior:'smooth',block:'nearest'});},40);
     return;
   }
-  if(target.dataset.space){state.spaceId=target.dataset.space;setPage('space');return}
+  if(target.dataset.space){
+    state.spaceId=target.dataset.space;
+    const sf=friend(state.spaceId);
+    if(sf&&sf.real&&sf.fp&&window.MobileNet)MobileNet.sendTo(sf.fp,{t:'space-req'}).catch(()=>{});
+    setPage('space');return;
+  }
   if(target.dataset.fileFilter){state.fileFilter=target.dataset.fileFilter;renderFiles();return}
   if(target.dataset.fileSession){state.fileFilter=target.dataset.fileSession;setPage('files');return}
   if(target.dataset.contactFilter){state.contactFilter=target.dataset.contactFilter;renderContacts();return}
@@ -2094,7 +2389,31 @@ document.addEventListener('click',event=>{
 document.getElementById('modalRoot').addEventListener('click',event=>{if(event.target===event.currentTarget)closeModal()});
 document.getElementById('modalRoot').addEventListener('focusin',event=>{const el=event.target;if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA'))setTimeout(()=>{try{el.scrollIntoView({block:'center',behavior:'smooth'});}catch{}},180);});
 document.addEventListener('keydown',event=>{if(event.key==='Escape')closeModal()});
-document.getElementById('mobileFileInput').addEventListener('change',event=>{addLocalFile(event.target.files[0]);event.target.value=''})
+document.getElementById('mobileFileInput').addEventListener('change',event=>{
+  Array.from(event.target.files||[]).forEach(file=>addLocalFile(file));
+  event.target.value='';
+});
+document.getElementById('mobileStickerInput')?.addEventListener('change',async event=>{
+  const file=event.target.files&&event.target.files[0];event.target.value='';
+  if(!file||!window.CFWStickers)return;
+  try{await CFWStickers.addCustomFromFile(file);state.stickerOpen=true;state.stickerTab='custom';renderChat();showToast('已添加到我的表情包');}
+  catch(err){showToast(err.message||'添加表情失败',true);}
+});
+document.getElementById('mobileSpaceImgInput')?.addEventListener('change',async event=>{
+  const file=event.target.files&&event.target.files[0];event.target.value='';
+  if(!file||!String(file.type||'').startsWith('image/'))return showToast('请选择图片作为动态配图',true);
+  const rd=new FileReader();
+  rd.onload=async()=>{
+    const raw=String(rd.result||'');
+    try{
+      const thumb=await createMobileAttachmentThumbnail(raw);
+      state.spaceDraftImg=(thumb&&thumb.dataUrl)||raw;
+    }catch{state.spaceDraftImg=raw;}
+    renderSpace();
+  };
+  rd.readAsDataURL(file);
+});
+window.addEventListener('resize',()=>{if(state.authenticated&&state.page==='chat')renderChat();});
 loadPersisted();render();
 hydrateMobileAttachments().catch(()=>{});
 startMobileNetwork();
