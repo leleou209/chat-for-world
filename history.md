@@ -6,6 +6,15 @@
 
 ### 2026-11-27
 
+- **建构 150 · 三端真实联机实操（vivo 手机 + vivo 平板 + Windows Electron 真实窗口）全量跨端协议与 UI 问题收口**（局部验证）
+  - **跨端 P0 协议级根治（`client/renderer/js/net.js`、`mobile/net.js`、`workspaces.js`、`app.js`）**：
+    - **根治 90s WS `stale` 断线与 30s 退避死锁**：双端 `net.js` 新增 30s 应用层 `{"t":"ping"}` 保活心跳（触发服务端 `message` 事件刷新 `lastSeen`，彻底消除 Linux+Caddy 节点 90s 踢线与重连闪烁），并修正 `onopen` 未重置闭包重连计数 `attempt = 0` 的退避死锁。
+    - **根治云端→本地放行 P2P 握手断链**：`promoteToLocal` / `promoteMobileFriendToLocal` 不再假标 `localExchanged: true`，改为保存来源信令信息并趁信令在线立刻开启 `allowP2P: true` + `connectPeer(fp)` + `id-exchange`；切至 `local` 工作区时保留已连通的 P2P DataChannel，若本地账户存在放行好友则保留底层信令引导完成 P2P 握手（不发云端心跳不自举）。
+    - **根治重连/复登旧服 `session authentication required`**：`startMobileNetwork` / `joinMobileCloudServer` / `submitCloudJoin` / `connectServer` 携带旧 `code` 调用 `/registry/identity` 前先做 X25519 鉴权，旧号失效时自动走无 `code` 新注册路径。
+  - **三端（手机 + 平板 + 桌面）视觉与交互全量修复（`mobile/styles.css`、`mobile/app.js`、`client/renderer/css/app.css`、`index.html`）**：
+    - **手机 & 平板**：修复平板宽屏左上账号胶囊被锁死 `148px` 截断连接状态的问题；进入聊天详情页时自动隐藏底部 4 Tab 导航栏（解决软键盘把底栏顶到输入框下方的误触痛点）；移除云端账号时同步清空 `state.chatId` 消除残留幽灵会话页；放大气泡 `↩`/`👍`/`撤回` 触控胶囊、弹窗居中适配平板（`>=600px`）、补齐堆叠按钮间距并按最新消息时间戳排序会话列表。
+    - **Windows 桌面端**：修复首启向导页顶栏窗口控制按钮居中漂移；`--serif` 字体栈改为微软雅黑/系统无衬线消除去 Google Fonts 后的细宋体回退；修复空间页「发布」按钮竖折成两行；修复撤回末条消息后会话预览空 `我:`；替换 Windows 下裁切的 `📹` emoji 为 SVG 图标，云端会话弱化通话按钮并提升暗色气泡操作图标对比度。
+
 - **建构 149 · 桌面端同源加固（去 Google Fonts 阻塞外链 + 事务化云服接入 + 12 秒超时与国内网络提示 + 真实 WS 连接灯 + 跨服断链）**（局部验证）
   - 桌面端（`client/renderer/index.html`、`client/renderer/css/app.css`、`client/renderer/js/net.js`、`client/renderer/js/app.js`）：移除国内网络下阻塞首屏渲染的 Google Fonts 外链；接入云服弹窗将「新加坡 3核（国内直连）」置首；为 `api()` 与 `NET.authenticate()` 增加 12 秒 `AbortController` 超时与国内 `*.workers.dev` 阻断提示；重写 `submitCloudJoin()` 为事务化提交（失败自动回滚 `API`/`NET` 状态、保留弹窗、零僵尸工作区）；新增 `NET.hooks.onServerState` 驱动顶栏 `.chrome-status-dot` 真实反映双 WS 连通态；修复 `exportDesktopLocalBackup()` 严格导出本地身份、本地好友与完整服务器清单。
 

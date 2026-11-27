@@ -162,7 +162,7 @@
   }
   NET.stopServerOnly = function () {
     [NET.signalWs, NET.relayWs].forEach(socket => {
-      try { socket && socket._cfwRetry && clearTimeout(socket._cfwRetry); socket && socket.close(); } catch (e) {}
+      try { socket && socket._cfwRetry && clearTimeout(socket._cfwRetry); socket && socket._cfwPing && clearInterval(socket._cfwPing); socket && socket.close(); } catch (e) {}
     });
     NET.signalWs = NET.relayWs = null;
     NET.sessionToken = null;
@@ -443,20 +443,33 @@
     return NET.api.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + device + token;
   }
   function socketSlot(kind) { return kind === 'signal' ? 'signalWs' : 'relayWs'; }
+  function clearSocketTimers(socket) {
+    try { socket && socket._cfwRetry && clearTimeout(socket._cfwRetry); } catch (e) {}
+    try { socket && socket._cfwPing && clearInterval(socket._cfwPing); } catch (e) {}
+  }
   function connectSocket(kind, attempt = 0) {
     if (!NET.me.code || !NET.started || NET.paused) return null;
+    let curAttempt = attempt;
     let socket;
     try { socket = new WebSocket(signalUrl(kind)); } catch (e) { notifyServerState(); return null; }
     socket.onmessage = event => { try { const message = JSON.parse(event.data); if (message.from !== '__server__') route(message); } catch (e) {} };
-    socket.onopen = () => { socket._cfwAttempt = 0; notifyServerState(); };
+    socket.onopen = () => {
+      curAttempt = 0;
+      clearInterval(socket._cfwPing);
+      socket._cfwPing = setInterval(() => {
+        try { if (socket.readyState === WebSocket.OPEN) socket.send('{"t":"ping"}'); } catch (e) {}
+      }, 30000);
+      notifyServerState();
+    };
     socket.onclose = () => {
+      clearSocketTimers(socket);
       notifyServerState();
       if (!NET.started || NET.paused || document.visibilityState === 'hidden') return;
       const slot = socketSlot(kind);
-      const delay = Math.min(30000, 2500 * (2 ** Math.min(attempt, 4)));
+      const delay = Math.min(30000, 2000 * (2 ** Math.min(curAttempt, 4)));
       socket._cfwRetry = setTimeout(() => {
         if (!NET.started || NET[slot] !== socket) return;
-        NET[slot] = connectSocket(kind, attempt + 1);
+        NET[slot] = connectSocket(kind, curAttempt + 1);
       }, delay);
     };
     socket.onerror = () => { notifyServerState(); try { socket.close(); } catch (e) {} };
@@ -477,7 +490,7 @@
     NET.paused = false;
     const previous = [NET.signalWs, NET.relayWs];
     NET.signalWs = NET.relayWs = null;
-    previous.forEach(socket => { try { socket?._cfwRetry && clearTimeout(socket._cfwRetry); socket && socket.close(); } catch (e) {} });
+    previous.forEach(socket => { clearSocketTimers(socket); try { socket && socket.close(); } catch (e) {} });
     NET.signalWs = connectSocket('signal');
     NET.relayWs = connectSocket('relay');
     Object.keys(NET.peerCodes).forEach(fp => connectPeer(fp));

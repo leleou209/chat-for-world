@@ -78,34 +78,47 @@
   };
 
   /* ---------- WS（B7 信令 + B10 中继共用连接管理） ---------- */
+  function clearWsTimers(ws) {
+    try { ws && ws._cfwRetry && clearTimeout(ws._cfwRetry); } catch (e) { }
+    try { ws && ws._cfwPing && clearInterval(ws._cfwPing); } catch (e) { }
+  }
   function wsConnect(kind, ondata, attempt = 0) {
+    let curAttempt = attempt;
     const deviceQuery = NET.me.deviceId ? '&deviceId=' + encodeURIComponent(NET.me.deviceId) : '';
     const tokenQuery = NET.sessionToken ? '&token=' + encodeURIComponent(NET.sessionToken) : '';
     const url = API.replace('http', 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery + tokenQuery;
     const ws = new WebSocket(url);
     ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.from === '__server__') return; route(m); } catch (err) { } };
-    ws.onopen = () => { ws._cfwAttempt = 0; notifyServerState(); };
+    ws.onopen = () => {
+      curAttempt = 0;
+      clearInterval(ws._cfwPing);
+      // 每 30s 发一次应用层 ping 刷新服务端 lastSeen，防止 Linux+Caddy 节点 90s stale 断线
+      ws._cfwPing = setInterval(() => {
+        try { if (ws.readyState === WebSocket.OPEN) ws.send('{"t":"ping"}'); } catch (e) { }
+      }, 30000);
+      notifyServerState();
+    };
     ws.onclose = () => {
+      clearWsTimers(ws);
       notifyServerState();
       if (!NET.started || document.visibilityState === 'hidden') return;
       const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
-      const delay = Math.min(30000, 3000 * (2 ** Math.min(attempt, 4)));
+      const delay = Math.min(30000, 2000 * (2 ** Math.min(curAttempt, 4)));
       ws._cfwRetry = setTimeout(() => {
         if (!NET.started || NET[slot] !== ws) return;
-        NET[slot] = wsConnect(kind, ondata, attempt + 1);
+        NET[slot] = wsConnect(kind, ondata, curAttempt + 1);
       }, delay);
-    }; // 断线指数退避；页面不可见时等回前台再恢复，避免异常状态烧掉请求配额
+    };
     ws.onerror = () => { notifyServerState(); try { ws.close(); } catch (e) { } };
     return ws;
   }
 
   NET.init = function ({ code, fp, deviceId }) {
-    // 保留 setMe 已登记的昵称与公钥；初始化网络连接不能抹掉本机身份。
     NET.me = Object.assign({}, NET.me, { code, fp, deviceId: deviceId || NET.me.deviceId || null });
     NET.started = true;
     const previous = [NET.signalWs, NET.relayWs];
     NET.signalWs = NET.relayWs = null;
-    previous.forEach(ws => { try { ws?._cfwRetry && clearTimeout(ws._cfwRetry); ws && ws.close(); } catch (e) { } });
+    previous.forEach(ws => { clearWsTimers(ws); try { ws && ws.close(); } catch (e) { } });
     NET.authenticate().catch(() => null).finally(() => {
       if (!NET.started || NET.me.code !== code) return;
       NET.signalWs = wsConnect('signal', route);
@@ -121,7 +134,7 @@
     Object.keys(NET.peerCodes).forEach(fp => NET.connectPeer(fp));
   };
   NET.stopServerOnly = function () {
-    [NET.signalWs, NET.relayWs].forEach(ws => { try { ws?._cfwRetry && clearTimeout(ws._cfwRetry); if (ws) ws.close(); } catch (e) { } });
+    [NET.signalWs, NET.relayWs].forEach(ws => { clearWsTimers(ws); try { if (ws) ws.close(); } catch (e) { } });
     NET.signalWs = NET.relayWs = null;
     NET.sessionToken = null;
     NET.sessionExpiresAt = 0;

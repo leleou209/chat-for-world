@@ -289,14 +289,28 @@ function snapshotActiveWorkspace(){
 }
 function syncDesktopWorkspacePeers(){
   if(!window.NET)return;
-  if(NET.clearPeers)NET.clearPeers();
-  if(NET.knownOwnDevices)NET.knownOwnDevices.clear();
   const ws=activeWorkspace();
   const isLocal=!ws||ws.kind==='local';
+  const keepFps=new Set((friends||[]).filter(f=>f&&f.real&&f.fp).map(f=>f.fp));
+  Object.keys(NET.peerCodes||{}).forEach(fp=>{
+    if(!keepFps.has(fp)){
+      const liveDc=NET.peers&&NET.peers[fp]&&NET.peers[fp].dc&&NET.peers[fp].dc.readyState==='open';
+      if(!liveDc){
+        try{NET.peers&&NET.peers[fp]&&NET.peers[fp].pc&&NET.peers[fp].pc.close();}catch(e){}
+        if(NET.peers)delete NET.peers[fp];
+      }
+      delete NET.peerCodes[fp];
+      delete NET.peerPubs[fp];
+      delete NET.peerAllowP2P[fp];
+    }
+  });
+  if(NET.knownOwnDevices)NET.knownOwnDevices.clear();
   (friends||[]).forEach(f=>{
     if(!f||!f.real||!f.fp)return;
     if(f.selfDevice&&f.deviceId&&NET.knownOwnDevices)NET.knownOwnDevices.add(f.deviceId);
-    if(f.code)NET.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.name,deviceId:f.deviceId||null,allowP2P:isLocal||!!f.selfDevice});
+    const allow=isLocal||!!f.selfDevice;
+    if(f.code)NET.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.name,deviceId:f.deviceId||null,allowP2P:allow});
+    if(allow&&f.code)NET.connectPeer(f.fp);
   });
 }
 function wireDesktopNetHooks(){
@@ -381,13 +395,6 @@ function switchDesktopWorkspace(targetId){
   const st=ensureWsStore();if(!st||!st.workspaces[targetId])return;
   if(st.activeId===targetId){renderWorkspaceRail();return;}
   snapshotActiveWorkspace();
-  // 切换工作区前先断开上一个服务器的 WS，防止跨服重连串线
-  if(window.NET){
-    if(NET.stopServerOnly)NET.stopServerOnly();
-    else if(NET.stop)NET.stop();
-    if(NET.me)NET.me.code=null;
-    NET.sessionToken=null;NET.sessionExpiresAt=0;
-  }
   const next=CFWWorkspaces.switchWorkspace(st,targetId);
   friends=next.friends;
   sessions=next.sessions;
@@ -395,8 +402,28 @@ function switchDesktopWorkspace(targetId){
   current=null;contactsTarget=null;clearDesktopReply();
   if(next.kind==='local'){
     me.cur=-1;me.code=null;me.credentialCode=null;me.vc='';me.bootstrapped=false;
+    // P0-C：如果本地账户已有放行好友，保留其来源信令通道以便完成 P2P 握手与 id-exchange（不发心跳不自举）；纯本地零好友则停服
+    const bootstrapPeer=(next.friends||[]).find(f=>f&&f.real&&f.originServerUrl&&f.originCode);
+    if(!bootstrapPeer){
+      if(window.NET){
+        if(NET.stopServerOnly)NET.stopServerOnly();
+        else if(NET.stop)NET.stop();
+        if(NET.me)NET.me.code=null;
+        NET.sessionToken=null;NET.sessionExpiresAt=0;
+      }
+    }else if(window.NET&&(!NET.signalWs||NET.signalWs.readyState!==WebSocket.OPEN)){
+      NET.setApi(normalizeApi(bootstrapPeer.originServerUrl));
+      NET.setMe({code:bootstrapPeer.originCode,fp:me.fp,nick:'',pub:me.pub,deviceId:me.deviceId});
+      NET.init({code:bootstrapPeer.originCode,fp:me.fp,deviceId:me.deviceId});
+    }
     syncDesktopWorkspacePeers();
   }else if(next.kind==='cloud'){
+    if(window.NET){
+      if(NET.stopServerOnly)NET.stopServerOnly();
+      else if(NET.stop)NET.stop();
+      if(NET.me)NET.me.code=null;
+      NET.sessionToken=null;NET.sessionExpiresAt=0;
+    }
     const idx=(me.servers||[]).findIndex(s=>normalizeApi(s.url)===normalizeApi(next.serverUrl));
     const targetSrv=idx>=0?me.servers[idx]:null;
     me.cur=idx;
@@ -427,10 +454,11 @@ function promoteFriendToLocal(fp){
   snapshotActiveWorkspace();
   try{
     const promoted=CFWWorkspaces.promoteToLocal(st,st.activeId,fp);
-    // 铁律 4：仅在用户显式放行加入本地账户后，才交换本地身份并允许 P2P
+    // 铁律 4 + P0-C：仅在用户显式放行加入本地账户后，趁信令在线立刻交换本地身份并发起 WebRTC P2P 握手
+    if(window.NET&&NET.setPeerP2PAllowed){NET.setPeerP2PAllowed(fp,true);NET.connectPeer(fp);}
     sendLocalIdExchange(fp,true);
     persistState();renderWorkspaceRail();
-    toast(`已将「${promoted.name}」加入本地账户并发送本地身份交换（切至本地账户后启用 P2P 直连，原云端记录保留）`,'ok');
+    toast(`已将「${promoted.name}」加入本地账户，正在握手 P2P 直连（原云端记录保留）`,'ok');
   }catch(e){toast('加入本地账户失败：'+e.message,'err');}
 }
 function rcpt(m){if(m.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收">✓×</span>';if(m.read||m.receipt==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';return '<span class="receipt sent" title="对方已接收，尚未阅读">✓</span>'}
@@ -581,7 +609,7 @@ function renderSessions(){
     d.className='sess'+(current===n?' active':'');
     d.innerHTML=`<div class="avatar">${f?avatarHTML(f):esc(label[0]||'?')}</div>
       <div class="meta"><div class="n"><b>${esc(label)}</b><span>${s.msgs.length?s.msgs[s.msgs.length-1].t:''}</span></div>
-      <div class="prev">${s.msgs.length?(s.msgs[s.msgs.length-1].who==='me'?'我：':'')+esc(s.msgs[s.msgs.length-1].text):'（无消息）'}</div></div>
+      <div class="prev">${s.msgs.length?(s.msgs[s.msgs.length-1].who==='me'?'我：':'')+esc(s.msgs[s.msgs.length-1].recall?'此消息已撤回':(s.msgs[s.msgs.length-1].text||(s.msgs[s.msgs.length-1].img?'[图片]':s.msgs[s.msgs.length-1].file?'[文件]':''))):'（无消息）'}</div></div>
       ${s.pinned?'<svg class="ic" style="width:11px;color:var(--accent-ink)"><use href="#i-pin"/></svg>':''}
       <span class="dot ${f&&f.online?'on':''}"></span>
       ${s.unread?'<span class="unread">'+s.unread+'</span>':''}`;
@@ -612,7 +640,7 @@ function renderContactsSidebar(){
       <button class="side-nav ${contactsFilter==='people'?'sel':''}" type="button" data-contact-filter="people"><svg class="ic"><use href="#i-user"/></svg>好友<span class="cnt">${people.length}</span></button>
       <button class="side-nav ${contactsFilter==='groups'?'sel':''}" type="button" data-contact-filter="groups"><svg class="ic"><use href="#i-radio"/></svg>群聊<span class="cnt">${groups.length}</span></button>
       <div class="side-section-title" style="margin-top:8px">${contactsFilter==='groups'?'群聊列表':contactsFilter==='people'?'好友列表':'最近联系人'}</div>
-      ${list.map(f=>{const key=friendId(f),sub=f.group?'群聊 · '+(f.members.length+1)+' 人':(f.online?'在线':'离线');return `<div class="side-contact ${contactsTarget===key?'sel':''}" data-contact-key="${esc(key)}"><div class="avatar">${avatarHTML(f)}</div><div class="meta"><div class="name">${esc(f.name)}</div><div class="sub">${esc(sub)}</div></div><span class="dot ${f.online?'on':''}"></span></div>`}).join('')||'<div class="side-empty">还没有联系人。点击右侧“添加联系人”开始。</div>'}
+      ${list.map(f=>{const key=friendId(f),sub=f.group?'群聊 · '+(f.members.length+1)+' 人':(f.online?'在线':'离线');return `<div class="side-contact ${contactsTarget===key?'sel':''}" data-contact-key="${esc(key)}"><div class="avatar">${avatarHTML(f)}</div><div class="meta"><div class="name">${esc(f.name)}</div><div class="sub">${esc(sub)}</div></div><span class="dot ${f.online?'on':''}"></span></div>`}).join('')||'<div class="side-empty">还没有联系人。点击右上角“添加”开始。</div>'}
     </div>`;
   side.querySelectorAll('[data-contact-filter]').forEach(el=>el.addEventListener('click',()=>setContactsFilter(el.dataset.contactFilter)));
   side.querySelectorAll('[data-contact-key]').forEach(el=>{
@@ -626,7 +654,7 @@ function renderContactsPage(){
   const list=contactListForFilter();
   if(!contactsTarget||!list.find(f=>friendId(f)===contactsTarget))contactsTarget=list[0]?friendId(list[0]):null;
   const f=contactsTarget?friend(contactsTarget):null;
-  if(!f){body.innerHTML='<div class="detail-page"><div class="empty-chat"><svg viewBox="0 0 120 96"><use href="#i-whale"/></svg><div class="ec-t">还没有联系人</div><div style="font-size:12px">点击右上角“添加联系人”开始</div></div></div>';renderContactsSidebar();return}
+  if(!f){body.innerHTML='<div class="detail-page"><div class="empty-chat"><svg viewBox="0 0 120 96"><use href="#i-whale"/></svg><div class="ec-t">还没有联系人</div><div style="font-size:12px">点击右上角“添加”开始</div></div></div>';renderContactsSidebar();return}
   const key=friendId(f),s=sessionFor(f.name)||sessionFor(key),canChat=!!s;
   const status=f.group?'群聊 · '+(f.members.length+1)+' 人':f.online?(f.mode==='relay'?'在线 · 服务器中转':'在线 · P2P 直连'):'离线 · '+(f.lastSeen||'未知');
   const posts=(f.space&&f.space.posts)||[];
@@ -902,7 +930,19 @@ function openSession(n){
 function renderBadge(){
   const f=friend(current),b=$('peerBadge');
   if(!f||!b)return;
+  const ws=activeWorkspace();
+  const isLocal=!ws||ws.kind==='local';
+  const voiceBtn=$('btnVoiceCall'),videoBtn=$('btnVideoCall');
+  const canCall=!!(f.real&&!f.group&&window.NET&&NET.canP2PCall&&NET.canP2PCall(f.fp));
+  [voiceBtn,videoBtn].forEach(el=>{if(el){el.style.opacity=canCall?'1':'.35';el.title=canCall?(el===videoBtn?'P2P 加密视频通话':'P2P 加密语音通话'):'云端联系人仅中继防漏 IP，加入本地账户后可发起 P2P 音视频通话';}});
   if(f.group){b.textContent='群聊 · '+(f.members.length+1)+' 人';b.className='badge direct';return}
+  const dcOpen=!!(window.NET&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
+  if(isLocal){
+    if(dcOpen){b.textContent='在线 · P2P 直连';b.className='badge direct'}
+    else if(f.online){b.textContent='正在握手 P2P 直连…';b.className='badge busy'}
+    else{b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off'}
+    return;
+  }
   if(!f.online){b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off'}
   else if(f.mode==='relay'){b.textContent='在线 · 经服务器中转（仍加密）';b.className='badge relay'}
   else{b.textContent='在线 · P2P 直连';b.className='badge direct'}
@@ -1866,7 +1906,14 @@ async function submitCloudJoin(){
     if(window.NET){NET.sessionToken=null;NET.sessionExpiresAt=0;}
     const info=await window.cfw.identity.get();
     const existingSrv=(me.servers||[]).find(x=>normalizeApi(x.url)===url);
-    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:existingSrv?.code||undefined,fp:info.fp,pub:info.pub,...devicePayload(info)})});
+    let reuseCode=undefined;
+    if(existingSrv&&existingSrv.code&&window.NET){
+      NET.setApi(url);
+      NET.setMe({code:existingSrv.code,fp:info.fp,nick:cloudNick,pub:info.pub,deviceId:info.deviceId});
+      const existingTok=await NET.authenticate(true).catch(()=>null);
+      if(existingTok)reuseCode=existingSrv.code;
+    }
+    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:reuseCode,fp:info.fp,pub:info.pub,...devicePayload(info)})});
     if(!d.code)throw new Error('服务器未返回路由号');
     if(window.NET){
       NET.setApi(url);
@@ -1961,8 +2008,13 @@ async function connectServer(i){
   toast('正在连接 '+s.name+'…');
   try{
     setActiveServer(s);
-    if(window.NET){NET.sessionToken=null;NET.sessionExpiresAt=0;}
     const info=await window.cfw.identity.get();
+    if(window.NET){
+      NET.sessionToken=null;NET.sessionExpiresAt=0;
+      NET.setApi(normalizeApi(s.url));
+      NET.setMe({code:s.code,fp:info.fp,nick:s.cloudNick||'',pub:info.pub,deviceId:info.deviceId});
+      await NET.authenticate(true).catch(()=>null);
+    }
     const d=await api('/identity',{method:'POST',body:JSON.stringify({code:s.code,fp:info.fp,pub:info.pub,...devicePayload(info)})});
     s.code=d.code;me.code=d.code;me.fp=info.fp;me.pub=info.pub;me.deviceId=info.deviceId;me.deviceLabel=info.deviceLabel||'我的电脑';me.cur=i;
     if(d.credentialCode){s.credentialCode=d.credentialCode;me.credentialCode=d.credentialCode;}

@@ -129,15 +129,19 @@
     if (!f) throw new Error('friend not found in cloud workspace');
     const existing = dst.friends.find(x => x && x.fp === friendFp);
     if (existing) {
-      existing.localExchanged = true;
-      if (f.localNick) existing.localNick = f.localNick;
+      if (f.localNick) { existing.localNick = f.localNick; existing.localExchanged = true; }
       if (f.pub) existing.pub = f.pub;
+      if (src.serverUrl) existing.originServerUrl = src.serverUrl;
+      if (src.code) existing.originCode = src.code;
       return existing;
     }
     const copy = Object.assign({}, f, {
       name: f.localNick || f.name,
-      localExchanged: true,
-      originCloudWsId: cloudWsId
+      localExchanged: !!(f.localExchanged || f.localNick),
+      mode: 'direct',
+      originCloudWsId: cloudWsId,
+      originServerUrl: src.serverUrl || f.serverUrl || '',
+      originCode: src.code || null
     });
     dst.friends.push(copy);
     const sk = copy.sid || copy.id || copy.name;
