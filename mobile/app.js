@@ -460,11 +460,20 @@ function ensureMobileWorkspaces(){
   if(state.workspaces&&state.workspaces.local)return state.workspaces;
   const localWs={id:'local',kind:'local',name:state.me.localNick||state.me.name||'本地账户',space:{sign:state.me.sign||'',posts:[]},friends:state.me.code?[]:(state.friends||[]),sessions:state.me.code?{}:(state.sessions||{})};
   const wss={local:localWs};
+  const list=Array.isArray(state.servers)?state.servers:[];
+  list.forEach(s=>{
+    if(!s||!s.url)return;
+    const cid='cloud:'+normServerKey(s.url);
+    const isCur=normServerKey(s.url)===normServerKey(API);
+    wss[cid]={id:cid,kind:'cloud',serverUrl:s.url,cloudNick:s.cloudNick||(isCur?state.me.name:'')||'',code:s.code||(isCur?state.me.code:null)||null,credentialCode:s.credentialCode||(isCur?state.me.credentialCode:null)||null,space:{sign:state.me.sign||'',posts:[]},friends:isCur?(state.friends||[]):[],sessions:isCur?(state.sessions||{}):{}};
+  });
   if(state.me.code){
-    const cloudId='cloud:0';
-    wss[cloudId]={id:cloudId,kind:'cloud',serverUrl:API,cloudNick:state.me.name||'',code:state.me.code,credentialCode:state.me.credentialCode||null,space:{sign:state.me.sign||'',posts:[]},friends:state.friends||[],sessions:state.sessions||{}};
-    state.activeWsId=cloudId;
-  }else{
+    const curCid='cloud:'+normServerKey(API);
+    if(!wss[curCid]){
+      wss[curCid]={id:curCid,kind:'cloud',serverUrl:API,cloudNick:state.me.name||'',code:state.me.code,credentialCode:state.me.credentialCode||null,space:{sign:state.me.sign||'',posts:[]},friends:state.friends||[],sessions:state.sessions||{}};
+    }
+    state.activeWsId=curCid;
+  }else if(!wss[state.activeWsId]){
     state.activeWsId='local';
   }
   state.workspaces=wss;
@@ -717,7 +726,12 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     if(!identityResponse.ok||!identity.ok)throw new Error(identity.error||`HTTP ${identityResponse.status}`);
     if(identity.previousCode)await applyMobileRouteChange(identity,{reconnect:false});
     else if(identity.code&&identity.code!==state.me.code){state.me.code=identity.code;state.me.bootstrapped=false;}
-    persist();
+    if(identity.credentialCode)state.me.credentialCode=identity.credentialCode;
+    syncCurrentServerRecord();
+    state.workspaces=null;
+    ensureMobileWorkspaces();
+    state.activeWsId='cloud:'+normServerKey(API);
+    persist();render();
     MobileNet.setApi(API);MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
     MobileNet.hooks={onStatus:onMobileStatus,onNetwork:onMobileNetwork,onMessage:onMobileMessage,onAttachmentMeta:onMobileAttachmentMeta,onAttachmentProgress:onMobileAttachmentProgress,onAttachment:onMobileAttachment,onAttachmentError:onMobileAttachmentError,onFriendAdd:onMobileFriendAdd,onSpace:onMobileSpace,onSpaceReq:onMobileSpaceReq,onCallSignal:(fp,d)=>window.CFWCall&&window.CFWCall.onSignal(fp,d)};
     if(window.CFWCall){
@@ -936,7 +950,7 @@ function openSearch(){state.searchMatches=[];openModal(`<div class="modal-top"><
 function normServerKey(u){return String(u||'').trim().replace(/\/+$/,'').toLowerCase()}
 function syncCurrentServerRecord(){
   if(!Array.isArray(state.servers))state.servers=[];
-  const key=normServerKey(API);if(!key)return null;
+  const key=normServerKey(API);if(!key||!state.me.code)return null;
   let rec=state.servers.find(s=>normServerKey(s.url)===key);
   if(!rec){rec={url:API,code:null,credentialCode:null,cloudNick:null,vc:null,bootstrapped:false};state.servers.push(rec);}
   if(state.me.code)rec.code=state.me.code;
@@ -953,13 +967,17 @@ function switchMobileServer(targetUrl){
   syncCurrentServerRecord();
   API=nextUrl;localStorage.setItem(API_KEY,API);
   if(window.MobileNet){MobileNet.sessionToken=null;MobileNet.sessionExpiresAt=0;MobileNet.setApi?.(API);}
-  const target=(state.servers||[]).find(s=>normServerKey(s.url)===normServerKey(nextUrl));
+  let target=(state.servers||[]).find(s=>normServerKey(s.url)===normServerKey(nextUrl));
+  if(!target){target={url:nextUrl,code:null,credentialCode:null,cloudNick:state.me.localNick||state.me.name||'',vc:null,bootstrapped:false};state.servers.push(target);}
   state.me.code=target?.code||null;
   state.me.credentialCode=target?.credentialCode||null;
   state.me.name=target?.cloudNick||state.me.localNick||state.me.name;
   state.me.vc=target?.vc||null;
   state.me.bootstrapped=!!target?.bootstrapped;
-  persist();
+  state.workspaces=null;
+  ensureMobileWorkspaces();
+  state.activeWsId='cloud:'+normServerKey(nextUrl);
+  persist();render();
   if(state.authenticated)startMobileNetwork({registerIfMissing:true});
   return target||null;
 }
