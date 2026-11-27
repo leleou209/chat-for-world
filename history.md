@@ -6,6 +6,19 @@
 
 ### 2026-11-28
 
+- **建构 157 · 桌面端 Telegram Desktop 视觉体系全面重构、Bug 修复与全端功能对齐**（局部验证）
+  - **双子 Agent 桌面端交叉审查与 P0 缺陷收口**：
+    - 组建「Telegram Desktop 视觉审美评审官」与「桌面端功能对齐/UX 审查官」深度审查 `client/renderer/`（`index.html`、`css/app.css`、`js/app.js`），将建构 154–156 在移动端验证成熟的 Telegram 视觉系统、矢量图标体系与文件/空间功能完整同步至 Windows Electron 桌面端。
+    - **修复 P0 崩溃缺陷与暗色硬编码漏洞**：修复 `sendDesktopSticker` / `sendDesktopCustomSticker` 误调不存在的 `curFriend()` / `queueOutboxMessage(...)` 导致真实联系人发贴纸崩溃的问题（改为 `friend(current)` + `outboxMessage(...)` + `flushOutbox(...)`）；清除 `#chatSearchBar`、`#replyStrip`、录音按钮与 `.ws-btn.local-anchor` 的硬编码浅色内联样式及 6 处未定义 CSS 变量；为吉祥物 `<img>` 增加 `#i-whale` SVG `onerror` 兜底。
+  - **Telegram Desktop 无缝视觉系统与零 Emoji 控件化（`client/renderer/index.html`、`css/app.css`、`js/app.js`）**：
+    - 对齐「浅海 · 白昼」（海洋柔和渐变 + 离线 SVG 波纹底纹）与「深海 · 夜航」（`#0e1621` / `#17212b` / `#242f3d` / `#182533` / `#2b5278`）双主题阶梯；重构主界面为 Telegram Desktop 无缝 Edge-to-Edge 分栏（64px 左侧工作区轨道含 3.5px 激活指示条 + 312px 侧栏 + 独立主工作区），顶部导航改为紧凑胶囊，全局滚动条收窄至 5px，底部 Toast 升级为磨砂单条替换胶囊。
+    - 新增 16 枚线性 SVG `<symbol>` 彻底替换通话、搜索、表情、录音、回执（`#i-clock`/`#i-check`/`#i-checks`）、回复/点赞/编辑/撤回、贴纸分页与传输控制等全站残留 Emoji/字符按钮；会话列表新增实时搜索框、48px 圆形确定性六色渐变头像、头像右下角在线绿点、免打扰图标与 Telegram 蓝色未读胶囊（`99+`）。
+    - **Telegram 级聊天画布与气泡交互**：新增自然日期吸顶分割线（`今天`/`昨天`/`M月D日`）、180 秒连续消息分组动态圆角 + 9×16px SVG 贝塞尔尾巴、1v1 隐藏冗余头像（群聊仅组末显示圆形头像）、右下角内嵌时间戳与 SVG 双勾（贴纸/图片改为深色毛玻璃浮层胶囊）、气泡外悬浮操作栏（`.msg-hover-bar`）、主题化引用块/点赞胶囊、未缓存语音降级提示以及实时 `typing` 收发指示（2.5s 节流发送 / 3.5s 顶栏「正在输入…」）。
+  - **文件管理、空间与通讯录多端对齐（严格遵守 6 条设计铁律）**：
+    - **文件与自定义文件夹管理**：桌面端文件页补齐文件名/会话搜索（保留焦点）、图片/视频/文档分类、列表/网格相册视图切换、缩略图预览、Electron 安全自定义文件夹（新建/归类/删除，`localStorage` 持久化）、来源工作区与文件夹彩色标签，并显式标示「本地全局文件库（跨全部账户）」与「当前云端文件库（严格隔离）」范围横幅，完整保留并发数设置与暂停/继续/重试/取消传输控制。
+    - **空间与通讯录增强**：空间动态配图自动生成缩略图 `thumb` 持久化（不再被 `saveNow()` 剔除）并在发布/删除后即时落盘并 `broadcastSpace()` 同步好友；修复发布按钮换行并补齐 `#spacePageKicker` / `#spacePageSub`；通讯录页新增「已在本地 ✓ · 去直连」重复引入防护、显式「刷新路由 / 重连 P2P」与「移除联系人」按钮。
+  - **全本地回归与视觉验收**：`node --check`、`check-plan`、`check-terminology`（0 违规）、`test-workspaces`、`test-p2p-privacy-gate`、`test-two-layer-friends`、`test-call-and-ux`、`test-attachment-controls`、`test-desktop-ui-e2e`（5/5 真实浏览器全绿）全部通过，7 张桌面端日/夜/贴纸/通讯录/空间/文件列表与网格截图（0 控制台异常）逐帧复核通过。
+
 - **建构 156 · 三人子 Agent 审查团交叉检验与 Telegram 级移动端视觉/架构/隐私全面精修（包体积削减 85.2% + Telegram 气泡/壁纸/双栏美学 + 遗漏功能全回归）**（局部验证）
   - **三人子 Agent 交叉审查团**：组建「Telegram 视觉审美首席评审官」「移动端交互与暗色 QA 审查官」「前端架构/包体积与 6 条设计铁律审查官」，对照 Telegram iOS / Web A 规范与 11 张日/夜/平板实拍截图输出联合 P0/P1/P2 改造清单并逐项收口。
   - **Telegram 级视觉与交互精修（`mobile-ui/src/styles/theme.css`、`App.vue`、`ChatDetailPane.vue`、`ChatSessionList.vue`、`ChatView.vue`、`WelcomeView.vue`）**：

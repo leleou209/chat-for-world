@@ -229,7 +229,24 @@ const nowT=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+'
 const today=()=>{const d=new Date();return (d.getMonth()+1)+'月'+d.getDate()+'日'};
 function genCode(){const s=String(Math.floor(100000+Math.random()*900000));return s.slice(0,3)+' '+s.slice(3)}
 function genFp(){return Array.from({length:8},()=>Math.floor(Math.random()*256).toString(16).padStart(2,'0')).join(':').toUpperCase()}
-function toast(msg,type){const t=document.createElement('div');t.className='toast'+(type?' '+type:'');t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),2800)}
+let desktopSessionSearch='';
+let desktopFileSearch='';
+let desktopFileView='list';
+let desktopFileFolderFilter='all';
+const DESK_FOLDERS_KEY='cfw-desk-folders-v1';
+let desktopFolderState=(()=>{try{const raw=JSON.parse(localStorage.getItem(DESK_FOLDERS_KEY)||'{}');return {folders:Array.isArray(raw.folders)?raw.folders:[],map:raw.map&&typeof raw.map==='object'?raw.map:{}};}catch{return {folders:[],map:{}};}})();
+function saveDesktopFolderState(){try{localStorage.setItem(DESK_FOLDERS_KEY,JSON.stringify(desktopFolderState));}catch{}}
+let __toastTimer=null;
+function toast(msg,type){
+  const box=$('toasts');if(!box)return;
+  clearTimeout(__toastTimer);
+  box.innerHTML='';
+  const t=document.createElement('div');
+  t.className='toast'+(type?' '+type:'');
+  t.textContent=msg;
+  box.appendChild(t);
+  __toastTimer=setTimeout(()=>{t.remove();},2600);
+}
 function copyText(t){if(!t){toast('暂无可复制的内容','err');return}
   const fb=()=>{const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('已复制')}catch(e){toast('复制失败，请手动复制','err')}ta.remove()};
   if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(()=>toast('已复制'),fb)}else fb()}
@@ -249,12 +266,22 @@ async function fingerprintFromPub(pub){
 }
 const AV_IDS=['whale','hat','kite','scarf','hp','sprout'];
 const AV_NAMES={whale:'原版',hat:'帽帽',kite:'风筝',scarf:'围巾',hp:'乐手',sprout:'小芽'};
-function avatarHTML(sp){
-  if(sp.avatarImg)return '<img src="'+sp.avatarImg+'" alt="">';
-  if(AV_IDS.includes(sp.avatar))return '<svg class="wav" viewBox="0 0 96 96"><use href="#av-'+sp.avatar+'"/></svg>';
-  return esc(sp.avatar||'🙂');
+function avatarColorIdx(seed){
+  const str=String(seed||'W');let h=0;
+  for(let i=0;i<str.length;i++)h=(h*31+str.charCodeAt(i))>>>0;
+  return h%6;
 }
-function setAvatar(el,sp){el.innerHTML=avatarHTML(sp)}
+function avatarHTML(sp,fallbackName){
+  const obj=sp&&typeof sp==='object'?sp:{};
+  const img=obj.avatarImg||(obj.space&&obj.space.avatarImg);
+  if(img)return '<img src="'+img+'" alt="">';
+  const av=obj.avatar||(obj.space&&obj.space.avatar);
+  if(AV_IDS.includes(av))return '<svg class="wav" viewBox="0 0 96 96"><use href="#av-'+av+'"/></svg>';
+  const label=String(fallbackName||obj.name||obj.localNick||obj.cloudNick||av||'W').trim();
+  const initial=(label[0]||'W').toUpperCase();
+  return '<span class="av-init av-c'+avatarColorIdx(obj.fp||label)+'">'+esc(initial)+'</span>';
+}
+function setAvatar(el,sp,fallbackName){if(el)el.innerHTML=avatarHTML(sp,fallbackName)}
 let wsStore=null;
 function ensureWsStore(){
   if(wsStore)return wsStore;
@@ -399,7 +426,9 @@ function switchDesktopWorkspace(targetId){
   friends=next.friends;
   sessions=next.sessions;
   if(me&&next.space)me.space=next.space;
-  current=null;contactsTarget=null;clearDesktopReply();
+  current=null;contactsTarget=null;spaceTarget='me';filesFilter='all';desktopFileFolderFilter='all';desktopFileSearch='';desktopSessionSearch='';
+  const sInp=$('sessionSearchInput');if(sInp)sInp.value='';
+  clearDesktopReply();
   if(next.kind==='local'){
     me.cur=-1;me.code=null;me.credentialCode=null;me.vc='';me.bootstrapped=false;
     // P0-C：如果本地账户已有放行好友，保留其来源信令通道以便完成 P2P 握手与 id-exchange（不发心跳不自举）；纯本地零好友则停服
@@ -461,7 +490,11 @@ function promoteFriendToLocal(fp){
     toast(`已将「${promoted.name}」加入本地账户，正在握手 P2P 直连（原云端记录保留）`,'ok');
   }catch(e){toast('加入本地账户失败：'+e.message,'err');}
 }
-function rcpt(m){if(m.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收">✓×</span>';if(m.read||m.receipt==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';return '<span class="receipt sent" title="对方已接收，尚未阅读">✓</span>'}
+function rcpt(m){
+  if(m.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收"><svg class="ic"><use href="#i-clock"/></svg></span>';
+  if(m.read||m.receipt==='read')return '<span class="receipt read" title="对方已读"><svg class="ic"><use href="#i-checks"/></svg></span>';
+  return '<span class="receipt sent" title="对方已接收，尚未阅读"><svg class="ic"><use href="#i-check"/></svg></span>';
+}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel').classList.remove('open');hideContextMenu()}});
 document.addEventListener('click',e=>{
   if(!e.target.closest('.pcard,#peerName,.mav'))hidePeerCard();
@@ -597,22 +630,48 @@ function renderIdentity(){
   renderWorkspaceRail();
   renderFavCount();
 }
+function filterDesktopSessions(q){
+  desktopSessionSearch=String(q||'').trim().toLowerCase();
+  renderSessions();
+}
 function renderSessions(){
   const box=$('sessionList');
   const sessionCount=$('chatSessionCount');
-  if(sessionCount)sessionCount.textContent=Object.keys(sessions).length?Object.keys(sessions).length+' 个会话':'暂无会话';
+  const allKeys=Object.keys(sessions);
+  if(sessionCount)sessionCount.textContent=allKeys.length?String(allKeys.length):'';
   if(!box)return;
-  box.querySelectorAll('.sess').forEach(e=>e.remove());
-  Object.keys(sessions).sort((a,b)=>((sessions[b].pinned?1:0)-(sessions[a].pinned?1:0))||(sessions[b].lastT-sessions[a].lastT)).forEach(n=>{
+  box.querySelectorAll('.sess,.side-empty').forEach(e=>e.remove());
+  const q=desktopSessionSearch;
+  const sorted=allKeys.sort((a,b)=>((sessions[b].pinned?1:0)-(sessions[a].pinned?1:0))||((sessions[b].lastT||0)-(sessions[a].lastT||0))).filter(n=>{
+    if(!q)return true;
+    const f=friend(n),label=(f?f.name:n).toLowerCase();
+    if(label.includes(q))return true;
+    const last=(sessions[n].msgs||[]).slice(-1)[0];
+    return !!(last&&String(last.text||'').toLowerCase().includes(q));
+  });
+  if(!sorted.length){
+    const empty=document.createElement('div');
+    empty.className='side-empty';
+    empty.textContent=q?'未找到匹配的会话':'还没有会话。在通讯录添加好友后即可开始加密聊天。';
+    box.appendChild(empty);
+  }
+  sorted.forEach(n=>{
     const s=sessions[n],f=friend(n),label=f?f.name:n;
+    const lastMsg=s.msgs&&s.msgs.length?s.msgs[s.msgs.length-1]:null;
+    const prevTxt=lastMsg?(lastMsg.who==='me'?'我：':'')+esc(lastMsg.recall?'此消息已撤回':(lastMsg.text||(lastMsg.stickerId||lastMsg.sticker?'[表情包]':lastMsg.img?'[图片]':lastMsg.audio?'[语音]':lastMsg.file?'[文件]':''))):'（暂无消息）';
     const d=document.createElement('div');
-    d.className='sess'+(current===n?' active':'');
-    d.innerHTML=`<div class="avatar">${f?avatarHTML(f):esc(label[0]||'?')}</div>
-      <div class="meta"><div class="n"><b>${esc(label)}</b><span>${s.msgs.length?s.msgs[s.msgs.length-1].t:''}</span></div>
-      <div class="prev">${s.msgs.length?(s.msgs[s.msgs.length-1].who==='me'?'我：':'')+esc(s.msgs[s.msgs.length-1].recall?'此消息已撤回':(s.msgs[s.msgs.length-1].text||(s.msgs[s.msgs.length-1].img?'[图片]':s.msgs[s.msgs.length-1].file?'[文件]':''))):'（无消息）'}</div></div>
-      ${s.pinned?'<svg class="ic" style="width:11px;color:var(--accent-ink)"><use href="#i-pin"/></svg>':''}
-      <span class="dot ${f&&f.online?'on':''}"></span>
-      ${s.unread?'<span class="unread">'+s.unread+'</span>':''}`;
+    d.className='sess'+(s.pinned?' pinned':'')+(current===n?' active':'');
+    d.innerHTML=`<div class="av-wrap"><div class="avatar">${avatarHTML(f||{},label)}</div>${f&&f.online?'<span class="av-online" title="在线"></span>':''}</div>
+      <div class="meta">
+        <div class="n"><b>${esc(label)}${f&&f.muted?'<svg class="ic sess-mute" title="已免打扰"><use href="#i-bell-off"/></svg>':''}</b><span>${lastMsg&&lastMsg.t?esc(lastMsg.t):''}</span></div>
+        <div class="prev-row">
+          <div class="prev">${prevTxt}</div>
+          <span class="prev-icons">
+            ${s.pinned?'<svg class="ic pin-ic" title="已置顶"><use href="#i-pin"/></svg>':''}
+            ${s.unread?'<span class="unread'+(f&&f.muted?' muted':'')+'">'+(s.unread>99?'99+':s.unread)+'</span>':''}
+          </span>
+        </div>
+      </div>`;
     d.onclick=()=>openSession(n);
     d.oncontextmenu=e=>{e.preventDefault();openContextMenu(e,n)};
     box.appendChild(d);
@@ -649,6 +708,24 @@ function renderContactsSidebar(){
     el.addEventListener('contextmenu',e=>{e.preventDefault();openContextMenu(e,key)});
   });
 }
+function refreshDesktopContactRoute(key){
+  const f=friend(key);if(!f)return;
+  if(f.real&&f.fp&&window.NET){
+    if(NET.connectPeer)NET.connectPeer(f.fp);
+  }
+  if(typeof refreshPresence==='function')refreshPresence().catch(()=>{});
+  toast('已触发路由刷新与重连：'+f.name,'ok');
+}
+function removeDesktopContact(key){
+  const f=friend(key);if(!f)return;
+  const idx=friends.findIndex(x=>friendId(x)===key);if(idx<0)return;
+  const sk=sessionKey(key);
+  friends.splice(idx,1);delete sessions[key];delete sessions[sk];
+  if(current===key||current===sk){current=null;showPage('chat');$('chatBox').classList.add('hidden');$('chatEmpty').classList.remove('hidden')}
+  contactsTarget=null;
+  renderSessions();renderContactsSidebar();renderContactsPage();renderSpaceSidebar();renderFilesSidebar();persistState();
+  toast('已从通讯录移除「'+f.name+'」','ok');
+}
 function renderContactsPage(){
   const body=$('contactsPageBody');if(!body||!me)return;
   const list=contactListForFilter();
@@ -658,21 +735,35 @@ function renderContactsPage(){
   const key=friendId(f),s=sessionFor(f.name)||sessionFor(key),canChat=!!s;
   const status=f.group?'群聊 · '+(f.members.length+1)+' 人':f.online?(f.mode==='relay'?'在线 · 服务器中转':'在线 · P2P 直连'):'离线 · '+(f.lastSeen||'未知');
   const posts=(f.space&&f.space.posts)||[];
+  const st=ensureWsStore();
+  const inLocal=!!(st&&st.workspaces&&st.workspaces.local&&f.fp&&(st.workspaces.local.friends||[]).some(x=>x&&x.fp===f.fp));
+  const isCloudWs=!!(wsStore&&wsStore.activeId!=='local');
+  const localExLabel=f.localExchanged?' · 已交换 ✓':(isCloudWs?' · 未交换（加入本地账户后交换）':' · 待交换');
   body.innerHTML=`<div class="detail-page">
-    <div class="detail-hero"><div class="avatar">${avatarHTML(f)}</div><div style="min-width:0"><div class="name">${esc(f.name)}</div><div class="sign">${f.group?'群聊成员：'+(f.members.length+1)+' 人':esc(f.space&&f.space.sign||'（对方未设置签名）')}</div><div style="margin-top:7px">${badgeHTML(f)}</div></div></div>
+    <div class="detail-hero"><div class="avatar">${avatarHTML(f,f.name)}</div><div style="min-width:0"><div class="name">${esc(f.name)}</div><div class="sign">${f.group?'群聊成员：'+(f.members.length+1)+' 人':esc(f.space&&f.space.sign||'（对方未设置签名）')}</div><div style="margin-top:7px">${badgeHTML(f)}</div></div></div>
     <div class="detail-actions">
       ${canChat?'<button class="btn-mini acc" type="button" onclick="showPage(\'chat\');openSession(\''+esc(key)+'\')"><svg class="ic"><use href="#i-chat"/></svg>发消息</button>':''}
       ${!f.group?'<button class="btn-mini" type="button" onclick="viewSpaceInPage(\''+esc(key)+'\')"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>':''}
       ${canChat?'<button class="btn-mini" type="button" onclick="filesFilter=\''+esc(key)+'\';showPage(\'files\')"><svg class="ic"><use href="#i-folder"/></svg>会话文件</button>':''}
-      ${(!f.group&&wsStore&&wsStore.activeId!=='local'&&f.fp)?'<button class="btn-mini acc" type="button" onclick="promoteFriendToLocal(\''+esc(f.fp)+'\')">加入本地账户</button>':''}
+      ${(!f.group&&isCloudWs&&f.fp)?(inLocal?'<button class="btn-mini acc" type="button" onclick="switchDesktopWorkspace(\'local\')"><svg class="ic"><use href="#i-check"/></svg>已在本地 ✓ · 去直连</button>':'<button class="btn-mini acc" type="button" onclick="promoteFriendToLocal(\''+esc(f.fp)+'\')">加入本地账户</button>'):''}
+      ${!f.group?'<button class="btn-mini" type="button" onclick="refreshDesktopContactRoute(\''+esc(key)+'\')"><svg class="ic"><use href="#i-refresh"/></svg>刷新路由 / 重连 P2P</button>':''}
+      <button class="btn-mini danger" type="button" onclick="removeDesktopContact('${esc(key)}')"><svg class="ic"><use href="#i-trash"/></svg>移除联系人</button>
     </div>
-    ${f.group?'<div class="detail-section-title">群成员</div><div class="detail-members">'+['我'].concat(f.members||[]).map(m=>{const sp=avatarOf(m);return '<div class="detail-member"><div class="avatar">'+avatarHTML(sp)+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span></div>'}).join('')+'</div>':'<div class="detail-section-title">本地身份层</div><div class="detail-kv"><span>本地自称</span><span>'+esc(f.localNick||f.name)+(f.localExchanged?' · 已交换 ✓':' · 待交换')+'</span></div><div class="detail-kv"><span>本地指纹（fp）</span><span class="v" title="点击复制" onclick="copyText(\''+esc(f.fp||'')+'\')">'+esc(f.fp||'未交换')+'</span></div><div class="detail-section-title">云端绑定层</div><div class="detail-kv"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="detail-kv"><span>所属服务器</span><span class="v">'+esc(f.serverUrl||API)+'</span></div><div class="detail-kv"><span>在线状态</span><span>'+esc(status)+'</span></div><div class="detail-kv"><span>最近在线</span><span>'+esc(f.online?'现在在线':f.lastSeen||'未知')+'</span></div>'}
+    ${f.group?'<div class="detail-section-title">群成员</div><div class="detail-members">'+['我'].concat(f.members||[]).map(m=>{const sp=avatarOf(m);return '<div class="detail-member"><div class="avatar">'+avatarHTML(sp,m)+'</div><span>'+esc(m==='我'?me.nick+'（我）':m)+'</span></div>'}).join('')+'</div>':'<div class="detail-section-title">本地身份层</div><div class="detail-kv"><span>本地自称</span><span>'+esc(f.localNick||f.name)+localExLabel+'</span></div><div class="detail-kv"><span>本地指纹（fp）</span><span class="v" title="点击复制" onclick="copyText(\''+esc(f.fp||'')+'\')">'+esc(f.fp||'未交换')+'</span></div><div class="detail-section-title">云端绑定层</div><div class="detail-kv"><span>云端昵称</span><span>'+esc(f.cloudNick||f.name)+'</span></div><div class="detail-kv"><span>所属服务器</span><span class="v">'+esc(f.serverUrl||API)+'</span></div><div class="detail-kv"><span>在线状态</span><span>'+esc(status)+'</span></div><div class="detail-kv"><span>最近在线</span><span>'+esc(f.online?'现在在线':f.lastSeen||'未知')+'</span></div>'}
     <div class="detail-section-title">${f.group?'群说明':'TA 的空间动态'}</div>
-    ${f.group?'<div class="hint mut">群聊不是空间联系人，文件和消息请从对应会话进入。</div>':posts.length?posts.slice(0,3).map(p=>'<div class="post"><div class="pt">'+esc(typeof p==='string'?p:p.text||'')+'<div class="ptm">'+esc(typeof p==='string'?'历史':p.t||'')+'</div></div></div>').join(''):'<div class="hint mut">还没有动态</div>'}
+    ${f.group?'<div class="hint mut">群聊不是空间联系人，文件和消息请从对应会话进入。</div>':posts.length?posts.slice(0,3).map(p=>'<div class="post"><div class="pt">'+esc(typeof p==='string'?p:p.text||'')+(typeof p!=='string'&&(p.thumb||p.img)?'<img class="msg-img" src="'+esc(p.thumb||p.img)+'" onclick="showImageLightbox(\''+esc(p.thumb||p.img)+'\')">':'')+'<div class="ptm">'+esc(typeof p==='string'?'历史':p.t||'')+'</div></div></div>').join(''):'<div class="hint mut">还没有动态</div>'}
   </div>`;
   renderContactsSidebar();
 }
 
+function classifyDesktopFileType(name,isImg,attachment){
+  const kind=attachment&&attachment.kind;
+  const mime=String(attachment&&attachment.mime||'').toLowerCase();
+  const ext=String(name||'').split('.').pop().toLowerCase();
+  if(isImg||kind==='img'||mime.startsWith('image/')||['png','jpg','jpeg','gif','webp','svg','bmp'].includes(ext))return 'image';
+  if(kind==='video'||mime.startsWith('video/')||['mp4','webm','mov','mkv','avi'].includes(ext))return 'video';
+  return 'doc';
+}
 function collectFileRows(){
   const rows=[];
   const st=ensureWsStore();
@@ -693,8 +784,16 @@ function collectFileRows(){
         const attachment=m.attachment||{},transferState=attachment.transferState||((m.fileData||m.img)?'complete':'receiving');
         const pending=['queued','sending','paused','receiving','pulling'].includes(transferState);
         const progress=Number.isFinite(Number(attachment.progress))?Math.max(0,Math.min(100,Number(attachment.progress))):null;
-        if(m.file)rows.push({id:ws.id+':'+key+':'+index,workspaceId:ws.id,key,label,fileId:attachment.fileId||null,name:m.file.name||'未命名文件',size:m.file.size||'未知大小',data:m.fileData||null,kind:m.who==='me'?'upload':'download',time:m.t||'—',transferState,progress,pending});
-        else if(m.img||attachment.kind==='img')rows.push({id:ws.id+':'+key+':img:'+index,workspaceId:ws.id,key,label,fileId:attachment.fileId||null,name:attachment.name||'图片',size:attachment.size?fmtSize(attachment.size):'图片',data:m.img||null,kind:m.who==='me'?'upload':'download',time:m.t||'—',transferState,progress,pending,image:true});
+        const thumb=m.img||attachmentThumbnailData(attachment)||null;
+        if(m.file){
+          const id=ws.id+':'+key+':'+index;
+          const name=m.file.name||'未命名文件';
+          rows.push({id,workspaceId:ws.id,wsTag,folderId:desktopFolderState.map[id]||null,mediaType:classifyDesktopFileType(name,false,attachment),thumb,key,label,fileId:attachment.fileId||null,name,size:m.file.size||'未知大小',data:m.fileData||null,kind:m.who==='me'?'upload':'download',time:m.t||'—',transferState,progress,pending});
+        }else if((m.img&&!m.sticker)||attachment.kind==='img'){
+          const id=ws.id+':'+key+':img:'+index;
+          const name=attachment.name||'图片';
+          rows.push({id,workspaceId:ws.id,wsTag,folderId:desktopFolderState.map[id]||null,mediaType:'image',thumb,key,label,fileId:attachment.fileId||null,name,size:attachment.size?fmtSize(attachment.size):'图片',data:m.img||null,kind:m.who==='me'?'upload':'download',time:m.t||'—',transferState,progress,pending,image:true});
+        }
       });
     });
   });
@@ -704,31 +803,80 @@ function normalizeFilesFilter(filter){
   const f=filter||'all';
   if(f==='downloading')return 'downloads';
   if(f==='uploads')return 'shares';
-  if(!['all','downloads','shares'].includes(f)){
+  if(!['all','downloads','shares','images','videos','docs'].includes(f)){
     const key=sessionKey(f);
     if(Object.prototype.hasOwnProperty.call(sessions,key))return key;
   }
   return f;
 }
 function setFilesFilter(filter){filesFilter=normalizeFilesFilter(filter);renderFilesPage()}
+function setDesktopFileView(mode){desktopFileView=mode==='grid'?'grid':'list';renderFilesPage();}
+function setDesktopFolderFilter(fid){desktopFileFolderFilter=fid||'all';renderFilesPage();}
+function setDesktopFileSearch(val){
+  desktopFileSearch=String(val||'');
+  const prev=$('fileSearchInput'),pos=prev?prev.selectionStart:null;
+  renderFilesPage();
+  const next=$('fileSearchInput');
+  if(next){next.focus();if(pos!=null)try{next.setSelectionRange(pos,pos);}catch{}}
+}
+async function createDesktopFolder(){
+  const name=await openInAppPrompt('新建自定义文件夹名称','');
+  if(name===null)return;
+  const trimmed=String(name).trim().slice(0,24);
+  if(!trimmed){toast('文件夹名称不能为空','err');return;}
+  if(desktopFolderState.folders.some(f=>f.name===trimmed)){toast('已存在同名文件夹','err');return;}
+  const id='fld_'+Date.now().toString(36);
+  desktopFolderState.folders.push({id,name:trimmed});
+  saveDesktopFolderState();
+  desktopFileFolderFilter=id;
+  renderFilesPage();
+  toast('已新建文件夹「'+trimmed+'」','ok');
+}
+function deleteDesktopFolder(fid){
+  const f=desktopFolderState.folders.find(x=>x.id===fid);if(!f)return;
+  desktopFolderState.folders=desktopFolderState.folders.filter(x=>x.id!==fid);
+  Object.keys(desktopFolderState.map).forEach(k=>{if(desktopFolderState.map[k]===fid)delete desktopFolderState.map[k];});
+  if(desktopFileFolderFilter===fid)desktopFileFolderFilter='all';
+  saveDesktopFolderState();
+  renderFilesPage();
+  toast('已删除文件夹「'+f.name+'」（文件本体不受影响）');
+}
+async function assignDesktopFileFolder(rowId){
+  if(!desktopFolderState.folders.length){
+    await createDesktopFolder();
+    if(!desktopFolderState.folders.length)return;
+  }
+  const curId=desktopFolderState.map[rowId]||null;
+  const list=desktopFolderState.folders;
+  const idx=curId?list.findIndex(x=>x.id===curId):-1;
+  const next=idx+1<list.length?list[idx+1]:null;
+  if(next){desktopFolderState.map[rowId]=next.id;toast('已归类至文件夹「'+next.name+'」','ok');}
+  else{delete desktopFolderState.map[rowId];toast('已移出自定义文件夹');}
+  saveDesktopFolderState();
+  renderFilesPage();
+}
 function renderFilesSidebar(){
   const side=$('side-files');if(!side||!me)return;
   filesFilter=normalizeFilesFilter(filesFilter);
-  const rows=collectFileRows(),pending=rows.filter(r=>r.pending),shares=rows.filter(r=>r.kind==='upload');
+  const rows=collectFileRows(),shares=rows.filter(r=>r.kind==='upload');
+  const images=rows.filter(r=>r.mediaType==='image'),videos=rows.filter(r=>r.mediaType==='video'),docs=rows.filter(r=>r.mediaType==='doc');
   const sessionEntries=Object.keys(sessions).map(key=>{const f=friend(key);return {key,label:f?f.name:key,count:rows.filter(x=>x.key===key).length}});
-  side.innerHTML=`<div class="side-view-head"><div><div class="side-view-kicker">文件管理</div><div class="side-view-title">传输任务</div></div><span class="side-view-count">${rows.length} 项</span></div>
-    <div class="side-view-list"><div class="side-section-title">传输分类</div>
+  side.innerHTML=`<div class="side-view-head"><div><div class="side-view-kicker">文件管理</div><div class="side-view-title">文件与文件夹</div></div><span class="side-view-count">${rows.length} 项</span></div>
+    <div class="side-view-list">
+      <div class="side-section-title">分类浏览</div>
       <button class="side-nav ${filesFilter==='all'?'sel':''}" type="button" data-file-filter="all"><svg class="ic"><use href="#i-folder"/></svg>全部文件<span class="cnt">${rows.length}</span></button>
-      <button class="side-nav ${filesFilter==='downloads'?'sel':''}" type="button" data-file-filter="downloads"><svg class="ic"><use href="#i-download"/></svg>下载<span class="cnt">${rows.filter(r=>r.kind==='download').length}</span></button>
+      <button class="side-nav ${filesFilter==='images'?'sel':''}" type="button" data-file-filter="images"><svg class="ic"><use href="#i-img"/></svg>图片<span class="cnt">${images.length}</span></button>
+      <button class="side-nav ${filesFilter==='videos'?'sel':''}" type="button" data-file-filter="videos"><svg class="ic"><use href="#i-video"/></svg>视频<span class="cnt">${videos.length}</span></button>
+      <button class="side-nav ${filesFilter==='docs'?'sel':''}" type="button" data-file-filter="docs"><svg class="ic"><use href="#i-clip"/></svg>文档与其它<span class="cnt">${docs.length}</span></button>
+      <button class="side-nav ${filesFilter==='downloads'?'sel':''}" type="button" data-file-filter="downloads"><svg class="ic"><use href="#i-download"/></svg>下载记录<span class="cnt">${rows.filter(r=>r.kind==='download').length}</span></button>
       <button class="side-nav ${filesFilter==='shares'?'sel':''}" type="button" data-file-filter="shares"><svg class="ic"><use href="#i-upload"/></svg>我的共享<span class="cnt">${shares.length}</span></button>
       <div class="side-section-title" style="margin-top:8px">会话文件</div>
-      ${sessionEntries.map(x=>`<div class="side-contact ${filesFilter===x.key?'sel':''}" data-file-filter="${esc(x.key)}"><div class="avatar"><svg class="ic"><use href="#i-chat"/></svg></div><div class="meta"><div class="name">${esc(x.label)}</div><div class="sub">${x.count} 个文件</div></div></div>`).join('')||'<div class="side-empty">还没有会话。聊天后会按会话归档文件。</div>'}
+      ${sessionEntries.map(x=>`<div class="side-contact ${filesFilter===x.key?'sel':''}" data-file-filter="${esc(x.key)}"><div class="avatar">${avatarHTML(friend(x.key)||{},x.label)}</div><div class="meta"><div class="name">${esc(x.label)}</div><div class="sub">${x.count} 个文件</div></div></div>`).join('')||'<div class="side-empty">还没有会话。聊天后会按会话归档文件。</div>'}
     </div>`;
   side.querySelectorAll('[data-file-filter]').forEach(el=>{
     const key=el.dataset.fileFilter;
     el.addEventListener('click',()=>setFilesFilter(key));
-    // 文件页沿用聊天/通讯录的联系人右键菜单；分类按钮本身不弹菜单。
-    if(!['all','downloads','shares'].includes(key))el.addEventListener('contextmenu',e=>{e.preventDefault();openContextMenu(e,key)});
+    if(!['all','downloads','shares','images','videos','docs'].includes(key))el.addEventListener('contextmenu',e=>{e.preventDefault();openContextMenu(e,key)});
   });
 }
 function attachmentTransferControls(row){
@@ -736,8 +884,8 @@ function attachmentTransferControls(row){
   const task=attachmentTask(row.fileId),tx=window.NET&&NET.attachmentTx&&NET.attachmentTx[row.fileId];
   if(!task&&!tx)return '';
   const paused=!!(task&&task.paused)||!!(tx&&tx.state==='paused');
-  if(row.transferState==='failed')return '<span class="file-transfer-actions"><button class="file-action" type="button" data-attachment-action="retry" data-file-id="'+esc(row.fileId)+'" title="重试">↻</button><button class="file-action" type="button" data-attachment-action="cancel" data-file-id="'+esc(row.fileId)+'" title="移除任务">×</button></span>';
-  return '<span class="file-transfer-actions"><button class="file-action" type="button" data-attachment-action="'+(paused?'resume':'pause')+'" data-file-id="'+esc(row.fileId)+'" title="'+(paused?'继续':'暂停')+'">'+(paused?'▶':'Ⅱ')+'</button><button class="file-action" type="button" data-attachment-action="cancel" data-file-id="'+esc(row.fileId)+'" title="取消">×</button></span>';
+  if(row.transferState==='failed')return '<span class="file-transfer-actions"><button class="file-action" type="button" data-attachment-action="retry" data-file-id="'+esc(row.fileId)+'" title="重试"><svg class="ic"><use href="#i-refresh"/></svg></button><button class="file-action" type="button" data-attachment-action="cancel" data-file-id="'+esc(row.fileId)+'" title="移除任务"><svg class="ic"><use href="#i-x"/></svg></button></span>';
+  return '<span class="file-transfer-actions"><button class="file-action" type="button" data-attachment-action="'+(paused?'resume':'pause')+'" data-file-id="'+esc(row.fileId)+'" title="'+(paused?'继续':'暂停')+'"><svg class="ic"><use href="#i-'+(paused?'play':'pause')+'"/></svg></button><button class="file-action" type="button" data-attachment-action="cancel" data-file-id="'+esc(row.fileId)+'" title="取消"><svg class="ic"><use href="#i-x"/></svg></button></span>';
 }
 function bindAttachmentTransferControls(root){
   root.querySelectorAll('[data-attachment-action]').forEach(el=>el.addEventListener('click',event=>{event.stopPropagation();const action=el.dataset.attachmentAction,fileId=el.dataset.fileId;if(action==='pause')pauseAttachment(fileId);else if(action==='resume')resumeAttachment(fileId);else if(action==='cancel')cancelAttachment(fileId);else if(action==='retry')retryAttachment(fileId)}));
@@ -748,26 +896,82 @@ function fileProgressBar(r){
   let pct=0,cls='';
   if(st==='paused'){pct=Number(r.progress||0);cls='st-paused'}
   else if(st==='failed'){pct=Number(r.progress||0);cls='st-failed'}
-  else if(st==='pulling')pct=Number(r.progress||0);
-  else if(r.kind==='upload'&&r.pending)pct=Number(r.progress||0);
-  else if(r.pending)pct=Number(r.progress||0);
   else pct=Number(r.progress||0);
   pct=Math.max(0,Math.min(100,pct));
   return `<div class="file-progress"><div class="bar ${cls}" style="width:${pct}%"></div></div>`;
 }
+function desktopFileStatusText(r){
+  const state=r.transferState;
+  if(state==='failed')return '传输失败';
+  if(state==='cancelled')return '已取消';
+  if(state==='paused')return '已暂停'+(r.progress==null?'':' · '+r.progress+'%');
+  if(state==='ready')return r.kind==='upload'?'等待对方下载':'等待下载';
+  if(state==='pulling')return '下载中 · '+(r.progress||0)+'%';
+  if(r.kind==='upload')return r.pending?(r.progress==null?'共享排队中':'共享中 · '+r.progress+'%'):'已发送 · 并发 '+shareConcurrency;
+  return r.pending?'下载中 · '+(r.progress||0)+'%':'已下载 · 100%';
+}
 function renderFilesPage(){
   const body=$('filesPageBody');if(!body||!me)return;
   filesFilter=normalizeFilesFilter(filesFilter);
-  const rows=collectFileRows(),pending=rows.filter(r=>r.pending),downloads=rows.filter(r=>r.kind==='download'),shares=rows.filter(r=>r.kind==='upload');
-  const visible=filesFilter==='downloads'?downloads:filesFilter==='shares'?shares:filesFilter==='all'?rows:rows.filter(r=>r.key===filesFilter||sessionKey(filesFilter)===r.key);
+  const ws=activeWorkspace(),isLocal=!ws||ws.kind==='local';
+  const rows=collectFileRows(),downloads=rows.filter(r=>r.kind==='download'),shares=rows.filter(r=>r.kind==='upload');
+  const q=desktopFileSearch.trim().toLowerCase();
+  let visible=filesFilter==='downloads'?downloads:filesFilter==='shares'?shares:filesFilter==='images'?rows.filter(r=>r.mediaType==='image'):filesFilter==='videos'?rows.filter(r=>r.mediaType==='video'):filesFilter==='docs'?rows.filter(r=>r.mediaType==='doc'):filesFilter==='all'?rows:rows.filter(r=>r.key===filesFilter||sessionKey(filesFilter)===r.key);
+  if(desktopFileFolderFilter!=='all')visible=visible.filter(r=>r.folderId===desktopFileFolderFilter);
+  if(q)visible=visible.filter(r=>String(r.name||'').toLowerCase().includes(q)||String(r.label||'').toLowerCase().includes(q));
   const sessionEntries=Object.keys(sessions).map(key=>{const f=friend(key);return {key,label:f?f.name:key,count:rows.filter(x=>x.key===key).length}});
-  const title=filesFilter==='downloads'?'下载':filesFilter==='shares'?'我的共享':filesFilter==='all'?'全部文件':(sessionEntries.find(x=>x.key===filesFilter)||{}).label||'会话文件';
-  body.innerHTML=`<div class="detail-page file-detail-page"><div class="workspace-main-head"><div><div class="workspace-main-title">${title}</div><div class="workspace-main-sub">P2P 传输：文件不经过云端，上传者需保持在线；每个文件独立成为共享任务。</div></div></div>
-    <div class="file-policy"><svg class="ic"><use href="#i-upload"/></svg><span>我的共享一次只上传一个文件，其余申请排队。每个文件独立成为共享任务，可查看下载历史、排队顺序和速度；并发人数 <input class="share-concurrency" type="number" min="1" step="1" inputmode="numeric" aria-label="共享并发人数" value="${shareConcurrency}" onchange="setShareConcurrency(this.value)"> 人</span></div>
-     ${visible.length?visible.map((r,i)=>{const state=r.transferState,status=state==='failed'?'传输失败':state==='cancelled'?'已取消':state==='paused'?'已暂停'+(r.progress==null?'':' · '+r.progress+'%'):state==='ready'?(r.kind==='upload'?'等待对方下载 · 点击后传输':'等待下载 · 点击获取'):state==='pulling'?'下载中 · 0%':r.kind==='upload'?(r.pending?(r.progress==null?'共享排队中':'共享中 · '+r.progress+'%'):'共享中 · '+shareConcurrency+' 人并发'):r.pending?'下载中 · 0% · 排队 1':'已下载 · 100%';return `<div class="file-row"><div class="file-icon"><svg class="ic"><use href="#i-${r.image?'img':'clip'}"/></svg></div><div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}</div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}${r.kind==='upload'?' · 排队 0':r.pending?' · 速度等待上传者':''}</div>${fileProgressBar(r)}</div><span class="status ${r.pending||state==='failed'?'wait':''}">${status}</span>${r.data&&!r.pending?'<a class="file-action" href="'+r.data+'" download="'+esc(r.name)+'" title="下载"><svg class="ic"><use href="#i-download"/></svg></a>':(r.kind==='download'&&r.fileId&&(state==='ready'||state==='failed')?'<button class="file-action" type="button" title="点击下载" onclick="requestAttachmentPull(\''+esc(r.key)+'\',\''+esc(r.fileId)+'\')"><svg class="ic"><use href="#i-download"/></svg></button>':'<button class="file-action" type="button" title="等待上传者在线" onclick="toast(\'等待上传者在线后开始传输\')"><svg class="ic"><use href="#i-download"/></svg></button>')}${attachmentTransferControls(r)}<button class="file-action" type="button" title="打开会话" onclick="showPage(\'chat\');openSession(\'${esc(r.key)}\')"><svg class="ic"><use href="#i-chat"/></svg></button></div>`}).join(''):'<div class="hint mut" style="margin-top:12px">这个分类还没有文件。可以在聊天窗口底部使用回形针发送文件。</div>'}
+  const titleMap={all:'全部文件',downloads:'下载记录',shares:'我的共享',images:'图片',videos:'视频',docs:'文档与其它'};
+  const title=titleMap[filesFilter]||(sessionEntries.find(x=>x.key===filesFilter)||{}).label||'会话文件';
+  const folderMapById=Object.fromEntries(desktopFolderState.folders.map(f=>[f.id,f.name]));
+  const folderChips=`<button type="button" class="file-folder-chip${desktopFileFolderFilter==='all'?' sel':''}" onclick="setDesktopFolderFilter('all')"><svg class="ic"><use href="#i-folder"/></svg>全部文件夹</button>`
+    +desktopFolderState.folders.map(f=>`<button type="button" class="file-folder-chip${desktopFileFolderFilter===f.id?' sel':''}" onclick="setDesktopFolderFilter('${esc(f.id)}')"><svg class="ic"><use href="#i-folder"/></svg>${esc(f.name)}<span class="f-del" title="删除文件夹" onclick="event.stopPropagation();deleteDesktopFolder('${esc(f.id)}')"><svg class="ic"><use href="#i-x"/></svg></span></button>`).join('')
+    +`<button type="button" class="file-folder-chip add-btn" onclick="createDesktopFolder()"><svg class="ic"><use href="#i-folder-plus"/></svg>新建文件夹</button>`;
+  const renderActions=r=>{
+    const state=r.transferState;
+    const dl=r.data&&!r.pending
+      ?'<a class="file-action" href="'+r.data+'" download="'+esc(r.name)+'" title="保存到本地"><svg class="ic"><use href="#i-download"/></svg></a>'
+      :(r.kind==='download'&&r.fileId&&(state==='ready'||state==='failed')
+        ?'<button class="file-action" type="button" title="点击下载" onclick="requestAttachmentPull(\''+esc(r.key)+'\',\''+esc(r.fileId)+'\')"><svg class="ic"><use href="#i-download"/></svg></button>'
+        :'<button class="file-action" type="button" title="等待上传者在线" onclick="toast(\'等待上传者在线后开始传输\')"><svg class="ic"><use href="#i-download"/></svg></button>');
+    const fldBtn=`<button class="file-action" type="button" title="归类到自定义文件夹" onclick="assignDesktopFileFolder('${esc(r.id)}')"><svg class="ic"><use href="#i-folder-plus"/></svg></button>`;
+    const chatBtn=`<button class="file-action" type="button" title="定位到原会话" onclick="showPage('chat');openSession('${esc(r.key)}')"><svg class="ic"><use href="#i-chat"/></svg></button>`;
+    return fldBtn+dl+attachmentTransferControls(r)+chatBtn;
+  };
+  const itemsHtml=visible.length?(desktopFileView==='grid'
+    ?'<div class="file-grid">'+visible.map(r=>{
+      const status=desktopFileStatusText(r);
+      const fldName=r.folderId&&folderMapById[r.folderId];
+      const thumbHtml=r.thumb?'<img src="'+esc(r.thumb)+'" alt="'+esc(r.name)+'" onclick="showImageLightbox(\''+esc(r.thumb)+'\')">':'<svg class="ic"><use href="#i-'+(r.mediaType==='video'?'video':'clip')+'"/></svg>';
+      return `<div class="file-grid-card"><div class="file-grid-thumb">${thumbHtml}</div><div class="file-grid-body"><div class="file-grid-name" title="${esc(r.name)}">${esc(r.name)}</div><div class="file-grid-sub">${esc(r.label)} · ${esc(r.size)}</div><div class="file-tag-row" style="margin-left:0">${isLocal&&r.wsTag?'<span class="file-ws-tag">'+esc(r.wsTag)+'</span>':''}${fldName?'<span class="file-folder-tag">'+esc(fldName)+'</span>':''}</div>${fileProgressBar(r)}<div class="file-grid-foot"><span class="status ${r.pending||r.transferState==='failed'?'wait':''}">${esc(status)}</span><span class="file-grid-acts">${renderActions(r)}</span></div></div></div>`;
+    }).join('')+'</div>'
+    :visible.map(r=>{
+      const status=desktopFileStatusText(r);
+      const fldName=r.folderId&&folderMapById[r.folderId];
+      const leading=r.thumb?'<img class="file-row-thumb" src="'+esc(r.thumb)+'" alt="" onclick="showImageLightbox(\''+esc(r.thumb)+'\')">':'<div class="file-icon"><svg class="ic"><use href="#i-'+(r.mediaType==='video'?'video':r.image?'img':'clip')+'"/></svg></div>';
+      return `<div class="file-row">${leading}<div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}<span class="file-tag-row">${isLocal&&r.wsTag?'<span class="file-ws-tag">'+esc(r.wsTag)+'</span>':''}${fldName?'<span class="file-folder-tag">'+esc(fldName)+'</span>':''}</span></div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}</div>${fileProgressBar(r)}</div><span class="status ${r.pending||r.transferState==='failed'?'wait':''}">${esc(status)}</span>${renderActions(r)}</div>`;
+    }).join('')
+  ):'<div class="hint mut" style="margin-top:14px">这个分类或文件夹下还没有文件。可以在聊天窗口底部发送图片或附件。</div>';
+  body.innerHTML=`<div class="detail-page file-detail-page" style="max-width:960px">
+    <div class="workspace-main-head">
+      <div>
+        <div class="workspace-main-title">${esc(title)}</div>
+        <div class="workspace-main-sub">P2P 加密直传 · 文件本体仅存本机，绝不经云端落盘。</div>
+      </div>
+      <span class="file-scope-banner"><svg class="ic"><use href="#i-lock"/></svg>${isLocal?'本地全局文件库（跨全部账户）':'当前云端文件库（严格隔离）'}</span>
+    </div>
+    <div class="file-toolbar">
+      <div class="file-search-box"><svg class="ic"><use href="#i-search"/></svg><input id="fileSearchInput" value="${esc(desktopFileSearch)}" placeholder="按文件名或会话名称筛选…" oninput="setDesktopFileSearch(this.value)"></div>
+      <div class="file-view-toggle" role="group" aria-label="视图切换">
+        <button type="button" class="file-view-btn${desktopFileView==='list'?' sel':''}" title="列表视图" onclick="setDesktopFileView('list')"><svg class="ic"><use href="#i-list"/></svg></button>
+        <button type="button" class="file-view-btn${desktopFileView==='grid'?' sel':''}" title="网格相册视图" onclick="setDesktopFileView('grid')"><svg class="ic"><use href="#i-grid"/></svg></button>
+      </div>
+    </div>
+    <div class="file-folder-bar">${folderChips}</div>
+    <div class="file-policy"><svg class="ic"><use href="#i-upload"/></svg><span>我的共享一次只上传一个文件，其余申请排队。每个文件独立成为共享任务；并发人数 <input class="share-concurrency" type="number" min="1" step="1" inputmode="numeric" aria-label="共享并发人数" value="${shareConcurrency}" onchange="setShareConcurrency(this.value)"> 人</span></div>
+    ${itemsHtml}
   </div>`;
-   renderFilesSidebar();
-   bindAttachmentTransferControls(body);
+  renderFilesSidebar();
+  bindAttachmentTransferControls(body);
 }
 
 async function syncOwnDeviceSessions(){
@@ -908,6 +1112,44 @@ async function doBootstrap(){
 }
 
 /* ================= 会话与聊天 ================= */
+let __deskTypingSentAt=0;
+const __deskPeerTypingTimers={};
+const __deskPeerTypingState={};
+function onDesktopMsgInput(){
+  if(!current)return;
+  const f=friend(current);
+  if(!f||!f.real||f.group||!f.fp||!window.NET)return;
+  const now=Date.now();
+  if(now-__deskTypingSentAt<2500)return;
+  __deskTypingSentAt=now;
+  NET.sendTo(f.fp,{t:'typing'}).catch(()=>{});
+}
+function desktopDateLabel(ts){
+  if(!ts||!Number.isFinite(Number(ts)))return null;
+  const d=new Date(Number(ts)),now=new Date();
+  const k=x=>`${x.getFullYear()}-${x.getMonth()+1}-${x.getDate()}`;
+  const dk=k(d),nk=k(now);
+  if(dk===nk)return '今天';
+  const yest=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
+  if(dk===k(yest))return '昨天';
+  return (d.getMonth()+1)+'月'+d.getDate()+'日';
+}
+function desktopDayKey(ts){
+  if(!ts||!Number.isFinite(Number(ts)))return '';
+  const d=new Date(Number(ts));
+  return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
+}
+function renderChatHeaderSub(){
+  const f=friend(current),signEl=$('peerSign');
+  if(!f||!signEl)return;
+  if(__deskPeerTypingState[current]){
+    signEl.textContent='正在输入…';
+    signEl.classList.add('typing-live');
+  }else{
+    signEl.classList.remove('typing-live');
+    signEl.textContent=(f.space&&f.space.sign)?f.space.sign:(f.group?'端到端加密群聊':'端到端加密通道');
+  }
+}
 function openSession(n){
   const f=friend(n),key=sessionKey(n);
   if(!f||!sessions[key])return;
@@ -918,11 +1160,12 @@ function openSession(n){
   if(unreadIds.length)persistState();
   $('chatEmpty').classList.add('hidden');$('chatBox').classList.remove('hidden');
   $('peerName').textContent=f.name;
-  $('peerSign').textContent=(f.space&&f.space.sign)?'「'+f.space.sign+'」':'';
+  setAvatar($('peerHeadAv'),f,f.name);
+  renderChatHeaderSub();
   hidePeerCard();
   renderBadge();renderMessages();renderSessions();
   $('msgInput').disabled=!f.online;
-  $('msgInput').placeholder=f.online?'输入消息，回车发送…':'对方离线——去「档案 / 连接」发起直连';
+  $('msgInput').placeholder=f.online?'输入消息，回车发送（支持 Ctrl+V 贴图）…':'对方离线——去「通讯录」刷新路由或发起直连';
   $('sendBtn').disabled=!f.online;
   $('connLog').classList.add('hidden');
   if(f.real&&unreadIds.length&&window.NET)NET.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{});
@@ -939,7 +1182,7 @@ function renderBadge(){
   const dcOpen=!!(window.NET&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
   if(isLocal){
     if(dcOpen){b.textContent='在线 · P2P 直连';b.className='badge direct'}
-    else if(f.online){b.textContent='正在握手 P2P 直连…';b.className='badge busy'}
+    else if(f.online){b.textContent='在线 · P2P 通道';b.className='badge direct'}
     else{b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off'}
     return;
   }
@@ -947,26 +1190,64 @@ function renderBadge(){
   else if(f.mode==='relay'){b.textContent='在线 · 经服务器中转（仍加密）';b.className='badge relay'}
   else{b.textContent='在线 · P2P 直连';b.className='badge direct'}
 }
+const MSG_TAIL_SVG='<svg class="msg-tail" viewBox="0 0 9 16" aria-hidden="true"><path d="M9 0v16H0c5.2-1.8 8-7.4 9-16z" fill="currentColor"/></svg>';
 function renderMessages(){
-  const box=$('messages');box.innerHTML='';
-  const f=friend(current);
+  const box=$('messages');if(!box||!current||!sessions[current])return;
+  box.innerHTML='';
+  const f=friend(current),isGroup=!!(f&&f.group);
   const q=String(window.__desktopChatSearch||'').trim().toLowerCase();
-  let matched=0;
-  sessions[current].msgs.forEach((m,i)=>{
+  const allMsgs=sessions[current].msgs||[];
+  const filtered=[];
+  allMsgs.forEach((m,i)=>{
     if(q&&!String(m.text||'').toLowerCase().includes(q))return;
-    if(q)matched++;
-    const av=m.who==='me'?avatarHTML(me.space):(m.from?avatarHTML(avatarOf(m.from)):avatarHTML(f));
-    const d=document.createElement('div');d.className='msg '+m.who;
+    filtered.push({m,i});
+  });
+  const myActor=String((me&&me.fp)||'me');
+  let lastDay='';
+  const sameCluster=(a,b)=>{
+    if(!a||!b||a.recall||b.recall)return false;
+    if(a.who!==b.who||String(a.from||'')!==String(b.from||''))return false;
+    if(a.ts&&b.ts){
+      if(desktopDayKey(a.ts)!==desktopDayKey(b.ts))return false;
+      if(Math.abs(Number(b.ts)-Number(a.ts))>180000)return false;
+    }
+    return true;
+  };
+  filtered.forEach(({m,i},idx)=>{
+    const dayKey=desktopDayKey(m.ts);
+    if(dayKey&&dayKey!==lastDay){
+      lastDay=dayKey;
+      const lbl=desktopDateLabel(m.ts);
+      if(lbl){
+        const sep=document.createElement('div');
+        sep.className='msg-date-sep';
+        sep.textContent=lbl;
+        box.appendChild(sep);
+      }
+    }
+    const prev=idx>0?filtered[idx-1].m:null;
+    const next=idx+1<filtered.length?filtered[idx+1].m:null;
+    const sp=sameCluster(prev,m),sn=sameCluster(m,next);
+    const pos=!sp&&!sn?'pos-single':(!sp&&sn?'pos-first':(sp&&sn?'pos-mid':'pos-last'));
+    const showTail=pos==='pos-single'||pos==='pos-last';
+    const showGroupAv=isGroup&&m.who==='them';
+    const hideAv=!showGroupAv;
+    const avSpacer=showGroupAv&&!showTail;
+    const av=m.who==='me'?avatarHTML(me.space,currentDisplayNick()):(m.from?avatarHTML(avatarOf(m.from),m.from):avatarHTML(f||{},f&&f.name));
+    const d=document.createElement('div');
+    d.className='msg '+m.who+' '+pos+(hideAv?' no-av':'')+(avSpacer?' grp-spacer':'');
     if(m.mid)d.dataset.mid=m.mid;
     let inner='';
-    if(m.recall){inner+='<i style="opacity:.6">此消息已撤回</i>';}
+    if(m.recall){inner+='<i style="opacity:.65">此消息已撤回</i>';}
     else{
-      if(m.from&&m.who==='them')inner+='<span class="from">'+esc(m.from)+'</span>';
+      if(m.from&&m.who==='them'&&!sp)inner+='<span class="from">'+esc(m.from)+'</span>';
       if(m.replyTo&&m.replyTo.preview){
-        inner+='<div class="reply-quote" style="font-size:11px;padding:4px 8px;margin-bottom:5px;border-left:2px solid #0ea5e9;background:rgba(14,165,233,.08);border-radius:4px;opacity:.9;"><strong>'+esc(m.replyTo.nick||'回复')+'</strong>: '+esc(String(m.replyTo.preview).slice(0,60))+'</div>';
+        inner+='<div class="cfw-quote-box"><strong>'+esc(m.replyTo.nick||'回复')+'</strong>'+esc(String(m.replyTo.preview).slice(0,72))+'</div>';
       }
       if(m.audio){
-        inner+='<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;"><span>🎙</span><audio controls preload="metadata" src="'+esc(m.audio)+'" style="height:30px;max-width:220px;"></audio></div>';
+        inner+='<div class="voice-box"><svg class="ic"><use href="#i-mic"/></svg><audio controls preload="metadata" src="'+esc(m.audio)+'"></audio></div>';
+      }else if(!m.audio&&m.text==='[语音]'){
+        inner+='<span class="voice-fallback"><svg class="ic"><use href="#i-mic"/></svg>语音消息（本地未缓存）</span>';
       }
       const imageAttachment=!!(m.attachment&&m.attachment.kind==='img')||!!m.img;
       const videoAttachment=!!(m.attachment&&m.attachment.kind==='video');
@@ -977,8 +1258,8 @@ function renderMessages(){
       const thumbData=mediaAttachment?attachmentThumbnailData(mediaAttachment):null;
       const canPull=m.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed'||imgTx==='waiting');
       const pullClick=canPull?' onclick="requestAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="cursor:pointer"':'';
-      const waitCancel=imgTx==='waiting'&&mediaAttachment&&mediaAttachment.fileId?'<a class="pull-wait-cancel" title="停止等待" onclick="event.stopPropagation();cancelAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="display:inline-block;font-size:11px;color:var(--muted,#8a8f98);cursor:pointer;margin-top:4px">取消等待</a>':'';
-      const mediaTip=imgTx==='ready'?(m.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:imgTx==='waiting'?(videoAttachment?'等待对方上线后自动下载 · 点击立即重试':'等待对方上线后自动下载 · 点击立即重试'):(m.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
+      const waitCancel=imgTx==='waiting'&&mediaAttachment&&mediaAttachment.fileId?'<a class="pull-wait-cancel" title="停止等待" onclick="event.stopPropagation();cancelAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="display:inline-block;font-size:11px;color:var(--muted);cursor:pointer;margin-top:4px">取消等待</a>':'';
+      const mediaTip=imgTx==='ready'?(m.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:imgTx==='waiting'?'等待对方上线后自动下载 · 点击立即重试':(m.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
       if(videoAttachment){
         if(m.fileData)inner+='<video class="msg-img" src="'+esc(m.fileData)+'" controls preload="metadata"></video>';
         else if(thumbData)inner+='<img class="msg-img msg-thumb" src="'+esc(thumbData)+'" alt="视频预览" title="'+mediaTip+'"'+pullClick+'>'+(imgTx==='waiting'?waitCancel:'');
@@ -996,26 +1277,40 @@ function renderMessages(){
         const fileState=m.fileData?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='waiting'?' · 等待对方上线后自动下载':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
         inner+=(m.fileData?'<a class="fchip" href="'+m.fileData+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+fileState+'</i>'+(m.fileData?'</a>':'</span>');
       }
-      if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]')&&!(m.audio&&m.text==='[语音]')&&!(m.stickerId)&&!(m.sticker&&m.text==='[表情包]'))inner+=esc(m.text)+(m.edited?'<span style="font-size:10px;opacity:.6;margin-left:5px;">(已编辑)</span>':'');
-      if(m.reactions&&Object.keys(m.reactions).length){
-        const pills=Object.entries(m.reactions).filter(([em,arr])=>SAFE_REACTIONS.has(em)&&Array.isArray(arr)&&arr.length).map(([em,arr])=>'<span class="react-pill" onclick="event.stopPropagation();reactDesktopMsg('+i+',\''+esc(em)+'\')" style="display:inline-flex;align-items:center;gap:2px;font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(14,165,233,.12);cursor:pointer;margin-right:4px;">'+esc(em)+' '+arr.length+'</span>').join('');
-        if(pills)inner+='<div style="margin-top:4px;">'+pills+'</div>';
+      if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]')&&(m.text!=='[语音]')&&!(m.stickerId)&&!(m.sticker&&m.text==='[表情包]')){
+        inner+='<span class="cfw-msg-body">'+esc(m.text)+(m.edited?'<span class="cfw-edited">(已编辑)</span>':'')+'</span>';
       }
     }
+    const footTime=m.t&&m.t!=='—'?esc(m.t):'';
+    const footStar=m.star?'<svg class="ic star-mark" title="已收藏"><use href="#i-star"/></svg>':'';
+    const footRcpt=m.who==='me'&&!m.recall?rcpt(m):'';
+    inner+='<span class="cfw-bubble-foot">'+footStar+footTime+footRcpt+'</span>';
+    if(!m.recall&&m.reactions&&Object.keys(m.reactions).length){
+      const pills=Object.entries(m.reactions).filter(([em,arr])=>SAFE_REACTIONS.has(em)&&Array.isArray(arr)&&arr.length).map(([em,arr])=>'<span class="cfw-react-pill'+(arr.includes(myActor)||arr.includes('me')?' mine':'')+'" onclick="event.stopPropagation();reactDesktopMsg('+i+',\''+esc(em)+'\')">'+esc(em)+' '+arr.length+'</span>').join('');
+      if(pills)inner+='<div class="cfw-react-row">'+pills+'</div>';
+    }
     const canCopyDesk=!!(!m.recall&&m.text&&m.text!=='[图片]'&&m.text!=='[视频]'&&m.text!=='[语音]');
-    const quickActs=m.recall?'':('<span class="msg-act" title="引用回复" onclick="event.stopPropagation();setDesktopReply('+i+')" style="cursor:pointer;margin-left:5px;">↩</span><span class="msg-act" title="点赞回应" onclick="event.stopPropagation();reactDesktopMsg('+i+',\'👍\')" style="cursor:pointer;margin-left:4px;">👍</span>'+(canCopyDesk?'<span class="msg-act" title="复制文字" onclick="event.stopPropagation();copyText(sessions[current]?.msgs?.['+i+']?.text||\'\')" style="cursor:pointer;margin-left:4px;">📋</span>':'')+(m.who==='me'&&m.text&&!m.img&&!m.file&&!m.audio?'<span class="msg-act" title="编辑" onclick="event.stopPropagation();editDesktopMsg('+i+')" style="cursor:pointer;margin-left:4px;">✎</span>':''));
-    inner+='<span class="t">'+(m.t!=='—'?m.t:'')+(m.who==='me'?rcpt(m)+(m.recall?'':'<svg class="ic st" title="撤回" onclick="event.stopPropagation();recallMsg('+i+')"><use href="#i-trash"/></svg>'):'')+quickActs+'<svg class="ic st '+(m.star?'on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><use href="#i-star"/></svg></span>';
-    const avTap=m.who==='me'?"openSpace('me')":"openPersonCard('"+(m.from||current)+"')";
+    const hoverBar=m.recall?'':('<div class="msg-hover-bar">'
+      +'<button type="button" title="引用回复" onclick="event.stopPropagation();setDesktopReply('+i+')"><svg class="ic"><use href="#i-reply"/></svg></button>'
+      +'<button type="button" title="点赞回应" onclick="event.stopPropagation();reactDesktopMsg('+i+',\'👍\')"><svg class="ic"><use href="#i-thumb"/></svg></button>'
+      +(canCopyDesk?'<button type="button" title="复制文字" onclick="event.stopPropagation();copyText(sessions[current]?.msgs?.['+i+']?.text||\'\')"><svg class="ic"><use href="#i-copy"/></svg></button>':'')
+      +(m.who==='me'&&m.text&&!m.img&&!m.file&&!m.audio&&!m.stickerId?'<button type="button" title="编辑消息" onclick="event.stopPropagation();editDesktopMsg('+i+')"><svg class="ic"><use href="#i-edit"/></svg></button>':'')
+      +'<button type="button" class="'+(m.star?'star-on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><svg class="ic"><use href="#i-star"/></svg></button>'
+      +(m.who==='me'?'<button type="button" class="danger" title="撤回消息" onclick="event.stopPropagation();recallMsg('+i+')"><svg class="ic"><use href="#i-trash"/></svg></button>':'')
+      +'</div>');
+    const avTap=m.who==='me'?"openSpace('me')":"openPersonCard('"+esc(m.from||current)+"')";
     const isStickerOnly=!!(!m.recall&&!m.replyTo&&!m.file&&(m.stickerId||(m.img&&m.sticker)));
     const isMediaOnly=!!(!isStickerOnly&&!m.recall&&!m.replyTo&&!m.file&&m.img&&(!m.text||m.text==='[图片]'));
-    d.innerHTML='<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+avTap+'">'+av+'</div><div class="mbub'+(isStickerOnly?' sticker-only':isMediaOnly?' media-only':'')+'">'+inner+'</div>';
+    const tailHtml=showTail&&!isStickerOnly&&!isMediaOnly?MSG_TAIL_SVG:'';
+    d.innerHTML='<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+avTap+'">'+av+'</div><div class="mbub-wrap">'+hoverBar+'<div class="mbub'+(isStickerOnly?' sticker-only':isMediaOnly?' media-only':'')+'">'+inner+tailHtml+'</div></div>';
     box.appendChild(d);
   });
-  const cnt=$('chatSearchCount'); if(cnt)cnt.textContent=q?(matched+' 条匹配'):'';
+  const cnt=$('chatSearchCount'); if(cnt)cnt.textContent=q?(filtered.length+' 条匹配'):'';
   box.scrollTop=box.scrollHeight;
+  requestAnimationFrame(()=>{if(box)box.scrollTop=box.scrollHeight;});
 }
 let MIDSEQ=0;
-function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),read:who==='them'&&current===key};if(who==='me'){m.mid=(me&&me.fp?me.fp.replace(/[^0-9A-Fa-f]/g,''):'L')+':'+(++MIDSEQ);m.receipt='blocked'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
+function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),ts:(extra&&extra.ts)||Date.now(),read:who==='them'&&current===key};if(who==='me'){m.mid=(me&&me.fp?me.fp.replace(/[^0-9A-Fa-f]/g,''):'L')+':'+(++MIDSEQ);m.receipt='blocked'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
   if(current===key)renderMessages();else s.unread++;
   renderSessions();return m}
 function newAttachmentId(){
@@ -1669,7 +1964,7 @@ function renderOtherSpacePage(p){
   body.innerHTML=`<div class="detail-page space-detail-page"><div class="detail-hero"><div class="avatar">${avatarHTML(p)}</div><div style="min-width:0"><div class="name">${esc(p.name)}</div><div class="sign">${esc(sp.sign||'（对方未设置签名）')}</div><div style="margin-top:7px">${badgeHTML(p)}</div></div></div>
     <div class="detail-actions"><button class="btn-mini acc" type="button" onclick="showPage('chat');openSession('${esc(friendId(p))}')"><svg class="ic"><use href="#i-chat"/></svg>发消息</button><button class="btn-mini" type="button" onclick="showPage('contacts');contactsTarget='${esc(friendId(p))}';renderContactsPage()"><svg class="ic"><use href="#i-contacts"/></svg>查看资料</button></div>
     <div class="detail-section-title">资料</div><div class="detail-kv"><span>签名</span><span>${esc(sp.sign||'（对方未设置）')}</span></div><div class="detail-kv"><span>加入时间</span><span>${esc(sp.since||'—')}</span></div>
-    <div class="detail-section-title">TA 的晒晒</div>${posts.length?posts.map(p2=>{const text=typeof p2==='string'?p2:p2.text||'';const time=typeof p2==='string'?'历史':p2.t||'';return '<div class="post"><div class="pt">'+esc(text)+(typeof p2!=='string'&&p2.img?'<img class="msg-img" style="max-width:260px" src="'+p2.img+'">':'')+'<div class="ptm">'+esc(time)+'</div></div></div>'}).join(''):'<div class="hint mut">还没有动态</div>'}</div>`;
+    <div class="detail-section-title">TA 的晒晒</div>${posts.length?posts.map(p2=>{const text=typeof p2==='string'?p2:p2.text||'';const time=typeof p2==='string'?'历史':p2.t||'';const imgSrc=typeof p2!=='string'?(p2.thumb||p2.img):null;return '<div class="post"><div class="pt">'+esc(text)+(imgSrc?'<img class="msg-img" src="'+esc(imgSrc)+'" onclick="showImageLightbox(\''+esc(imgSrc)+'\')">':'')+'<div class="ptm">'+esc(time)+'</div></div></div>'}).join(''):'<div class="hint mut">还没有动态</div>'}</div>`;
 }
 function viewSpaceInPage(key){spaceTarget=key;showPage('space')}
 
@@ -1692,9 +1987,9 @@ function renderMySpacePage(){
     <div class="field"><label>签名</label><input id="spSign" value="${esc(me.space.sign)}" maxlength="40" placeholder="写一句放在空间里的话"></div>
     <div class="field">
       <label>晒晒动态（本地保存 · 朋友连接后可看）</label>
-      <div class="row">
+      <div class="post-compose-row">
         <input id="postText" maxlength="120" placeholder="晒晒今天的…" onkeydown="if(event.key==='Enter')doPost()">
-        <button class="btn-mini acc" onclick="doPost()"><svg class="ic"><use href="#i-send"/></svg>发布</button>
+        <button class="btn-mini acc" type="button" onclick="doPost()"><svg class="ic"><use href="#i-send"/></svg>发布</button>
       </div>
       <div class="row" style="margin-top:8px">
         <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-img"/></svg>配图<input type="file" accept="image/*" hidden onchange="postImgPick(this)"></label>
@@ -1703,7 +1998,7 @@ function renderMySpacePage(){
     </div>
     <div id="postList"></div>
     <button class="btn-primary" style="width:100%;margin-top:14px" onclick="saveSpace()">保存资料到本机并同步</button>`;
-  setAvatar($('spAvPrev'),me.space);
+  setAvatar($('spAvPrev'),me.space,currentDisplayNick());
   renderAvGrid();
   renderPosts();
 }
@@ -1723,36 +2018,43 @@ function openSpace(who){
   body.innerHTML=`
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-card"/></svg>${esc(p.name)} 的空间</h3>
     <div class="sub">经加密通道从对方本机读取（演示数据）。</div>
-    <div class="sp-head"><div class="avatar sp-avatar">${avatarHTML(p)}</div>
+    <div class="sp-head"><div class="avatar sp-avatar">${avatarHTML(p,p.name)}</div>
       <div><div style="font-weight:700;font-size:15px">${esc(p.name)}</div><div class="sp-sign">${esc(sp.sign)}</div></div></div>
     <div class="sp-meta">加入于 ${esc(sp.since)} · 标记 key：${esc(p.fp)}</div>
     <label style="display:block;font-size:12px;color:var(--muted);margin:12px 0 2px">TA 的晒晒</label>
-    ${(sp.posts&&sp.posts.length)?sp.posts.map(p2=>'<div class="post"><div class="pt">'+esc(p2.text)+(p2.img?'<img class="msg-img" style="max-width:170px" src="'+p2.img+'">':'')+'<div class="ptm">'+esc(p2.t)+'</div></div></div>').join(''):'<div class="hint mut" style="margin-top:8px">还没有动态</div>'}`;
+    ${(sp.posts&&sp.posts.length)?sp.posts.map(p2=>{const imgSrc=p2.thumb||p2.img;return '<div class="post"><div class="pt">'+esc(p2.text)+(imgSrc?'<img class="msg-img" style="max-width:170px" src="'+esc(imgSrc)+'" onclick="showImageLightbox(\''+esc(imgSrc)+'\')">':'')+'<div class="ptm">'+esc(p2.t)+'</div></div></div>';}).join(''):'<div class="hint mut" style="margin-top:8px">还没有动态</div>'}`;
   openModal('m-space');
 }
 function renderPosts(){
   const box=$('postList');if(!box)return;
   box.innerHTML=(me.space.posts&&me.space.posts.length)
-    ?me.space.posts.map((p,i)=>`<div class="post"><div class="pt">${esc(p.text)}${p.img?'<img class="msg-img" style="max-width:170px" src="'+p.img+'">':''}<div class="ptm">${esc(p.t)}</div></div><button class="del" title="删除" onclick="delPost(${i})"><svg class="ic"><use href="#i-trash"/></svg></button></div>`).join('')
+    ?me.space.posts.map((p,i)=>{const imgSrc=p.thumb||p.img;return `<div class="post"><div class="pt">${esc(p.text)}${imgSrc?'<img class="msg-img" src="'+esc(imgSrc)+'" onclick="showImageLightbox(\''+esc(imgSrc)+'\')">':''}<div class="ptm">${esc(p.t)}</div></div><button class="del" title="删除" onclick="delPost(${i})"><svg class="ic"><use href="#i-trash"/></svg></button></div>`;}).join('')
     :'<div class="hint mut" style="margin-top:8px">还没有动态，晒一条试试</div>';
 }
 let postImg=null;
 function postImgPick(inp){
   const f=inp.files&&inp.files[0];if(!f)return;
   const rd=new FileReader();
-  rd.onload=e=>{postImg=e.target.result;const c=$('postImgChip');if(c)c.textContent='已选配图 ✓'};
+  rd.onload=async e=>{
+    const raw=e.target.result;
+    const th=await createAttachmentThumbnail(raw);
+    postImg=(th&&th.dataUrl)||raw;
+    const c=$('postImgChip');if(c)c.textContent='已选配图 ✓';
+  };
   rd.readAsDataURL(f);
 }
 function doPost(){
   const v=$('postText').value.trim();
   if(!v&&!postImg)return;
-  me.space.posts.unshift({text:v||(postImg?'[图片]':''),img:postImg||null,t:'今天 '+nowT()});
+  me.space.posts.unshift({text:v||(postImg?'[图片]':''),thumb:postImg||null,t:'今天 '+nowT()});
   postImg=null;
   $('postText').value='';renderPosts();
   const c=$('postImgChip');if(c)c.textContent='可选一张配图';
-  toast('已发布到我的空间（本机）','ok');
+  persistState();
+  broadcastSpace();
+  toast('已发布到我的空间并同步给在线好友','ok');
 }
-function delPost(i){me.space.posts.splice(i,1);renderPosts()}
+function delPost(i){me.space.posts.splice(i,1);renderPosts();persistState();broadcastSpace();}
 function loadAvatar(inp){
   const f=inp.files&&inp.files[0];if(!f)return;
   const rd=new FileReader();
@@ -1869,7 +2171,7 @@ function setTheme(t,{silent=false}={}){
   document.body.dataset.theme=next;
   try{localStorage.setItem('cfw-theme',next);}catch(e){}
   renderLook();
-  if(!silent)toast(next==='deep'?'已切换：深海 · 夜航':'已切换：纸白 · 日间','ok');
+  if(!silent)toast(next==='deep'?'已切换：深海 · 夜航':'已切换：浅海 · 白昼','ok');
 }
 function setZoom(z,{silent=false}={}){
   zoom=Number(z)||100;
@@ -2518,7 +2820,7 @@ async function netOnMessage(fp,obj){
     }
     const file=obj.file||(attachment&&(attachment.kind==='file'||attachment.kind==='video')?{name:attachment.name||'未命名文件',size:attachment.size?fmtSize(attachment.size):'未知大小'}:null);
     const receivedAttachment=attachment?Object.assign({},attachment,{transferState:attachment.transferState||'receiving'}):null;
-    const m=pushMsg(name,'them',obj.text||(obj.kind==='sticker'?'[表情包]':obj.kind==='audio'?'[语音]':attachment&&attachment.kind==='video'?'[视频]':attachment&&attachment.kind==='img'?'[图片]':''),null,{mid:obj.id,img:obj.img||null,audio:obj.audio||null,stickerId:obj.stickerId||null,sticker:!!obj.sticker,replyTo:obj.replyTo||null,file,fileData:obj.fileData||null,attachment:receivedAttachment,_via:obj._via});
+    const m=pushMsg(name,'them',obj.text||(obj.kind==='sticker'?'[表情包]':obj.kind==='audio'?'[语音]':attachment&&attachment.kind==='video'?'[视频]':attachment&&attachment.kind==='img'?'[图片]':''),null,{mid:obj.id,ts:obj.ts||Date.now(),img:obj.img||null,audio:obj.audio||null,stickerId:obj.stickerId||null,sticker:!!obj.sticker,replyTo:obj.replyTo||null,file,fileData:obj.fileData||null,attachment:receivedAttachment,_via:obj._via});
     const inline=obj.img||obj.fileData;
     if(m&&inline){
       try{
@@ -2557,7 +2859,15 @@ async function netOnMessage(fp,obj){
       if(idx>=0)arr.splice(idx,1);else arr.push(actor);
       persistState();if(current===name)renderMessages();
     }
-  }else if(obj.t==='typing'){ /* 可扩展：输入中指示 */ }
+  }else if(obj.t==='typing'){
+    __deskPeerTypingState[name]=true;
+    clearTimeout(__deskPeerTypingTimers[name]);
+    __deskPeerTypingTimers[name]=setTimeout(()=>{
+      delete __deskPeerTypingState[name];
+      if(current===name)renderChatHeaderSub();
+    },3500);
+    if(current===name)renderChatHeaderSub();
+  }
   else if(obj.t==='g-invite'){ // B15：收到群邀请，必须输入群验证码后加入
     if(!friends.find(x=>x.group&&x.name===obj.group.name)&&!groupInvites.find(x=>x.group.name===obj.group.name)){
       groupInvites.push({fromFp:fp,group:obj.group});showNextGroupInvite();
@@ -2662,7 +2972,7 @@ function netOnSpaceReq(fp){
 function publicSpace(){ // 仅返回当前工作区空间快照，严禁跨工作区泄漏
   const ws=activeWorkspace();
   const sp=(ws&&ws.space)||me.space||{avatar:'whale',sign:'',posts:[]};
-  return {avatar:sp.avatar||'whale',sign:sp.sign||'',since:'—',posts:(sp.posts||[]).map(p=>({text:p.text,t:p.t}))};
+  return {avatar:sp.avatar||'whale',sign:sp.sign||'',since:'—',posts:(sp.posts||[]).slice(0,20).map(p=>({text:p.text,t:p.t,thumb:p.thumb||null}))};
 }
 
 /* ================= P2P 音视频通话 & QQ/TG 高频消息交互（桌面端） ================= */
@@ -2743,7 +3053,7 @@ async function toggleDesktopVoiceRecord(){
   const targetSession=current;
   if(desktopVoiceRec&&desktopVoiceRec.state==='recording'){
     desktopVoiceRec.stop();
-    if(btn){btn.style.background='';btn.textContent='🎙';}
+    if(btn){btn.classList.remove('recording');btn.innerHTML='<svg class="ic"><use href="#i-mic"/></svg>';}
     return;
   }
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==='undefined'){
@@ -2775,7 +3085,7 @@ async function toggleDesktopVoiceRecord(){
       rd.readAsDataURL(blob);
     };
     rec.start();
-    if(btn){btn.style.background='#fee2e2';btn.textContent='⏹';}
+    if(btn){btn.classList.add('recording');btn.innerHTML='<svg class="ic"><use href="#i-stop"/></svg>';}
     toast('正在录音，再次点击停止并发送');
   }catch(err){
     toast('无法启动录音：'+(err&&err.message||err),'err');
@@ -2833,15 +3143,15 @@ function toggleDesktopStickerPicker(force){
 }
 function renderDesktopStickerPicker(){
   const pop=$('deskStickerPop');if(!pop||!window.CFWStickers)return;
-  const tabs=[['whale','🐳 泡泡鲸'],['emoji','😀 常用表情'],['custom','★ 我的收藏']].map(([k,t])=>`<button type="button" class="st-tab${deskStickerTab===k?' sel':''}" onclick="deskStickerTab='${k}';renderDesktopStickerPicker()">${t}</button>`).join('');
+  const tabs=[['whale','i-sparkles','泡泡鲸'],['emoji','i-smile','常用表情'],['custom','i-star','我的收藏']].map(([k,ic,t])=>`<button type="button" class="st-tab${deskStickerTab===k?' sel':''}" onclick="deskStickerTab='${k}';renderDesktopStickerPicker()"><svg class="ic"><use href="#${ic}"/></svg>${t}</button>`).join('');
   let body='';
   if(deskStickerTab==='emoji'){
     body='<div class="st-emoji-grid">'+CFWStickers.EMOJIS.map(em=>`<button type="button" class="st-emoji-cell" onclick="insertDesktopEmoji('${em}')">${em}</button>`).join('')+'</div>';
   }else if(deskStickerTab==='whale'){
-    body='<div class="st-whale-grid">'+CFWStickers.WHALE_STICKERS.map(st=>`<button type="button" class="st-whale-cell" onclick="sendDesktopSticker('${esc(st.id)}')"><img src="${st.src}" alt="${esc(st.label)}"><small>${esc(st.label)}</small></button>`).join('')+'</div>';
+    body='<div class="st-whale-grid">'+CFWStickers.WHALE_STICKERS.map(st=>`<button type="button" class="st-whale-cell" title="${esc(st.label)}" onclick="sendDesktopSticker('${esc(st.id)}')"><img src="${st.src}" alt="${esc(st.label)}"></button>`).join('')+'</div>';
   }else{
     const list=CFWStickers.listCustom();
-    body='<div class="st-whale-grid"><button type="button" class="st-whale-cell" style="justify-content:center;border:1px dashed var(--line2);min-height:84px;color:var(--accent-ink);font-weight:700" onclick="$(\'deskStickerFile\').click()">＋ 添加</button>'+list.map(st=>`<div class="st-whale-cell" style="cursor:pointer" onclick="sendDesktopCustomSticker('${esc(st.id)}')"><button type="button" class="st-del" title="删除" onclick="event.stopPropagation();CFWStickers.removeCustom('${esc(st.id)}');renderDesktopStickerPicker()">×</button><img src="${st.src}" alt="${esc(st.label)}"><small>${esc(st.label)}</small></div>`).join('')+'</div>';
+    body='<div class="st-whale-grid"><button type="button" class="st-whale-cell" style="border:1px dashed var(--line2);min-height:80px;color:var(--accent-ink);font-weight:600;gap:5px" onclick="$(\'deskStickerFile\').click()"><svg class="ic" style="width:18px;height:18px"><use href="#i-plus"/></svg><small style="color:var(--accent-ink)">添加贴纸</small></button>'+list.map(st=>`<div class="st-whale-cell" style="cursor:pointer" title="${esc(st.label)}" onclick="sendDesktopCustomSticker('${esc(st.id)}')"><button type="button" class="st-del" title="删除" onclick="event.stopPropagation();CFWStickers.removeCustom('${esc(st.id)}');renderDesktopStickerPicker()"><svg class="ic"><use href="#i-x"/></svg></button><img src="${st.src}" alt="${esc(st.label)}"></div>`).join('')+'</div>';
   }
   pop.innerHTML=`<div class="st-tabs">${tabs}</div>${body}`;
 }
@@ -2855,24 +3165,24 @@ function sendDesktopSticker(stickerId){
   const st=window.CFWStickers&&CFWStickers.getById(stickerId);
   if(!st||!current)return;
   toggleDesktopStickerPicker(false);
-  const f=curFriend(),label='[表情包] '+st.label;
+  const f=friend(current),label='[表情包] '+st.label;
   const m=pushMsg(current,'me',label,null,{stickerId:st.id,ts:Date.now()});
   persistState();
   if(f&&f.real&&window.NET){
-    queueOutboxMessage(current,f.fp,m,{t:'msg',kind:'sticker',id:m.mid,stickerId:st.id,text:label,ts:Date.now()});
-    flushOutbox(f.fp,true);
+    outboxMessage(friendId(f),f.fp,m,{t:'msg',kind:'sticker',id:m.mid,stickerId:st.id,text:label,ts:Date.now()});
+    flushOutbox(f.fp,true).catch(()=>{});
   }
 }
 function sendDesktopCustomSticker(id){
   const item=(window.CFWStickers&&CFWStickers.listCustom()||[]).find(x=>x.id===id);
   if(!item||!current)return;
   toggleDesktopStickerPicker(false);
-  const f=curFriend();
+  const f=friend(current);
   const m=pushMsg(current,'me','[表情包]',null,{img:item.src,sticker:true,ts:Date.now()});
   persistState();
   if(f&&f.real&&window.NET){
-    queueOutboxMessage(current,f.fp,m,{t:'msg',kind:'img',sticker:true,id:m.mid,img:item.src,text:'[表情包]',ts:Date.now()});
-    flushOutbox(f.fp,true);
+    outboxMessage(friendId(f),f.fp,m,{t:'msg',kind:'img',sticker:true,id:m.mid,img:item.src,text:'[表情包]',ts:Date.now()});
+    flushOutbox(f.fp,true).catch(()=>{});
   }
 }
 document.getElementById('deskStickerFile')?.addEventListener('change',async ev=>{
