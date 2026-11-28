@@ -161,8 +161,9 @@
     localStorage.removeItem(ID_KEY);
   }
   NET.stopServerOnly = function () {
+    _socketEpoch++;
     [NET.signalWs, NET.relayWs].forEach(socket => {
-      try { socket && socket._cfwRetry && clearTimeout(socket._cfwRetry); socket && socket._cfwPing && clearInterval(socket._cfwPing); socket && socket.close(); } catch (e) {}
+      try { clearSocketTimers(socket); socket && socket.close(); } catch (e) {}
     });
     NET.signalWs = NET.relayWs = null;
     NET.sessionToken = null;
@@ -351,7 +352,20 @@
     if (value.startsWith('ws://')) value = 'http://' + value.slice(5);
     return value || DEFAULT_API;
   }
-  NET.setApi = base => { NET.api = normalizeApi(base); };
+  let _authInFlight = null;
+  let _authInFlightKey = '';
+  let _socketEpoch = 0;
+  NET._watchedCodes = [];
+  NET.setApi = base => {
+    const next = normalizeApi(base);
+    if (next !== NET.api) {
+      NET.sessionToken = null;
+      NET.sessionExpiresAt = 0;
+      _authInFlight = null;
+      _authInFlightKey = '';
+    }
+    NET.api = next;
+  };
   NET.setMe = data => { NET.me = Object.assign({}, NET.me, data || {}); };
   NET.knownOwnDevices = new Set();
   NET.isP2PAllowed = function (fp) {
@@ -361,7 +375,9 @@
     return s.startsWith('self:') && NET.knownOwnDevices.has(s.slice(5));
   };
   NET.clearPeers = function () {
-    Object.values(NET.peers).forEach(p => { try { p && p.pc && p.pc.close(); } catch (e) {} });
+    Object.values(NET.peers).forEach(p => {
+      try { p && p.connectTimer && clearTimeout(p.connectTimer); p && p.offerRetry && clearTimeout(p.offerRetry); p && p.iceTimer && clearTimeout(p.iceTimer); p && p.pc && p.pc.close(); } catch (e) {}
+    });
     NET.peers = {}; NET.peerCodes = {}; NET.peerDeviceIds = {}; NET.peerPubs = {}; NET.peerAllowP2P = {}; NET.keys = {};
     NET.knownOwnDevices.clear();
   };
@@ -414,29 +430,49 @@
     NET.lastAuthStatus = 0;
     if (!NET.me.code) return null;
     if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
-    const chRes = await timedFetch(NET.api + '/registry/auth/challenge', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: NET.me.code, deviceId: NET.me.deviceId || null })
+    const reqApi = NET.api;
+    const reqCode = NET.me.code;
+    const reqDevice = NET.me.deviceId || null;
+    const key = reqApi + '|' + reqCode + '|' + (reqDevice || '');
+    if (_authInFlight && _authInFlightKey === key) return _authInFlight;
+    _authInFlightKey = key;
+    const run = (async () => {
+      const chRes = await timedFetch(reqApi + '/registry/auth/challenge', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: reqCode, deviceId: reqDevice })
+      });
+      NET.lastAuthStatus = chRes.status;
+      const ch = await chRes.json().catch(() => null);
+      if (!chRes.ok || !ch || !ch.ok) return null;
+      const sharedBytes = await NET.deriveSharedBytes(ch.serverEphemPub);
+      const hmacKey = await crypto.subtle.importKey('raw', sharedBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const msg = `cfw-auth-v1:${ch.challengeId}:${ch.code}:${reqDevice || ''}:${ch.nonce}`;
+      const sig = await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(msg));
+      const proof = [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
+      const vRes = await timedFetch(reqApi + '/registry/auth/verify', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: reqDevice, proof })
+      });
+      NET.lastAuthStatus = vRes.status;
+      const v = await vRes.json().catch(() => null);
+      if (!vRes.ok || !v || !v.ok || !v.token) return null;
+      if (NET.api !== reqApi || NET.me.code !== reqCode) return null;
+      NET.sessionToken = v.token;
+      NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
+      return NET.sessionToken;
+    })().finally(() => {
+      if (_authInFlight === run) { _authInFlight = null; _authInFlightKey = ''; }
     });
-    NET.lastAuthStatus = chRes.status;
-    const ch = await chRes.json().catch(() => null);
-    if (!chRes.ok || !ch || !ch.ok) return null;
-    const sharedBytes = await NET.deriveSharedBytes(ch.serverEphemPub);
-    const hmacKey = await crypto.subtle.importKey('raw', sharedBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const msg = `cfw-auth-v1:${ch.challengeId}:${ch.code}:${NET.me.deviceId || ''}:${ch.nonce}`;
-    const sig = await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(msg));
-    const proof = [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
-    const vRes = await timedFetch(NET.api + '/registry/auth/verify', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
-    });
-    NET.lastAuthStatus = vRes.status;
-    const v = await vRes.json().catch(() => null);
-    if (!vRes.ok || !v || !v.ok || !v.token) return null;
-    NET.sessionToken = v.token;
-    NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
-    return NET.sessionToken;
+    _authInFlight = run;
+    return run;
   };
+  async function ensureAuthReady() {
+    if (!NET.me.code) return null;
+    if (!NET.sessionToken || Date.now() > (Number(NET.sessionExpiresAt) || 0) - 60000) {
+      await NET.authenticate(true).catch(() => null);
+    }
+    return NET.sessionToken;
+  }
   function notifyServerState() {
     try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) {}
   }
@@ -449,19 +485,93 @@
   function clearSocketTimers(socket) {
     try { socket && socket._cfwRetry && clearTimeout(socket._cfwRetry); } catch (e) {}
     try { socket && socket._cfwPing && clearInterval(socket._cfwPing); } catch (e) {}
+    try { socket && socket._cfwProbeTimer && clearTimeout(socket._cfwProbeTimer); } catch (e) {}
   }
-  function connectSocket(kind, attempt = 0) {
+  function sendWatchPeers(socket) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (!Array.isArray(NET._watchedCodes) || !NET._watchedCodes.length) return;
+    try { socket.send(JSON.stringify({ t: 'watch', codes: NET._watchedCodes })); } catch (e) {}
+  }
+  NET.watchPeers = function (codes) {
+    const list = Array.from(new Set((Array.isArray(codes) ? codes : []).map(c => String(c || '').trim()).filter(Boolean)));
+    NET._watchedCodes = list;
+    sendWatchPeers(NET.relayWs);
+  };
+  NET.queryPresence = async function (codes) {
+    const list = Array.from(new Set((Array.isArray(codes) ? codes : []).map(c => String(c || '').trim()).filter(Boolean)));
+    if (!list.length || !NET.api || !NET.me.code) return { ok: true, online: {} };
+    await ensureAuthReady();
+    const doPost = () => timedFetch(NET.api + '/relay/presence', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
+      body: JSON.stringify({ codes: list })
+    }, 10000);
+    let response = await doPost();
+    if (response.status === 401) {
+      const tok = await NET.authenticate(true).catch(() => null);
+      if (tok) response = await doPost();
+    }
+    if (response.status === 404) return { ok: false, unsupported: true };
+    if (!response.ok) return { ok: false, status: response.status };
+    const data = await response.json().catch(() => null);
+    if (!data || !data.ok) return { ok: false, status: response.status };
+    return { ok: true, online: data.online || {} };
+  };
+  function handleServerControlMessage(d) {
+    if (!d || typeof d !== 'object') return;
+    if (d.t === 'pong') return;
+    if (d.t === 'presence' && d.code != null) {
+      NET.hooks.onPresence && NET.hooks.onPresence(String(d.code), !!d.online);
+      return;
+    }
+    if (d.t === 'presence-batch' && d.online && typeof d.online === 'object') {
+      Object.entries(d.online).forEach(([c, on]) => {
+        NET.hooks.onPresence && NET.hooks.onPresence(String(c), !!on);
+      });
+    }
+  }
+  function openSocketNow(kind, attempt = 0) {
     if (!NET.me.code || !NET.started || NET.paused) return null;
     let curAttempt = attempt;
     let socket;
     try { socket = new WebSocket(signalUrl(kind)); } catch (e) { notifyServerState(); return null; }
-    socket.onmessage = event => { try { const message = JSON.parse(event.data); if (message.from !== '__server__') route(message); } catch (e) {} };
+    socket._cfwLastPongAt = Date.now();
+    socket.onmessage = event => {
+      socket._cfwLastPongAt = Date.now();
+      try {
+        const message = JSON.parse(event.data);
+        if (!message) return;
+        if (message.from === '__server__') {
+          handleServerControlMessage(message.data || message);
+          return;
+        }
+        if (!message.from && (message.t === 'pong' || message.t === 'presence' || message.t === 'presence-batch')) {
+          handleServerControlMessage(message);
+          return;
+        }
+        route(message);
+      } catch (e) {}
+    };
     socket.onopen = () => {
       curAttempt = 0;
+      socket._cfwLastPongAt = Date.now();
       clearInterval(socket._cfwPing);
       socket._cfwPing = setInterval(() => {
+        if (Date.now() - (socket._cfwLastPongAt || 0) > 28000) {
+          try { socket.close(); } catch (e) {}
+          return;
+        }
         try { if (socket.readyState === WebSocket.OPEN) socket.send('{"t":"ping"}'); } catch (e) {}
-      }, 30000);
+      }, 15000);
+      if (kind === 'relay') sendWatchPeers(socket);
+      if (kind === 'signal') {
+        Object.keys(NET.peerCodes).forEach(fp => {
+          if (!NET.isP2PAllowed(fp)) return;
+          const cur = NET.peers[fp];
+          if (cur && cur.dc && cur.dc.readyState === 'open') return;
+          connectPeer(fp);
+        });
+      }
       notifyServerState();
     };
     socket.onclose = () => {
@@ -472,11 +582,61 @@
       const delay = Math.min(30000, 2000 * (2 ** Math.min(curAttempt, 4)));
       socket._cfwRetry = setTimeout(() => {
         if (!NET.started || NET[slot] !== socket) return;
-        NET[slot] = connectSocket(kind, curAttempt + 1);
+        connectSocket(kind, curAttempt + 1);
       }, delay);
     };
     socket.onerror = () => { notifyServerState(); try { socket.close(); } catch (e) {} };
+    NET[socketSlot(kind)] = socket;
     return socket;
+  }
+  function connectSocket(kind, attempt = 0) {
+    if (!NET.me.code || !NET.started || NET.paused) return null;
+    if (NET.sessionToken && Date.now() <= (Number(NET.sessionExpiresAt) || 0) - 60000) {
+      return openSocketNow(kind, attempt);
+    }
+    const epoch = _socketEpoch;
+    ensureAuthReady().then(() => {
+      if (epoch !== _socketEpoch || !NET.started || NET.paused || !NET.me.code) return;
+      const slot = socketSlot(kind), cur = NET[slot];
+      if (cur && (cur.readyState === WebSocket.OPEN || cur.readyState === WebSocket.CONNECTING)) return;
+      openSocketNow(kind, attempt);
+    }).catch(() => {});
+    return null;
+  }
+  function probeOrReconnectSockets() {
+    if (!NET.started || NET.paused || !NET.me.code) return;
+    ['signal', 'relay'].forEach(kind => {
+      const slot = socketSlot(kind), current = NET[slot];
+      if (current && current.readyState === WebSocket.OPEN) {
+        const before = current._cfwLastPongAt || 0;
+        clearTimeout(current._cfwProbeTimer);
+        let sendOk = false;
+        try { current.send('{"t":"ping"}'); sendOk = true; } catch (e) {}
+        if (!sendOk) {
+          clearSocketTimers(current);
+          try { current.close(); } catch (e) {}
+          NET[slot] = null;
+          connectSocket(kind, 0);
+          return;
+        }
+        current._cfwProbeTimer = setTimeout(() => {
+          current._cfwProbeTimer = null;
+          if (!NET.started || NET.paused || NET[slot] !== current) return;
+          if ((current._cfwLastPongAt || 0) <= before) {
+            clearSocketTimers(current);
+            try { current.close(); } catch (e) {}
+            if (NET[slot] === current) {
+              NET[slot] = null;
+              connectSocket(kind, 0);
+            }
+          }
+        }, 3500);
+        return;
+      }
+      if (current && current.readyState === WebSocket.CONNECTING) return;
+      if (current && current._cfwRetry) clearTimeout(current._cfwRetry);
+      connectSocket(kind, 0);
+    });
   }
   function ensureSockets() {
     if (!NET.started || !NET.me.code) return;
@@ -484,24 +644,25 @@
       const slot = socketSlot(kind), current = NET[slot];
       if (current && [WebSocket.OPEN, WebSocket.CONNECTING].includes(current.readyState)) return;
       if (current && current._cfwRetry) clearTimeout(current._cfwRetry);
-      NET[slot] = connectSocket(kind);
+      connectSocket(kind);
     });
   }
   NET.init = function (data) {
     NET.setMe(data);
     NET.started = true;
     NET.paused = false;
+    _socketEpoch++;
     const previous = [NET.signalWs, NET.relayWs];
     NET.signalWs = NET.relayWs = null;
     previous.forEach(socket => { clearSocketTimers(socket); try { socket && socket.close(); } catch (e) {} });
-    NET.signalWs = connectSocket('signal');
-    NET.relayWs = connectSocket('relay');
+    connectSocket('signal');
+    connectSocket('relay');
     Object.keys(NET.peerCodes).forEach(fp => connectPeer(fp));
   };
   NET.resume = function () {
     if (!NET.started) return;
     NET.paused = false;
-    ensureSockets();
+    probeOrReconnectSockets();
     Object.keys(NET.peerCodes).forEach(fp => connectPeer(fp));
   };
   NET.onNativeNetworkChanged = function (info) {
@@ -513,28 +674,49 @@
   NET.pause = function () {
     if (!NET.started || NET.paused) return;
     NET.paused = true;
-    [NET.signalWs, NET.relayWs].forEach(socket => { try { socket?._cfwRetry && clearTimeout(socket._cfwRetry); socket && socket.close(); } catch (e) {} });
+    _socketEpoch++;
+    [NET.signalWs, NET.relayWs].forEach(socket => { clearSocketTimers(socket); try { socket && socket.close(); } catch (e) {} });
     NET.signalWs = NET.relayWs = null;
     Object.values(NET.peers).forEach(peer => {
-      try { peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
+      try { peer.connectTimer && clearTimeout(peer.connectTimer); peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
     });
     NET.peers = {};
   };
   NET.stop = function () {
     NET.started = false;
     NET.paused = false;
-    [NET.signalWs, NET.relayWs].forEach(socket => { try { socket?._cfwRetry && clearTimeout(socket._cfwRetry); socket && socket.close(); } catch (e) {} });
+    _socketEpoch++;
+    [NET.signalWs, NET.relayWs].forEach(socket => { clearSocketTimers(socket); try { socket && socket.close(); } catch (e) {} });
     NET.signalWs = NET.relayWs = null;
-    Object.values(NET.peers).forEach(peer => { try { peer.pc && peer.pc.close(); } catch (e) {} });
+    Object.values(NET.peers).forEach(peer => {
+      try { peer.connectTimer && clearTimeout(peer.connectTimer); peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
+    });
     NET.peers = {};
     try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) {}
   };
   async function signalSend(fp, data) {
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('缺少对方路由号');
-    const response = await fetch(NET.api + '/signal/send', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()), body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data }) });
+    await ensureAuthReady();
+    const doPost = () => timedFetch(NET.api + '/signal/send', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
+      body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data })
+    }, 10000);
+    let response = await doPost();
+    if (response.status === 401) {
+      const tok = await NET.authenticate(true).catch(() => null);
+      if (tok) response = await doPost();
+    }
     if (!response.ok) throw new Error('信令发送失败（HTTP ' + response.status + '）');
+    const result = await response.json().catch(() => null);
+    return {
+      ok: result ? result.ok !== false : true,
+      delivered: !!(result && result.delivered === true),
+      status: response.status
+    };
   }
+  NET.signalSend = signalSend;
   // ICE 候选通常会在一次握手中产生多条；合并成一个信令请求，避免候选风暴占用 Worker 配额。
   function queueIceCandidate(fp, candidate) {
     const peer = NET.peers[fp] || (NET.peers[fp] = {});
@@ -556,7 +738,7 @@
       if (!NET.isP2PAllowed(fp)) return;
       return NET.hooks.onCallSignal && NET.hooks.onCallSignal(fp, data);
     }
-    if (data.t === 'sdp' || data.t === 'sdp-a' || data.t === 'ice' || data.t === 'ice-batch') return handleSignal(fp, data);
+    if (data.t === 'sdp' || data.t === 'sdp-a' || data.t === 'ice' || data.t === 'ice-batch' || data.t === 'p2p-ready') return handleSignal(fp, data);
   }
   NET.canP2PCall = function (fp) {
     return NET.isP2PAllowed(fp);
@@ -595,31 +777,87 @@
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBuf(envelope.iv) }, key, b64ToBuf(envelope.ct));
     return JSON.parse(new TextDecoder().decode(plain));
   }
+  const CHUNK_TTL_MS = 2 * 60 * 1000;
+  function gcChunks() {
+    const now = Date.now();
+    Object.keys(NET.chunks).forEach(id => {
+      const entry = NET.chunks[id];
+      if (!entry || now - (Number(entry.updatedAt) || 0) > CHUNK_TTL_MS) delete NET.chunks[id];
+    });
+  }
+  function handleDecodedObject(fp, object, via) {
+    if (!object || typeof object !== 'object') return;
+    object._via = via;
+    if (object.big && object.big.id) {
+      gcChunks();
+      const bid = String(object.big.id);
+      const total = Number(object.big.total);
+      if (!Number.isInteger(total) || total < 1 || total > 5000) return;
+      const prev = NET.chunks[bid];
+      const parts = new Array(total);
+      let got = 0;
+      if (prev && prev.pendingParts) {
+        Object.entries(prev.pendingParts).forEach(([k, v]) => {
+          const idx = Number(k);
+          if (Number.isInteger(idx) && idx >= 0 && idx < total) {
+            parts[idx] = v;
+            got++;
+          }
+        });
+      }
+      const isJson = !!object.big.json;
+      const field = object.big.field || null;
+      if (!isJson && field) object[field] = null;
+      const entry = { object, total, field, json: isJson, parts, got, updatedAt: Date.now() };
+      NET.chunks[bid] = entry;
+      if (entry.got >= entry.total) completeBigChunk(fp, bid, entry, via);
+      return;
+    }
+    if (object.t === 'chunk') {
+      gcChunks();
+      const bid = String(object.bigId || object.id || '');
+      const seq = Number.isInteger(object.seq) ? object.seq : object.i;
+      if (!bid || !Number.isInteger(seq) || seq < 0 || seq >= 5000) return;
+      let chunk = NET.chunks[bid];
+      if (!chunk) {
+        chunk = NET.chunks[bid] = { placeholder: true, pendingParts: Object.create(null), updatedAt: Date.now() };
+      }
+      chunk.updatedAt = Date.now();
+      if (chunk.placeholder) {
+        chunk.pendingParts[seq] = String(object.part || '');
+        return;
+      }
+      if (seq >= chunk.total) return;
+      if (chunk.parts[seq] === undefined) chunk.got++;
+      chunk.parts[seq] = String(object.part || '');
+      if (chunk.got >= chunk.total) completeBigChunk(fp, bid, chunk, via);
+      return;
+    }
+    if (object.t === 'attachment') { handleAttachmentMeta(fp, object, via); return; }
+    if (object.t === 'attachment-chunk') { handleAttachmentChunk(fp, object, via); return; }
+    if (object.t === 'attachment-resume') { resolveAttachmentResume(fp, object); return; }
+    if (object.t === 'attachment-ack') { resolveAttachmentAck(fp, object); return; }
+    dispatch(fp, object);
+  }
+  function completeBigChunk(fp, bid, chunk, via) {
+    delete NET.chunks[bid];
+    const joined = chunk.parts.join('');
+    if (chunk.json) {
+      try {
+        const parsed = JSON.parse(joined);
+        if (parsed && typeof parsed === 'object') handleDecodedObject(fp, parsed, via);
+      } catch (e) {}
+      return;
+    }
+    const complete = chunk.object;
+    if (chunk.field) complete[chunk.field] = joined;
+    delete complete.big;
+    handleDecodedObject(fp, complete, via);
+  }
   function handleEnvelope(fp, envelope, via) {
-    if(!envelope||typeof envelope.iv!=='string'||typeof envelope.ct!=='string'||envelope.iv.length>256||envelope.ct.length>MAX_ENVELOPE_CHARS)return;
+    if (!envelope || typeof envelope.iv !== 'string' || typeof envelope.ct !== 'string' || envelope.iv.length > 256 || envelope.ct.length > MAX_ENVELOPE_CHARS) return;
     decryptFrom(fp, envelope).then(object => {
-      object._via=via;
-      if(object.big){
-        NET.chunks[object.big.id]={object,total:object.big.total,field:object.big.field,parts:new Array(object.big.total),got:0};
-        object[object.big.field]=null;
-        return;
-      }
-      if(object.t==='chunk'){
-        const chunk=NET.chunks[object.bigId];
-        if(!chunk||!Number.isInteger(object.seq)||object.seq<0||object.seq>=chunk.total)return;
-        if(chunk.parts[object.seq]===undefined)chunk.got++;
-        chunk.parts[object.seq]=String(object.part||'');
-        if(chunk.got>=chunk.total){
-          const complete=chunk.object;delete NET.chunks[object.bigId];
-          complete[chunk.field]=chunk.parts.join('');delete complete.big;dispatch(fp,complete);
-        }
-        return;
-      }
-      if(object.t==='attachment') { handleAttachmentMeta(fp, object, via); return; }
-      if(object.t==='attachment-chunk') { handleAttachmentChunk(fp, object, via); return; }
-      if(object.t==='attachment-resume') { resolveAttachmentResume(fp, object); return; }
-      if(object.t==='attachment-ack') { resolveAttachmentAck(fp, object); return; }
-      dispatch(fp,object);
+      handleDecodedObject(fp, object, via);
     }).catch(() => {});
   }
   NET.attachmentRx = {}; // senderFp|fileId -> {meta, parts, received, got, store}
@@ -795,37 +1033,77 @@
     if (object.t === 'space-req') return NET.hooks.onSpaceReq && NET.hooks.onSpaceReq(fp);
     if (NET.hooks.onMessage) NET.hooks.onMessage(fp, object);
   }
+  const RTC_ICE_SERVERS = [
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.miwifi.com:3478' },
+    { urls: 'stun:stun.qq.com:3478' }
+  ];
   function wireDataChannel(fp, channel) {
     const peer = NET.peers[fp] = NET.peers[fp] || {};
     peer.dc = channel;
-    channel.onopen = () => { peer.status = 'direct'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'direct'); };
+    channel.onopen = () => {
+      clearTimeout(peer.connectTimer);
+      peer.connectTimer = null;
+      peer.status = 'direct';
+      NET.hooks.onStatus && NET.hooks.onStatus(fp, 'direct');
+    };
     channel.onmessage = event => { try { handleEnvelope(fp, JSON.parse(event.data), 'direct'); } catch (e) {} };
     channel.onclose = () => { if (NET.peers[fp]) { NET.peers[fp].status = 'offline'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline'); } };
   }
   function ensurePeerConnection(fp) {
     const old = NET.peers[fp];
     if (old && old.pc && !['closed', 'failed'].includes(old.pc.connectionState)) return old;
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }, { urls: 'stun:stun.l.google.com:19302' }] });
-    const peer = NET.peers[fp] = Object.assign(old || {}, { pc, pendingIce: [], status: 'connecting' });
+    const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+    const peer = NET.peers[fp] = Object.assign(old || {}, { pc, pendingIce: [], status: 'connecting', createdAt: Date.now() });
+    clearTimeout(peer.connectTimer);
+    peer.connectTimer = setTimeout(() => {
+      if (NET.peers[fp] !== peer) return;
+      if (peer.dc && peer.dc.readyState === 'open') return;
+      try { clearTimeout(peer.offerRetry); clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
+      delete NET.peers[fp];
+    }, 15000);
     pc.onicecandidate = event => { if (event.candidate) queueIceCandidate(fp, event.candidate.toJSON ? event.candidate.toJSON() : event.candidate); };
     pc.ondatachannel = event => wireDataChannel(fp, event.channel);
     pc.onconnectionstatechange = () => { if (['failed', 'disconnected'].includes(pc.connectionState) && peer.status === 'direct') { peer.status = 'offline'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline'); } };
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'connecting');
     return peer;
   }
-  function connectPeer(fp) {
-    if (!NET.isP2PAllowed(fp)) {
-      NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+  const p2pReadySentAt = {};
+  const p2pReadyHandledAt = {};
+  function isP2POfferer(fp) {
+    const remoteDeviceId = NET.peerDeviceIds[fp];
+    if (remoteDeviceId && NET.me.deviceId) return String(NET.me.deviceId) < String(remoteDeviceId);
+    return String(NET.me.fp || '') < String(fp || '');
+  }
+  function sendP2PReadyDebounced(fp) {
+    if (!NET.started || NET.paused || !NET.peerCodes[fp]) return;
+    if (NET.signalWs && NET.signalWs.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    if (now - (p2pReadySentAt[fp] || 0) < 1200) return;
+    p2pReadySentAt[fp] = now;
+    signalSend(fp, { t: 'p2p-ready' }).catch(() => {});
+  }
+  function teardownMobilePeerPC(fp) {
+    const cur = NET.peers[fp];
+    if (!cur) return;
+    try { clearTimeout(cur.connectTimer); clearTimeout(cur.offerRetry); clearTimeout(cur.iceTimer); cur.dc && cur.dc.close(); cur.pc && cur.pc.close(); } catch (e) {}
+    delete NET.peers[fp];
+  }
+  function connectPeer(fp, options = {}) {
+    if (!NET.isP2PAllowed(fp)) return;
+    if (!NET.started || NET.paused || !NET.peerCodes[fp] || typeof RTCPeerConnection === 'undefined') return;
+    if (NET.signalWs && NET.signalWs.readyState !== WebSocket.OPEN) return;
+    // Only the deterministic offerer creates the offer; answerer notifies p2p-ready (debounced).
+    if (!options.forceOffer && !isP2POfferer(fp)) {
+      const cur = NET.peers[fp];
+      const freshAnswerer = cur && cur.pc && cur.pc.remoteDescription && (Date.now() - (cur.createdAt || 0) < 4000);
+      if (!(cur && cur.dc && cur.dc.readyState === 'open') && !freshAnswerer) {
+        sendP2PReadyDebounced(fp);
+      }
       return;
     }
-    if (!NET.started || NET.paused || !NET.peerCodes[fp] || typeof RTCPeerConnection === 'undefined') return;
     const peer = ensurePeerConnection(fp);
     if (peer.dc && ['open', 'connecting'].includes(peer.dc.readyState)) return;
-    // Only one side creates the offer; this prevents glare when both apps open a chat together.
-    const remoteDeviceId = NET.peerDeviceIds[fp];
-    if (remoteDeviceId && NET.me.deviceId) {
-      if (String(NET.me.deviceId) > String(remoteDeviceId)) return;
-    } else if (String(NET.me.fp) > String(fp)) return;
     const channel = peer.pc.createDataChannel('cfw', { ordered: true });
     wireDataChannel(fp, channel);
     peer.pc.createOffer().then(offer => peer.pc.setLocalDescription(offer)).then(() => {
@@ -843,7 +1121,17 @@
   NET.connectPeer = connectPeer;
   function handleSignal(fp, data) {
     if (!NET.isP2PAllowed(fp)) return;
-    const peer = ensurePeerConnection(fp), pc = peer.pc;
+    if (data.t === 'p2p-ready') {
+      const cur = NET.peers[fp];
+      if (cur && cur.dc && cur.dc.readyState === 'open') return;
+      const now = Date.now();
+      if (now - (p2pReadyHandledAt[fp] || 0) < 1000) return;
+      p2pReadyHandledAt[fp] = now;
+      teardownMobilePeerPC(fp);
+      connectPeer(fp, { forceOffer: true });
+      return;
+    }
+    let peer = ensurePeerConnection(fp), pc = peer.pc;
     if (data.t === 'ice' || data.t === 'ice-batch') {
       const candidates = data.t === 'ice-batch' && Array.isArray(data.c) ? data.c : [data.c];
       candidates.filter(Boolean).forEach(candidate => {
@@ -852,39 +1140,75 @@
       return;
     }
     if (data.t === 'sdp') {
-      pc.setRemoteDescription(data.s).then(() => Promise.all(peer.pendingIce.splice(0).map(c => pc.addIceCandidate(c).catch(() => {})))).then(() => pc.createAnswer()).then(answer => pc.setLocalDescription(answer)).then(() => signalSend(fp, { t: 'sdp-a', s: pc.localDescription })).catch(() => {});
+      const polite = !isP2POfferer(fp);
+      if (pc.remoteDescription || (pc.signalingState && pc.signalingState !== 'stable')) {
+        if (pc.signalingState === 'have-local-offer' && !polite) return;
+        teardownMobilePeerPC(fp);
+        peer = ensurePeerConnection(fp);
+        pc = peer.pc;
+      }
+      pc.setRemoteDescription(data.s)
+        .then(() => Promise.all(peer.pendingIce.splice(0).map(c => pc.addIceCandidate(c).catch(() => {}))))
+        .then(() => pc.createAnswer())
+        .then(answer => pc.setLocalDescription(answer))
+        .then(() => signalSend(fp, { t: 'sdp-a', s: pc.localDescription }))
+        .catch(() => {});
     } else if (data.t === 'sdp-a') {
       clearTimeout(peer.offerRetry);
+      if (pc.signalingState !== 'have-local-offer') return;
       pc.setRemoteDescription(data.s).then(() => Promise.all(peer.pendingIce.splice(0).map(c => pc.addIceCandidate(c).catch(() => {})))).catch(() => {});
     }
   }
-  async function sendEnvelope(fp,envelope){
-    const peer=NET.peers[fp];
-    if(peer&&peer.dc&&peer.dc.readyState==='open'){await waitForDataChannelDrain(peer.dc);peer.dc.send(JSON.stringify(envelope));return 'direct';}
+  async function sendEnvelope(fp, envelope) {
+    const peer = NET.peers[fp];
+    if (peer && peer.dc && peer.dc.readyState === 'open') { await waitForDataChannelDrain(peer.dc); peer.dc.send(JSON.stringify(envelope)); return 'direct'; }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
-    let response;
-    try{response = await fetch(NET.api + '/relay/send', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()), body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env: envelope } }),signal:controller.signal });}finally{clearTimeout(timer)}
+    await ensureAuthReady();
+    const doPost = () => timedFetch(NET.api + '/relay/send', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
+      body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env: envelope } })
+    }, 10000);
+    let response = await doPost();
+    if (response.status === 401) {
+      const tok = await NET.authenticate(true).catch(() => null);
+      if (tok) response = await doPost();
+    }
     if (!response.ok) throw new Error('中继发送失败（HTTP ' + response.status + '）');
-    const result=await response.json().catch(()=>null);
-    if(!result||result.delivered!==true){const error=new Error('对方未在线，消息已保持本地阻塞');error.code='TARGET_OFFLINE';throw error}
+    const result = await response.json().catch(() => null);
+    if (!result || result.delivered !== true) {
+      if (!(NET.peers[fp]?.dc && NET.peers[fp].dc.readyState === 'open')) {
+        NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline');
+      }
+      const error = new Error('对方未在线，消息已保持本地阻塞');
+      error.code = 'TARGET_OFFLINE';
+      throw error;
+    }
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
     return 'relay';
   }
   NET.sendTo = async function (fp, object) {
-    const envelope=await encryptFor(fp,object);
-    if(envelope.ct.length>64000){
-      let field=null,len=0;
-      Object.keys(object||{}).forEach(key=>{if(typeof object[key]==='string'&&object[key].length>len){len=object[key].length;field=key;}});
-      if(field){
-        const id='b'+Date.now()+Math.floor(Math.random()*1e4),data=object[field],big={field,id,total:Math.ceil(data.length/48000)},marker={...object,[field]:null,big};
-        await sendEnvelope(fp,await encryptFor(fp,marker));
-        for(let i=0;i<big.total;i++)await sendEnvelope(fp,await encryptFor(fp,{t:'chunk',bigId:id,seq:i,part:data.slice(i*48000,(i+1)*48000)}));
-        return (NET.peers[fp]?.dc?.readyState==='open')?'direct':'relay';
+    const envelope = await encryptFor(fp, object);
+    if (envelope.ct.length > 64000) {
+      let field = null, len = 0;
+      Object.keys(object || {}).forEach(key => { if (typeof object[key] === 'string' && object[key].length > len) { len = object[key].length; field = key; } });
+      if (field && len > 32768) {
+        const id = 'b' + Date.now() + Math.floor(Math.random() * 1e4), data = object[field], big = { field, id, total: Math.ceil(data.length / 48000) }, marker = { ...object, [field]: null, big };
+        await sendEnvelope(fp, await encryptFor(fp, marker));
+        for (let i = 0; i < big.total; i++) await sendEnvelope(fp, await encryptFor(fp, { t: 'chunk', bigId: id, id, seq: i, i, part: data.slice(i * 48000, (i + 1) * 48000) }));
+        return (NET.peers[fp]?.dc?.readyState === 'open') ? 'direct' : 'relay';
       }
+      const rawJson = JSON.stringify(object);
+      const id = 'bj' + Date.now() + Math.floor(Math.random() * 1e4);
+      const total = Math.ceil(rawJson.length / 48000);
+      await sendEnvelope(fp, await encryptFor(fp, { t: 'big-json', big: { id, total, json: true } }));
+      for (let i = 0; i < total; i++) {
+        await sendEnvelope(fp, await encryptFor(fp, { t: 'chunk', bigId: id, id, seq: i, i, part: rawJson.slice(i * 48000, (i + 1) * 48000) }));
+      }
+      return (NET.peers[fp]?.dc?.readyState === 'open') ? 'direct' : 'relay';
     }
-    return sendEnvelope(fp,envelope);
+    return sendEnvelope(fp, envelope);
   };
   NET.sendAttachment = async function (fp,meta,dataSource,options={}) {
     const chunkSize=ATTACHMENT_CHUNK_SIZE,byteChunkSize=Math.floor(chunkSize*3/4),isBlob=dataSource&&typeof dataSource.slice==='function'&&typeof dataSource.arrayBuffer==='function'&&Number.isFinite(Number(dataSource.size));

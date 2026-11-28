@@ -11,6 +11,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import worker from './src/worker.js';
 import { RegistryDO, SignalDO, RelayDO } from './src/dos.js';
 import { AdminDO } from './src/admin-do.js';
@@ -61,13 +62,17 @@ for (const [name, Cls] of namespaces) {
 }
 
 // 兼容 Cloudflare Workers 全局 WebSocketPair 与 status:101 Response（标准 Node Response 限制 status ∈ [200,599]）
-let activeUpgradeSocket = null;
+// 使用 AsyncLocalStorage 隔离每次异步升级上下文，防止并发升级（如同时连 /signal/ws 与 /relay/ws）互相覆盖套接字。
+const upgradeStorage = new AsyncLocalStorage();
 globalThis.WebSocketPair = class NodeWebSocketPair {
   constructor() {
-    const ws = activeUpgradeSocket;
-    activeUpgradeSocket = null;
-    this[0] = ws; // client side placeholder
-    this[1] = ws; // server side consumed by RouterDO
+    const store = upgradeStorage.getStore();
+    if (!store || !store.ws || store.consumed) {
+      throw new Error('WebSocketPair created outside active upgrade context');
+    }
+    store.consumed = true;
+    this[0] = store.ws; // client side placeholder
+    this[1] = store.ws; // server side consumed by RouterDO
   }
 };
 const NativeResponse = globalThis.Response;
@@ -174,32 +179,39 @@ const server = http.createServer(async (req, res) => {
 });
 
 // 真实 WebSocket 升级（/signal/ws 与 /relay/ws）
-server.on('upgrade', async (req, socket) => {
+server.on('upgrade', (req, socket) => {
+  socket.on('error', () => { /* 隔离对端异常断开，防止未捕获错误崩溃进程 */ });
   const url = new URL(req.url, `http://${req.headers.host || ('127.0.0.1:' + PORT)}`);
   if (!url.pathname.startsWith('/signal/ws') && !url.pathname.startsWith('/relay/ws')) {
-    socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+    socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;
   }
   const ws = upgradeHttpToWebSocket(req, socket);
   if (!ws) return;
-  activeUpgradeSocket = ws;
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
     if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
   }
   headers.set('upgrade', 'websocket');
   headers.set('cf-connecting-ip', clientIp(req));
-  try {
-    const resp = await worker.fetch(new Request(url.toString(), { method: 'GET', headers }), env);
-    if (resp.status !== 101 && resp.status !== 200) {
-      ws.close(1008, 'rejected');
+  const store = { ws, consumed: false };
+  upgradeStorage.run(store, async () => {
+    try {
+      const resp = await worker.fetch(new Request(url.toString(), { method: 'GET', headers }), env);
+      if (resp.status !== 101 || !store.consumed) {
+        const closeCode = resp.status === 429 || resp.status === 503
+          ? 1013
+          : (resp.status >= 500 ? 1011 : 1008);
+        const reason = resp.status === 401 ? 'unauthorized'
+          : (resp.status === 403 ? 'forbidden'
+          : (resp.status === 429 ? 'rate limited' : 'rejected'));
+        ws.close(closeCode, reason);
+      }
+    } catch {
+      ws.close(1011, 'internal error');
     }
-  } catch {
-    ws.close(1011, 'internal error');
-  } finally {
-    activeUpgradeSocket = null;
-  }
+  });
 });
 
 function shutdown() {

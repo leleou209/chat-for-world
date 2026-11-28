@@ -51,11 +51,11 @@ for (const [label, rel] of [['desktop', 'client/renderer/js/net.js'], ['mobile',
   const cloudFp = 'BB:BB:BB:BB:BB:BB:BB:BB';
   const localFp = 'CC:CC:CC:CC:CC:CC:CC:CC';
 
-  // 1. 云端联系人默认 allowP2P=false -> connectPeer 严禁创建 RTCPeerConnection，强制 relay 状态
+  // 1. 云端联系人默认 allowP2P=false -> connectPeer 严禁创建 RTCPeerConnection，且不得伪造在线/假绿状态
   net.registerPeer(cloudFp, { code: '2222222', pub: { x25519: 'abc' }, name: 'CloudStranger' });
   net.connectPeer(cloudFp);
   assert.equal(getRtcCreated(), 0, `${label}: cloud peer must NEVER trigger RTCPeerConnection`);
-  assert.ok(statuses.some(s => s.fp === cloudFp && s.st === 'relay'), `${label}: cloud peer must stay in relay mode`);
+  assert.equal(statuses.some(s => s.fp === cloudFp && (s.st === 'direct' || s.st === 'relay')), false, `${label}: connectPeer must NOT emit fake-green direct/relay status for cloud peer`);
 
   // 2. 升入本地账户（setPeerP2PAllowed(true)）-> 允许建立 RTCPeerConnection P2P
   net.registerPeer(localFp, { code: '3333333', pub: { x25519: 'def' }, name: 'TrustedLocal', allowP2P: true });

@@ -1098,6 +1098,57 @@ function json(obj, status = 200) {
   });
 }
 
+async function handleRelayPresence(request, env) {
+  const auth = await requireSessionAuth(request, env);
+  if (auth.error) return auth.error;
+  let body = null;
+  try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+  const rawCodes = Array.isArray(body && body.codes) ? body.codes : [];
+  const byShard = new Map();
+  const online = {};
+  let count = 0;
+  for (const item of rawCodes) {
+    if (typeof item !== 'string') continue;
+    const c = item.trim();
+    if (!c || Object.prototype.hasOwnProperty.call(online, c)) continue;
+    online[c] = false;
+    count++;
+    const shardId = routingInstanceFor(c);
+    if (shardId) {
+      let list = byShard.get(shardId);
+      if (!list) {
+        list = [];
+        byShard.set(shardId, list);
+      }
+      list.push(c);
+    }
+    if (count >= 200) break;
+  }
+  const entries = [...byShard.entries()];
+  if (entries.length) {
+    const results = await Promise.all(entries.map(async ([shardId, shardCodes]) => {
+      try {
+        const stub = env.RELAY.get(env.RELAY.idFromName(shardId));
+        const resp = await stub.fetch(new Request('https://internal/relay/presence', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ codes: shardCodes })
+        }));
+        const data = await resp.json().catch(() => null);
+        return (data && data.ok && data.online && typeof data.online === 'object') ? data.online : {};
+      } catch {
+        return {};
+      }
+    }));
+    for (const shardOnline of results) {
+      for (const [k, v] of Object.entries(shardOnline)) {
+        online[k] = !!v;
+      }
+    }
+  }
+  return json({ ok: true, online }, 200);
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
@@ -1435,6 +1486,11 @@ export default {
     }
     if (/\/admin-accounts$/.test(path)) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+
+    // 真实套接字在线态批量查询（跨分片按 routingInstanceFor 扇出至对应 RelayDO）
+    if (path === '/relay/presence' && request.method === 'POST') {
+      return await handleRelayPresence(request, env);
     }
 
     // 信令与中继按台分片（K04a）。注册表仍以昵称/fp 寻址的入口尚未切换，见 plan.md §14.10。

@@ -343,7 +343,15 @@ const otherUnread = computed(() => {
   return Object.entries(state.value.sessions || {}).reduce((sum, [id, s]) => sum + (id === curId ? 0 : (Number(s?.unread) || 0)), 0);
 });
 
-const callDim = computed(() => !isLocal.value && !(activeFriend.value && activeFriend.value.selfDevice));
+const callDim = computed(() => {
+  void uiStore.tick;
+  const f = activeFriend.value;
+  if (!f || !f.real || !f.fp) return true;
+  if (window.MobileNet && typeof window.MobileNet.canP2PCall === 'function') {
+    return !window.MobileNet.canP2PCall(f.fp);
+  }
+  return !isLocal.value && !f.selfDevice;
+});
 const subText = computed(() => {
   const f = activeFriend.value;
   if (!f) return '';

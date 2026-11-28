@@ -630,6 +630,7 @@ export class RegistryDO {
       }
       const deviceResult = this.registerDevice(existed, deviceId, platform, deviceLabel);
       if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
+      existed.lastSeen = Date.now();
       await this.saveUser(existed);
       return j({ ok: true, code: existed.code, existed: true, pub: existed.pub || null, device: deviceResult.device, devices: this.safeDevices(existed) });
     }
@@ -1069,36 +1070,138 @@ export class RegistryDO {
    - 离线时由 SignalDO 暂存（RelayDO 直接丢弃——密文中转无暂存意义）    */
 
 const WS_OPEN = 1;
-const WS_PING_MS = 25 * 1000;   // 服务端主动 ping；浏览器 WebSocket 自动回 pong，无需客户端改协议
-const WS_STALE_MS = 90 * 1000;  // 连续三个 ping 周期无任何活动即视为死连接，允许同设备新连接接管
+const WS_PING_MS = 15 * 1000;   // 服务端主动 ping；浏览器 WebSocket 自动回 pong，无需客户端改协议
+const WS_STALE_MS = 45 * 1000;  // 连续三个 ping 周期无任何活动即视为死连接
+const EPHEMERAL_SIGNAL_TYPES = new Set(['sdp', 'sdp-a', 'ice', 'ice-batch', 'p2p-ready']);
+function isEphemeralSignal(data) {
+  const t = typeof (data && data.t) === 'string' ? data.t : '';
+  return t.startsWith('call-') || EPHEMERAL_SIGNAL_TYPES.has(t);
+}
 
 class RouterDO {
   constructor(state, env, name, keepOffline) {
     this.state = state; this.env = env; this.name = name; this.keepOffline = keepOffline;
-    // code|deviceId -> { ws, lastSeen }（内存态；重启后由客户端重连重建）
+    // code|deviceId -> { ws, code, key, lastSeen, watching }（内存态；重启后由客户端重连重建）
     this.sockets = new Map();
+    // targetCode -> Set<entry>（同分片实时在线态订阅表）
+    this.watchers = new Map();
     this.rateBuckets = new Map();
     this.wsPingTimer = null;
   }
   isLive(entry) { return !!entry && !!entry.ws && entry.ws.readyState === WS_OPEN; }
   touch(entry) { if (entry) entry.lastSeen = Date.now(); }
-  // 活性由服务端 ping/pong 维持，不能只看「有没有业务消息」：空闲但健康的连接如果被判死，
-  // 就等于把接管窗口重新交给了只知道路由号的人。
+  instanceName() {
+    const raw = (this.state && this.state.id && this.state.id.name) || (typeof (this.state && this.state.id) === 'string' ? this.state.id : '');
+    return /^(user-\d+|global)$/.test(raw) ? raw : null;
+  }
+  isCodeOnline(code) {
+    const c = String(code || '').trim();
+    if (!c) return false;
+    for (const [, entry] of this.socketEntries(c)) {
+      if (this.isLive(entry)) return true;
+    }
+    return false;
+  }
+  notifyPresence(code, online) {
+    const target = String(code || '').trim();
+    const set = this.watchers.get(target);
+    if (!set || !set.size) return;
+    const payload = JSON.stringify({
+      from: '__server__',
+      data: { t: 'presence', code: target, online: !!online, ts: Date.now() }
+    });
+    for (const watcher of [...set]) {
+      if (!this.isLive(watcher)) {
+        set.delete(watcher);
+        continue;
+      }
+      try { watcher.ws.send(payload); } catch (e) { /* close event will remove stale socket */ }
+    }
+    if (!set.size) this.watchers.delete(target);
+  }
+  unwatch(entry) {
+    if (!entry || !entry.watching) return;
+    for (const targetCode of entry.watching) {
+      const set = this.watchers.get(targetCode);
+      if (set) {
+        set.delete(entry);
+        if (!set.size) this.watchers.delete(targetCode);
+      }
+    }
+    entry.watching.clear();
+  }
+  cleanup(key, entry) {
+    if (!entry) return;
+    this.unwatch(entry);
+    if (this.sockets.get(key) === entry) {
+      this.sockets.delete(key);
+      const code = entry.code || String(key).split('|')[0];
+      if (code && !this.isCodeOnline(code)) {
+        this.notifyPresence(code, false);
+      }
+    }
+    if (!this.sockets.size && this.wsPingTimer) {
+      clearInterval(this.wsPingTimer);
+      this.wsPingTimer = null;
+    }
+  }
+  handleWatch(entry, rawCodes) {
+    this.unwatch(entry);
+    const seen = new Set();
+    const cleaned = [];
+    for (const item of rawCodes) {
+      if (typeof item !== 'string') continue;
+      const c = item.trim();
+      if (!c || seen.has(c)) continue;
+      seen.add(c);
+      cleaned.push(c);
+      if (cleaned.length >= 200) break;
+    }
+    const selfShard = this.instanceName();
+    const online = {};
+    for (const c of cleaned) {
+      const owner = routingInstanceFor(c);
+      if (selfShard && owner && owner !== selfShard) continue;
+      entry.watching.add(c);
+      let set = this.watchers.get(c);
+      if (!set) {
+        set = new Set();
+        this.watchers.set(c, set);
+      }
+      set.add(entry);
+      online[c] = this.isCodeOnline(c);
+    }
+    try {
+      entry.ws.send(JSON.stringify({
+        from: '__server__',
+        data: { t: 'presence-batch', online, ts: Date.now() }
+      }));
+    } catch (e) { /* close event will remove stale socket */ }
+  }
+  sweepStale() {
+    const now = Date.now();
+    for (const [key, entry] of [...this.sockets.entries()]) {
+      if (!this.isLive(entry)) {
+        this.cleanup(key, entry);
+        continue;
+      }
+      if (now - entry.lastSeen > WS_STALE_MS) {
+        this.cleanup(key, entry);
+        try { entry.ws.close(1000, 'stale'); } catch (e) { /* 已断开 */ }
+        continue;
+      }
+      try { entry.ws.ping(); } catch (e) { /* close 事件负责清理 */ }
+    }
+    if (!this.sockets.size && this.wsPingTimer) {
+      clearInterval(this.wsPingTimer);
+      this.wsPingTimer = null;
+    }
+  }
+  // 活性由服务端 ping/pong 与入站消息维持，不依赖出站写操作。
   keepSocketsAlive() {
     if (this.wsPingTimer) return;
-    this.wsPingTimer = setInterval(() => {
-      const now = Date.now();
-      for (const [key, entry] of [...this.sockets.entries()]) {
-        if (!this.isLive(entry)) { this.sockets.delete(key); continue; }
-        if (now - entry.lastSeen > WS_STALE_MS) {
-          try { entry.ws.close(1000, 'stale'); } catch (e) { /* 已断开 */ }
-          this.sockets.delete(key);
-          continue;
-        }
-        try { entry.ws.ping(); } catch (e) { /* close 事件负责清理 */ }
-      }
-      if (!this.sockets.size) { clearInterval(this.wsPingTimer); this.wsPingTimer = null; }
-    }, WS_PING_MS);
+    this.wsPingTimer = setInterval(() => this.sweepStale(), WS_PING_MS);
+    if (this.wsPingTimer && typeof this.wsPingTimer.unref === 'function') this.wsPingTimer.unref();
   }
   codeFromUrl(url) { return url.searchParams.get('code'); }
   socketKey(code, deviceId) { return String(code) + '|' + String(deviceId || 'legacy'); }
@@ -1113,7 +1216,7 @@ class RouterDO {
     let delivered = 0;
     for (const [, entry] of targets) {
       if (!this.isLive(entry)) continue;
-      try { entry.ws.send(JSON.stringify(envelope)); this.touch(entry); delivered++; } catch (e) { /* close event will remove stale socket */ }
+      try { entry.ws.send(JSON.stringify(envelope)); delivered++; } catch (e) { /* close event will remove stale socket */ }
     }
     return { ok: true, delivered: delivered > 0, deliveredCount: delivered };
   }
@@ -1136,6 +1239,7 @@ class RouterDO {
     for (const key of entries.map(([k]) => k)) { await this.state.storage.delete(key); deleted++; }
     for (const entry of this.sockets.values()) { try { entry.ws.close(1001, 'server reset'); } catch (e) { /* 已断开 */ } }
     this.sockets.clear();
+    this.watchers.clear();
     if (this.wsPingTimer) { clearInterval(this.wsPingTimer); this.wsPingTimer = null; }
     return j({ ok: true, deleted });
   }
@@ -1165,6 +1269,21 @@ class RouterDO {
     try {
       if (sub === '/reset' && request.method === 'POST') return await this.resetAll();
       if (sub === '/prune' && request.method === 'POST') return await this.prune(await request.json());
+      if (sub === '/presence' && request.method === 'POST') {
+        const body = await request.json();
+        const rawCodes = Array.isArray(body && body.codes) ? body.codes : [];
+        const online = {};
+        let count = 0;
+        for (const item of rawCodes) {
+          if (typeof item !== 'string') continue;
+          const c = item.trim();
+          if (!c || Object.prototype.hasOwnProperty.call(online, c)) continue;
+          online[c] = this.isCodeOnline(c);
+          count++;
+          if (count >= 200) break;
+        }
+        return j({ ok: true, online });
+      }
       if (sub === '/ws') {
         const code = this.codeFromUrl(url);
         if (!code) return j({ ok: false, error: 'code required' }, 400);
@@ -1175,28 +1294,55 @@ class RouterDO {
         const pair = new WebSocketPair();
         const key = this.socketKey(code, deviceId);
         const previous = this.sockets.get(key);
-        // 当前该连接只凭路由号即可建立，谁拿到码就能把受害者挤下线（close 后受害者又得重新握手）。
-        // 在真认证落地前先堵住这条路：同一 code|deviceId 已有存活连接时拒绝抢占，而不是顶替。
-        // 合法重连不受影响——旧连接关闭或超过 WS_STALE_MS 无活动后接管窗口自动打开。
-        if (this.isLive(previous)) {
-          const retryAfter = Math.ceil(WS_STALE_MS / 1000);
-          const response = j({ ok: false, error: 'a live session already holds this device slot', scope: '/ws', retryAfter }, 409);
-          response.headers.set('retry-after', String(retryAfter));
-          return response;
-        }
-        if (previous) { try { previous.ws.close(1000, 'replaced'); } catch (e) { /* 已断开 */ } }
-        const entry = { ws: pair[1], lastSeen: Date.now() };
+        const wasOnline = this.isCodeOnline(code);
+        // /ws 已由 worker.js 的 requireSessionAuth 完成认证；同 code|deviceId 重连时直接干净顶替旧连接，
+        // 避免半开旧连接造成 90s 409 自锁。
+        const entry = { ws: pair[1], code: String(code), key, lastSeen: Date.now(), watching: new Set() };
         this.sockets.set(key, entry);
+        if (previous) {
+          this.unwatch(previous);
+          try { previous.ws.close(1000, 'replaced'); } catch (e) { /* 已断开 */ }
+        }
         pair[1].accept();
-        pair[1].addEventListener('close', () => { if (this.sockets.get(key) === entry) this.sockets.delete(key); });
-        pair[1].addEventListener('message', () => this.touch(entry));
+        pair[1].addEventListener('close', () => this.cleanup(key, entry));
+        pair[1].addEventListener('message', ev => {
+          this.touch(entry);
+          const raw = ev && typeof ev.data === 'string' ? ev.data : '';
+          if (!raw) return;
+          let msg = null;
+          try { msg = JSON.parse(raw); } catch { /* non-JSON message */ }
+          if (msg && typeof msg === 'object') {
+            if (msg.t === 'ping' || (msg.data && msg.data.t === 'ping')) {
+              try {
+                entry.ws.send(JSON.stringify({ from: '__server__', data: { t: 'pong', ts: Date.now() } }));
+              } catch (e) { /* close event will remove stale socket */ }
+              return;
+            }
+            if (msg.t === 'watch' && Array.isArray(msg.codes)) {
+              this.handleWatch(entry, msg.codes);
+              return;
+            }
+          }
+          if (raw.includes('"ping"') || raw.trim() === 'ping') {
+            try {
+              entry.ws.send(JSON.stringify({ from: '__server__', data: { t: 'pong', ts: Date.now() } }));
+            } catch (e) { /* close event will remove stale socket */ }
+          }
+        });
         pair[1].addEventListener('pong', () => this.touch(entry));
+        if (!this.isLive(entry)) {
+          this.cleanup(key, entry);
+          return new Response(null, { status: 101, webSocket: pair[0] });
+        }
+        if (!wasOnline) this.notifyPresence(code, true);
         this.keepSocketsAlive();
         if (this.keepOffline) {
           const pend = await this.flushPending(code);
-          for (const env2 of pend) pair[1].send(JSON.stringify(env2));
+          for (const env2 of pend) {
+            try { pair[1].send(JSON.stringify(env2)); } catch (e) { /* ignore */ }
+          }
         }
-        pair[1].send(JSON.stringify({ from: '__server__', data: { t: 'hello', router: this.name } }));
+        try { pair[1].send(JSON.stringify({ from: '__server__', data: { t: 'hello', router: this.name } })); } catch (e) { /* ignore */ }
         return new Response(null, { status: 101, webSocket: pair[0] });
       }
       if (sub === '/send' && request.method === 'POST') {
@@ -1206,13 +1352,19 @@ class RouterDO {
         if (toDeviceId !== undefined && toDeviceId !== null && (typeof toDeviceId !== 'string' || !DEVICE_ID_RE.test(toDeviceId))) return j({ ok: false, error: 'invalid toDeviceId' }, 400);
         if (fromDeviceId !== undefined && fromDeviceId !== null && (typeof fromDeviceId !== 'string' || !DEVICE_ID_RE.test(fromDeviceId))) return j({ ok: false, error: 'invalid fromDeviceId' }, 400);
         if (JSON.stringify(data).length > 128000) return j({ ok: false, error: 'signal envelope too large' }, 413);
-        const sendKeys = [`ip:${clientAddress(request)}|send`, `from:${from}|send`, `to:${to}|send`];
-        for (const key of sendKeys) {
-          const sendLimit = consumeRate(this.rateBuckets, key, 120);
+        const sendRules = [
+          [`ip:${clientAddress(request)}|send`, 600],
+          [`from:${from}|send`, 360],
+          [`to:${to}|send`, 360]
+        ];
+        for (const [key, limit] of sendRules) {
+          const sendLimit = consumeRate(this.rateBuckets, key, limit);
           if (!sendLimit.ok) return rateLimited('/send', sendLimit.retryAfter);
         }
         const r = await this.deliver(to, { from, fromDeviceId: fromDeviceId || null, data }, toDeviceId || null, fromDeviceId || null);
-        if (!r.delivered && this.keepOffline) await this.stash(to, { from, data });
+        if (!r.delivered && this.keepOffline && !isEphemeralSignal(data)) {
+          await this.stash(to, { from, fromDeviceId: fromDeviceId || null, data });
+        }
         return j(r);
       }
       return j({ ok: false, error: 'unknown ' + this.name + ' endpoint', sub }, 404);

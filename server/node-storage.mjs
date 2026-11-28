@@ -158,15 +158,13 @@ export class NodeSocketWebSocket {
   constructor(socket) {
     this.socket = socket;
     this.readyState = 1; // OPEN
+    this._closed = false;
     this._listeners = new Map();
     this._buf = Buffer.alloc(0);
 
     socket.on('data', chunk => this._onData(chunk));
     socket.on('close', () => {
-      if (this.readyState !== 3) {
-        this.readyState = 3;
-        this._emit('close', { code: 1000, reason: '' });
-      }
+      this._finalizeClose(1000, '');
     });
     socket.on('error', err => {
       this._emit('error', err);
@@ -192,6 +190,13 @@ export class NodeSocketWebSocket {
     }
   }
 
+  _finalizeClose(code = 1000, reason = '') {
+    this.readyState = 3;
+    if (this._closed) return;
+    this._closed = true;
+    this._emit('close', { code, reason });
+  }
+
   send(data) {
     if (this.readyState !== 1) return;
     const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data);
@@ -199,16 +204,30 @@ export class NodeSocketWebSocket {
     try { this.socket.write(encodeWsFrame(opcode, buf)); } catch { /* ignore */ }
   }
 
+  ping(data = '') {
+    if (this.readyState !== 1) return;
+    const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data || []);
+    const payload = buf.length > 125 ? buf.subarray(0, 125) : buf;
+    try { this.socket.write(encodeWsFrame(0x9, payload)); } catch { /* ignore */ }
+  }
+
   close(code = 1000, reason = '') {
-    if (this.readyState >= 2) return;
+    if (this._closed || this.readyState >= 2) {
+      this._finalizeClose(code, reason);
+      return;
+    }
     this.readyState = 2;
-    const reasonBuf = Buffer.from(String(reason || ''), 'utf8');
+    const reasonBuf = Buffer.from(String(reason || ''), 'utf8').subarray(0, 123);
     const payload = Buffer.alloc(2 + reasonBuf.length);
     payload.writeUInt16BE(code, 0);
     reasonBuf.copy(payload, 2);
     try { this.socket.write(encodeWsFrame(0x8, payload)); } catch { /* ignore */ }
     try { this.socket.end(); } catch { /* ignore */ }
-    this.readyState = 3;
+    const forceDestroy = setTimeout(() => {
+      try { if (!this.socket.destroyed) this.socket.destroy(); } catch { /* ignore */ }
+    }, 1000);
+    if (forceDestroy.unref) forceDestroy.unref();
+    this._finalizeClose(code, reason);
   }
 
   _onData(chunk) {
@@ -245,6 +264,10 @@ export class NodeSocketWebSocket {
       if (opcode === 0x9) {
         // Ping -> Pong
         try { this.socket.write(encodeWsFrame(0xA, payload)); } catch { /* ignore */ }
+        continue;
+      }
+      if (opcode === 0xA) {
+        this._emit('pong', { data: payload });
         continue;
       }
       if (opcode === 0x1) {

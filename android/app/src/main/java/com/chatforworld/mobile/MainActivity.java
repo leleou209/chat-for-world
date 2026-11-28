@@ -14,6 +14,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -28,6 +29,7 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.util.Log;
 import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
@@ -192,10 +194,12 @@ public final class MainActivity extends Activity {
      * serialized private JWK so a normal localStorage dump does not reveal it.
      */
     private static final class NativeSecretBridge {
+        private final Activity activity;
         private final Context context;
 
-        NativeSecretBridge(Context context) {
-            this.context = context.getApplicationContext();
+        NativeSecretBridge(Activity activity) {
+            this.activity = activity;
+            this.context = activity.getApplicationContext();
         }
 
         @JavascriptInterface
@@ -449,6 +453,45 @@ public final class MainActivity extends Activity {
             }
         }
 
+        @JavascriptInterface
+        public void setCallActive(boolean active) {
+            try {
+                activity.runOnUiThread(() -> {
+                    try {
+                        if (active) {
+                            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        } else {
+                            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        }
+                    } catch (Exception ignored) {}
+                });
+                AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    if (active) {
+                        am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                        am.setSpeakerphoneOn(true);
+                    } else {
+                        am.setSpeakerphoneOn(false);
+                        am.setMode(AudioManager.MODE_NORMAL);
+                    }
+                }
+            } catch (Exception error) {
+                Log.w("CfwNative", "setCallActive failed: " + error.getMessage());
+            }
+        }
+
+        @JavascriptInterface
+        public void setSpeakerphone(boolean on) {
+            try {
+                AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    am.setSpeakerphoneOn(on);
+                }
+            } catch (Exception error) {
+                Log.w("CfwNative", "setSpeakerphone failed: " + error.getMessage());
+            }
+        }
+
         private SecretKey getOrCreateKey() throws Exception {
             return getOrCreateKey(KEYSTORE_ALIAS);
         }
@@ -521,13 +564,28 @@ public final class MainActivity extends Activity {
         if (requestCode == MEDIA_PERMISSION_REQUEST && pendingWebPermission != null) {
             PermissionRequest req = pendingWebPermission;
             pendingWebPermission = null;
-            boolean allGranted = grantResults.length > 0;
-            for (int r : grantResults) {
-                if (r != PackageManager.PERMISSION_GRANTED) { allGranted = false; break; }
+            List<String> grantedResources = new ArrayList<>();
+            for (String res : req.getResources()) {
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        grantedResources.add(res);
+                    }
+                } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                            checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        grantedResources.add(res);
+                    }
+                } else {
+                    grantedResources.add(res);
+                }
             }
             try {
-                if (allGranted) req.grant(req.getResources());
-                else req.deny();
+                if (!grantedResources.isEmpty()) {
+                    req.grant(grantedResources.toArray(new String[0]));
+                } else {
+                    req.deny();
+                }
             } catch (Exception ignored) {}
         }
     }
@@ -685,6 +743,13 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         unregisterNetworkCallback();
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                am.setSpeakerphoneOn(false);
+                am.setMode(AudioManager.MODE_NORMAL);
+            }
+        } catch (Exception ignored) {}
         if (filePathCallback != null) {
             filePathCallback.onReceiveValue(null);
             filePathCallback = null;

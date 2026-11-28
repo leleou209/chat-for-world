@@ -7,6 +7,20 @@
 
 ### 2026-11-28
 
+- **建构 162 · 全链路在线状态稳定化、零 409 瞬时重连、语音/空间 `big-json`/互存本地 P2P 与音视频通话稳定性根治（双端连续互联压测 8/8 连续两轮全绿）**（局部验证）
+  - **2 路底层取证子 Agent + 3 路工程修复子 Agent + 双端连续互联压测子 Agent 协同攻坚**：彻底根治真实跨端联测暴露的「双方在线判断抖动」「对方在线发消息仍报双方不在线」「下线感知滞后」「空间多图 413」「互存本地 50% P2P 死锁」「桌面语音重载丢失」「通话远端无声与离线幽灵振铃」全部底层缺陷。
+  - **服务端传输与真实在线引擎（`server/src/dos.js`、`worker.js`、`node-server.mjs`、`node-storage.mjs`）**：
+    - **彻底根除 90 秒 HTTP 409 自我锁死与死连接假 `delivered`**：认证 `/ws` 重连改为原子替换旧连接（优雅关闭旧 socket，零 409 锁死）；移除 `RouterDO.deliver()` 在出站写数据时误调 `this.touch(entry)` 导致半开死连接永不过期的缺陷；将 WS 保活收紧至 `WS_PING_MS = 15s / WS_STALE_MS = 45s`，并对客户端 `{"t":"ping"}` 即时回复 `{"t":"pong"}`。
+    - **新增真实 Socket 级在线态体系**：`RouterDO` 实现 WS `watch` 订阅与 `presence` / `presence-batch` 上下线秒级推送，并在 `worker.js` 新增跨分片认证接口 `POST /relay/presence`；`/registry/identity` 重登即时刷新 `lastSeen`。
+    - **Linux Node 微服务器底层加固**：`NodeSocketWebSocket` 补齐 RFC 6455 `ping()`（`0x9`）、`pong`（`0xA`）与单次必达 `close` 事件派发；`node-server.mjs` 用 `AsyncLocalStorage` 替换全局 `activeUpgradeSocket` 消除并发升级 `/signal/ws` + `/relay/ws` 竞态。
+    - **实时信令零幽灵留存 & 限流调优**：禁止 `SignalDO` 离线暂存临时信令（`call-*`、`sdp`、`sdp-a`、`ice`、`ice-batch`、`p2p-ready`），放宽共享 IP/NAT 下 `/send` 限流至 `600/min`（每发送/接收方 `360/min`）保障多图分片与高频聊天顺畅。
+  - **桌面端与移动端/安卓原生壳协同加固（`client/main.js`、`client/attachments.js`、`client/renderer/js/{net,call,app}.js`、`mobile/{net,call,app}.js`、`mobile-ui/src/components/ChatDetailPane.vue`、`MainActivity.java`）**：
+    - **杜绝假绿与僵尸连接**：移除 `connectPeer()` 对云端好友无条件伪造 `'relay'` 假绿状态；`TARGET_OFFLINE` 即时翻离线；双端接入 15s `ping/pong` 28s 断线看门狗与前后台恢复 3.5s 探测；`setApi` 切服清旧 token，`/relay/send`、`/signal/send`、`/relay/presence` 全部支持 401 自动重签重试；桌面端永不因离线锁死输入框；`flushOutbox` / `flushMobileOutbox` 收到在线/来信信号时强刷 `nextAt = 0` 按 FIFO 顺序秒发；桌面退出 `notifyOffline()` 改为优雅 `NET.stop()` 不再误调无鉴权 `/registry/unbootstrap`。
+    - **空间多图 `big-json` 分片 & 语音/表情持久化**：修复 `sendTo()` 未对嵌套对象 `obj.space` 分片导致 >128KB 触发 HTTP 413 的缺陷（新增 `big-json` 全量分片 + 乱序提前分片缓存与 2 分钟 GC）；修复 `client/attachments.js` 正则拒绝 `data:audio/webm;codecs=opus;base64,...`；桌面端补齐语音收发落盘与重载水合、双端补齐自定义表情发件人缓存及 24kbps Opus 录音优化。
+    - **互存本地 P2P 与音视频通话稳定性**：修复本地工作区冷启动零信令与跨工作区放行校验；用确定性 Offerer/Answerer + 防抖 `p2p-ready` + 陈旧 PC 自动替换 + `direct` 连通自动 `id-exchange` 根除 50% 死锁；替换国内阻断的 Google STUN 为 Cloudflare/MiWiFi/QQ；通话增设独立 `<audio id="cfwCallRemoteAudio">` 并在 `ontrack` 显式 `.play()`、离线 `call-invite` 秒拒且拒绝 >30s 陈旧来电、`call-ice-batch` 100ms 批量合发、修复翻转镜头双占麦；桌面 `client/main.js` 注册 `setDisplayMediaRequestHandler` 与媒体权限句柄；安卓 `MainActivity.java` 新增 `setCallActive`（常亮屏 + `MODE_IN_COMMUNICATION` + 扬声器切换）与独立音频授权。
+  - **双端连续互联实测数据（2 轮连续 8/8 全绿，0 未捕获异常，0 控制台错误）**：
+    - 在线稳定 3 秒 0 抖动；20 条密集互发消息 **20/20 送达（0 次 `TARGET_OFFLINE`，平均 RTT 194–268 ms）**；断网下线感知延迟 **`5–8 ms`**，零 409 重连恢复 **`57–64 ms`**，3 条离线消息 FIFO 补发 **`164–227 ms`**；空间文字同步 **`42–44 ms`**，4 大图 309 KB `big-json` 同步 **`64–125 ms`**（0 次 413）；互存本地真 WebRTC P2P 直连建立 **`268–304 ms`**，直连消息 **`110–137 ms`**；真 WebRTC 语音/视频通话分别 **`919–1109 ms` / `391–459 ms`** 连通且稳定保持，离线呼叫 **`105–121 ms`** 秒拒且零幽灵来电；桌面重载语音与自定义表情 100% 完整保留。
+
 - **建构 161 · 双端导航拓扑重构、菜单化/配置化统一架构与全部 P0–P2 串节点/死链清零（对标 Telegram & QQ NT 梯度展现体系）**（局部验证）
   - **多子 Agent 标杆调研与源码实证审计**：先由「Telegram & QQ NT 标杆研究员」「移动端导航审计官」「桌面端导航审计官」3 路独立子 Agent 交叉排查，实证定位移动端 11 组重复入口与 10 处串节点、桌面端 5 处 P0 死链/遮挡/冒泡误关，再抽离双端共享声明式 UI 架构配置层（`shared/ui-schema.js` → `mobile-ui/src/config/uiSchema.js` & `client/renderer/js/ui-schema.js`），由双端架构工程师并行落地并经双端 QA 与视觉复检子 Agent 集群验收。
   - **桌面端全部 5 项 P0 死链/串节点清零与 P1 梯度重塑（`client/renderer/`）**：

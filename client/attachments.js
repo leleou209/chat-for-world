@@ -56,9 +56,12 @@ function fileNameFor(fileId) {
 }
 function parseDataUrl(dataUrl) {
   const value = String(dataUrl || '');
-  const match = value.match(/^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,([A-Za-z0-9+/=]+)$/);
-  if (match) return { mime: match[1] || 'application/octet-stream', bytes: Buffer.from(match[2], 'base64') };
-  const plain = value.match(/^data:([^;,]+)?(?:;charset=[^;,]+)?,(.*)$/);
+  const match = value.match(/^data:([^;,]+)?(?:;[^;,=]+=[^;,]+)*;base64,([A-Za-z0-9+/=_-]+)$/);
+  if (match) {
+    const normalized = match[2].replace(/-/g, '+').replace(/_/g, '/');
+    return { mime: match[1] || 'application/octet-stream', bytes: Buffer.from(normalized, 'base64') };
+  }
+  const plain = value.match(/^data:([^;,]+)?(?:;[^;,=]+=[^;,]+)*,(.*)$/);
   if (!plain) throw new Error('附件数据格式无效');
   return { mime: plain[1] || 'application/octet-stream', bytes: Buffer.from(decodeURIComponent(plain[2]), 'utf8') };
 }
@@ -70,7 +73,7 @@ function saveDataUrl(payload = {}) {
   const fileId = String(payload.fileId || '').trim();
   if (!/^f:[A-Za-z0-9._:-]{8,160}$/.test(fileId)) return { ok: false, error: 'invalid fileId' };
   const parsed = parseDataUrl(payload.dataUrl);
-  const mime = String(payload.mime || parsed.mime || 'application/octet-stream').slice(0, 160);
+  const mime = String(payload.mime || parsed.mime || 'application/octet-stream').split(';')[0].trim().slice(0, 160) || 'application/octet-stream';
   const key = crypto.randomBytes(32);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);

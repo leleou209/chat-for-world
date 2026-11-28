@@ -341,7 +341,7 @@ function pauseMobileAttachment(fileId){
 function resumeMobileAttachment(fileId){
   const task=mobileAttachmentTask(fileId),message=mobileAttachmentMessage(task),active=window.MobileNet&&MobileNet.resumeAttachment&&MobileNet.resumeAttachment(fileId);
   if(!task&&!active)return showToast('这个附件当前没有可继续的传输',true);
-  if(task){task.paused=false;task.nextAt=0;if(message?.attachment)message.attachment={...message.attachment,transferState:'queued'};setMobileAttachmentStatus(fileId,'共享中');flushMobileOutbox(task.fp,false).catch(()=>{})}
+  if(task){task.paused=false;task.nextAt=0;if(message?.attachment)message.attachment={...message.attachment,transferState:'queued'};setMobileAttachmentStatus(fileId,'共享中');flushMobileOutbox(task.fp,false,{force:true}).catch(()=>{})}
   refreshMobileAttachmentViews(task);showToast('附件传输已继续');
 }
 function cancelMobileAttachment(fileId){
@@ -354,7 +354,7 @@ function retryMobileAttachment(fileId){
   const task=mobileAttachmentTask(fileId),message=mobileAttachmentMessage(task);
   if(!task)return showToast('没有找到可重试的附件任务',true);
   task.paused=false;task.attempts=0;task.nextAt=0;if(message?.attachment)message.attachment={...message.attachment,transferState:'queued'};setMobileAttachmentStatus(fileId,'共享中');
-  refreshMobileAttachmentViews(task);flushMobileOutbox(task.fp,true).catch(()=>{});
+  refreshMobileAttachmentViews(task);flushMobileOutbox(task.fp,true,{force:true}).catch(()=>{});
 }
 const mobilePullTimers={};
 const mobilePullRetryTimers={};
@@ -419,8 +419,17 @@ async function requestMobileAttachmentPull(fileId,attempt){
   },20000);
 }
 const mobileOutboxReflush={};
-async function flushMobileOutbox(fp,notify){
+async function flushMobileOutbox(fp,notify,{force=false}={}){
   if(!fp||!window.MobileNet)return;
+  if(force){
+    state.outbox.forEach(task=>{
+      if(task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&task.fp===fp){
+        task.nextAt=0;
+        clearTimeout(mobileOutboxTimers[String(task.id)]);
+        delete mobileOutboxTimers[String(task.id)];
+      }
+    });
+  }
   if(mobileOutboxLocks[fp]){mobileOutboxReflush[fp]=true;return;}
   const pending=state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&task.fp===fp&&Number(task.nextAt||0)<=Date.now());
   if(!pending.length)return;
@@ -460,7 +469,10 @@ async function flushMobileOutbox(fp,notify){
         task.attempts=Math.min(12,Number(task.attempts||0)+1);
         task.nextAt=Date.now()+Math.min(5*60*1000,Math.max(5000,15000*(2**Math.min(task.attempts-1,5))));
         persist();scheduleMobileOutbox(task,task.nextAt-Date.now());
-        if(notify)showToast('对方当前未接收，消息已保留在本地',true);
+        if(notify){
+          if(error&&error.code==='TARGET_OFFLINE')showToast('对方当前离线，消息已暂存本机，上线后自动补发',true);
+          else showToast('发送失败：'+formatNetworkError(error,API),true);
+        }
         break;
       }finally{if(releaseAttachmentSlot)releaseAttachmentSlot()}
     }
@@ -470,10 +482,12 @@ async function flushMobileOutbox(fp,notify){
     if(hasMore){delete mobileOutboxReflush[fp];setTimeout(()=>flushMobileOutbox(fp,false).catch(()=>{}),0);}
   }
 }
-function flushAllMobileOutbox(){
+function flushAllMobileOutbox({force=false}={}){
   const now=Date.now();
-  state.outbox.forEach(task=>{if(task&&!task.paused&&Number(task.nextAt||0)>now)scheduleMobileOutbox(task,Number(task.nextAt)-now)});
-  Array.from(new Set(state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&Number(task.nextAt||0)<=now).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushMobileOutbox(fp,false).catch(()=>{}));
+  if(!force){
+    state.outbox.forEach(task=>{if(task&&!task.paused&&Number(task.nextAt||0)>now)scheduleMobileOutbox(task,Number(task.nextAt)-now)});
+  }
+  Array.from(new Set(state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&(force||Number(task.nextAt||0)<=now)).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushMobileOutbox(fp,false,{force}).catch(()=>{}));
 }
 // 服务端把旧号换成了集群码（G4-K04c）：本地存档、界面和网络层必须同时切到新号，
 // 否则下一次心跳/连接仍拿旧号，界面却已经显示新号。
@@ -581,7 +595,15 @@ function loadPersisted(){
     if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}));
   }catch(e){mobileVaultDelete(STATE_KEY)}
 }
-function setPage(page){state.page=page;if(page!=='chat')state.chatId=null;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));render();const m=document.getElementById('main');if(m)m.scrollTop=0;else window.scrollTo({top:0,behavior:'smooth'})}
+function setPage(page){
+  state.page=page;
+  if(page!=='chat')state.chatId=null;
+  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.dataset.view===page));
+  document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.nav===page));
+  render();
+  if(page==='space')requestAllMobileFriendsSpaceDebounced();
+  const m=document.getElementById('main');if(m)m.scrollTop=0;else window.scrollTo({top:0,behavior:'smooth'});
+}
 function friendlyServerLabel(url){
   const u=normServerKey(url);
   if(!u)return '云端服务';
@@ -622,11 +644,25 @@ async function removeMobileCloudWorkspace(wsId){
     state.me.name=state.me.localNick||local.name||'本地账户';
     state.me.code=null;state.me.credentialCode=null;state.me.vc=null;state.me.bootstrapped=false;
     if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
+    if(typeof mobilePresenceTimer!=='undefined'&&mobilePresenceTimer){clearInterval(mobilePresenceTimer);mobilePresenceTimer=null;}
     if(window.MobileNet&&MobileNet.stopServerOnly)MobileNet.stopServerOnly();
     syncMobileWorkspacePeers();
   }
   persist();closeModal();render();
   showToast('已移除该云端账户，已切回本地账户');
+}
+function resetNonOpenPeerAndSignalReady(fp){
+  if(!window.MobileNet||!fp)return;
+  const existing=MobileNet.peers&&MobileNet.peers[fp];
+  const dcOpen=!!(existing&&existing.dc&&existing.dc.readyState==='open');
+  const freshInFlight=!!(existing&&existing.pc&&existing.pc.connectionState!=='closed'&&existing.pc.connectionState!=='failed'&&(Date.now()-(existing.createdAt||0)<2500));
+  if(!dcOpen&&!freshInFlight){
+    if(existing){
+      try{clearTimeout(existing.connectTimer);clearTimeout(existing.offerRetry);clearTimeout(existing.iceTimer);existing.pc&&existing.pc.close();}catch(e){}
+      delete MobileNet.peers[fp];
+    }
+    MobileNet.connectPeer(fp);
+  }
 }
 function syncMobileWorkspacePeers(){
   if(!window.MobileNet)return;
@@ -638,7 +674,7 @@ function syncMobileWorkspacePeers(){
     if(!keepFps.has(fp)){
       const liveDc=MobileNet.peers&&MobileNet.peers[fp]&&MobileNet.peers[fp].dc&&MobileNet.peers[fp].dc.readyState==='open';
       if(!liveDc){
-        try{MobileNet.peers&&MobileNet.peers[fp]&&MobileNet.peers[fp].pc&&MobileNet.peers[fp].pc.close();}catch(e){}
+        try{MobileNet.peers&&MobileNet.peers[fp]&&MobileNet.peers[fp].connectTimer&&clearTimeout(MobileNet.peers[fp].connectTimer);MobileNet.peers&&MobileNet.peers[fp]&&MobileNet.peers[fp].pc&&MobileNet.peers[fp].pc.close();}catch(e){}
         if(MobileNet.peers)delete MobileNet.peers[fp];
       }
       delete MobileNet.peerCodes[fp];
@@ -647,10 +683,49 @@ function syncMobileWorkspacePeers(){
     }
   });
   (state.friends||[]).filter(f=>f&&f.real&&f.fp&&f.code).forEach(f=>{
-    const allow=isLocal||!!f.selfDevice;
+    const inLocal=!!(wss&&wss.local&&wss.local.friends&&wss.local.friends.some(x=>x&&x.fp===f.fp));
+    const allow=isLocal||!!f.selfDevice||inLocal;
     MobileNet.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.name,deviceId:f.deviceId||null,allowP2P:allow});
     if(allow)MobileNet.connectPeer(f.fp);
   });
+  const realFriendCodes=Array.from(new Set((state.friends||[]).filter(f=>f&&f.real&&!f.group&&f.code).map(f=>String(f.code))));
+  if(MobileNet.watchPeers)MobileNet.watchPeers(realFriendCodes);
+}
+async function ensureMobileLocalOriginSignaling(){
+  if(!window.MobileNet||!state.authenticated)return false;
+  const wss=ensureMobileWorkspaces(), localWs=wss.local;
+  if(!localWs)return false;
+  const bootstrapPeer=(localWs.friends||[]).find(f=>f&&f.real&&f.originServerUrl&&f.originCode);
+  if(!bootstrapPeer)return false;
+  const targetApi=String(bootstrapPeer.originServerUrl||'').trim().replace(/\/+$/,'');
+  const targetCode=String(bootstrapPeer.originCode||'').trim();
+  if(!targetApi||!targetCode)return false;
+  const alreadyMatched=MobileNet.started
+    &&normServerKey(MobileNet.api)===normServerKey(targetApi)
+    &&String(MobileNet.me?.code||'')===targetCode
+    &&MobileNet.signalWs&&MobileNet.signalWs.readyState===WebSocket.OPEN
+    &&MobileNet.relayWs&&MobileNet.relayWs.readyState===WebSocket.OPEN;
+  if(alreadyMatched){
+    syncMobileWorkspacePeers();
+    refreshMobilePeerPresenceNow();
+    return true;
+  }
+  try{
+    const id=await MobileNet.ensureIdentity();
+    if(state.activeWsId!=='local')return false;
+    state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
+    MobileNet.setApi(targetApi);
+    MobileNet.setMe({code:targetCode,fp:id.fp,pub:id.pub,nick:'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
+    await MobileNet.authenticate(true).catch(()=>null);
+    if(state.activeWsId!=='local')return false;
+    MobileNet.init({code:targetCode,fp:id.fp,pub:id.pub,nick:'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
+    syncMobileWorkspacePeers();
+    restartMobilePresencePoll();
+    setTimeout(()=>flushAllMobileOutbox({force:true}),500);
+    return true;
+  }catch(e){
+    return false;
+  }
 }
 function switchMobileWorkspace(targetId){
   const wss=ensureMobileWorkspaces();
@@ -658,6 +733,7 @@ function switchMobileWorkspace(targetId){
   if(typeof mobileNetEpoch!=='undefined')mobileNetEpoch++;
   snapshotMobileActiveWorkspace();
   if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
+  if(typeof mobilePresenceTimer!=='undefined'&&mobilePresenceTimer){clearInterval(mobilePresenceTimer);mobilePresenceTimer=null;}
   state.activeWsId=targetId;
   const next=wss[targetId];
   state.friends=next.friends||[];
@@ -675,14 +751,11 @@ function switchMobileWorkspace(targetId){
         else if(MobileNet.stop)MobileNet.stop();
         if(MobileNet.me)MobileNet.me.code=null;
       }
-    }else if(window.MobileNet&&(!MobileNet.signalWs||MobileNet.signalWs.readyState!==WebSocket.OPEN)){
-      MobileNet.setApi(bootstrapPeer.originServerUrl);
-      MobileNet.setMe({code:bootstrapPeer.originCode,fp:state.me.fp,pub:state.me.pub,nick:'',deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'});
-      MobileNet.authenticate(true).catch(()=>null).finally(()=>{
-        MobileNet.init({code:bootstrapPeer.originCode,fp:state.me.fp,pub:state.me.pub,nick:'',deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'});
-      });
+      syncMobileWorkspacePeers();
+    }else{
+      syncMobileWorkspacePeers();
+      ensureMobileLocalOriginSignaling().catch(()=>{});
     }
-    syncMobileWorkspacePeers();
     persist();render();
     showToast('已切至本地账户（仅 P2P 直连 · 可看本机全部文件）');
   }else{
@@ -723,7 +796,10 @@ function promoteMobileFriendToLocal(fp){
     copy.originCode=state.me.code||copy.originCode;
   }
   // 铁律 4：仅在用户显式放行后，趁信令在线立刻交换本地身份并发起 P2P 握手
-  if(window.MobileNet&&MobileNet.setPeerP2PAllowed){MobileNet.setPeerP2PAllowed(fp,true);MobileNet.connectPeer(fp);}
+  if(window.MobileNet&&MobileNet.setPeerP2PAllowed){
+    MobileNet.setPeerP2PAllowed(fp,true);
+    resetNonOpenPeerAndSignalReady(fp);
+  }
   sendMobileLocalIdExchange(fp,true);
   persist();render();showToast(`已将「${f.localNick||f.name}」加入本地账户，正在握手 P2P 直连`);
 }
@@ -837,12 +913,118 @@ function updateHeader(){
   }
 }
 let mobileHeartbeatTimer=null;
+let mobilePresenceTimer=null;
+let mobilePresenceUnsupportedApi=null;
+const mobileLastSpaceReqAt={};
+const mobileLastIdExchangeAt={};
+function requestMobileSpaceDebounced(fp){
+  if(!fp||!window.MobileNet||!MobileNet.peerCodes||!MobileNet.peerCodes[fp])return;
+  const now=Date.now();
+  if(now-(mobileLastSpaceReqAt[fp]||0)<30000)return;
+  mobileLastSpaceReqAt[fp]=now;
+  MobileNet.sendTo(fp,{t:'space-req'}).catch(()=>{});
+}
+function requestAllMobileFriendsSpaceDebounced(){
+  (state.friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp).forEach(f=>requestMobileSpaceDebounced(f.fp));
+}
+function maybeAutoReexchangeLocalNick(fp){
+  if(!fp||!window.MobileNet)return;
+  const wss=ensureMobileWorkspaces();
+  const lf=wss.local&&wss.local.friends&&wss.local.friends.find(x=>x&&x.fp===fp);
+  if(!lf||lf.localExchanged)return;
+  const now=Date.now();
+  if(now-(mobileLastIdExchangeAt[fp]||0)<30000)return;
+  mobileLastIdExchangeAt[fp]=now;
+  sendMobileLocalIdExchange(fp,true);
+}
 function sendMobileHeartbeat(){
   if(state.me.code&&state.me.bootstrapped)mobFetch(`${API}/registry/heartbeat`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:state.me.code,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'})}).catch(()=>{});
 }
 function restartMobileHeartbeat(){
   clearInterval(mobileHeartbeatTimer);
-  mobileHeartbeatTimer=state.authenticated?setInterval(sendMobileHeartbeat,45000):null;
+  if(state.authenticated){
+    sendMobileHeartbeat();
+    mobileHeartbeatTimer=setInterval(sendMobileHeartbeat,45000);
+  }else{
+    mobileHeartbeatTimer=null;
+  }
+}
+function onMobilePresence(code,online){
+  const target=String(code||'').trim();
+  if(!target)return;
+  const matches=(state.friends||[]).filter(f=>f&&f.real&&!f.group&&String(f.code||'').trim()===target);
+  if(!matches.length)return;
+  let changed=false;
+  matches.forEach(f=>{
+    const dcOpen=!!(window.MobileNet&&MobileNet.peers&&MobileNet.peers[f.fp]&&MobileNet.peers[f.fp].dc&&MobileNet.peers[f.fp].dc.readyState==='open');
+    if(online){
+      if(!f.online){
+        f.online=true;
+        f.mode=dcOpen?'P2P 直连':'服务器中转（加密）';
+        changed=true;
+        flushMobileOutbox(f.fp,false,{force:true}).catch(()=>{});
+        retryMobileWaitingPullsFor(f.fp).catch(()=>{});
+        requestMobileSpaceDebounced(f.fp);
+        if(!f.localExchanged)maybeAutoReexchangeLocalNick(f.fp);
+        if(window.MobileNet&&MobileNet.isP2PAllowed&&MobileNet.isP2PAllowed(f.fp)&&!dcOpen)MobileNet.connectPeer(f.fp);
+      }
+    }else{
+      if(f.online&&!dcOpen){
+        f.online=false;
+        f.mode='离线';
+        changed=true;
+      }
+    }
+  });
+  if(changed){
+    persist();
+    if(window.__CFW_F7_ACTIVE__)notifyF7('presence');
+    else render();
+  }
+}
+async function refreshMobilePeerPresenceNow(){
+  if(!state.authenticated||!window.MobileNet||typeof MobileNet.queryPresence!=='function')return;
+  if(!MobileNet.started||!MobileNet.me||!MobileNet.me.code)return;
+  if(mobilePresenceUnsupportedApi&&mobilePresenceUnsupportedApi===MobileNet.api)return;
+  const codes=Array.from(new Set((state.friends||[]).filter(f=>f&&f.real&&!f.group&&f.code).map(f=>String(f.code))));
+  if(!codes.length)return;
+  try{
+    const res=await MobileNet.queryPresence(codes);
+    if(!res)return;
+    if(res.unsupported){mobilePresenceUnsupportedApi=MobileNet.api;return;}
+    if(res.ok&&res.online&&typeof res.online==='object'){
+      Object.entries(res.online).forEach(([c,on])=>onMobilePresence(c,!!on));
+    }
+  }catch(e){}
+}
+function restartMobilePresencePoll(){
+  clearInterval(mobilePresenceTimer);
+  if(state.authenticated){
+    refreshMobilePeerPresenceNow();
+    mobilePresenceTimer=setInterval(()=>{
+      if(document.visibilityState==='hidden')return;
+      refreshMobilePeerPresenceNow();
+    },12000);
+  }else{
+    mobilePresenceTimer=null;
+  }
+}
+function markMobileFriendActiveOnline(fp){
+  const f=mobileFriendByFp(fp);
+  if(!f)return;
+  const wasOffline=!f.online;
+  if(wasOffline){
+    const dcOpen=!!(window.MobileNet&&MobileNet.peers&&MobileNet.peers[fp]&&MobileNet.peers[fp].dc&&MobileNet.peers[fp].dc.readyState==='open');
+    f.online=true;
+    f.mode=dcOpen?'P2P 直连':'服务器中转（加密）';
+    if(window.__CFW_F7_ACTIVE__)notifyF7('presence');
+    else if(state.page==='chat')renderChat();
+  }
+  flushMobileOutbox(fp,false,{force:true}).catch(()=>{});
+  if(wasOffline){
+    retryMobileWaitingPullsFor(fp).catch(()=>{});
+    if(!f.localExchanged)maybeAutoReexchangeLocalNick(fp);
+  }
 }
 function mobileFriendByFp(fp){return state.friends.find(f=>f.real&&f.fp===fp)}
 async function syncOwnDeviceSessions(){
@@ -872,15 +1054,24 @@ async function syncOwnDeviceSessions(){
 }
 function onMobileStatus(fp,status){
   const f=mobileFriendByFp(fp);if(!f)return;
-  if(status==='direct'){f.online=true;f.mode='P2P 直连'}
+  if(status==='direct'){
+    f.online=true;f.mode='P2P 直连';
+    if(!f.localExchanged)maybeAutoReexchangeLocalNick(fp);
+  }
   else if(status==='relay'){f.online=true;f.mode='服务器中转（加密）'}
   else if(status==='offline'){f.online=false;f.mode='离线'}
   else if(status==='connecting'){f.mode='连接中…'}
-  if(status==='direct'||status==='relay'){flushMobileOutbox(fp,false);retryMobileWaitingPullsFor(fp);}
+  if(status==='direct'||status==='relay'){flushMobileOutbox(fp,false,{force:true});retryMobileWaitingPullsFor(fp);}
   persist();
-  if(state.page==='chat')renderChat();
+  if(window.__CFW_F7_ACTIVE__)notifyF7('presence');
+  else if(state.page==='chat')renderChat();
 }
 function onMobileNetwork(info){
+  if(info&&info.online){
+    sendMobileHeartbeat();
+    refreshMobilePeerPresenceNow();
+    flushAllMobileOutbox({force:true});
+  }
   if(state.page==='chat'&&document.visibilityState==='visible')renderChat();
 }
 async function onMobileAttachment(fp,object){
@@ -930,6 +1121,7 @@ function sendMobileLocalIdExchange(fp,reply=true){
 }
 async function onMobileMessage(fp,object){
   const f=mobileFriendByFp(fp);if(!f)return;
+  markMobileFriendActiveOnline(fp);
   if(object.t==='id-exchange'){
     if(!object.fp||object.fp!==fp)return;
     const wss=ensureMobileWorkspaces();
@@ -941,6 +1133,10 @@ async function onMobileMessage(fp,object){
     if(isPromoted&&wss.local&&wss.local.friends){
       const lf=wss.local.friends.find(x=>x&&x.fp===fp);
       if(lf){if(f.localNick){lf.localNick=f.localNick;lf.name=f.localNick;}lf.localExchanged=true;}
+      if(window.MobileNet&&MobileNet.setPeerP2PAllowed){
+        MobileNet.setPeerP2PAllowed(fp,true);
+        resetNonOpenPeerAndSignalReady(fp);
+      }
     }
     persist();render();
     // 只有自己也已主动信任并把对方升入本地账户时，才单向回复本地自称，杜绝陌生人套取
@@ -1099,9 +1295,10 @@ function onMobileFriendAdd(fp,from){
     const localPeer=wss.local&&wss.local.friends&&wss.local.friends.find(x=>x&&x.fp===fp);
     if(localPeer){localPeer.code=from.code;localPeer.pub=from.pub;}
     if(!sessMap[existing.id])sessMap[existing.id]={unread:0,last:'已更新对方最新路由',time:nowTime(),lastTs:Date.now(),messages:[]};
-    MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:existing.name,allowP2P:state.activeWsId==='local'});
+    MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:existing.name,allowP2P:state.activeWsId==='local'||!!localPeer});
+    syncMobileWorkspacePeers();
     persist();render();
-    flushMobileOutbox(fp,false).catch(()=>{});
+    flushMobileOutbox(fp,false,{force:true}).catch(()=>{});
     showToast(`已更新「${existing.cloudNick||existing.name}」的最新路由地址`);
     return;
   }
@@ -1110,13 +1307,16 @@ function onMobileFriendAdd(fp,from){
   list.push(f);sessMap[id]=sessMap[id]||{unread:0,last:'已添加好友，等待消息',time:nowTime(),lastTs:Date.now(),messages:[]};
   // 铁律 4：云端联系人严格禁 P2P 且绝不自动发送本地身份（id-exchange）
   MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:f.name,allowP2P:false});
+  syncMobileWorkspacePeers();
   persist();render();showToast(`收到「${f.name}」的好友请求`);
 }
 function onMobileSpace(fp,space){
   const f=mobileFriendByFp(fp);if(!f||!space)return;
+  markMobileFriendActiveOnline(fp);
   f.space={...(f.space||{}),...space};
   persist();
-  if(state.page==='space')renderSpace();
+  notifyF7('space');
+  if(!window.__CFW_F7_ACTIVE__&&state.page==='space')renderSpace();
 }
 function onMobileSpaceReq(fp){
   if(!window.MobileNet)return;
@@ -1126,11 +1326,11 @@ function onMobileSpaceReq(fp){
     // 铁律 1+4：本地空间仅对已显式放行入本地账户的好友开放
     const okLocal=!!(wss.local&&wss.local.friends&&wss.local.friends.some(x=>x&&x.fp===fp));
     if(!okLocal)return;
-    MobileNet.sendTo(fp,{t:'space',space:{sign:(cur.space&&cur.space.sign)||'',posts:(cur.space&&cur.space.posts)||[]}}).catch(()=>{});
+    MobileNet.sendTo(fp,{t:'space',space:{sign:(cur.space&&cur.space.sign)||'',posts:((cur.space&&cur.space.posts)||[]).slice(0,20)}}).catch(()=>{});
     return;
   }
   if(!state.me.code)return;
-  MobileNet.sendTo(fp,{t:'space',space:{sign:(cur.space&&cur.space.sign)||'',posts:(cur.space&&cur.space.posts)||[]}}).catch(()=>{});
+  MobileNet.sendTo(fp,{t:'space',space:{sign:(cur.space&&cur.space.sign)||'',posts:((cur.space&&cur.space.posts)||[]).slice(0,20)}}).catch(()=>{});
 }
 function broadcastMobileSpace(){
   if(!window.MobileNet)return;
@@ -1143,7 +1343,7 @@ function broadcastMobileSpace(){
 }
 function wireMobileNetHooks(){
   if(!window.MobileNet)return;
-  MobileNet.hooks={onStatus:onMobileStatus,onNetwork:onMobileNetwork,onMessage:onMobileMessage,onAttachmentMeta:onMobileAttachmentMeta,onAttachmentProgress:onMobileAttachmentProgress,onAttachment:onMobileAttachment,onAttachmentError:onMobileAttachmentError,onFriendAdd:onMobileFriendAdd,onSpace:onMobileSpace,onSpaceReq:onMobileSpaceReq,onCallSignal:(fp,d)=>window.CFWCall&&window.CFWCall.onSignal(fp,d),onServerState:()=>updateHeader()};
+  MobileNet.hooks={onStatus:onMobileStatus,onPresence:onMobilePresence,onNetwork:onMobileNetwork,onMessage:onMobileMessage,onAttachmentMeta:onMobileAttachmentMeta,onAttachmentProgress:onMobileAttachmentProgress,onAttachment:onMobileAttachment,onAttachmentError:onMobileAttachmentError,onFriendAdd:onMobileFriendAdd,onSpace:onMobileSpace,onSpaceReq:onMobileSpaceReq,onCallSignal:(fp,d)=>window.CFWCall&&window.CFWCall.onSignal(fp,d),onServerState:()=>updateHeader()};
   if(window.CFWCall){
     window.CFWCall.configure({
       sendSignal:(fp,d)=>MobileNet.sendCallSignal(fp,d),
@@ -1173,7 +1373,12 @@ async function startMobileNetwork({registerIfMissing=false}={}){
       const id=await MobileNet.ensureIdentity();
       if(epoch!==mobileNetEpoch)return;
       state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
-      syncMobileWorkspacePeers();
+      if(state.activeWsId==='local'){
+        const signaled=await ensureMobileLocalOriginSignaling();
+        if(!signaled)syncMobileWorkspacePeers();
+      }else{
+        syncMobileWorkspacePeers();
+      }
       persist();
     }catch(e){}
     return;
@@ -1233,9 +1438,10 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     persist();render();
     MobileNet.init({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name||'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
     probeMobileServerHealth(startApi);
-    setTimeout(flushAllMobileOutbox,500);
+    setTimeout(()=>flushAllMobileOutbox({force:true}),500);
     restartMobileHeartbeat();
     syncMobileWorkspacePeers();
+    restartMobilePresencePoll();
     (async()=>{for(let attempt=1;attempt<=3;attempt++){if(epoch!==mobileNetEpoch)return;try{await syncOwnDeviceSessions();return}catch(error){if(attempt===3)showToast(`自有设备同步失败：${error.message}`,true);else await new Promise(r=>setTimeout(r,1500*attempt))}}})();
   }catch(error){if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;window.__mobileNetError=true;updateHeader();showToast(`网络初始化失败：${formatNetworkError(error,startApi)}`,true);}
 }
@@ -1302,6 +1508,10 @@ function renderMobileStickerDrawer(){
   }
   return `<div class="sticker-drawer">${`<div class="sticker-tabs">${tabs}</div>`}${body}</div>`;
 }
+async function cacheMobileAttachmentLocally(dataUrl,meta){
+  try{return await saveMobileAttachment(dataUrl,meta);}
+  catch(e){return null;}
+}
 function sendMobileSticker(stickerId){
   const st=window.CFWStickers&&CFWStickers.getById(stickerId);
   if(!st||!state.chatId)return;
@@ -1312,20 +1522,25 @@ function sendMobileSticker(stickerId){
   state.stickerOpen=false;persist();renderChat();
   if(f?.real&&window.MobileNet){
     queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'sticker',id:mid,stickerId:st.id,text:label,ts:now});
-    flushMobileOutbox(f.fp,true).catch(()=>{});
+    flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
   }
 }
-function sendMobileCustomSticker(customId){
+async function sendMobileCustomSticker(customId){
   const item=(window.CFWStickers&&CFWStickers.listCustom()||[]).find(x=>x.id===customId);
   if(!item||!state.chatId)return;
-  const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]});
+  const targetChatId=state.chatId;
+  const f=friend(targetChatId),s=state.sessions[targetChatId]||(state.sessions[targetChatId]={messages:[]});
   const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),now=Date.now();
-  const message={who:'me',text:'[表情包]',img:item.src,sticker:true,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  const rawSrc=String(item.src||'');
+  const comma=rawSrc.indexOf(',');
+  const approxSize=comma>=0?Math.max(0,Math.round((rawSrc.length-comma-1)*3/4)):0;
+  const cached=await cacheMobileAttachmentLocally(rawSrc,{fileId:mobileAttachmentId(),kind:'img',name:(item.label||'表情包')+'.png',mime:mobileDataUrlMime(rawSrc)||'image/png',size:approxSize});
+  const message={who:'me',text:'[表情包]',img:rawSrc,sticker:true,attachment:cached,time:nowTime(),ts:now,mid,receipt:'blocked'};
   s.messages=s.messages||[];s.messages.push(message);s.last='[表情包]';s.time=nowTime();s.lastTs=now;
   state.stickerOpen=false;persist();renderChat();
   if(f?.real&&window.MobileNet){
-    queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'img',sticker:true,id:mid,img:item.src,text:'[表情包]',ts:now});
-    flushMobileOutbox(f.fp,true).catch(()=>{});
+    queueMobileMessage(targetChatId,f.fp,message,{t:'msg',kind:'img',sticker:true,id:mid,img:rawSrc,text:'[表情包]',ts:now});
+    flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
   }
 }
 function openMobileMsgSheet(idx){
@@ -1363,8 +1578,7 @@ const MOB_SVG={
 function buildChatDetailHtml(){
   const f=friend(state.chatId),s=state.sessions[state.chatId]||{messages:[]};
   if(!f)return `<div class="chat-split-empty"><img src="${mascot}" alt="泡泡鲸"><span>选择一个会话开始加密聊天</span></div>`;
-  const isCloudWs=state.activeWsId!=='local';
-  const callDim=isCloudWs&&!(f&&f.selfDevice)?' dimmed':'';
+  const callDim=!(f&&f.real&&f.fp&&window.MobileNet&&typeof MobileNet.canP2PCall==='function'&&MobileNet.canP2PCall(f.fp))?' dimmed':'';
   const replyBanner=window.__mobileReplyTo?`<div class="reply-banner"><span>回复 <b>${esc(window.__mobileReplyTo.nick)}</b>：${esc(window.__mobileReplyTo.preview)}</span><button type="button" data-action="mob-reply-clear" aria-label="取消回复">✕</button></div>`:'';
   const timeline=renderMessageTimelineHtml(f,s.messages||[]);
   const searchBar=state.chatSearchOpen?`<div class="chat-search-bar"><input id="chatSearchInput" value="${esc(state.chatSearchQuery||'')}" placeholder="搜索本会话消息…"><span>${state.chatSearchQuery?timeline.matched+' 条匹配':''}</span><button type="button" data-action="close-chat-search" aria-label="关闭搜索">✕</button></div>`:'';
@@ -1868,6 +2082,7 @@ async function joinMobileCloudServer(event){
     const freshTok=MobileNet.sessionToken, freshExp=MobileNet.sessionExpiresAt;
     snapshotMobileActiveWorkspace();
     if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
+    if(typeof mobilePresenceTimer!=='undefined'&&mobilePresenceTimer){clearInterval(mobilePresenceTimer);mobilePresenceTimer=null;}
     if(window.MobileNet&&MobileNet.stopServerOnly)MobileNet.stopServerOnly();
     API=url;localStorage.setItem(API_KEY,API);
     if(!Array.isArray(state.servers))state.servers=[];
@@ -1894,7 +2109,8 @@ async function joinMobileCloudServer(event){
     MobileNet.sessionToken=freshTok;MobileNet.sessionExpiresAt=freshExp;
     MobileNet.init({code:finalCode,fp:id.fp,pub:id.pub,nick:finalNick,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
     restartMobileHeartbeat();
-    setTimeout(flushAllMobileOutbox,500);
+    restartMobilePresencePoll();
+    setTimeout(()=>flushAllMobileOutbox({force:true}),500);
     syncOwnDeviceSessions().catch(()=>{});
     persist();closeModal();render();
     showToast(cred?`已登录「${friendlyServerLabel(url)} · ${finalNick}」`:`已接入「${friendlyServerLabel(url)}」并注册独立马甲「${finalNick}」`);
@@ -2234,9 +2450,12 @@ async function sendFriendRequest(event){
       state.friends.push(f);
       state.sessions[id]=state.sessions[id]||{unread:0,last:'已添加好友，等待消息',time:nowTime(),lastTs:Date.now(),messages:[]};
     }
-    if(window.MobileNet){MobileNet.registerPeer(r.fp,{code:verified.code,pub:verified.pub,name:f.name,allowP2P:false});}
+    const wssNow=ensureMobileWorkspaces();
+    const inLocalNow=!!(existing&&wssNow.local&&wssNow.local.friends&&wssNow.local.friends.some(x=>x&&x.fp===r.fp));
+    if(window.MobileNet){MobileNet.registerPeer(r.fp,{code:verified.code,pub:verified.pub,name:f.name,allowP2P:inLocalNow});syncMobileWorkspacePeers();}
     persist();state.searchMatches=[];closeModal();state.chatId=id;setPage('chat');
-    if(existing)flushMobileOutbox(r.fp,false).catch(()=>{});
+    if(existing)flushMobileOutbox(r.fp,false,{force:true}).catch(()=>{});
+    refreshMobilePeerPresenceNow();
     showToast(existing?`已刷新「${f.cloudNick||f.name}」的最新路由地址`:`已添加「${f.name}」为好友`);
   }catch(error){status.textContent=error.message==='wrong vc'?'验证码不正确，请核对后重试':`添加失败：${formatNetworkError(error,API)}`;button.disabled=false;button.textContent=existing?'验证并刷新路由':'验证并添加';showToast('好友验证失败',true)}
 }
@@ -2377,7 +2596,7 @@ function sendMessage(event){
     return;
   }
   persist();renderChat();document.getElementById('messageInput')?.focus();
-  if(f?.real&&window.MobileNet){queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'text',id:mid,text,replyTo,ts:now});flushMobileOutbox(f.fp,true).catch(()=>{});}
+  if(f?.real&&window.MobileNet){queueMobileMessage(state.chatId,f.fp,message,{t:'msg',kind:'text',id:mid,text,replyTo,ts:now});flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});}
 }
 function addLocalFile(file){
   if(!file||!state.chatId)return;
@@ -2405,7 +2624,7 @@ function addLocalFile(file){
         const payload={t:'msg',kind:'file',id:mid,file:{name,size},attachment,text:'',ts:Date.now()};
         queueMobileAttachment(targetChatId,f.fp,message,payload);
       }
-      flushMobileOutbox(f.fp,true).catch(()=>{});
+      flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
     }
   };
   reader.onerror=()=>showToast('读取文件失败，请重试',true);
@@ -2603,7 +2822,7 @@ document.addEventListener('click',event=>{
     const unreadIds=(s?.messages||[]).filter(message=>message.who==='them'&&!message.read&&message.mid).map(message=>message.mid);
     if(s){s.unread=0;(s.messages||[]).forEach(message=>{if(message.who==='them')message.read=true})}
     setPage('chat');
-    if(f?.real&&window.MobileNet){MobileNet.connectPeer(f.fp);if(unreadIds.length)MobileNet.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{})}
+    if(f?.real&&window.MobileNet){MobileNet.connectPeer(f.fp);if(unreadIds.length)MobileNet.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{});refreshMobilePeerPresenceNow();}
     persist();return;
   }
   if(target.dataset.contact){
@@ -2654,6 +2873,13 @@ document.getElementById('mobileSpaceImgInput')?.addEventListener('change',async 
   rd.readAsDataURL(file);
 });
 window.addEventListener('resize',()=>{if(!window.__CFW_F7_ACTIVE__&&state.authenticated&&state.page==='chat')renderChat();});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible'||!state.authenticated)return;
+  sendMobileHeartbeat();
+  if(state.activeWsId==='local')ensureMobileLocalOriginSignaling().catch(()=>{});
+  refreshMobilePeerPresenceNow();
+  flushAllMobileOutbox({force:true});
+});
 loadPersisted();render();
 hydrateMobileAttachments().catch(()=>{});
 startMobileNetwork();
@@ -2692,14 +2918,25 @@ async function toggleMobileVoiceRecord(){
     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
     const mime=MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':(MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'');
     mobileVoiceChunks=[];
-    const rec=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
+    const recOpts=mime?{mimeType:mime,audioBitsPerSecond:24000}:{audioBitsPerSecond:24000};
+    const rec=new MediaRecorder(stream,recOpts);
     mobileVoiceRec=rec;
     rec.ondataavailable=e=>{if(e.data&&e.data.size>0)mobileVoiceChunks.push(e.data);};
+    rec.onerror=()=>{
+      try{stream.getTracks().forEach(t=>t.stop());}catch(e){}
+      mobileVoiceRec=null;
+      mobileVoiceChunks=[];
+      if(typeof window.__cfwF7VoiceRec==='function')window.__cfwF7VoiceRec(false);
+      else if(btn){btn.classList.remove('recording');btn.innerHTML=MOB_SVG.mic;}
+      showToast('录音异常已中止',true);
+    };
     rec.onstop=()=>{
       stream.getTracks().forEach(t=>t.stop());
       mobileVoiceRec=null;
       if(typeof window.__cfwF7VoiceRec==='function')window.__cfwF7VoiceRec(false);
-      const blob=new Blob(mobileVoiceChunks,{type:mime||rec.mimeType||'audio/webm'});
+      const rawMime=String(mime||rec.mimeType||'audio/webm');
+      const cleanMime=rawMime.split(';')[0].trim().toLowerCase()||'audio/webm';
+      const blob=new Blob(mobileVoiceChunks,{type:cleanMime});
       if(blob.size<200)return showToast('录音时间太短');
       const rd=new FileReader();
       rd.onload=async()=>{
@@ -2707,12 +2944,12 @@ async function toggleMobileVoiceRecord(){
         const f=friend(targetChatId), s=state.sessions[targetChatId]||(state.sessions[targetChatId]={messages:[]});
         const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
         let audioAttachment=null;
-        try{audioAttachment=await saveMobileAttachment(audioUrl,{fileId:mobileAttachmentId(),kind:'audio',name:'语音消息.webm',mime:blob.type||'audio/webm',size:blob.size});}catch{}
+        try{audioAttachment=await saveMobileAttachment(audioUrl,{fileId:mobileAttachmentId(),kind:'audio',name:'语音消息.webm',mime:cleanMime,size:blob.size});}catch{}
         const message={who:'me',text:'[语音]',audio:audioUrl,attachment:audioAttachment,time:nowTime(),mid,receipt:'blocked'};
         s.messages.push(message); s.last='[语音]'; s.time=nowTime(); s.lastTs=Date.now(); persist(); if(state.chatId===targetChatId)renderChat();
         if(f?.real&&window.MobileNet){
           queueMobileMessage(targetChatId,f.fp,message,{t:'msg',kind:'audio',id:mid,text:'[语音]',audio:audioUrl,ts:Date.now()});
-          flushMobileOutbox(f.fp,true).catch(()=>{});
+          flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
         }
       };
       rd.readAsDataURL(blob);
@@ -2796,7 +3033,7 @@ window.CFWEngine={
     const unreadIds=(s?.messages||[]).filter(m=>m.who==='them'&&!m.read&&m.mid).map(m=>m.mid);
     if(s){s.unread=0;(s.messages||[]).forEach(m=>{if(m.who==='them')m.read=true;});}
     setPage('chat');
-    if(f?.real&&window.MobileNet){MobileNet.connectPeer(f.fp);if(unreadIds.length)MobileNet.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{});}
+    if(f?.real&&window.MobileNet){MobileNet.connectPeer(f.fp);if(unreadIds.length)MobileNet.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{});refreshMobilePeerPresenceNow();}
     persist();notifyF7('chat');
   },
   sendTyping(){

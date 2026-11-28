@@ -28,7 +28,14 @@
     if (u.startsWith('ws://')) u = 'http://' + u.slice(5);
     return u || 'https://chat-for-world-server.leleou209.workers.dev';
   }
-  NET.setApi = function (base) { API = normalizeApi(base); };
+  NET.setApi = function (base) {
+    const next = normalizeApi(base);
+    if (next !== API) {
+      API = next;
+      NET.sessionToken = null;
+      NET.sessionExpiresAt = 0;
+    }
+  };
 
   NET.authHeaders = function () {
     return NET.sessionToken ? { authorization: 'Bearer ' + NET.sessionToken } : {};
@@ -53,13 +60,21 @@
     try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) { }
   }
 
+  async function ensureValidToken() {
+    if (!NET.sessionToken || Date.now() > (NET.sessionExpiresAt || 0) - 60000) {
+      await NET.authenticate(true).catch(() => null);
+    }
+  }
+
   NET.authenticate = async function (force = false) {
     NET.lastAuthStatus = 0;
     if (!NET.me.code || !(window.cfw && window.cfw.crypto && window.cfw.crypto.shared)) return null;
     if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
-    const chRes = await timedFetch(API + '/registry/auth/challenge', {
+    const targetApi = API;
+    const targetCode = NET.me.code;
+    const chRes = await timedFetch(targetApi + '/registry/auth/challenge', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: NET.me.code, deviceId: NET.me.deviceId || null })
+      body: JSON.stringify({ code: targetCode, deviceId: NET.me.deviceId || null })
     });
     NET.lastAuthStatus = chRes.status;
     const ch = await chRes.json().catch(() => null);
@@ -68,22 +83,51 @@
     const proof = await computeAuthProofHex(sharedB64, {
       challengeId: ch.challengeId, code: ch.code, deviceId: NET.me.deviceId || '', nonce: ch.nonce
     });
-    const vRes = await timedFetch(API + '/registry/auth/verify', {
+    const vRes = await timedFetch(targetApi + '/registry/auth/verify', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
     });
     NET.lastAuthStatus = vRes.status;
     const v = await vRes.json().catch(() => null);
     if (!vRes.ok || !v || !v.ok || !v.token) return null;
+    if (API !== targetApi || NET.me.code !== targetCode) return null;
     NET.sessionToken = v.token;
     NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
     return NET.sessionToken;
   };
 
   /* ---------- WS（B7 信令 + B10 中继共用连接管理） ---------- */
+  NET._watchedCodes = [];
+  NET.watchPeers = function (codes) {
+    const list = Array.from(new Set((Array.isArray(codes) ? codes : []).map(c => String(c || '').trim()).filter(Boolean)));
+    NET._watchedCodes = list;
+    if (NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN) {
+      try { NET.relayWs.send(JSON.stringify({ t: 'watch', codes: list })); } catch (e) { }
+    }
+  };
+  NET.queryPresence = async function (codes) {
+    const list = Array.from(new Set((Array.isArray(codes) ? codes : []).map(c => String(c || '').trim()).filter(Boolean)));
+    if (!list.length) return { ok: true, online: {} };
+    await ensureValidToken();
+    const doPost = () => timedFetch(API + '/relay/presence', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
+      body: JSON.stringify({ codes: list })
+    }, 10000);
+    let r = await doPost();
+    if (r.status === 401) {
+      await NET.authenticate(true).catch(() => null);
+      r = await doPost();
+    }
+    if (r.status === 404) return { ok: false, unsupported: true, status: 404 };
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || d.ok === false) return { ok: false, status: r.status, error: (d && d.error) || ('HTTP ' + r.status) };
+    return { ok: true, online: (d.online && typeof d.online === 'object') ? d.online : {} };
+  };
   function clearWsTimers(ws) {
     try { ws && ws._cfwRetry && clearTimeout(ws._cfwRetry); } catch (e) { }
     try { ws && ws._cfwPing && clearInterval(ws._cfwPing); } catch (e) { }
+    try { ws && ws._cfwResumeWatchdog && clearTimeout(ws._cfwResumeWatchdog); } catch (e) { }
   }
   function wsConnect(kind, ondata, attempt = 0) {
     let curAttempt = attempt;
@@ -91,14 +135,54 @@
     const tokenQuery = NET.sessionToken ? '&token=' + encodeURIComponent(NET.sessionToken) : '';
     const url = API.replace('http', 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery + tokenQuery;
     const ws = new WebSocket(url);
-    ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.from === '__server__') return; route(m); } catch (err) { } };
+    ws._lastPongAt = Date.now();
+    ws.onmessage = e => {
+      ws._lastPongAt = Date.now();
+      try {
+        const m = JSON.parse(e.data);
+        if (m && m.t === 'pong') return;
+        if (m && m.from === '__server__') {
+          const d = m.data || {};
+          if (d.t === 'pong' || d.t === 'hello') return;
+          if (d.t === 'presence' && d.code != null) {
+            NET.hooks.onPresence && NET.hooks.onPresence(String(d.code), !!d.online);
+            return;
+          }
+          if (d.t === 'presence-batch' && d.online && typeof d.online === 'object') {
+            Object.entries(d.online).forEach(([c, on]) => {
+              NET.hooks.onPresence && NET.hooks.onPresence(String(c), !!on);
+            });
+            return;
+          }
+          return;
+        }
+        route(m);
+      } catch (err) { }
+    };
     ws.onopen = () => {
       curAttempt = 0;
+      ws._lastPongAt = Date.now();
       clearInterval(ws._cfwPing);
-      // 每 30s 发一次应用层 ping 刷新服务端 lastSeen，防止 Linux+Caddy 节点 90s stale 断线
+      // 每 15s 发一次应用层 ping 并监控 pong 活性；超过 28s 无任何回包立即断开重连，杜绝僵尸连接
       ws._cfwPing = setInterval(() => {
-        try { if (ws.readyState === WebSocket.OPEN) ws.send('{"t":"ping"}'); } catch (e) { }
-      }, 30000);
+        if (ws.readyState !== WebSocket.OPEN) return;
+        if (Date.now() - (ws._lastPongAt || 0) > 28000) {
+          try { ws.close(); } catch (e) { }
+          return;
+        }
+        try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } }
+      }, 15000);
+      if (kind === 'relay' && Array.isArray(NET._watchedCodes) && NET._watchedCodes.length) {
+        try { ws.send(JSON.stringify({ t: 'watch', codes: NET._watchedCodes })); } catch (e) { }
+      }
+      if (kind === 'signal') {
+        Object.keys(NET.peerCodes).forEach(fp => {
+          if (!NET.isP2PAllowed(fp)) return;
+          const cur = NET.peers[fp];
+          if (cur && cur.dc && cur.dc.readyState === 'open') return;
+          NET.connectPeer(fp);
+        });
+      }
       notifyServerState();
     };
     ws.onclose = () => {
@@ -107,7 +191,9 @@
       if (!NET.started || document.visibilityState === 'hidden') return;
       const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
       const delay = Math.min(30000, 2000 * (2 ** Math.min(curAttempt, 4)));
-      ws._cfwRetry = setTimeout(() => {
+      ws._cfwRetry = setTimeout(async () => {
+        if (!NET.started || NET[slot] !== ws) return;
+        await ensureValidToken();
         if (!NET.started || NET[slot] !== ws) return;
         NET[slot] = wsConnect(kind, ondata, curAttempt + 1);
       }, delay);
@@ -122,7 +208,7 @@
     const previous = [NET.signalWs, NET.relayWs];
     NET.signalWs = NET.relayWs = null;
     previous.forEach(ws => { clearWsTimers(ws); try { ws && ws.close(); } catch (e) { } });
-    NET.authenticate().catch(() => null).finally(() => {
+    ensureValidToken().finally(() => {
       if (!NET.started || NET.me.code !== code) return;
       NET.signalWs = wsConnect('signal', route);
       NET.relayWs = wsConnect('relay', route);
@@ -130,11 +216,32 @@
   };
   NET.resume = function () {
     if (!NET.started || !NET.me.code) return;
+    const reconnectKind = async (kind, expectedWs) => {
+      const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
+      await ensureValidToken();
+      if (!NET.started || NET[slot] !== expectedWs) return;
+      NET[slot] = wsConnect(kind, route);
+    };
     ['signal', 'relay'].forEach(kind => {
       const slot = kind === 'signal' ? 'signalWs' : 'relayWs', ws = NET[slot];
-      if (!ws || [WebSocket.CLOSED, WebSocket.CLOSING].includes(ws.readyState)) NET[slot] = wsConnect(kind, route);
+      if (!ws || [WebSocket.CLOSED, WebSocket.CLOSING].includes(ws.readyState)) {
+        reconnectKind(kind, ws);
+      } else if (ws.readyState === WebSocket.OPEN) {
+        const beforePong = ws._lastPongAt || 0;
+        try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } reconnectKind(kind, ws); return; }
+        clearTimeout(ws._cfwResumeWatchdog);
+        ws._cfwResumeWatchdog = setTimeout(() => {
+          if (!NET.started || NET[slot] !== ws) return;
+          if ((ws._lastPongAt || 0) <= beforePong) {
+            try { ws.close(); } catch (e) { }
+            if (NET[slot] === ws) reconnectKind(kind, ws);
+          }
+        }, 3500);
+      }
     });
-    Object.keys(NET.peerCodes).forEach(fp => NET.connectPeer(fp));
+    Object.keys(NET.peerCodes).forEach(fp => {
+      if (NET.isP2PAllowed(fp)) NET.connectPeer(fp);
+    });
   };
   NET.stopServerOnly = function () {
     [NET.signalWs, NET.relayWs].forEach(ws => { clearWsTimers(ws); try { if (ws) ws.close(); } catch (e) { } });
@@ -215,7 +322,7 @@
     NET.started = false;
     NET.stopServerOnly();
     Object.keys(NET.serverConns).forEach(wsId => NET.disconnectCloudWorkspace(wsId));
-    Object.keys(NET.peers).forEach(fp => { try { NET.peers[fp].pc && NET.peers[fp].pc.close(); } catch (e) { } });
+    Object.keys(NET.peers).forEach(fp => teardownPeerPC(fp, false));
     NET.peers = {};
   };
 
@@ -227,7 +334,7 @@
     return s.startsWith('self:') && NET.knownOwnDevices.has(s.slice(5));
   };
   NET.clearPeers = function () {
-    Object.values(NET.peers).forEach(p => { try { p && p.pc && p.pc.close(); } catch (e) {} });
+    Object.keys(NET.peers).forEach(fp => teardownPeerPC(fp, false));
     NET.peers = {}; NET.peerCodes = {}; NET.peerDeviceIds = {}; NET.peerPubs = {}; NET.peerAllowP2P = {}; NET.keys = {};
     NET.knownOwnDevices.clear();
   };
@@ -246,8 +353,7 @@
   NET.setPeerP2PAllowed = function (fp, allowed) {
     NET.peerAllowP2P[fp] = !!allowed;
     if (!allowed && NET.peers[fp]) {
-      try { NET.peers[fp].pc && NET.peers[fp].pc.close(); } catch (e) { }
-      delete NET.peers[fp];
+      teardownPeerPC(fp, false);
       NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
     }
   };
@@ -255,12 +361,25 @@
   async function signalSend(toFp, data) {
     const to = NET.peerCodes[toFp];
     if (!to) throw new Error('缺少对方路由号（路由不可达）');
-    const r = await fetch(API + '/signal/send', {
+    await ensureValidToken();
+    const doPost = () => timedFetch(API + '/signal/send', {
       method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
       body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[toFp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data })
-    });
+    }, 10000);
+    let r = await doPost();
+    if (r.status === 401) {
+      await NET.authenticate(true).catch(() => null);
+      r = await doPost();
+    }
     if (!r.ok) throw new Error('信令发送失败（HTTP ' + r.status + '）');
+    const result = await r.json().catch(() => null);
+    return {
+      ok: !!(result && result.ok !== false),
+      delivered: !!(result && result.delivered === true),
+      status: r.status
+    };
   }
+  NET.signalSend = signalSend;
 
   // ICE 候选通常会在一次握手中产生多条；合并成一个信令请求，避免候选风暴占用 Worker 配额。
   function queueIceCandidate(fp, candidate) {
@@ -289,7 +408,7 @@
       NET.hooks.onCallSignal && NET.hooks.onCallSignal(fp, d);
       return;
     }
-    if (d.t === 'sdp' || d.t === 'sdp-a' || d.t === 'ice' || d.t === 'ice-batch') { handleSignal(fp, d); return; }
+    if (d.t === 'sdp' || d.t === 'sdp-a' || d.t === 'ice' || d.t === 'ice-batch' || d.t === 'p2p-ready') { handleSignal(fp, d); return; }
     if (d.t === 'space') { NET.hooks.onSpace && NET.hooks.onSpace(fp, d.space); return; }
     if (d.t === 'space-req') { NET.hooks.onSpaceReq && NET.hooks.onSpaceReq(fp); return; }
     if (d.t === 'msg' || d.t === 'read' || d.t === 'delivered' || d.t === 'typing') { handleEnvelope(fp, d, 'direct'); return; }
@@ -329,14 +448,47 @@
   }
 
   /* ---------- WebRTC 直连（B8） ---------- */
-  const RTC_CFG = { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }, { urls: 'stun:stun.l.google.com:19302' }] };
+  const RTC_CFG = {
+    iceServers: [
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun.miwifi.com:3478' },
+      { urls: 'stun:stun.qq.com:3478' }
+    ]
+  };
+
+  function teardownPeerPC(fp, emitOffline = false) {
+    const p = NET.peers[fp];
+    if (!p) return;
+    clearTimeout(p.offerRetry);
+    clearTimeout(p.iceTimer);
+    clearTimeout(p.connectTimer);
+    clearTimeout(p.disconnectTimer);
+    try { p.dc && p.dc.close(); } catch (e) { }
+    try { p.pc && p.pc.close(); } catch (e) { }
+    delete NET.peers[fp];
+    if (emitOffline) {
+      const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+      if (!relayOpen) NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline');
+    }
+  }
 
   function wireDC(fp, dc) {
     const p = (NET.peers[fp] = NET.peers[fp] || {});
     p.dc = dc;
-    dc.onopen = () => { p.status = 'direct'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'direct'); };
+    dc.onopen = () => {
+      clearTimeout(p.connectTimer); p.connectTimer = null;
+      clearTimeout(p.disconnectTimer); p.disconnectTimer = null;
+      p.status = 'direct';
+      NET.hooks.onStatus && NET.hooks.onStatus(fp, 'direct');
+    };
     dc.onmessage = e => { try { handleEnvelope(fp, JSON.parse(e.data), 'direct'); } catch (err) { } };
-    dc.onclose = () => { if (NET.peers[fp]) { NET.peers[fp].status = 'offline'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline'); } };
+    dc.onclose = () => {
+      if (NET.peers[fp] === p) {
+        p.status = 'offline';
+        const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+        if (!relayOpen) NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline');
+      }
+    };
   }
   function ensurePC(fp) {
     let p = NET.peers[fp];
@@ -345,23 +497,76 @@
     pc.onicecandidate = e => { if (e.candidate) queueIceCandidate(fp, e.candidate.toJSON ? e.candidate.toJSON() : e.candidate); };
     pc.ondatachannel = e => wireDC(fp, e.channel);
     p = NET.peers[fp] = NET.peers[fp] || {};
-    p.pc = pc; p.pendingIce = []; p.status = 'connecting';
+    p.pc = pc; p.pendingIce = []; p.status = 'connecting'; p.createdAt = Date.now();
+    clearTimeout(p.connectTimer);
+    p.connectTimer = setTimeout(() => {
+      if (NET.peers[fp] !== p || p.pc !== pc) return;
+      if (!p.dc || p.dc.readyState !== 'open') teardownPeerPC(fp, true);
+    }, 15000);
+    const onState = () => {
+      if (NET.peers[fp] !== p || p.pc !== pc) return;
+      const cs = pc.connectionState;
+      const ics = pc.iceConnectionState;
+      if (cs === 'connected' || ics === 'connected' || ics === 'completed') {
+        clearTimeout(p.disconnectTimer); p.disconnectTimer = null;
+        return;
+      }
+      if (cs === 'failed' || cs === 'closed' || ics === 'failed' || ics === 'closed') {
+        teardownPeerPC(fp, true);
+        return;
+      }
+      if (cs === 'disconnected' || ics === 'disconnected') {
+        if (!p.disconnectTimer) {
+          try { if (typeof pc.restartIce === 'function') pc.restartIce(); } catch (e) { }
+          p.disconnectTimer = setTimeout(() => {
+            if (NET.peers[fp] !== p || p.pc !== pc) return;
+            if (['disconnected', 'failed', 'closed'].includes(pc.connectionState) || ['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
+              teardownPeerPC(fp, true);
+            }
+          }, 8000);
+        }
+      }
+    };
+    pc.onconnectionstatechange = onState;
+    pc.oniceconnectionstatechange = onState;
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'connecting');
     return p;
   }
-  NET.connectPeer = function (fp) {
+  const p2pReadySentAt = {};
+  const p2pReadyHandledAt = {};
+  function isP2POfferer(fp) {
+    const remoteDeviceId = NET.peerDeviceIds[fp];
+    if (remoteDeviceId && NET.me.deviceId) return String(NET.me.deviceId) < String(remoteDeviceId);
+    return String(NET.me.fp || '') < String(fp || '');
+  }
+  function sendP2PReadyDebounced(fp) {
+    if (!NET.started || !NET.peerCodes[fp]) return;
+    if (NET.signalWs && NET.signalWs.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    if (now - (p2pReadySentAt[fp] || 0) < 1200) return;
+    p2pReadySentAt[fp] = now;
+    signalSend(fp, { t: 'p2p-ready' }).catch(() => { });
+  }
+  NET.connectPeer = function (fp, opts = {}) {
     // 隐私硬边界（2026-11-27 裁决）：仅已升入本地账户的信任好友与已登记自有设备允许建立 P2P 直连；
     // 云端账户联系人及未登记伪造 self: 严格禁 P2P（不创建 RTCPeerConnection、不收集 ICE），只走服务器加密中继防暴露真实 IP。
     if (!NET.isP2PAllowed(fp)) {
-      NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
       return;
     }
-    // 与移动端保持确定性的单向发起规则，避免双方同时 createOffer 造成 glare，
-    // 进而出现“公钥已交换但一直连接中”的半连接状态。
-    const remoteDeviceId = NET.peerDeviceIds[fp];
-    if (remoteDeviceId && NET.me.deviceId) {
-      if (String(NET.me.deviceId) > String(remoteDeviceId)) return;
-    } else if (String(NET.me.fp || '') > String(fp || '')) return;
+    if (!NET.started || !NET.peerCodes[fp]) return;
+    if (NET.signalWs && NET.signalWs.readyState !== WebSocket.OPEN) return;
+    // 与移动端保持确定性的单向发起规则，避免双方同时 createOffer 造成 glare；
+    // 应答侧不主动发 offer，而是防抖通知对端 p2p-ready 请发起侧建链。
+    if (!opts || !opts.forceOffer) {
+      if (!isP2POfferer(fp)) {
+        const cur = NET.peers[fp];
+        const freshAnswerer = cur && cur.pc && cur.pc.remoteDescription && (Date.now() - (cur.createdAt || 0) < 4000);
+        if (!(cur && cur.dc && cur.dc.readyState === 'open') && !freshAnswerer) {
+          sendP2PReadyDebounced(fp);
+        }
+        return;
+      }
+    }
     const p = ensurePC(fp);
     if (p.dc && (p.dc.readyState === 'open' || p.dc.readyState === 'connecting')) return;
     const dc = p.pc.createDataChannel('cfw', { ordered: true });
@@ -381,8 +586,24 @@
   };
   function handleSignal(fp, d) {
     if (!NET.isP2PAllowed(fp)) return;
-    const p = ensurePC(fp);
+    if (d.t === 'p2p-ready') {
+      const cur = NET.peers[fp];
+      if (cur && cur.dc && cur.dc.readyState === 'open') return;
+      const now = Date.now();
+      if (now - (p2pReadyHandledAt[fp] || 0) < 1000) return;
+      p2pReadyHandledAt[fp] = now;
+      teardownPeerPC(fp, false);
+      NET.connectPeer(fp, { forceOffer: true });
+      return;
+    }
+    let p = ensurePC(fp);
     if (d.t === 'sdp') {
+      const polite = !isP2POfferer(fp);
+      if (p.pc.remoteDescription || (p.pc.signalingState && p.pc.signalingState !== 'stable')) {
+        if (p.pc.signalingState === 'have-local-offer' && !polite) return;
+        teardownPeerPC(fp, false);
+        p = ensurePC(fp);
+      }
       p.pc.setRemoteDescription(new RTCSessionDescription(d.s))
         .then(() => flushIce(p))
         .then(() => p.pc.createAnswer())
@@ -391,6 +612,7 @@
         .catch(() => { });
     } else if (d.t === 'sdp-a') {
       clearTimeout(p.offerRetry);
+      if (p.pc.signalingState !== 'have-local-offer') return;
       p.pc.setRemoteDescription(new RTCSessionDescription(d.s)).then(() => flushIce(p)).catch(() => { });
     } else if (d.t === 'ice' || d.t === 'ice-batch') {
       const candidates = d.t === 'ice-batch' && Array.isArray(d.c) ? d.c : [d.c];
@@ -702,34 +924,80 @@
     }
     finishAttachment(fp, state, via);
   }
+  const BIG_CHUNK_TTL_MS = 2 * 60 * 1000;
+  function gcChunks() {
+    const now = Date.now();
+    for (const id of Object.keys(NET.chunks)) {
+      const c = NET.chunks[id];
+      if (c && now - (c.createdAt || 0) > BIG_CHUNK_TTL_MS) delete NET.chunks[id];
+    }
+  }
+  function tryFinishBigChunk(fp, id, via) {
+    const c = NET.chunks[id];
+    if (!c || !c.headerReady || !Number.isInteger(c.total) || c.got < c.total) return;
+    delete NET.chunks[id];
+    const joined = [];
+    for (let idx = 0; idx < c.total; idx++) joined.push(c.parts[idx] || '');
+    const full = joined.join('');
+    if (c.json) {
+      try {
+        const parsed = JSON.parse(full);
+        if (parsed && typeof parsed === 'object') {
+          parsed._via = via;
+          handleDecryptedObject(fp, parsed, via);
+        }
+      } catch (err) {
+        console.warn('[net] big-json reassemble parse failed', err && err.message);
+      }
+      return;
+    }
+    const done = c.obj;
+    if (done && c.field) {
+      done[c.field] = full;
+      delete done.big;
+      dispatchObject(fp, done);
+    }
+  }
+  function handleDecryptedObject(fp, obj, via) {
+    obj._via = via;
+    if (obj.big && obj.big.id) { // 大字段/整包 JSON 首包：登记或补全分块收集器
+      gcChunks();
+      const cid = String(obj.big.id);
+      const total = Number(obj.big.total);
+      if (!Number.isInteger(total) || total < 1 || total > 2000) return;
+      let c = NET.chunks[cid];
+      if (!c) c = NET.chunks[cid] = { headerReady: false, obj: null, field: null, json: false, total, parts: Object.create(null), got: 0, createdAt: Date.now() };
+      c.headerReady = true;
+      c.total = total;
+      c.json = !!obj.big.json || obj.t === 'big-json';
+      c.field = obj.big.field || null;
+      c.obj = obj;
+      if (!c.json && c.field) obj[c.field] = null;
+      tryFinishBigChunk(fp, cid, via);
+      return;
+    }
+    if (obj.t === 'chunk') {
+      gcChunks();
+      const cid = String(obj.bigId || obj.id || '');
+      const seq = Number.isInteger(obj.seq) ? obj.seq : Number(obj.i);
+      if (!cid || !Number.isInteger(seq) || seq < 0 || seq > 2000) return;
+      let c = NET.chunks[cid];
+      if (!c) c = NET.chunks[cid] = { headerReady: false, obj: null, field: null, json: false, total: 0, parts: Object.create(null), got: 0, createdAt: Date.now() };
+      if (c.parts[seq] === undefined) c.got++;
+      c.parts[seq] = obj.part;
+      tryFinishBigChunk(fp, cid, via);
+      return;
+    }
+    if (obj.t === 'attachment') { handleAttachmentMeta(fp, obj, via); return; }
+    if (obj.t === 'attachment-chunk') { handleAttachmentChunk(fp, obj, via); return; }
+    if (obj.t === 'attachment-resume') { resolveAttachmentResume(fp, obj); return; }
+    if (obj.t === 'attachment-ack') { resolveAttachmentAck(fp, obj); return; }
+    dispatchObject(fp, obj);
+  }
   function handleEnvelope(fp, env, via) {
     if (!env || typeof env.iv !== 'string' || typeof env.ct !== 'string' || env.iv.length > 256 || env.ct.length > MAX_ENVELOPE_CHARS) { console.warn('[net] envelope dropped: malformed', via, fp && String(fp).slice(0, 8)); return; }
     decryptFrom(fp, env).then(obj => {
-      obj._via = via;
-      if (obj.big) { // 大字段首包：登记分块收集器
-        NET.chunks[obj.big.id] = { obj, total: obj.big.total, parts: new Array(obj.big.total), got: 0 };
-        obj[obj.big.field] = null;
-        if (!NET.chunks[obj.big.id].pending) { /* 等分块 */ }
-        return;
-      }
-      if (obj.t === 'chunk') {
-        const c = NET.chunks[obj.bigId];
-        if (!c) return;
-        if (c.parts[obj.seq] === undefined) c.got++;
-        c.parts[obj.seq] = obj.part;
-        if (c.got >= c.total) {
-          const done = c.obj; delete NET.chunks[obj.bigId];
-          done[c.obj.big.field] = c.parts.join('');
-          delete done.big;
-          dispatchObject(fp, done);
-        }
-        return;
-      }
-      if (obj.t === 'attachment') { handleAttachmentMeta(fp, obj, via); return; }
-      if (obj.t === 'attachment-chunk') { handleAttachmentChunk(fp, obj, via); return; }
-      if (obj.t === 'attachment-resume') { resolveAttachmentResume(fp, obj); return; }
-      if (obj.t === 'attachment-ack') { resolveAttachmentAck(fp, obj); return; }
-      dispatchObject(fp, obj);
+      handleDecryptedObject(fp, obj, via);
     }).catch(err => { console.warn('[net] envelope dropped: decrypt', via, fp && String(fp).slice(0, 8), err && err.message); /* 解密失败：key 不符或损坏，丢弃 */ });
   }
   function dispatchObject(fp, obj) {
@@ -739,17 +1007,25 @@
   }
   NET.sendTo = async function (fp, obj) {
     let env = await encryptFor(fp, obj);
-    if (env.ct.length > 64000) { // 超限：挑最大的字符串字段分块（B14）
+    if (env.ct.length > 64000) { // 超限：挑最大的顶层字符串字段分块（B14）；若为嵌套对象（如 space），整包 JSON 分块
       let field = null, len = 0;
       for (const k in obj) if (typeof obj[k] === 'string' && obj[k].length > len) { len = obj[k].length; field = k; }
-      if (field) {
-        const id = 'b' + Date.now() + Math.floor(Math.random() * 1e4);
+      const id = 'b' + Date.now() + Math.floor(Math.random() * 1e4);
+      if (field && len >= 32000) {
         const data = obj[field];
         const big = { field, id, total: Math.ceil(data.length / 48000) };
         obj = Object.assign({}, obj); obj[field] = null; obj.big = big; obj.id = obj.id || id;
         await sendRaw(fp, await encryptFor(fp, obj));
         for (let i = 0; i < big.total; i++) {
-          await sendRaw(fp, await encryptFor(fp, { t: 'chunk', bigId: id, seq: i, part: data.slice(i * 48000, (i + 1) * 48000) }));
+          await sendRaw(fp, await encryptFor(fp, { t: 'chunk', bigId: id, id, seq: i, i, part: data.slice(i * 48000, (i + 1) * 48000) }));
+        }
+        return viaOf(fp);
+      } else {
+        const rawJson = JSON.stringify(obj);
+        const total = Math.ceil(rawJson.length / 48000);
+        await sendRaw(fp, await encryptFor(fp, { t: 'big-json', big: { id, total, json: true } }));
+        for (let i = 0; i < total; i++) {
+          await sendRaw(fp, await encryptFor(fp, { t: 'chunk', id, bigId: id, i, seq: i, part: rawJson.slice(i * 48000, (i + 1) * 48000) }));
         }
         return viaOf(fp);
       }
@@ -841,18 +1117,27 @@
     if (p && p.dc && p.dc.readyState === 'open') { await waitForDataChannelDrain(p.dc); p.dc.send(JSON.stringify(env)); return; }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    let r;
-    try {
-      r = await fetch(API + '/relay/send', {
+    await ensureValidToken();
+    const doPost = () => timedFetch(API + '/relay/send', {
       method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
-      body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env } }), signal: controller.signal
-      });
-    } finally { clearTimeout(timer); }
+      body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env } })
+    }, 10000);
+    let r = await doPost();
+    if (r.status === 401) {
+      await NET.authenticate(true).catch(() => null);
+      r = await doPost();
+    }
     if (!r.ok) throw new Error('中继发送失败（HTTP ' + r.status + '）');
     const result = await r.json().catch(() => null);
-    if (!result || result.delivered !== true) { const error = new Error('对方未在线，消息已保持本地阻塞'); error.code = 'TARGET_OFFLINE'; throw error; }
+    if (!result || result.delivered !== true) {
+      const curPeer = NET.peers[fp];
+      if (!curPeer || !curPeer.dc || curPeer.dc.readyState !== 'open') {
+        NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline');
+      }
+      const error = new Error('对方未在线，消息已保持本地阻塞');
+      error.code = 'TARGET_OFFLINE';
+      throw error;
+    }
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
   }
   function viaOf(fp) { const p = NET.peers[fp]; return (p && p.dc && p.dc.readyState === 'open') ? 'direct' : 'relay'; }

@@ -7,11 +7,12 @@
   const RTC_CFG = {
     iceServers: [
       { urls: 'stun:stun.cloudflare.com:3478' },
-      { urls: 'stun:stun.l.google.com:19302' }
+      { urls: 'stun:stun.miwifi.com:3478' },
+      { urls: 'stun:stun.qq.com:3478' }
     ]
   };
 
-  let state = null; // { callId, fp, peerName, mode: 'audio'|'video', dir: 'out'|'in', phase: 'ringing'|'connecting'|'active', pc, localStream, remoteStream, screenTrack, muted, camOff, startedAt, timer, pendingIce, ringTimer }
+  let state = null; // { callId, fp, peerName, mode: 'audio'|'video', dir: 'out'|'in', phase: 'ringing'|'connecting'|'active', pc, localStream, remoteStream, screenTrack, muted, camOff, startedAt, timer, pendingIce, ringTimer, connectingTimer, disconnectTimer, iceBatchQueue, iceBatchTimer }
   let hooks = {
     sendSignal: null,
     canCall: null,
@@ -34,7 +35,13 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
       const ctx = new AC();
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(() => {});
+      }
       const beep = () => {
+        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+          ctx.resume().catch(() => {});
+        }
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
@@ -90,7 +97,8 @@
         </div>
       </div>
       <div class="cfw-call-stage">
-        <video id="cfwCallRemote" class="cfw-call-remote" autoplay playsinline></video>
+        <video id="cfwCallRemote" class="cfw-call-remote" autoplay playsinline muted></video>
+        <audio id="cfwCallRemoteAudio" autoplay playsinline style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;"></audio>
         <div id="cfwCallAvatar" class="cfw-call-av" style="display:none;"></div>
         <video id="cfwCallLocal" class="cfw-call-local" autoplay playsinline muted></video>
       </div>
@@ -110,6 +118,7 @@
     const nameEl = ov.querySelector('#cfwCallName');
     const statusEl = ov.querySelector('#cfwCallStatus');
     const remoteVid = ov.querySelector('#cfwCallRemote');
+    const remoteAudio = ov.querySelector('#cfwCallRemoteAudio');
     const localVid = ov.querySelector('#cfwCallLocal');
     const avEl = ov.querySelector('#cfwCallAvatar');
     const bar = ov.querySelector('#cfwCallBar');
@@ -132,6 +141,10 @@
     if (state.remoteStream && remoteVid.srcObject !== state.remoteStream) {
       remoteVid.srcObject = state.remoteStream;
       remoteVid.play().catch(() => {});
+    }
+    if (remoteAudio && state.remoteStream && remoteAudio.srcObject !== state.remoteStream) {
+      remoteAudio.srcObject = state.remoteStream;
+      remoteAudio.play().catch(() => {});
     }
 
     const hasLocalVideo = state.localStream && state.localStream.getVideoTracks().some(t => t.enabled && t.readyState === 'live') && !state.camOff;
@@ -167,10 +180,30 @@
     if (s && s.ringTimer) { clearTimeout(s.ringTimer); s.ringTimer = null; }
   }
 
+  function clearCallTimers(target) {
+    const s = target || state;
+    if (!s) return;
+    if (s.connectingTimer) { clearTimeout(s.connectingTimer); s.connectingTimer = null; }
+    if (s.disconnectTimer) { clearTimeout(s.disconnectTimer); s.disconnectTimer = null; }
+    if (s.iceBatchTimer) { clearTimeout(s.iceBatchTimer); s.iceBatchTimer = null; }
+  }
+
+  function startConnectingTimer(callId) {
+    if (!state || state.callId !== callId) return;
+    if (state.connectingTimer) clearTimeout(state.connectingTimer);
+    state.connectingTimer = setTimeout(() => {
+      if (state && state.callId === callId && state.phase === 'connecting') {
+        hooks.onToast('媒体连接超时，请检查网络后重试');
+        cleanup('timeout', true);
+      }
+    }, 20000);
+  }
+
   function cleanup(outcome, notifyPeer) {
     if (!state) return;
     const finished = state;
     stopRing(finished);
+    clearCallTimers(finished);
     state = null;
     if (finished.timer) clearInterval(finished.timer);
     if (notifyPeer && hooks.sendSignal) {
@@ -182,6 +215,7 @@
     const ov = overlayEl;
     if (ov) {
       const rv = ov.querySelector('#cfwCallRemote'); if (rv) rv.srcObject = null;
+      const ra = ov.querySelector('#cfwCallRemoteAudio'); if (ra) ra.srcObject = null;
       const lv = ov.querySelector('#cfwCallLocal'); if (lv) lv.srcObject = null;
     }
     renderUI();
@@ -207,34 +241,74 @@
     const remoteStream = new MediaStream();
     state.pc = pc;
     state.remoteStream = remoteStream;
+    state.iceBatchQueue = [];
+    state.iceBatchTimer = null;
 
     pc.ontrack = ev => {
       if (ev.streams && ev.streams[0]) {
         ev.streams[0].getTracks().forEach(t => { if (!remoteStream.getTracks().includes(t)) remoteStream.addTrack(t); });
       } else if (ev.track) {
-        remoteStream.addTrack(ev.track);
+        if (!remoteStream.getTracks().includes(ev.track)) remoteStream.addTrack(ev.track);
+      }
+      const ov = ensureOverlay();
+      const rv = ov.querySelector('#cfwCallRemote');
+      const ra = ov.querySelector('#cfwCallRemoteAudio');
+      if (rv) {
+        if (rv.srcObject !== remoteStream) rv.srcObject = remoteStream;
+        rv.play().catch(() => {});
+      }
+      if (ra) {
+        if (ra.srcObject !== remoteStream) ra.srcObject = remoteStream;
+        ra.play().catch(() => {});
       }
       renderUI();
     };
     pc.onicecandidate = ev => {
       if (ev.candidate && state && state.callId === callId) {
-        hooks.sendSignal(fp, { t: 'call-ice', callId, c: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate }).catch(() => {});
+        const cand = ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate;
+        (state.iceBatchQueue || (state.iceBatchQueue = [])).push(cand);
+        if (!state.iceBatchTimer) {
+          state.iceBatchTimer = setTimeout(() => {
+            if (!state || state.callId !== callId) return;
+            state.iceBatchTimer = null;
+            const candidates = (state.iceBatchQueue || []).splice(0);
+            if (candidates.length) {
+              hooks.sendSignal(fp, { t: 'call-ice-batch', callId, candidates }).catch(() => {});
+            }
+          }, 100);
+        }
       }
     };
-    pc.onconnectionstatechange = () => {
+    const handleConnState = () => {
       if (!state || state.callId !== callId) return;
-      if (pc.connectionState === 'connected') {
+      const cs = pc.connectionState;
+      const ics = pc.iceConnectionState;
+      if (cs === 'connected' || ics === 'connected' || ics === 'completed') {
         stopRing();
+        if (state.connectingTimer) { clearTimeout(state.connectingTimer); state.connectingTimer = null; }
+        if (state.disconnectTimer) { clearTimeout(state.disconnectTimer); state.disconnectTimer = null; }
         if (state.phase !== 'active') {
           state.phase = 'active';
           state.startedAt = Date.now();
           state.timer = setInterval(renderUI, 1000);
           renderUI();
         }
-      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      } else if (cs === 'failed' || cs === 'closed' || ics === 'failed' || ics === 'closed') {
         cleanup('disconnected', false);
+      } else if (cs === 'disconnected' || ics === 'disconnected') {
+        if (!state.disconnectTimer) {
+          try { if (typeof pc.restartIce === 'function') pc.restartIce(); } catch {}
+          state.disconnectTimer = setTimeout(() => {
+            if (!state || state.callId !== callId) return;
+            if (['disconnected', 'failed', 'closed'].includes(pc.connectionState) || ['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
+              cleanup('disconnected', false);
+            }
+          }, 8000);
+        }
       }
     };
+    pc.onconnectionstatechange = handleConnState;
+    pc.oniceconnectionstatechange = handleConnState;
     return pc;
   }
 
@@ -265,12 +339,18 @@
       callId, fp, peerName: hooks.peerName(fp), mode: callMode, dir: 'out', phase: 'ringing',
       pc: null, localStream: stream, remoteStream: null, screenTrack: null,
       muted: false, camOff: false, facingMode: 'user', startedAt: null, timer: null, pendingIce: [],
+      connectingTimer: null, disconnectTimer: null, iceBatchQueue: [], iceBatchTimer: null,
       stopRing: playRingTone(),
       ringTimer: setTimeout(() => { if (state && state.callId === callId && state.phase === 'ringing') { hooks.onToast('对方无应答'); cleanup('timeout', true); } }, 45000)
     };
     renderUI();
     try {
-      await hooks.sendSignal(fp, { t: 'call-invite', callId, mode: callMode });
+      const res = await hooks.sendSignal(fp, { t: 'call-invite', callId, mode: callMode, ts: Date.now() });
+      if (res && res.delivered === false) {
+        hooks.onToast('对方当前不在线，无法呼叫');
+        cleanup('offline', false);
+        return false;
+      }
     } catch (err) {
       hooks.onToast('呼叫发送失败：' + (err && err.message || err));
       cleanup('failed', false);
@@ -285,6 +365,7 @@
     const useMode = forceMode || state.mode;
     state.mode = useMode;
     state.phase = 'connecting';
+    startConnectingTimer(state.callId);
     renderUI();
     try {
       state.localStream = await acquireMedia(useMode, state.facingMode);
@@ -340,7 +421,10 @@
     if (act === 'flip' && state.mode === 'video') {
       const nextFacing = state.facingMode === 'user' ? 'environment' : 'user';
       try {
-        const ns = await acquireMedia('video', nextFacing);
+        const ns = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: nextFacing },
+          audio: false
+        });
         const newTrack = ns.getVideoTracks()[0];
         const sender = state.pc && state.pc.getSenders().find(s => s.track && s.track.kind === 'video');
         if (sender && newTrack) await sender.replaceTrack(newTrack);
@@ -348,7 +432,6 @@
           state.localStream.getVideoTracks().forEach(t => { t.stop(); state.localStream.removeTrack(t); });
           if (newTrack) state.localStream.addTrack(newTrack);
         }
-        ns.getAudioTracks().forEach(t => t.stop());
         state.facingMode = nextFacing;
         renderUI();
       } catch (err) {
@@ -360,6 +443,9 @@
   async function onSignal(fp, d) {
     if (!d || !d.t) return;
     if (d.t === 'call-invite') {
+      if (d.ts && Number.isFinite(Number(d.ts)) && Date.now() - Number(d.ts) > 30000) {
+        return;
+      }
       if (state) {
         hooks.sendSignal(fp, { t: 'call-reject', callId: d.callId, reason: 'busy' }).catch(() => {});
         return;
@@ -370,7 +456,14 @@
         callId: d.callId, fp, peerName, mode, dir: 'in', phase: 'ringing',
         pc: null, localStream: null, remoteStream: null, screenTrack: null,
         muted: false, camOff: false, facingMode: 'user', startedAt: null, timer: null, pendingIce: [],
-        stopRing: playRingTone()
+        connectingTimer: null, disconnectTimer: null, iceBatchQueue: [], iceBatchTimer: null,
+        stopRing: playRingTone(),
+        ringTimer: setTimeout(() => {
+          if (state && state.callId === d.callId && state.phase === 'ringing') {
+            hooks.onToast('来电已超时未接');
+            cleanup('timeout', false);
+          }
+        }, 45000)
       };
       renderUI();
       if (document.hidden && window.CfwNative && window.CfwNative.notify) {
@@ -397,6 +490,7 @@
         }
       }
       state.phase = 'connecting';
+      startConnectingTimer(state.callId);
       renderUI();
       try {
         const pc = createCallPC(fp, state.callId);
@@ -436,6 +530,18 @@
       } else {
         state.pendingIce.push(d.c);
       }
+      return;
+    }
+    if (d.t === 'call-ice-batch' && Array.isArray(d.candidates)) {
+      for (const c of d.candidates) {
+        if (!c) continue;
+        if (state.pc && state.pc.remoteDescription) {
+          try { await state.pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+        } else {
+          state.pendingIce.push(c);
+        }
+      }
+      return;
     }
   }
 

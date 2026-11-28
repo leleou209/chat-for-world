@@ -1,5 +1,5 @@
 // chat for world · Electron 主进程（B1 窗口骨架；B4 身份模块与 IPC）
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer } = require('electron');
 const path = require('path');
 const crypto = require('crypto');
 const identity = require('./identity');
@@ -106,6 +106,29 @@ if (hasSingleInstanceLock) {
 
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
+  try {
+    const ALLOWED_PERMISSIONS = new Set(['media', 'display-capture', 'notifications']);
+    if (session && session.defaultSession) {
+      if (typeof session.defaultSession.setPermissionRequestHandler === 'function') {
+        session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+          callback(ALLOWED_PERMISSIONS.has(permission));
+        });
+      }
+      if (typeof session.defaultSession.setDisplayMediaRequestHandler === 'function') {
+        session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+          desktopCapturer.getSources({ types: ['screen', 'window'] }).then((sources) => {
+            if (sources && sources.length) {
+              const grant = { video: sources[0] };
+              if (request && request.audioRequested) grant.audio = 'loopback';
+              callback(grant);
+            } else {
+              callback({});
+            }
+          }).catch(() => callback({}));
+        });
+      }
+    }
+  } catch (e) { console.warn('[main] permission handler init failed:', e && e.message || e); }
   identity.init();
   profiles.ensure(activeProfileId, { nick: identity.get().nick });
   ipcMain.handle('identity:get', () => identity.publicInfo());
