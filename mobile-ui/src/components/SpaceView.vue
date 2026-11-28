@@ -160,7 +160,17 @@
           </article>
         </div>
         <div v-else class="cfw-card" style="text-align:center;color:var(--tg-muted);font-size:13.5px;padding:24px">
-          TA 还没有发布动态
+          <p style="margin:0 0 12px">TA 还没有发布动态</p>
+          <button
+            v-if="selectedFriend.real && selectedFriend.fp"
+            class="cfw-btn sm"
+            type="button"
+            data-action="refresh-friend-space"
+            :data-fp="selectedFriend.fp"
+            @click="refreshFriend(selectedFriend.fp)"
+          >
+            <RefreshCw :size="14" /> 刷新动态
+          </button>
         </div>
       </template>
     </div>

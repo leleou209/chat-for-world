@@ -27,7 +27,7 @@
   /* 聊天画布与气泡（浅海白昼） */
   --tg-chat-canvas: linear-gradient(145deg, #dceaf5 0%, #ebf3f8 46%, #ddf0ec 100%);
   --tg-pattern-opacity: 0.22;
-  --tg-bubble-sent: #2b8ce0;
+  --tg-bubble-sent: #2481cc;
   --tg-bubble-sent-grad: linear-gradient(180deg, #3b9ef5 0%, #2481cc 100%);
   --tg-bubble-sent-ink: #ffffff;
   --tg-bubble-sent-meta: rgba(255, 255, 255, 0.78);
@@ -53,7 +53,7 @@ body[data-theme="deep"] {
   --tg-surface-elevated: #1e2c3a;
   --tg-bar-bg: rgba(23, 33, 43, 0.9);
   --tg-ink: #f5f7fa;
-  --tg-muted: #7f8b99;
+  --tg-muted: #93a3b5;
   --tg-sep: rgba(255, 255, 255, 0.07);
   --tg-card-shadow: 0 2px 14px rgba(0, 0, 0, 0.28);
   --tg-pinned-bg: #1c2733;
@@ -68,13 +68,13 @@ body[data-theme="deep"] {
   /* 聊天画布与气泡（Telegram Classic Dark Night Navy） */
   --tg-chat-canvas: #0e1621;
   --tg-pattern-opacity: 0.06;
-  --tg-bubble-sent: #2b5278;
+  --tg-bubble-sent: #274a6d;
   --tg-bubble-sent-grad: linear-gradient(135deg, #2f5b86 0%, #274a6d 100%);
   --tg-bubble-sent-ink: #ffffff;
-  --tg-bubble-sent-meta: #7da7d1;
+  --tg-bubble-sent-meta: rgba(219, 237, 255, 0.84);
   --tg-bubble-recv: #182533;
   --tg-bubble-recv-ink: #f5f7fa;
-  --tg-bubble-recv-meta: #6c7f93;
+  --tg-bubble-recv-meta: #8fa5bc;
   --tg-bubble-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
   --tg-date-pill: rgba(24, 37, 51, 0.82);
   --tg-seg-track: rgba(2, 6, 23, 0.45);
@@ -172,6 +172,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   background: linear-gradient(135deg, #dff3ff 0%, #bae6fd 100%);
   color: #0369a1;
   border: 1px solid rgba(36, 129, 204, 0.22);
+}
+.dark .cfw-avatar.local-av,
+body[data-theme="deep"] .cfw-avatar.local-av {
+  background: linear-gradient(135deg, #1d3550 0%, #15283d 100%);
+  color: #7dd3fc;
+  border-color: rgba(106, 178, 242, 0.32);
 }
 .cfw-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
@@ -696,6 +702,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   gap: 6px;
   max-width: 82%;
   margin-top: 9px;
+}
+.cfw-msg-row:last-child {
   animation: cfw-msg-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .cfw-msg-row.group-cont { margin-top: 2px; }
@@ -719,6 +727,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   word-break: break-word;
   box-shadow: var(--tg-bubble-shadow);
   cursor: pointer;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+.cfw-bubble:active {
+  transform: scale(0.985);
+  filter: brightness(0.94);
 }
 .cfw-msg-row.me .cfw-bubble {
   background: var(--tg-bubble-sent-grad);
@@ -1885,3 +1898,289 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   padding: 2px 4px;
 }
 .cfw-dialog-sheet { max-width: 420px; }
+
+/* ===== Mobile UX 精修：智能回底、语音脉冲条、网络/待发条、44px 触控热区、灯箱手势 ===== */
+.cfw-msg-stage {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cfw-scroll-bottom-fab {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 6;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0.5px solid var(--tg-sep);
+  background: var(--tg-surface-elevated);
+  color: var(--tg-ink);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+.cfw-scroll-bottom-fab:active { transform: scale(0.92); }
+.cfw-scroll-badge {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--tg-accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(36, 129, 204, 0.35);
+}
+
+/* 气泡内文件按钮（浅色/深色高对比适配） */
+.cfw-bubble-file-btn {
+  margin: 3px 0;
+  background: rgba(15, 23, 42, 0.08);
+  color: inherit;
+  border: 0;
+}
+.cfw-msg-row.me .cfw-bubble-file-btn { background: rgba(255, 255, 255, 0.16); }
+.dark .cfw-bubble-file-btn,
+body[data-theme="deep"] .cfw-bubble-file-btn { background: rgba(255, 255, 255, 0.11); }
+.dark .cfw-msg-row.me .cfw-bubble-file-btn,
+body[data-theme="deep"] .cfw-msg-row.me .cfw-bubble-file-btn { background: rgba(255, 255, 255, 0.18); }
+
+/* 列表在线绿点 + 草稿 / 正在输入预览 */
+.cfw-avatar-wrap {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.cfw-avatar-online-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--tg-online);
+  border: 2.5px solid var(--tg-surface);
+  pointer-events: none;
+}
+.cfw-chat-row.pinned .cfw-avatar-online-dot { border-color: var(--tg-pinned-bg); }
+.cfw-chat-row.selected .cfw-avatar-online-dot { border-color: var(--tg-selected-row); }
+.cfw-row-draft {
+  color: var(--tg-danger);
+  font-weight: 600;
+  margin-right: 4px;
+}
+.cfw-row-typing {
+  color: var(--tg-accent-ink);
+  font-weight: 500;
+}
+
+/* 录音脉冲条 + 计时器 + 取消按钮 */
+.cfw-composer-pill.recording {
+  border-color: rgba(239, 68, 68, 0.42);
+  padding: 2px 6px 2px 12px;
+}
+.cfw-voice-rec-bar {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cfw-voice-rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex: none;
+  animation: cfw-pulse 1.1s infinite;
+}
+.cfw-voice-rec-time {
+  font-size: 14.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--tg-ink);
+  flex: none;
+}
+.cfw-voice-rec-hint {
+  font-size: 12.5px;
+  color: var(--tg-muted);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cfw-voice-cancel-btn {
+  position: relative;
+  border: 0;
+  background: var(--tg-danger-soft);
+  color: var(--tg-danger);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex: none;
+  transition: transform 0.12s, opacity 0.12s;
+}
+.cfw-voice-cancel-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  height: 100%;
+}
+.cfw-voice-cancel-btn:active { transform: scale(0.94); opacity: 0.8; }
+
+/* 精简网络重连条 & 待发队列条 */
+@keyframes cfwSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.cfw-spin { animation: cfwSpin 1.1s linear infinite; }
+.cfw-net-strip {
+  position: relative;
+  z-index: 9;
+  flex: none;
+  width: 100%;
+  border: 0;
+  border-bottom: 0.5px solid var(--tg-sep);
+  padding: 7px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  transition: opacity 0.12s;
+}
+.cfw-net-strip:active { opacity: 0.78; }
+.cfw-net-strip.offline,
+.cfw-net-strip.disconnected {
+  background: var(--tg-danger-soft);
+  color: var(--tg-danger);
+}
+.dark .cfw-net-strip.connecting,
+body[data-theme="deep"] .cfw-net-strip.connecting {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+.cfw-outbox-strip {
+  position: relative;
+  z-index: 9;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--tg-surface);
+  border-bottom: 0.5px solid var(--tg-sep);
+  font-size: 12px;
+  color: var(--tg-muted);
+}
+.cfw-outbox-retry-btn {
+  position: relative;
+  border: 0;
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent-ink);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex: none;
+}
+.cfw-outbox-retry-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  height: 100%;
+}
+.cfw-outbox-retry-btn:active { opacity: 0.78; }
+
+/* 图片灯箱手势容器与 44x44 关闭按钮 */
+.cfw-lightbox {
+  z-index: 13500;
+  touch-action: none;
+  overscroll-behavior: contain;
+  user-select: none;
+}
+.cfw-lightbox-close {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  right: 12px;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+.cfw-lightbox-img {
+  max-width: 94vw;
+  max-height: 80dvh;
+  border-radius: 14px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  touch-action: none;
+  user-select: none;
+  will-change: transform;
+  -webkit-user-drag: none;
+}
+
+/* 44px 触控热区扩展（不改变视觉尺寸，确保移动端小按钮单手易点） */
+.cfw-icon-btn,
+.cfw-search-clear-btn,
+.cfw-react-pill,
+.cfw-back-btn,
+.cfw-gear-btn {
+  position: relative;
+}
+.cfw-icon-btn::after,
+.cfw-search-clear-btn::after,
+.cfw-sticker-del::after,
+.cfw-react-pill::after,
+.cfw-back-btn::after,
+.cfw-gear-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  height: 100%;
+}
+.cfw-emoji-grid .cfw-icon-btn::after {
+  min-width: 100%;
+}

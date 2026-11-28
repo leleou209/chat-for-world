@@ -7,6 +7,22 @@
 
 ### 2026-11-28
 
+- **建构 166 · 双端使用体验专员 16 项高频体感打磨（多行草稿与中文输入法防误发、防抢滚动回底胶囊、断线/离线队列横幅、灯箱缩放手势与安卓返回键修复、录音实时计时取消、通话防吞点击与深海夜航对比度升级）**（局部验证）
+  - **2 路体验审计专员 + 2 路体验工程专员并行实施（桌面端 8 项 + 移动端/安卓 8 项，零破坏全部安全/术语/隐私/抗风险门禁）**：
+  - **桌面端体验升级（`client/renderer/{index.html,css/app.css,js/{app,call}.js}`）**：
+    - `#msgInput` 升级为自适应多行 `<textarea>`（`Enter` 发送、`Shift+Enter` 换行、`isComposing`/`keyCode===229` 彻底根治中文拼音输入法误发），新增分会话草稿持久化与会话列表 `[草稿]` 预览，剪贴板贴图支持 `clipboardData.files` 兜底。
+    - 聊天区改为智能保持阅读位置（`scrollMode: 'preserve' | 'bottom' | 'incoming'`）并新增浮动「回到底部 + 未读计数」胶囊 `#scrollBottomBtn`，不再在翻历史时被回执/进度/新消息强拽回底。
+    - 新增非侵入式 `#chatStatusBanner`（服务器重连 + 一键立即重连、对方离线 + 本地队列待发条数），`#chromeMeta` 改为更清晰的「已连 · 加密中继」，补全 `#peerBadge`/`.e2e` 悬停解释，暖琥珀色高亮待发送回执 `.receipt.blocked`。
+    - 图片灯箱升级支持滚轮/双击/按钮缩放、放大拖拽、左右画廊切图、`保存` 与 `Esc`/点击遮罩关闭（点图不误关，全部 URL 过 `safeMediaUrl()`）；录音新增 `#voiceRecBar` 实时计时、5 柱动态波纹、取消重录与 120s 自动保护。
+    - 新增 `Ctrl/Cmd+K` 快速搜会话、`Ctrl/Cmd+F` 搜当前聊天、分层 `Esc` 关闭栈（修复 `#m-prompt` 泄漏）、安全 `<mark class="chat-hit">` 关键词高亮与不销毁 `#fileSearchInput` 的中文 IME 友好搜索。
+    - `.mbub { display: flow-root }` 修复文件/语音气泡时间戳掉出底框；宽屏悬浮操作条侧挂防遮挡；同日 >15 分钟插 `.msg-time-gap`；Toast 改为最多 3 条堆叠去重；优化深海夜航 WCAG 对比度；修复 `call.js` 每秒重写 `#cfwCallBar.innerHTML` 导致跨秒点击失效的真实 Bug。
+  - **移动端 / 安卓体验升级（`mobile-ui/src/{store.js,App.vue,components/{ChatDetailPane,ChatSessionList,ModalsLayer,SpaceView}.vue,styles/theme.css}`、`mobile/{app,call}.js`）**：
+    - 聊天区新增智能回底浮动按钮 `.cfw-scroll-bottom-fab`（带未读徽标）与 `ResizeObserver` 软键盘/表情抽屉贴底保持，翻历史不再被新消息强拽。
+    - 新增 `uiStore.drafts` 分会话草稿持久化、返回/切会话自动重置搜索与抽屉状态、列表 `[草稿]` 与 `正在输入…` 实时预览、点输入栏/空白区自动收起表情抽屉（保留连续点选多表情）。
+    - 新增录音实时 `mm:ss` 计时脉冲条与一键 `取消`（`cancelMobileVoiceRecord`）；顶栏与聊天页内均新增 1-tap 断网重连条 `.cfw-net-strip` 及待发队列 `.cfw-outbox-strip`（带「重试」）。
+    - 图片灯箱补全双指缩放（`1–4x`）、单指平移、下拉关闭、双击缩放与 `44px` 关闭键，并修复 `id="imgLightbox"` 与 `closeMobileImageLightbox` 同步，彻底修复安卓实体返回键无法关闭大图的 Bug。
+    - 修复 `mobile/call.js` 每秒重写按钮栏吞点击 Bug 并增加前置镜头自拍镜像与按压反馈；全量热区扩展至 `>=44px`、对齐日/夜气泡尾巴色缝、提升深海夜航对比度与暗色文件胶囊可读性、仅对最新一条气泡播放入场弹性动画并补齐气泡按压反馈、在线绿点与空态快捷刷新。
+
 - **建构 165 · 全栈抗风险与工程健壮性加固 + 自动化抗风险门禁（`scripts/check-resilience.mjs` 接入统一构建链 + 双线上服热更 + 新加坡 `coturn` 证书自动续签）**（局部验证）
   - **4 路独立子 Agent 交叉抗风险审计落盘落地**：针对安全红队、网络混沌/SRE、数据完整性/灾备、逆向架构与隐私边界 4 路审查发现的全部 P0/P1 工程健壮性隐患，一次性闭环并固化为可自动回归的构建门禁。
   - **服务端健壮性与安全防线（`server/src/{auth,dos,worker,federation}.js`、`server/node-server.mjs`、`server/node-storage.mjs`、`mobile-gateway/_worker.js`）**：

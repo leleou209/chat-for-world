@@ -11,6 +11,19 @@
       :status-class="statusClass"
     />
 
+    <!-- 精简一键重连网络条（仅离线 / 连接中 / 断开时显示） -->
+    <button
+      v-if="showGlobalNavbar && netBanner"
+      class="cfw-net-strip"
+      :class="netBanner.kind"
+      type="button"
+      @click="tapReconnect"
+    >
+      <WifiOff v-if="netBanner.kind !== 'connecting'" :size="14" style="flex:none" />
+      <RefreshCw v-else :size="14" class="cfw-spin" style="flex:none" />
+      <span>{{ netBanner.text }}</span>
+    </button>
+
     <!-- 主内容区（零延迟瞬时挂载 + 丝滑入场动效） -->
     <main id="main" class="cfw-main" :class="{ 'no-scroll': isChatScrollLocked }">
       <WelcomeView v-if="!isAuth" />
@@ -55,7 +68,8 @@
 
 <script setup>
 import { computed, watchEffect } from 'vue';
-import { clearUiToast, eng, uiStore } from './store';
+import { RefreshCw, WifiOff } from 'lucide-vue-next';
+import { bumpUI, clearUiToast, eng, uiStore } from './store';
 import TopBar from './components/TopBar.vue';
 import BottomTabBar from './components/BottomTabBar.vue';
 import WelcomeView from './components/WelcomeView.vue';
@@ -132,4 +146,27 @@ const totalUnread = computed(() => {
   void uiStore.tick;
   return Object.values(state.value.sessions || {}).reduce((sum, s) => sum + (Number(s?.unread) || 0), 0);
 });
+
+const netBanner = computed(() => {
+  void uiStore.tick;
+  if (!isAuth.value) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { kind: 'offline', text: '网络已离线 · 点此重试连接' };
+  }
+  if (isLocal.value || !state.value.me?.code) return null;
+  if (wsState.value.open) return null;
+  if (wsState.value.connecting) return { kind: 'connecting', text: '正在连接云端服务器…' };
+  return { kind: 'disconnected', text: '云端连接已断开 · 点此一键重连' };
+});
+
+function tapReconnect() {
+  const e = eng();
+  if (e && typeof e.reconnectMobileNetwork === 'function') {
+    e.reconnectMobileNetwork();
+    e.showToast('正在尝试重新连接…');
+  } else {
+    window.MobileNet?.resume?.();
+  }
+  bumpUI();
+}
 </script>

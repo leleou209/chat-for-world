@@ -41,6 +41,7 @@
         @touchstart.passive="onSwipeStart($event, f.id)"
         @touchmove.passive="onSwipeMove($event, f.id)"
         @touchend.passive="onSwipeEnd(f.id)"
+        @touchcancel.passive="onSwipeEnd(f.id)"
       >
         <div class="cfw-swipe-actions">
           <button class="cfw-swipe-act pin" type="button" @click.stop="pinChat(f.id)">
@@ -59,9 +60,12 @@
           :data-chat="f.id"
           @click="onRowClick(f.id)"
         >
-          <div class="cfw-avatar chat-lg" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
-            <img v-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
-            <span v-else>{{ initialOf(displayName(f)) }}</span>
+          <div class="cfw-avatar-wrap">
+            <div class="cfw-avatar chat-lg" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
+              <img v-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+              <span v-else>{{ initialOf(displayName(f)) }}</span>
+            </div>
+            <span v-if="f.online && !f.group" class="cfw-avatar-online-dot" aria-hidden="true"></span>
           </div>
 
           <div class="cfw-row-main">
@@ -74,7 +78,9 @@
             </div>
 
             <div class="cfw-row-sub">
-              <span class="cfw-ellipsis" style="flex:1">{{ sessionOf(f.id).last || '' }}</span>
+              <span v-if="f.typing" class="cfw-ellipsis cfw-row-typing" style="flex:1">正在输入…</span>
+              <span v-else-if="draftOf(f.id)" class="cfw-ellipsis" style="flex:1"><span class="cfw-row-draft">[草稿]</span>{{ draftOf(f.id) }}</span>
+              <span v-else class="cfw-ellipsis" style="flex:1">{{ sessionOf(f.id).last || '' }}</span>
               <span v-if="sessionOf(f.id).unread" class="cfw-unread-pill">
                 {{ sessionOf(f.id).unread > 99 ? '99+' : sessionOf(f.id).unread }}
               </span>
@@ -174,6 +180,10 @@ function onRowClick(id) {
 function pinChat(id) { openSwipeId.value = null; eng()?.toggleMobilePin(id); }
 function clearChat(id) { openSwipeId.value = null; eng()?.clearChatSession(id); }
 function sessionOf(id) { return state.value.sessions[id] || {}; }
+function draftOf(id) {
+  const wsId = state.value.activeWsId || 'local';
+  return String(uiStore.drafts?.[`${wsId}:${id}`] || '').trim();
+}
 function displayName(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }
 function initialOf(n) { return String(n || '?').trim().slice(0, 1).toUpperCase(); }
 function openSearch() { eng()?.openSearch(); }

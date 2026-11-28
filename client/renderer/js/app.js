@@ -237,22 +237,39 @@ let desktopFileFolderFilter='all';
 const DESK_FOLDERS_KEY='cfw-desk-folders-v1';
 let desktopFolderState=(()=>{try{const raw=JSON.parse(localStorage.getItem(DESK_FOLDERS_KEY)||'{}');return {folders:Array.isArray(raw.folders)?raw.folders:[],map:raw.map&&typeof raw.map==='object'?raw.map:{}};}catch{return {folders:[],map:{}};}})();
 function saveDesktopFolderState(){try{localStorage.setItem(DESK_FOLDERS_KEY,JSON.stringify(desktopFolderState));}catch{}}
-let __toastTimer=null;
+let __lastToastMsg='',__lastToastAt=0;
 function toast(msg,type){
   const box=$('toasts');if(!box)return;
-  clearTimeout(__toastTimer);
-  box.innerHTML='';
+  const text=String(msg??'').trim();
+  if(!text)return;
+  const now=Date.now();
+  if(text===__lastToastMsg&&now-__lastToastAt<1500)return;
+  __lastToastMsg=text;__lastToastAt=now;
+  const live=Array.from(box.querySelectorAll('.toast:not(.leaving)'));
+  while(live.length>=3){const oldest=live.shift();oldest.remove();}
   const t=document.createElement('div');
   t.className='toast'+(type?' '+type:'');
-  t.textContent=msg;
+  t.textContent=text;
   box.appendChild(t);
-  __toastTimer=setTimeout(()=>{t.remove();},2600);
+  const dur=type==='err'?3400:2600;
+  setTimeout(()=>{t.classList.add('leaving');setTimeout(()=>{t.remove();},220);},dur);
 }
 function copyText(t){if(!t){toast('暂无可复制的内容','err');return}
   const fb=()=>{const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('已复制')}catch(e){toast('复制失败，请手动复制','err')}ta.remove()};
   if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(()=>toast('已复制'),fb)}else fb()}
-function openModal(id){$(id).classList.remove('hidden')}
-function closeModal(id){$(id).classList.add('hidden')}
+const __desktopModalStack=[];
+function openModal(id){
+  const el=$(id);if(!el)return;
+  el.classList.remove('hidden');
+  const idx=__desktopModalStack.indexOf(id);
+  if(idx>=0)__desktopModalStack.splice(idx,1);
+  __desktopModalStack.push(id);
+}
+function closeModal(id){
+  const el=$(id);if(el)el.classList.add('hidden');
+  const idx=__desktopModalStack.indexOf(id);
+  if(idx>=0)__desktopModalStack.splice(idx,1);
+}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function safeMediaUrl(raw){
   const s=String(raw||'').trim();
@@ -462,7 +479,7 @@ function wireDesktopNetHooks(){
   NET.hooks.onSpace=netOnSpace;
   NET.hooks.onSpaceReq=netOnSpaceReq;
   NET.hooks.onCallSignal=(fp,d)=>{ if(window.CFWCall)window.CFWCall.onSignal(fp,d); };
-  NET.hooks.onServerState=()=>{ renderWorkspaceRail(); };
+  NET.hooks.onServerState=()=>{ renderWorkspaceRail(); renderChatStatusBanner(); };
   if(window.CFWCall){
     window.CFWCall.configure({
       sendSignal:(fp,d)=>NET.sendCallSignal(fp,d),
@@ -475,10 +492,10 @@ function wireDesktopNetHooks(){
         const f=friends.find(x=>x.fp===fp); if(!f)return;
         const sid=friendId(f), s=sessions[sid]||(sessions[sid]={unread:0,lastT:Date.now(),msgs:[]});
         const label=(info.mode==='video'?'📹 视频通话':'📞 语音通话')+(info.durationSec?` · ${Math.floor(info.durationSec/60)}:${String(info.durationSec%60).padStart(2,'0')}`:` · ${info.outcome==='rejected'?'已拒接':'已结束'}`);
-        s.msgs.push({who:'me',text:label,t:nowT(),mid:'call:'+Date.now(),read:true,receipt:'read'});
+        s.msgs.push({who:'me',text:label,t:nowT(),ts:Date.now(),mid:'call:'+Date.now(),read:true,receipt:'read'});
         s.lastT=Date.now();
         persistState();
-        if(current===sid)renderMessages();
+        if(current===sid)renderMessages({scrollMode:'bottom'});
         renderSessions();
       }
     });
@@ -630,7 +647,7 @@ function renderWorkspaceRail(){
     nameEl.textContent=isLocal?(me.localNick||me.nick||'本地账户'):(activeWs.cloudNick||activeWs.serverName||'云端账户');
   }
   if(metaEl&&activeWs){
-    metaEl.textContent=isLocal?'本地账户 · 仅 P2P 直连':`${activeWs.serverName} · ${me.code?(wsOpen?'已连 · 仅中继':'连接中…'):'未连通'}`;
+    metaEl.textContent=isLocal?'本地账户 · 仅 P2P':`${activeWs.serverName} · ${me.code?(wsOpen?'已连 · 加密中继':'连接中…'):'未连通'}`;
   }
   if(dotEl){
     dotEl.classList.toggle('ok',isLocal||!!(me.code&&wsOpen));
@@ -639,19 +656,26 @@ function renderWorkspaceRail(){
   if(avEl&&activeWs&&activeWs.space){
     setAvatar(avEl,activeWs.space);
   }
+  renderChatStatusBanner();
 }
 function switchDesktopWorkspace(targetId){
   const st=ensureWsStore();if(!st||!st.workspaces[targetId])return;
   if(st.activeId===targetId){renderWorkspaceRail();return;}
+  if(desktopVoiceRec&&desktopVoiceRec.state==='recording')cancelDesktopVoiceRecord();
+  if(current&&sessions[current])saveDesktopSessionDraft(current);
   snapshotActiveWorkspace();
   const next=CFWWorkspaces.switchWorkspace(st,targetId);
   friends=next.friends;
   sessions=next.sessions;
   if(me&&next.space)me.space=next.space;
   current=null;contactsTarget=null;spaceTarget='me';filesFilter='all';desktopFileFolderFilter='all';desktopFileSearch='';desktopSessionSearch='';deviceCache=[];
-  closeChromeAcctMenu();closeContactMoreMenu();hidePeerCard();
+  chatPinnedToBottom=true;chatScrollUnread=0;
+  closeChromeAcctMenu();closeContactMoreMenu();hidePeerCard();toggleDesktopChatSearch(false);
   const sInp=$('sessionSearchInput');if(sInp)sInp.value='';
+  const msgInp=$('msgInput');if(msgInp){msgInp.value='';resizeDesktopMsgInput();}
   clearDesktopReply();
+  updateScrollBottomBtn();
+  renderChatStatusBanner();
   if(next.kind==='local'){
     me.cur=-1;me.code=null;me.credentialCode=null;me.vc='';me.bootstrapped=false;
     // P0-C：如果本地账户已有放行好友，保留其来源信令通道以便完成 P2P 握手与 id-exchange（不发心跳不自举）；纯本地零好友则停服
@@ -710,13 +734,95 @@ function rcpt(m){
   if(m.read||m.receipt==='read')return '<span class="receipt read" title="对方已读"><svg class="ic"><use href="#i-checks"/></svg></span>';
   return '<span class="receipt sent" title="对方已接收，尚未阅读"><svg class="ic"><use href="#i-check"/></svg></span>';
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal:not(.hidden)').forEach(m=>m.classList.add('hidden'));$('devPanel')?.classList.remove('open');hideContextMenu();hidePeerCard();closeChromeAcctMenu();closeContactMoreMenu();toggleDesktopStickerPicker(false);}});
+let __modalBackdropDown=null;
+document.addEventListener('mousedown',e=>{
+  __modalBackdropDown=(e.target&&e.target.classList&&e.target.classList.contains('modal'))?e.target:null;
+});
 document.addEventListener('click',e=>{
-  if(!e.target.closest('.pcard,#peerName,#peerHeadAv,.mav,#contactContext'))hidePeerCard();
+  if(__modalBackdropDown&&e.target===__modalBackdropDown&&e.target.classList.contains('modal')){
+    const id=e.target.id;
+    __modalBackdropDown=null;
+    if(id==='m-prompt')resolveInAppPrompt(null);
+    else if(id==='m-group-invite')dismissGroupInvite();
+    else closeModal(id);
+    return;
+  }
+  __modalBackdropDown=null;
+  if(!e.target.closest('.pcard,#peerName,#peerHeadAv,#peerE2eBtn,.e2e,.mav,#contactContext'))hidePeerCard();
   if(!e.target.closest('.me-pop,.me-id'))closeMePop();
   if(!e.target.closest('#chromeAcctMenu,#chromeAcctBtn'))closeChromeAcctMenu();
   if(!e.target.closest('#contactMoreMenu,#contactMoreBtn'))closeContactMoreMenu();
   if(!e.target.closest('#contactContext,.sess,.contact-card'))hideContextMenu();
+});
+document.addEventListener('keydown',e=>{
+  const mod=(e.ctrlKey||e.metaKey)&&!e.altKey;
+  if(mod&&e.key.toLowerCase()==='k'){
+    if(!me)return;
+    e.preventDefault();
+    if(currentPage!=='chat')showPage('chat');
+    const sInp=$('sessionSearchInput');
+    if(sInp){sInp.focus();sInp.select();}
+    return;
+  }
+  if(mod&&e.key.toLowerCase()==='f'){
+    if(me&&currentPage==='chat'&&current){
+      e.preventDefault();
+      toggleDesktopChatSearch(true);
+    }
+    return;
+  }
+  if(deskLightbox.open){
+    if(e.key==='Escape'){e.preventDefault();closeImageLightbox();return;}
+    if(e.key==='ArrowLeft'){e.preventDefault();stepImageLightbox(-1);return;}
+    if(e.key==='ArrowRight'){e.preventDefault();stepImageLightbox(1);return;}
+    if(e.key==='+'||e.key==='='){e.preventDefault();zoomImageLightbox(0.25);return;}
+    if(e.key==='-'){e.preventDefault();zoomImageLightbox(-0.25);return;}
+    if(e.key==='0'){e.preventDefault();resetImageLightboxZoom();return;}
+    return;
+  }
+  if(e.key==='Escape'){
+    const lb=document.getElementById('imgLightbox');
+    if(lb&&lb.classList.contains('open')){e.preventDefault();closeImageLightbox();return;}
+    const promptModal=$('m-prompt');
+    if(promptModal&&!promptModal.classList.contains('hidden')){e.preventDefault();resolveInAppPrompt(null);return;}
+    const openModals=Array.from(document.querySelectorAll('.modal:not(.hidden)'));
+    if(openModals.length){
+      e.preventDefault();
+      let topId=null;
+      for(let i=__desktopModalStack.length-1;i>=0;i--){
+        const cand=$(__desktopModalStack[i]);
+        if(cand&&!cand.classList.contains('hidden')){topId=__desktopModalStack[i];break;}
+      }
+      const topEl=topId?$(topId):openModals[openModals.length-1];
+      if(topEl){
+        if(topEl.id==='m-group-invite')dismissGroupInvite();
+        else closeModal(topEl.id);
+      }
+      return;
+    }
+    const popChecks=[
+      ()=>$('deskStickerPop')&&!$('deskStickerPop').classList.contains('hidden')&&(toggleDesktopStickerPicker(false),true),
+      ()=>$('chromeAcctMenu')&&!$('chromeAcctMenu').classList.contains('hidden')&&(closeChromeAcctMenu(),true),
+      ()=>$('contactMoreMenu')&&!$('contactMoreMenu').classList.contains('hidden')&&(closeContactMoreMenu(),true),
+      ()=>$('contactContext')&&!$('contactContext').classList.contains('hidden')&&(hideContextMenu(),true),
+      ()=>$('peerCard')&&!$('peerCard').classList.contains('hidden')&&(hidePeerCard(),true),
+      ()=>$('mePop')&&!$('mePop').classList.contains('hidden')&&(closeMePop(),true),
+      ()=>$('devPanel')&&$('devPanel').classList.contains('open')&&($('devPanel').classList.remove('open'),true)
+    ];
+    for(const fn of popChecks){if(fn()){e.preventDefault();return;}}
+    const searchBar=$('chatSearchBar');
+    if(searchBar&&!searchBar.classList.contains('hidden')){e.preventDefault();toggleDesktopChatSearch(false);return;}
+    const replyStrip=$('replyStrip');
+    if(replyStrip&&!replyStrip.classList.contains('hidden')){e.preventDefault();clearDesktopReply();return;}
+    const sessInp=$('sessionSearchInput');
+    if(sessInp&&(document.activeElement===sessInp||sessInp.value)){
+      e.preventDefault();
+      sessInp.value='';
+      filterDesktopSessions('');
+      sessInp.blur();
+      return;
+    }
+  }
 });
 window.addEventListener('resize',hideContextMenu);
 
@@ -891,9 +997,13 @@ function renderSessions(){
   sorted.forEach(n=>{
     const s=sessions[n],f=friend(n),label=f?f.name:n;
     const lastMsg=s.msgs&&s.msgs.length?s.msgs[s.msgs.length-1]:null;
-    const prevTxt=lastMsg?(lastMsg.who==='me'?'我：':'')+esc(lastMsg.recall?'此消息已撤回':(lastMsg.text||(lastMsg.stickerId||lastMsg.sticker?'[表情包]':lastMsg.img?'[图片]':lastMsg.audio?'[语音]':lastMsg.file?'[文件]':''))):'（暂无消息）';
+    const draftStr=(current!==n&&s.draft&&String(s.draft).trim())?String(s.draft).trim().replace(/\s+/g,' '):'';
+    const prevTxt=draftStr
+      ?('<span class="sess-draft">[草稿] </span>'+esc(draftStr))
+      :(lastMsg?(lastMsg.who==='me'?'我：':'')+esc(lastMsg.recall?'此消息已撤回':(lastMsg.text||(lastMsg.stickerId||lastMsg.sticker?'[表情包]':lastMsg.img?'[图片]':lastMsg.audio?'[语音]':lastMsg.file?'[文件]':''))):'（暂无消息）');
     const d=document.createElement('div');
     d.className='sess'+(s.pinned?' pinned':'')+(current===n?' active':'');
+    d.dataset.sid=n;
     d.innerHTML=`<div class="av-wrap"><div class="avatar">${avatarHTML(f||{},label)}</div>${f&&f.online?'<span class="av-online" title="在线"></span>':''}</div>
       <div class="meta">
         <div class="n"><b>${esc(label)}${f&&f.muted?'<svg class="ic sess-mute" title="已免打扰"><use href="#i-bell-off"/></svg>':''}</b><span>${lastMsg&&lastMsg.t?esc(lastMsg.t):''}</span></div>
@@ -1165,10 +1275,7 @@ function setDesktopFileView(mode){desktopFileView=mode==='grid'?'grid':'list';re
 function setDesktopFolderFilter(fid){desktopFileFolderFilter=fid||'all';renderFilesPage();}
 function setDesktopFileSearch(val){
   desktopFileSearch=String(val||'');
-  const prev=$('fileSearchInput'),pos=prev?prev.selectionStart:null;
-  renderFilesPage();
-  const next=$('fileSearchInput');
-  if(next){next.focus();if(pos!=null)try{next.setSelectionRange(pos,pos);}catch{}}
+  renderFilesPage({resultsOnly:true});
 }
 async function createDesktopFolder(){
   const name=await openInAppPrompt('新建自定义文件夹名称','');
@@ -1276,7 +1383,7 @@ function pullDesktopFileAttachment(wsId,key,fileId){
   }
   requestAttachmentPull(key,fileId);
 }
-function renderFilesPage(){
+function renderFilesPage({resultsOnly=false}={}){
   const body=$('filesPageBody');if(!body||!me)return;
   filesFilter=normalizeFilesFilter(filesFilter);
   const ws=activeWorkspace(),isLocal=!ws||ws.kind==='local';
@@ -1294,8 +1401,9 @@ function renderFilesPage(){
     +`<button type="button" class="file-folder-chip add-btn" onclick="createDesktopFolder()"><svg class="ic"><use href="#i-folder-plus"/></svg>新建文件夹</button>`;
   const renderActions=r=>{
     const state=r.transferState;
-    const dl=r.data&&!r.pending
-      ?'<a class="file-action" href="'+r.data+'" download="'+esc(r.name)+'" title="保存到本地"><svg class="ic"><use href="#i-download"/></svg></a>'
+    const safeDl=r.data?safeDownloadUrl(r.data):'';
+    const dl=safeDl&&!r.pending
+      ?'<a class="file-action" href="'+esc(safeDl)+'" download="'+esc(r.name)+'" title="保存到本地"><svg class="ic"><use href="#i-download"/></svg></a>'
       :(r.kind==='download'&&r.fileId&&(state==='ready'||state==='failed')
         ?'<button class="file-action" type="button" title="点击下载" onclick="pullDesktopFileAttachment(\''+esc(r.workspaceId||'')+'\',\''+esc(r.key)+'\',\''+esc(r.fileId)+'\')"><svg class="ic"><use href="#i-download"/></svg></button>'
         :'<button class="file-action" type="button" title="等待上传者在线" onclick="toast(\'等待上传者在线后开始传输\')"><svg class="ic"><use href="#i-download"/></svg></button>');
@@ -1307,37 +1415,53 @@ function renderFilesPage(){
     ?'<div class="file-grid">'+visible.map(r=>{
       const status=desktopFileStatusText(r);
       const fldName=r.folderId&&folderMapById[r.folderId];
-      const thumbHtml=r.thumb?'<img src="'+esc(r.thumb)+'" alt="'+esc(r.name)+'" onclick="showImageLightbox(\''+esc(r.thumb)+'\')">':'<svg class="ic"><use href="#i-'+(r.mediaType==='video'?'video':'clip')+'"/></svg>';
+      const safeThumb=safeMediaUrl(r.thumb);
+      const thumbHtml=safeThumb?'<img src="'+esc(safeThumb)+'" alt="'+esc(r.name)+'" onclick="showImageLightbox(\''+esc(safeThumb)+'\',{name:\''+esc(r.name)+'\'})">':'<svg class="ic"><use href="#i-'+(r.mediaType==='video'?'video':'clip')+'"/></svg>';
       return `<div class="file-grid-card"><div class="file-grid-thumb">${thumbHtml}</div><div class="file-grid-body"><div class="file-grid-name" title="${esc(r.name)}">${esc(r.name)}</div><div class="file-grid-sub">${esc(r.label)} · ${esc(r.size)}</div><div class="file-tag-row" style="margin-left:0">${isLocal&&r.wsTag?'<span class="file-ws-tag">'+esc(r.wsTag)+'</span>':''}${fldName?'<span class="file-folder-tag">'+esc(fldName)+'</span>':''}</div>${fileProgressBar(r)}<div class="file-grid-foot"><span class="status ${r.pending||r.transferState==='failed'?'wait':''}">${esc(status)}</span><span class="file-grid-acts">${renderActions(r)}</span></div></div></div>`;
     }).join('')+'</div>'
     :visible.map(r=>{
       const status=desktopFileStatusText(r);
       const fldName=r.folderId&&folderMapById[r.folderId];
-      const leading=r.thumb?'<img class="file-row-thumb" src="'+esc(r.thumb)+'" alt="" onclick="showImageLightbox(\''+esc(r.thumb)+'\')">':'<div class="file-icon"><svg class="ic"><use href="#i-'+(r.mediaType==='video'?'video':r.image?'img':'clip')+'"/></svg></div>';
+      const safeThumb=safeMediaUrl(r.thumb);
+      const leading=safeThumb?'<img class="file-row-thumb" src="'+esc(safeThumb)+'" alt="" onclick="showImageLightbox(\''+esc(safeThumb)+'\',{name:\''+esc(r.name)+'\'})">':'<div class="file-icon"><svg class="ic"><use href="#i-'+(r.mediaType==='video'?'video':r.image?'img':'clip')+'"/></svg></div>';
       return `<div class="file-row">${leading}<div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}<span class="file-tag-row">${isLocal&&r.wsTag?'<span class="file-ws-tag">'+esc(r.wsTag)+'</span>':''}${fldName?'<span class="file-folder-tag">'+esc(fldName)+'</span>':''}</span></div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}</div>${fileProgressBar(r)}</div><span class="status ${r.pending||r.transferState==='failed'?'wait':''}">${esc(status)}</span>${renderActions(r)}</div>`;
     }).join('')
   ):'<div class="hint mut" style="margin-top:14px">这个分类或文件夹下还没有文件。可以在聊天窗口底部发送图片或附件。</div>';
-  body.innerHTML=`<div class="detail-page file-detail-page" style="max-width:960px">
-    <div class="workspace-main-head">
-      <div>
-        <div class="workspace-main-title">${esc(title)}</div>
-        <div class="workspace-main-sub">P2P 加密直传 · 文件本体仅存本机，绝不经云端落盘。</div>
+  if(!$('filesResultsContainer')){
+    body.innerHTML=`<div class="detail-page file-detail-page" style="max-width:960px">
+      <div class="workspace-main-head">
+        <div>
+          <div class="workspace-main-title" id="filesMainTitle"></div>
+          <div class="workspace-main-sub">P2P 加密直传 · 文件本体仅存本机，绝不经云端落盘。</div>
+        </div>
+        <span class="file-scope-banner" id="filesScopeBanner"></span>
       </div>
-      <span class="file-scope-banner"><svg class="ic"><use href="#i-lock"/></svg>${isLocal?'本地全局文件库（跨全部账户）':'当前云端文件库（严格隔离）'}</span>
-    </div>
-    <div class="file-toolbar">
-      <div class="file-search-box"><svg class="ic"><use href="#i-search"/></svg><input id="fileSearchInput" value="${esc(desktopFileSearch)}" placeholder="按文件名或会话名称筛选…" oninput="setDesktopFileSearch(this.value)"></div>
-      <div class="file-view-toggle" role="group" aria-label="视图切换">
-        <button type="button" class="file-view-btn${desktopFileView==='list'?' sel':''}" title="列表视图" onclick="setDesktopFileView('list')"><svg class="ic"><use href="#i-list"/></svg></button>
-        <button type="button" class="file-view-btn${desktopFileView==='grid'?' sel':''}" title="网格相册视图" onclick="setDesktopFileView('grid')"><svg class="ic"><use href="#i-grid"/></svg></button>
+      <div class="file-toolbar">
+        <div class="file-search-box"><svg class="ic"><use href="#i-search"/></svg><input id="fileSearchInput" placeholder="按文件名或会话名称筛选…" oninput="setDesktopFileSearch(this.value)"></div>
+        <div class="file-view-toggle" role="group" aria-label="视图切换">
+          <button type="button" id="fileViewListBtn" class="file-view-btn" title="列表视图" onclick="setDesktopFileView('list')"><svg class="ic"><use href="#i-list"/></svg></button>
+          <button type="button" id="fileViewGridBtn" class="file-view-btn" title="网格相册视图" onclick="setDesktopFileView('grid')"><svg class="ic"><use href="#i-grid"/></svg></button>
+        </div>
       </div>
-    </div>
-    <div class="file-folder-bar">${folderChips}</div>
-    <div class="file-policy"><svg class="ic"><use href="#i-upload"/></svg><span>我的共享一次只上传一个文件，其余申请排队。每个文件独立成为共享任务；并发人数 <input class="share-concurrency" type="number" min="1" step="1" inputmode="numeric" aria-label="共享并发人数" value="${shareConcurrency}" onchange="setShareConcurrency(this.value)"> 人</span></div>
-    ${itemsHtml}
-  </div>`;
-  renderFilesSidebar();
-  bindAttachmentTransferControls(body);
+      <div class="file-folder-bar" id="filesFolderBar"></div>
+      <div class="file-policy"><svg class="ic"><use href="#i-upload"/></svg><span>我的共享一次只上传一个文件，其余申请排队。每个文件独立成为共享任务；并发人数 <input id="filesShareConc" class="share-concurrency" type="number" min="1" step="1" inputmode="numeric" aria-label="共享并发人数" onchange="setShareConcurrency(this.value)"> 人</span></div>
+      <div id="filesResultsContainer"></div>
+    </div>`;
+  }
+  const titleEl=$('filesMainTitle');if(titleEl)titleEl.textContent=title;
+  const scopeEl=$('filesScopeBanner');if(scopeEl)scopeEl.innerHTML=`<svg class="ic"><use href="#i-lock"/></svg>${isLocal?'本地全局文件库（跨全部账户）':'当前云端文件库（严格隔离）'}`;
+  const searchEl=$('fileSearchInput');if(searchEl&&document.activeElement!==searchEl)searchEl.value=desktopFileSearch;
+  const listBtn=$('fileViewListBtn'),gridBtn=$('fileViewGridBtn');
+  if(listBtn)listBtn.classList.toggle('sel',desktopFileView==='list');
+  if(gridBtn)gridBtn.classList.toggle('sel',desktopFileView==='grid');
+  const folderBar=$('filesFolderBar');if(folderBar)folderBar.innerHTML=folderChips;
+  const concEl=$('filesShareConc');if(concEl&&document.activeElement!==concEl)concEl.value=String(shareConcurrency);
+  const resBox=$('filesResultsContainer');
+  if(resBox){
+    resBox.innerHTML=itemsHtml;
+    bindAttachmentTransferControls(resBox);
+  }
+  if(!resultsOnly)renderFilesSidebar();
 }
 
 async function syncOwnDeviceSessions(){
@@ -1475,17 +1599,130 @@ async function doBootstrap(){
 }
 
 /* ================= 会话与聊天 ================= */
+const DESKTOP_MSG_PLACEHOLDER='输入消息，Enter 发送，Shift+Enter 换行（支持 Ctrl+V 贴图）…';
 let __deskTypingSentAt=0;
 const __deskPeerTypingTimers={};
 const __deskPeerTypingState={};
+let chatPinnedToBottom=true;
+let chatScrollUnread=0;
+function resizeDesktopMsgInput(){
+  const el=$('msgInput');if(!el)return;
+  el.style.height='auto';
+  const maxH=132;
+  const h=Math.min(el.scrollHeight,maxH);
+  el.style.height=(h>0?h:36)+'px';
+  el.style.overflowY=el.scrollHeight>maxH?'auto':'hidden';
+}
+function saveDesktopSessionDraft(key){
+  if(!key||!sessions[key])return;
+  const inp=$('msgInput');
+  const val=inp?inp.value:'';
+  if(val&&val.trim())sessions[key].draft=val;
+  else delete sessions[key].draft;
+  if(window.__desktopReplyTo)sessions[key].replyDraft={...window.__desktopReplyTo};
+  else delete sessions[key].replyDraft;
+}
+function onDesktopMsgKeydown(e){
+  if(!e)return;
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){
+    e.preventDefault();
+    send();
+  }
+}
 function onDesktopMsgInput(){
+  resizeDesktopMsgInput();
   if(!current)return;
+  if(sessions[current]){
+    const val=$('msgInput')?.value||'';
+    if(val&&val.trim())sessions[current].draft=val;
+    else delete sessions[current].draft;
+  }
   const f=friend(current);
   if(!f||!f.real||f.group||!f.fp||!window.NET)return;
   const now=Date.now();
   if(now-__deskTypingSentAt<2500)return;
   __deskTypingSentAt=now;
   NET.sendTo(f.fp,{t:'typing'}).catch(()=>{});
+}
+function isMessagesAtBottom(box){
+  return !box||(box.scrollHeight-box.scrollTop-box.clientHeight<72);
+}
+function updateScrollBottomBtn(){
+  const btn=$('scrollBottomBtn'),badge=$('scrollBottomBadge');
+  if(!btn)return;
+  const show=!!(current&&!chatPinnedToBottom);
+  btn.classList.toggle('hidden',!show);
+  if(badge){
+    if(show&&chatScrollUnread>0){
+      badge.textContent=chatScrollUnread>99?'99+':String(chatScrollUnread);
+      badge.classList.remove('hidden');
+    }else{
+      badge.textContent='';
+      badge.classList.add('hidden');
+    }
+  }
+}
+function bindMessagesScroll(){
+  const box=$('messages');
+  if(!box||box._cfwScrollBound)return;
+  box._cfwScrollBound=true;
+  box.addEventListener('scroll',()=>{
+    const atBottom=isMessagesAtBottom(box);
+    chatPinnedToBottom=atBottom;
+    if(atBottom)chatScrollUnread=0;
+    updateScrollBottomBtn();
+  },{passive:true});
+}
+function scrollDesktopMessagesToBottom(){
+  const box=$('messages');if(!box)return;
+  chatPinnedToBottom=true;
+  chatScrollUnread=0;
+  box.scrollTo({top:box.scrollHeight,behavior:'smooth'});
+  updateScrollBottomBtn();
+}
+function renderChatStatusBanner(){
+  const el=$('chatStatusBanner');if(!el)return;
+  if(!current){el.classList.add('hidden');el.innerHTML='';return;}
+  const f=friend(current);
+  if(!f){el.classList.add('hidden');el.innerHTML='';return;}
+  const ws=activeWorkspace();
+  const isCloud=!!(ws&&ws.kind==='cloud');
+  const wsOpen=!!(window.NET&&NET.signalWs&&NET.signalWs.readyState===WebSocket.OPEN&&NET.relayWs&&NET.relayWs.readyState===WebSocket.OPEN);
+  const curWsId=(ws&&ws.id)||'local';
+  const queuedCount=(outbox||[]).filter(t=>t&&t.fp===f.fp&&(!t.wsId||t.wsId===curWsId)&&!t.paused).length;
+  const dcOpen=!!(window.NET&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
+  if(isCloud&&me&&me.code&&!wsOpen){
+    el.className='chat-status-banner warn';
+    el.innerHTML=`<span class="csb-text">服务器连接已断开，正在重连…${queuedCount?'（本地暂存 '+queuedCount+' 条待发）':''}</span><button type="button" class="csb-btn" onclick="if(window.NET&&NET.resume)NET.resume();toast('正在重新连接服务器…')">立即重连</button>`;
+    return;
+  }
+  if(!f.group&&!f.online&&!dcOpen){
+    el.className='chat-status-banner info';
+    const qTxt=queuedCount?`（本地队列 ${queuedCount} 条待发）`:'';
+    el.innerHTML=`<span class="csb-text">对方当前离线 · 消息将暂存本地队列，对方上线自动发送${esc(qTxt)}</span>`;
+    return;
+  }
+  el.classList.add('hidden');
+  el.innerHTML='';
+}
+function highlightChatText(rawText,query){
+  const text=String(rawText??'');
+  const q=String(query||'').trim();
+  if(!q)return esc(text);
+  const lower=text.toLowerCase(),ql=q.toLowerCase();
+  let out='',pos=0,idx;
+  while((idx=lower.indexOf(ql,pos))!==-1){
+    out+=esc(text.slice(pos,idx))+'<mark class="chat-hit">'+esc(text.slice(idx,idx+q.length))+'</mark>';
+    pos=idx+q.length;
+  }
+  out+=esc(text.slice(pos));
+  return out;
+}
+function formatGapTime(ts,fallback){
+  if(fallback&&fallback!=='—')return fallback;
+  if(!ts||!Number.isFinite(Number(ts)))return '';
+  const d=new Date(Number(ts));
+  return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
 }
 function desktopDateLabel(ts){
   if(!ts||!Number.isFinite(Number(ts)))return null;
@@ -1516,7 +1753,10 @@ function renderChatHeaderSub(){
 function openSession(n){
   const f=friend(n),key=sessionKey(n);
   if(!f||!sessions[key])return;
+  if(current&&current!==key&&sessions[current])saveDesktopSessionDraft(current);
   current=key;
+  chatPinnedToBottom=true;
+  chatScrollUnread=0;
   const unreadIds=(sessions[key].msgs||[]).filter(m=>m.who==='them'&&!m.read&&m.mid).map(m=>m.mid);
   sessions[key].unread=0;
   (sessions[key].msgs||[]).forEach(m=>{if(m.who==='them')m.read=true});
@@ -1526,11 +1766,25 @@ function openSession(n){
   setAvatar($('peerHeadAv'),f,f.name);
   renderChatHeaderSub();
   hidePeerCard();
-  renderBadge();renderMessages();renderSessions();renderWorkspaceRail();
-  $('msgInput').disabled=false;
-  $('msgInput').placeholder=f.online?'输入消息，回车发送（支持 Ctrl+V 贴图）…':'对方当前离线，发送后将暂存本机，上线自动补发…';
+  const inp=$('msgInput');
+  if(inp){
+    inp.disabled=false;
+    inp.placeholder=DESKTOP_MSG_PLACEHOLDER;
+    inp.value=sessions[key].draft||'';
+    resizeDesktopMsgInput();
+  }
+  if(sessions[key].replyDraft){
+    window.__desktopReplyTo={...sessions[key].replyDraft};
+    const strip=$('replyStrip'),txt=$('replyStripText');
+    if(strip&&txt){txt.textContent='回复 '+(window.__desktopReplyTo.nick||'')+'：'+(window.__desktopReplyTo.preview||'');strip.classList.remove('hidden');}
+  }else{
+    clearDesktopReply();
+  }
+  renderBadge();renderMessages({scrollMode:'bottom'});renderSessions();renderWorkspaceRail();
   $('sendBtn').disabled=false;
   $('connLog').classList.add('hidden');
+  renderChatStatusBanner();
+  updateScrollBottomBtn();
   if(f.real&&unreadIds.length&&window.NET)NET.sendTo(f.fp,{t:'read',mids:unreadIds}).catch(()=>{});
   if(f.real&&!f.group)refreshPeerPresenceNow().catch(()=>{});
 }
@@ -1542,21 +1796,51 @@ function renderBadge(){
   const voiceBtn=$('btnVoiceCall'),videoBtn=$('btnVideoCall');
   const canCall=!!(f.real&&!f.group&&window.NET&&NET.canP2PCall&&NET.canP2PCall(f.fp));
   [voiceBtn,videoBtn].forEach(el=>{if(el){el.style.opacity=canCall?'1':'.35';el.title=canCall?(el===videoBtn?'P2P 加密视频通话':'P2P 加密语音通话'):'云端联系人仅中继防漏 IP，加入本地账户后可发起 P2P 音视频通话';}});
-  if(f.group){b.textContent='群聊 · '+(f.members.length+1)+' 人';b.className='badge direct';return}
-  const dcOpen=!!(window.NET&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
-  if(isLocal){
-    if(dcOpen){b.textContent='在线 · P2P 直连';b.className='badge direct'}
-    else if(f.online){b.textContent='在线 · P2P 通道';b.className='badge direct'}
-    else{b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off'}
+  const e2eEl=$('peerE2eBtn')||document.querySelector('#chatBox .e2e');
+  if(e2eEl){
+    e2eEl.title=f.group
+      ?'群聊端到端加密：逐成员加密发送，服务器仅见密文 · 点击查看群资料'
+      :'端到端加密（X25519 + AES-256-GCM）：服务器无法解密内容 · 点击核对对方公钥指纹';
+  }
+  if(f.group){
+    b.textContent='群聊 · '+(f.members.length+1)+' 人';
+    b.className='badge direct';
+    b.title='群聊会话：消息将逐成员端到端加密发送';
+    renderChatStatusBanner();
     return;
   }
-  if(!f.online){b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off'}
-  else if(f.mode==='relay'){b.textContent='在线 · 经服务器中转（仍加密）';b.className='badge relay'}
-  else{b.textContent='在线 · P2P 直连';b.className='badge direct'}
+  const dcOpen=!!(window.NET&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
+  if(isLocal){
+    if(dcOpen){
+      b.textContent='在线 · P2P 直连';b.className='badge direct';
+      b.title='已建立 P2P 直连：消息与文件在设备间端到端加密直传，不经过中继服务器';
+    }else if(f.online){
+      b.textContent='在线 · P2P 通道';b.className='badge direct';
+      b.title='本地信任好友在线：优先使用 P2P 加密直连通道';
+    }else{
+      b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off';
+      b.title='对方当前离线：消息将暂存本地队列，对方上线后自动加密发送';
+    }
+    renderChatStatusBanner();
+    return;
+  }
+  if(!f.online){
+    b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off';
+    b.title='对方当前离线：消息将暂存本地队列，对方上线后自动发送';
+  }else if(f.mode==='relay'){
+    b.textContent='在线 · 经服务器中转（仍加密）';b.className='badge relay';
+    b.title='云端加密中继模式：隐藏双方真实 IP，服务器仅转发密文；如需 P2P 直连可在通讯录「加入本地账户」';
+  }else{
+    b.textContent='在线 · P2P 直连';b.className='badge direct';
+    b.title='已建立 P2P 加密直连：端到端加密传输';
+  }
+  renderChatStatusBanner();
 }
 const MSG_TAIL_SVG='<svg class="msg-tail" viewBox="0 0 9 16" aria-hidden="true"><path d="M9 0v16H0c5.2-1.8 8-7.4 9-16z" fill="currentColor"/></svg>';
-function renderMessages(){
+function renderMessages({scrollMode='preserve'}={}){
   const box=$('messages');if(!box||!current||!sessions[current])return;
+  bindMessagesScroll();
+  const prevScrollTop=box.scrollTop;
   box.innerHTML='';
   const f=friend(current),isGroup=!!(f&&f.group);
   const q=String(window.__desktopChatSearch||'').trim().toLowerCase();
@@ -1578,9 +1862,13 @@ function renderMessages(){
     return true;
   };
   filtered.forEach(({m,i},idx)=>{
+    const prev=idx>0?filtered[idx-1].m:null;
+    const next=idx+1<filtered.length?filtered[idx+1].m:null;
     const dayKey=desktopDayKey(m.ts);
+    let insertedDay=false;
     if(dayKey&&dayKey!==lastDay){
       lastDay=dayKey;
+      insertedDay=true;
       const lbl=desktopDateLabel(m.ts);
       if(lbl){
         const sep=document.createElement('div');
@@ -1589,8 +1877,15 @@ function renderMessages(){
         box.appendChild(sep);
       }
     }
-    const prev=idx>0?filtered[idx-1].m:null;
-    const next=idx+1<filtered.length?filtered[idx+1].m:null;
+    if(!insertedDay&&prev&&prev.ts&&m.ts&&desktopDayKey(prev.ts)===dayKey&&(Number(m.ts)-Number(prev.ts)>15*60*1000)){
+      const gapLbl=formatGapTime(m.ts,m.t);
+      if(gapLbl){
+        const gap=document.createElement('div');
+        gap.className='msg-time-gap';
+        gap.textContent=gapLbl;
+        box.appendChild(gap);
+      }
+    }
     const sp=sameCluster(prev,m),sn=sameCluster(m,next);
     const pos=!sp&&!sn?'pos-single':(!sp&&sn?'pos-first':(sp&&sn?'pos-mid':'pos-last'));
     const showTail=pos==='pos-single'||pos==='pos-last';
@@ -1647,7 +1942,7 @@ function renderMessages(){
         inner+=(safeFileHref?'<a class="fchip" href="'+esc(safeFileHref)+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+esc(m.file.size)+fileState+'</i>'+(safeFileHref?'</a>':'</span>');
       }
       if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]')&&(m.text!=='[语音]')&&!(m.stickerId)&&!(m.sticker&&m.text==='[表情包]')){
-        inner+='<span class="cfw-msg-body">'+esc(m.text)+(m.edited?'<span class="cfw-edited">(已编辑)</span>':'')+'</span>';
+        inner+='<span class="cfw-msg-body">'+highlightChatText(m.text,q)+(m.edited?'<span class="cfw-edited">(已编辑)</span>':'')+'</span>';
       }
     }
     const footTime=m.t&&m.t!=='—'?esc(m.t):'';
@@ -1675,12 +1970,30 @@ function renderMessages(){
     box.appendChild(d);
   });
   const cnt=$('chatSearchCount'); if(cnt)cnt.textContent=q?(filtered.length+' 条匹配'):'';
-  box.scrollTop=box.scrollHeight;
-  requestAnimationFrame(()=>{if(box)box.scrollTop=box.scrollHeight;});
+  if(scrollMode==='bottom'){
+    chatPinnedToBottom=true;
+    chatScrollUnread=0;
+    box.scrollTop=box.scrollHeight;
+    requestAnimationFrame(()=>{if(box){box.scrollTop=box.scrollHeight;chatPinnedToBottom=true;updateScrollBottomBtn();}});
+  }else if(scrollMode==='incoming'){
+    if(chatPinnedToBottom){
+      box.scrollTop=box.scrollHeight;
+      requestAnimationFrame(()=>{if(box&&chatPinnedToBottom){box.scrollTop=box.scrollHeight;updateScrollBottomBtn();}});
+    }else{
+      chatScrollUnread++;
+      box.scrollTop=prevScrollTop;
+      updateScrollBottomBtn();
+    }
+  }else{
+    box.scrollTop=prevScrollTop;
+    chatPinnedToBottom=isMessagesAtBottom(box);
+    if(chatPinnedToBottom)chatScrollUnread=0;
+    updateScrollBottomBtn();
+  }
 }
 let MIDSEQ=0;
 function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),ts:(extra&&extra.ts)||Date.now(),read:who==='them'&&current===key};if(who==='me'){m.mid=(me&&me.fp?me.fp.replace(/[^0-9A-Fa-f]/g,''):'L')+':'+(++MIDSEQ);m.receipt='blocked'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
-  if(current===key)renderMessages();else s.unread++;
+  if(current===key)renderMessages({scrollMode:who==='me'?'bottom':'incoming'});else s.unread++;
   renderSessions();return m}
 function newAttachmentId(){
   const bytes=crypto.getRandomValues(new Uint8Array(12));
@@ -1766,6 +2079,7 @@ function outboxMessage(sessionId,fp,m,payload){
   const curWsId=(activeWorkspace()&&activeWorkspace().id)||'local';
   if(!outbox.some(task=>outboxTaskId(task)===id))outbox.push({id,kind:'message',wsId:curWsId,sessionId,fp,mid:m.mid,payload,attempts:0,nextAt:0,createdAt:Date.now()});
   persistState();
+  renderChatStatusBanner();
 }
 function scheduleOutbox(task,delay){
   const id=outboxTaskId(task);if(!id)return;
@@ -1799,6 +2113,7 @@ function queueAttachment(sessionId,fp,message,payload){
   if(!outbox.some(task=>outboxTaskId(task)===id))outbox.push({id,kind:'attachment',wsId:curWsId,sessionId,fp,mid:message.mid,fileId,payload,attempts:0,nextAt:0,paused:false,createdAt:Date.now()});
   if(message.attachment)message.attachment=Object.assign({},message.attachment,{transferState:'queued'});
   persistState();
+  renderChatStatusBanner();
 }
 function attachmentTask(fileId){return outbox.find(task=>task&&task.kind==='attachment'&&String(task.fileId)===String(fileId))||null}
 function attachmentMessage(task){return task&&sessionFor(task.sessionId)?.msgs?.find(item=>item.mid===task.mid)||null}
@@ -1828,24 +2143,165 @@ function retryAttachment(fileId){
   refreshAttachmentViews(task);flushOutbox(task.fp,true).catch(()=>{});
 }
 const pullTimers={};
-function showImageLightbox(src){
-  if(!src)return;
+const deskLightbox={open:false,items:[],index:0,scale:1,tx:0,ty:0,dragging:false,dragStartX:0,dragStartY:0,origTx:0,origTy:0};
+function applyLightboxTransform(){
+  const img=document.getElementById('lbImg');if(!img)return;
+  if(deskLightbox.scale<=1){deskLightbox.tx=0;deskLightbox.ty=0;}
+  img.style.transform=`translate3d(${deskLightbox.tx}px,${deskLightbox.ty}px,0) scale(${deskLightbox.scale})`;
+  img.classList.toggle('zoomed',deskLightbox.scale>1);
+  img.classList.toggle('dragging',deskLightbox.dragging);
+  const resetBtn=document.getElementById('lbResetBtn');
+  if(resetBtn)resetBtn.textContent=deskLightbox.scale===1?'1:1':Math.round(deskLightbox.scale*100)+'%';
+}
+function zoomImageLightbox(delta){
+  if(!deskLightbox.open)return;
+  deskLightbox.scale=Math.max(0.5,Math.min(4,Math.round((deskLightbox.scale+delta)*100)/100));
+  applyLightboxTransform();
+}
+function resetImageLightboxZoom(){
+  deskLightbox.scale=1;deskLightbox.tx=0;deskLightbox.ty=0;
+  applyLightboxTransform();
+}
+function stepImageLightbox(step){
+  if(!deskLightbox.open||deskLightbox.items.length<=1)return;
+  deskLightbox.index=(deskLightbox.index+step+deskLightbox.items.length)%deskLightbox.items.length;
+  deskLightbox.scale=1;deskLightbox.tx=0;deskLightbox.ty=0;
+  renderImageLightbox();
+}
+function saveImageLightbox(){
+  const cur=deskLightbox.items[deskLightbox.index];if(!cur)return;
+  const safe=safeMediaUrl(cur.src);if(!safe)return;
+  const a=document.createElement('a');
+  a.href=safe;
+  a.download=cur.name||'image.png';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+function ensureLightboxDOM(){
   let box=document.getElementById('imgLightbox');
-  if(!box){box=document.createElement('div');box.id='imgLightbox';box.className='img-lightbox';box.addEventListener('click',()=>closeImageLightbox());document.body.appendChild(box)}
-  box.innerHTML='<img src="'+esc(src)+'" alt="图片预览">';
+  if(box)return box;
+  box=document.createElement('div');
+  box.id='imgLightbox';
+  box.className='img-lightbox';
+  box.innerHTML=`<div class="lb-stage" id="lbStage"><img id="lbImg" alt="图片预览"></div>
+    <button type="button" class="lb-nav prev hidden" id="lbPrev" title="上一张 (←)" aria-label="上一张">←</button>
+    <button type="button" class="lb-nav next hidden" id="lbNext" title="下一张 (→)" aria-label="下一张">→</button>
+    <div class="lb-toolbar" id="lbToolbar">
+      <button type="button" class="lb-btn" id="lbZoomOut" title="缩小 (-)">−</button>
+      <button type="button" class="lb-btn" id="lbResetBtn" title="重置比例 (1:1)">1:1</button>
+      <button type="button" class="lb-btn" id="lbZoomIn" title="放大 (+)">+</button>
+      <span class="lb-sep"></span>
+      <span class="lb-count hidden" id="lbCount"></span>
+      <button type="button" class="lb-btn" id="lbSave" title="保存图片">保存</button>
+      <button type="button" class="lb-btn close-btn" id="lbClose" title="关闭 (Esc)">×</button>
+    </div>`;
+  document.body.appendChild(box);
+  const stage=box.querySelector('#lbStage'),img=box.querySelector('#lbImg');
+  box.addEventListener('click',e=>{
+    if(e.target===box||e.target===stage)closeImageLightbox();
+  });
+  img.addEventListener('click',e=>e.stopPropagation());
+  img.addEventListener('dblclick',e=>{
+    e.stopPropagation();
+    if(deskLightbox.scale===1){deskLightbox.scale=2;}else{deskLightbox.scale=1;deskLightbox.tx=0;deskLightbox.ty=0;}
+    applyLightboxTransform();
+  });
+  stage.addEventListener('wheel',e=>{
+    if(!deskLightbox.open)return;
+    e.preventDefault();
+    zoomImageLightbox(e.deltaY<0?0.2:-0.2);
+  },{passive:false});
+  img.addEventListener('mousedown',e=>{
+    if(deskLightbox.scale<=1||e.button!==0)return;
+    e.preventDefault();e.stopPropagation();
+    deskLightbox.dragging=true;
+    deskLightbox.dragStartX=e.clientX;deskLightbox.dragStartY=e.clientY;
+    deskLightbox.origTx=deskLightbox.tx;deskLightbox.origTy=deskLightbox.ty;
+    applyLightboxTransform();
+  });
+  window.addEventListener('mousemove',e=>{
+    if(!deskLightbox.dragging)return;
+    deskLightbox.tx=deskLightbox.origTx+(e.clientX-deskLightbox.dragStartX);
+    deskLightbox.ty=deskLightbox.origTy+(e.clientY-deskLightbox.dragStartY);
+    applyLightboxTransform();
+  });
+  window.addEventListener('mouseup',()=>{
+    if(!deskLightbox.dragging)return;
+    deskLightbox.dragging=false;
+    applyLightboxTransform();
+  });
+  box.querySelector('#lbPrev').addEventListener('click',e=>{e.stopPropagation();stepImageLightbox(-1);});
+  box.querySelector('#lbNext').addEventListener('click',e=>{e.stopPropagation();stepImageLightbox(1);});
+  box.querySelector('#lbZoomOut').addEventListener('click',e=>{e.stopPropagation();zoomImageLightbox(-0.25);});
+  box.querySelector('#lbResetBtn').addEventListener('click',e=>{e.stopPropagation();resetImageLightboxZoom();});
+  box.querySelector('#lbZoomIn').addEventListener('click',e=>{e.stopPropagation();zoomImageLightbox(0.25);});
+  box.querySelector('#lbSave').addEventListener('click',e=>{e.stopPropagation();saveImageLightbox();});
+  box.querySelector('#lbClose').addEventListener('click',e=>{e.stopPropagation();closeImageLightbox();});
+  return box;
+}
+function renderImageLightbox(){
+  const box=ensureLightboxDOM();
+  const cur=deskLightbox.items[deskLightbox.index];
+  if(!cur)return closeImageLightbox();
+  const safe=safeMediaUrl(cur.src);
+  if(!safe)return closeImageLightbox();
+  const img=box.querySelector('#lbImg');
+  img.src=safe;
+  img.alt=cur.name||'图片预览';
+  const multi=deskLightbox.items.length>1;
+  box.querySelector('#lbPrev').classList.toggle('hidden',!multi);
+  box.querySelector('#lbNext').classList.toggle('hidden',!multi);
+  const cnt=box.querySelector('#lbCount');
+  if(cnt){
+    cnt.classList.toggle('hidden',!multi);
+    cnt.textContent=multi?`${deskLightbox.index+1} / ${deskLightbox.items.length}`:'';
+  }
+  applyLightboxTransform();
+}
+function showImageLightbox(src,opts={}){
+  let items=[];
+  let index=0;
+  if(opts&&Array.isArray(opts.items)&&opts.items.length){
+    items=opts.items.map(it=>({src:safeMediaUrl(it&&it.src),name:(it&&it.name)||'image.png'})).filter(it=>!!it.src);
+    index=Math.max(0,Math.min(items.length-1,Number(opts.index)||0));
+  }else{
+    const safe=safeMediaUrl(src);
+    if(!safe)return;
+    items=[{src:safe,name:(opts&&opts.name)||'image.png'}];
+    index=0;
+  }
+  if(!items.length)return;
+  deskLightbox.open=true;
+  deskLightbox.items=items;
+  deskLightbox.index=index;
+  deskLightbox.scale=1;deskLightbox.tx=0;deskLightbox.ty=0;deskLightbox.dragging=false;
+  const box=ensureLightboxDOM();
+  renderImageLightbox();
   box.classList.add('open');
   document.body.style.overflow='hidden';
 }
 function closeImageLightbox(){
+  deskLightbox.open=false;
+  deskLightbox.dragging=false;
   const box=document.getElementById('imgLightbox');
   if(box)box.classList.remove('open');
   document.body.style.overflow='';
 }
 function openImagePreview(index){
-  const s=sessionFor(current),m=s&&s.msgs&&s.msgs[Number(index)];
-  const src=m&&m.img;
-  if(!src)return toast('图片尚未就绪，无法预览','err');
-  showImageLightbox(src);
+  const s=sessionFor(current),msgs=(s&&s.msgs)||[];
+  const targetIdx=Number(index);
+  const items=[];
+  let found=-1;
+  msgs.forEach((m,idx)=>{
+    if(!m||m.recall)return;
+    const safe=safeMediaUrl(m.img);
+    if(!safe)return;
+    if(idx===targetIdx)found=items.length;
+    items.push({src:safe,name:(m.attachment&&m.attachment.name)||('image-'+(idx+1)+'.png')});
+  });
+  if(found<0)return toast('图片尚未就绪，无法预览','err');
+  showImageLightbox(items[found].src,{items,index:found});
 }
 const pullRetryTimers={};
 const PULL_RETRY_DELAYS=[30000,60000,120000,300000];
@@ -1945,6 +2401,7 @@ async function flushOutbox(fp,notify,{force=false}={}){
         outbox=outbox.filter(item=>outboxTaskId(item)!==outboxTaskId(task));
         persistState();
         if(current===task.sessionId){renderBadge();renderMessages()}
+        else renderChatStatusBanner();
       }catch(error){
         if(error&&error.code==='TARGET_OFFLINE'&&!task._routeHealTried){
           task._routeHealTried=true;
@@ -1984,9 +2441,11 @@ function flushAllOutbox(){
   Array.from(new Set(outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&Number(task.nextAt||0)<=now).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushOutbox(fp,false).catch(()=>{}));
 }
 function send(){
-  const v=$('msgInput').value.trim();if(!v||!current)return;
+  const inp=$('msgInput');
+  const v=(inp?inp.value:'').trim();if(!v||!current)return;
   const f=friend(current);
-  $('msgInput').value='';
+  if(inp){inp.value='';resizeDesktopMsgInput();}
+  if(sessions[current]){delete sessions[current].draft;delete sessions[current].replyDraft;}
   const replyTo=window.__desktopReplyTo||null;
   clearDesktopReply();
   const m=pushMsg(current,'me',v,null,replyTo?{replyTo}:undefined);
@@ -2314,7 +2773,7 @@ async function directConnect(){
   toast('与「'+f.name+'」重新建立直连','ok');
   setTimeout(()=>{markRead(f.name);pushMsg(f.name,'them','重连成功——凭 IP+key 直接拉起来的，没走服务器 🔒')},700);
 }
-function openSessionState(){$('msgInput').disabled=false;$('sendBtn').disabled=false;$('msgInput').placeholder='输入消息，回车发送…'}
+function openSessionState(){$('msgInput').disabled=false;$('sendBtn').disabled=false;$('msgInput').placeholder=DESKTOP_MSG_PLACEHOLDER}
 
 /* ================= 星标收藏 ================= */
 function toggleStar(i){
@@ -2390,7 +2849,7 @@ function renderOtherSpacePage(p,{fetchRemote=true}={}){
     </div>
     <div class="detail-actions"><button class="btn-mini acc" type="button" onclick="showPage('chat');openSession('${esc(friendId(p))}')"><svg class="ic"><use href="#i-chat"/></svg>发消息</button><button class="btn-mini" type="button" onclick="showPage('contacts');contactsTarget='${esc(friendId(p))}';renderContactsPage()"><svg class="ic"><use href="#i-contacts"/></svg>查看资料</button></div>
     <div class="detail-section-title">资料</div><div class="detail-kv"><span>签名</span><span>${esc(sp.sign||'（对方未设置）')}</span></div><div class="detail-kv"><span>加入时间</span><span>${esc(sp.since||'—')}</span></div>
-    <div class="detail-section-title">TA 的晒晒</div>${posts.length?posts.map(p2=>{const text=typeof p2==='string'?p2:p2.text||'';const time=typeof p2==='string'?'历史':p2.t||'';const imgSrc=typeof p2!=='string'?(p2.thumb||p2.img):null;return '<div class="post"><div class="pt">'+esc(text)+(imgSrc?'<img class="msg-img" src="'+esc(imgSrc)+'" onclick="showImageLightbox(\''+esc(imgSrc)+'\')">':'')+'<div class="ptm">'+esc(time)+'</div></div></div>'}).join(''):'<div class="hint mut">还没有动态</div>'}</div>`;
+    <div class="detail-section-title">TA 的晒晒</div>${posts.length?posts.map(p2=>{const text=typeof p2==='string'?p2:p2.text||'';const time=typeof p2==='string'?'历史':p2.t||'';const imgSrc=safeMediaUrl(typeof p2!=='string'?(p2.thumb||p2.img):null);return '<div class="post"><div class="pt">'+esc(text)+(imgSrc?'<img class="msg-img" src="'+esc(imgSrc)+'" onclick="showImageLightbox(\''+esc(imgSrc)+'\')">':'')+'<div class="ptm">'+esc(time)+'</div></div></div>'}).join(''):'<div class="hint mut">还没有动态</div>'}</div>`;
 }
 function viewSpaceInPage(key){spaceTarget=key;showPage('space')}
 
@@ -2458,7 +2917,7 @@ function openSpace(who){
 function renderPosts(){
   const box=$('postList');if(!box)return;
   box.innerHTML=(me.space.posts&&me.space.posts.length)
-    ?me.space.posts.map((p,i)=>{const imgSrc=p.thumb||p.img;return `<div class="post"><div class="pt">${esc(p.text)}${imgSrc?'<img class="msg-img" src="'+esc(imgSrc)+'" onclick="showImageLightbox(\''+esc(imgSrc)+'\')">':''}<div class="ptm">${esc(p.t)}</div></div><button class="del" title="删除" onclick="delPost(${i})"><svg class="ic"><use href="#i-trash"/></svg></button></div>`;}).join('')
+    ?me.space.posts.map((p,i)=>{const imgSrc=safeMediaUrl(p.thumb||p.img);return `<div class="post"><div class="pt">${esc(p.text)}${imgSrc?'<img class="msg-img" src="'+esc(imgSrc)+'" onclick="showImageLightbox(\''+esc(imgSrc)+'\')">':''}<div class="ptm">${esc(p.t)}</div></div><button class="del" title="删除" onclick="delPost(${i})"><svg class="ic"><use href="#i-trash"/></svg></button></div>`;}).join('')
     :'<div class="hint mut" style="margin-top:8px">还没有动态，点击封面右上角「＋ 发动态」晒一条试试。</div>';
 }
 let postImg=null;
@@ -2891,7 +3350,11 @@ async function connectServer(i){
       friends=ws.friends;sessions=ws.sessions;me.space=ws.space;
     }
     current=null;contactsTarget=null;spaceTarget='me';deviceCache=[];
+    chatPinnedToBottom=true;chatScrollUnread=0;
+    const msgInp=$('msgInput');if(msgInp){msgInp.value='';resizeDesktopMsgInput();}
     clearDesktopReply();
+    renderChatStatusBanner();
+    updateScrollBottomBtn();
     const empty=$('chatEmpty'),box=$('chatBox');
     if(empty&&box){empty.classList.remove('hidden');box.classList.add('hidden');}
     if(window.NET&&me.code){
@@ -3790,12 +4253,14 @@ function setDesktopReply(i){
   const nick=m.who==='me'?myNick:peerNick;
   const preview=m.text||(m.img?'[图片]':m.audio?'[语音]':m.file?('[文件] '+m.file.name):'消息');
   window.__desktopReplyTo={id:m.mid||null,nick,preview:String(preview).slice(0,80)};
+  if(current&&sessions[current])sessions[current].replyDraft={...window.__desktopReplyTo};
   const strip=$('replyStrip'), txt=$('replyStripText');
   if(strip&&txt){txt.textContent='回复 '+nick+'：'+window.__desktopReplyTo.preview; strip.classList.remove('hidden');}
   $('msgInput')&&$('msgInput').focus();
 }
 function clearDesktopReply(){
   window.__desktopReplyTo=null;
+  if(current&&sessions[current])delete sessions[current].replyDraft;
   const strip=$('replyStrip'); if(strip)strip.classList.add('hidden');
 }
 
@@ -3830,13 +4295,42 @@ async function editDesktopMsg(i){
 
 let desktopVoiceRec=null;
 let desktopVoiceChunks=[];
+let desktopVoiceCancelled=false;
+let desktopVoiceTimer=null;
+let desktopVoiceStartedAt=0;
+const DESKTOP_VOICE_MAX_SEC=120;
+function fmtDesktopVoiceTime(sec){
+  const s=Math.max(0,Math.floor(sec));
+  return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+}
+function setDesktopVoiceUI(recording){
+  const btn=$('btnVoiceRec'),bar=$('voiceRecBar'),timer=$('voiceRecTimer'),pill=bar?bar.closest('.composer-pill'):null;
+  if(pill)pill.classList.toggle('is-recording',!!recording);
+  if(bar)bar.classList.toggle('hidden',!recording);
+  if(btn){
+    btn.classList.toggle('recording',!!recording);
+    btn.innerHTML=recording?'<svg class="ic"><use href="#i-stop"/></svg>':'<svg class="ic"><use href="#i-mic"/></svg>';
+  }
+  if(!recording){
+    clearInterval(desktopVoiceTimer);
+    desktopVoiceTimer=null;
+    if(timer)timer.textContent='00:00';
+  }
+}
+function cancelDesktopVoiceRecord(){
+  if(!desktopVoiceRec){setDesktopVoiceUI(false);return;}
+  desktopVoiceCancelled=true;
+  try{if(desktopVoiceRec.state==='recording')desktopVoiceRec.stop();}catch(e){}
+  setDesktopVoiceUI(false);
+  toast('已取消语音录制');
+}
 async function toggleDesktopVoiceRecord(){
-  const btn=$('btnVoiceRec');
   if(!current){toast('请先打开一个聊天会话','err');return;}
   const targetSession=current;
   if(desktopVoiceRec&&desktopVoiceRec.state==='recording'){
+    desktopVoiceCancelled=false;
     desktopVoiceRec.stop();
-    if(btn){btn.classList.remove('recording');btn.innerHTML='<svg class="ic"><use href="#i-mic"/></svg>';}
+    setDesktopVoiceUI(false);
     return;
   }
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==='undefined'){
@@ -3846,6 +4340,7 @@ async function toggleDesktopVoiceRecord(){
     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
     const mime=MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':(MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'');
     desktopVoiceChunks=[];
+    desktopVoiceCancelled=false;
     const recOpts=mime?{mimeType:mime,audioBitsPerSecond:24000}:{audioBitsPerSecond:24000};
     const rec=new MediaRecorder(stream,recOpts);
     desktopVoiceRec=rec;
@@ -3854,13 +4349,17 @@ async function toggleDesktopVoiceRecord(){
       try{stream.getTracks().forEach(t=>t.stop());}catch(e){}
       desktopVoiceRec=null;
       desktopVoiceChunks=[];
-      if(btn){btn.classList.remove('recording');btn.innerHTML='<svg class="ic"><use href="#i-mic"/></svg>';}
+      desktopVoiceCancelled=false;
+      setDesktopVoiceUI(false);
       toast('录音异常中断，请重试','err');
     };
     rec.onstop=()=>{
       stream.getTracks().forEach(t=>t.stop());
+      const wasCancelled=desktopVoiceCancelled;
       desktopVoiceRec=null;
-      if(btn){btn.classList.remove('recording');btn.innerHTML='<svg class="ic"><use href="#i-mic"/></svg>';}
+      desktopVoiceCancelled=false;
+      setDesktopVoiceUI(false);
+      if(wasCancelled){desktopVoiceChunks=[];return;}
       const cleanMime=String(mime||rec.mimeType||'audio/webm').split(';')[0].trim()||'audio/webm';
       const blob=new Blob(desktopVoiceChunks,{type:cleanMime});
       if(blob.size<200){toast('录音时间太短');return;}
@@ -3883,15 +4382,41 @@ async function toggleDesktopVoiceRecord(){
       rd.readAsDataURL(blob);
     };
     rec.start();
-    if(btn){btn.classList.add('recording');btn.innerHTML='<svg class="ic"><use href="#i-stop"/></svg>';}
-    toast('正在录音，再次点击停止并发送');
+    desktopVoiceStartedAt=Date.now();
+    setDesktopVoiceUI(true);
+    clearInterval(desktopVoiceTimer);
+    desktopVoiceTimer=setInterval(()=>{
+      const elapsed=Math.floor((Date.now()-desktopVoiceStartedAt)/1000);
+      const timer=$('voiceRecTimer');
+      if(timer)timer.textContent=fmtDesktopVoiceTime(elapsed);
+      if(elapsed>=DESKTOP_VOICE_MAX_SEC&&desktopVoiceRec&&desktopVoiceRec.state==='recording'){
+        toast('已达 120 秒录音上限，自动发送');
+        desktopVoiceCancelled=false;
+        desktopVoiceRec.stop();
+      }
+    },250);
   }catch(err){
+    setDesktopVoiceUI(false);
     toast('无法启动录音：'+(err&&err.message||err),'err');
   }
 }
 
-// Ctrl+V 直接粘贴截图发送
+// Ctrl+V 直接粘贴截图发送 + 会话搜索 Enter 快捷打开 + 消息滚动监听
 window.addEventListener('DOMContentLoaded',()=>{
+  bindMessagesScroll();
+  const sInp=$('sessionSearchInput');
+  if(sInp){
+    sInp.addEventListener('keydown',ev=>{
+      if(ev.key==='Enter'&&!ev.isComposing&&ev.keyCode!==229){
+        const first=$('sessionList')?.querySelector('.sess[data-sid]');
+        if(first&&first.dataset.sid){
+          ev.preventDefault();
+          openSession(first.dataset.sid);
+          const mi=$('msgInput');if(mi)mi.focus();
+        }
+      }
+    });
+  }
   const inp=$('msgInput');
   if(inp){
     inp.addEventListener('paste',ev=>{
@@ -3904,6 +4429,14 @@ window.addEventListener('DOMContentLoaded',()=>{
             attachImg({files:[file]});
             return;
           }
+        }
+      }
+      const files=(ev.clipboardData&&ev.clipboardData.files)||[];
+      for(const file of files){
+        if(file&&file.type&&file.type.startsWith('image/')&&current){
+          ev.preventDefault();
+          attachImg({files:[file]});
+          return;
         }
       }
     });
@@ -3958,6 +4491,7 @@ function insertDesktopEmoji(em){
   const s=inp.selectionStart??inp.value.length,e=inp.selectionEnd??inp.value.length;
   inp.value=inp.value.slice(0,s)+em+inp.value.slice(e);
   inp.focus();try{inp.setSelectionRange(s+em.length,s+em.length);}catch{}
+  onDesktopMsgInput();
 }
 function sendDesktopSticker(stickerId){
   const st=window.CFWStickers&&CFWStickers.getById(stickerId);

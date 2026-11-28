@@ -10,7 +10,7 @@ function applyMobileTheme(theme,{silent=false}={}){
   if(meta)meta.setAttribute('content',next==='deep'?'#0b1220':'#f2f5f9');
   document.querySelectorAll('[data-action="set-theme"]').forEach(el=>el.classList.toggle('active',el.dataset.theme===next));
   notifyF7('theme');
-  if(!silent)showToast(next==='deep'?'已切换：深海 · 夜航':'已切换：纸白 · 日间');
+  if(!silent)showToast(next==='deep'?'已切换：深海 · 夜航':'已切换：浅海 · 白昼');
 }
 applyMobileTheme(getMobileTheme(),{silent:true});
 // 移动网络可能拦截 workers.dev；Pages 网关在边缘转发到同一 Worker/DO。
@@ -1865,6 +1865,7 @@ function renderMessageContent(message){
   return html||'<span class="message-placeholder">[空消息]</span>';
 }
 function closeMobileImageLightbox(){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Lightbox==='function')window.__cfwF7Lightbox(null);
   const box=document.getElementById('imgLightbox');
   if(box){
     box.classList.remove('open');
@@ -3091,7 +3092,18 @@ async function downloadMobileFile(fileId,fileName){
   }
   const a=document.createElement('a');a.href=data;a.download=name;a.click();
 }
-let mobileVoiceRec=null, mobileVoiceChunks=[];
+let mobileVoiceRec=null, mobileVoiceChunks=[], mobileVoiceCancelled=false;
+function cancelMobileVoiceRecord(){
+  if(!mobileVoiceRec||mobileVoiceRec.state!=='recording')return;
+  mobileVoiceCancelled=true;
+  try{mobileVoiceRec.stop();}catch(e){mobileVoiceRec=null;mobileVoiceChunks=[];}
+  if(typeof window.__cfwF7VoiceRec==='function')window.__cfwF7VoiceRec(false);
+  else{
+    const btn=document.getElementById('mobVoiceRecBtn');
+    if(btn){btn.classList.remove('recording');btn.innerHTML=MOB_SVG.mic;}
+  }
+  showToast('已取消录音');
+}
 async function toggleMobileVoiceRecord(){
   const btn=document.getElementById('mobVoiceRecBtn');
   if(!state.chatId)return;
@@ -3109,6 +3121,7 @@ async function toggleMobileVoiceRecord(){
     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
     const mime=MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':(MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'');
     mobileVoiceChunks=[];
+    mobileVoiceCancelled=false;
     const recOpts=mime?{mimeType:mime,audioBitsPerSecond:24000}:{audioBitsPerSecond:24000};
     const rec=new MediaRecorder(stream,recOpts);
     mobileVoiceRec=rec;
@@ -3117,6 +3130,7 @@ async function toggleMobileVoiceRecord(){
       try{stream.getTracks().forEach(t=>t.stop());}catch(e){}
       mobileVoiceRec=null;
       mobileVoiceChunks=[];
+      mobileVoiceCancelled=false;
       if(typeof window.__cfwF7VoiceRec==='function')window.__cfwF7VoiceRec(false);
       else if(btn){btn.classList.remove('recording');btn.innerHTML=MOB_SVG.mic;}
       showToast('录音异常已中止',true);
@@ -3125,6 +3139,11 @@ async function toggleMobileVoiceRecord(){
       stream.getTracks().forEach(t=>t.stop());
       mobileVoiceRec=null;
       if(typeof window.__cfwF7VoiceRec==='function')window.__cfwF7VoiceRec(false);
+      if(mobileVoiceCancelled){
+        mobileVoiceCancelled=false;
+        mobileVoiceChunks=[];
+        return;
+      }
       const rawMime=String(mime||rec.mimeType||'audio/webm');
       const cleanMime=rawMime.split(';')[0].trim().toLowerCase()||'audio/webm';
       const blob=new Blob(mobileVoiceChunks,{type:cleanMime});
@@ -3163,7 +3182,7 @@ async function toggleMobileVoiceRecord(){
     const t=e.changedTouches&&e.changedTouches[0]; if(!t)return;
     const dx=t.clientX-sx, dy=Math.abs(t.clientY-sy);
     if(sx<28&&dx>72&&dy<56){
-      if(state.chatId){state.chatId=null;window.__mobileReplyTo=null;renderChat();}
+      if(state.chatId){state.chatId=null;state.chatSearchOpen=false;state.chatSearchQuery='';state.stickerOpen=false;window.__mobileReplyTo=null;renderChat();}
       else if(state.authenticated){openAccountDrawer();}
     }
   },{passive:true});
@@ -3197,7 +3216,13 @@ window.CFWEngine={
   promoteMobileFriendToLocal,openPromotedFriendInLocal,removeMobileContact,refreshMobileContact,
   startMobileNetwork,reconnectMobileNetwork,setupLocalOnlyAccount,joinMobileCloudServer,openFriendRequest,sendFriendRequest,
   saveBootstrap,cancelBootstrap,saveSpace,publishSpacePost,deleteSpacePost,
-  sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileVoiceRecord,
+  sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileVoiceRecord,cancelMobileVoiceRecord,
+  retryChatOutbox(fp){
+    if(!fp)return;
+    const has=state.outbox.some(t=>t&&(t.kind==='message'||t.kind==='attachment')&&!t.paused&&t.fp===fp&&(!t.wsId||t.wsId===state.activeWsId));
+    if(!has)return;
+    flushMobileOutbox(fp,true,{force:true}).catch(()=>{});
+  },
   downloadMobileFile,shareMobileAttachment,createMobileFolder,deleteMobileFolder,openMoveFileFolderModal,
   pauseMobileAttachment,resumeMobileAttachment,cancelMobileAttachment,retryMobileAttachment,
   cancelMobileAttachmentPull,mobileAttachmentTask,deviceSeenText,

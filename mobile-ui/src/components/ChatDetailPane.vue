@@ -48,6 +48,26 @@
       </button>
     </header>
 
+    <!-- 精简一键重连网络条（手机端进入会话详情后仍可见连接状态与一键重连） -->
+    <button
+      v-if="netBanner"
+      class="cfw-net-strip"
+      :class="netBanner.kind"
+      type="button"
+      @click="tapReconnect"
+    >
+      <WifiOff v-if="netBanner.kind !== 'connecting'" :size="14" style="flex:none" />
+      <RefreshCw v-else :size="14" class="cfw-spin" style="flex:none" />
+      <span>{{ netBanner.text }}</span>
+    </button>
+
+    <!-- 待发队列提示条（已连网且当前会话有待补发消息时展示） -->
+    <div v-else-if="queuedCount > 0" class="cfw-outbox-strip">
+      <Clock :size="14" style="flex:none" />
+      <span class="cfw-ellipsis" style="flex:1">{{ queuedCount }} 条消息待发出（对方上线后自动补发）</span>
+      <button class="cfw-outbox-retry-btn" type="button" @click="retryOutbox">重试</button>
+    </div>
+
     <!-- 会话内搜索条 -->
     <div v-if="state.chatSearchOpen" class="cfw-chat-search chat-search-bar">
       <Search :size="16" style="color:var(--tg-muted)" />
@@ -59,7 +79,8 @@
     </div>
 
     <!-- 消息时间线（连续分组、SVG 尾巴、内嵌时间与 SVG 双勾、1v1 去冗余头像） -->
-    <div ref="msgListEl" class="cfw-msg-scroll message-list">
+    <div class="cfw-msg-stage">
+      <div ref="msgListEl" class="cfw-msg-scroll message-list" @scroll.passive="onMsgScroll" @click="onMsgListClick">
       <template v-if="timeline.length">
         <template v-for="item in timeline" :key="item.key">
           <div v-if="item.type === 'date'" class="cfw-date-divider date-divider">{{ item.label }}</div>
@@ -132,9 +153,8 @@
                 <!-- 文件消息 -->
                 <button
                   v-if="item.m.file"
-                  class="cfw-btn sm"
+                  class="cfw-btn sm cfw-bubble-file-btn"
                   type="button"
-                  style="margin:3px 0;background:rgba(15,23,42,.12);color:inherit;border:0"
                   @click.stop="onFileClick(item)"
                 >
                   <FileText :size="15" />
@@ -188,7 +208,23 @@
       <div v-else class="cfw-empty-state" style="margin:auto">
         <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
         <p>{{ state.chatSearchQuery ? '没有匹配的消息' : '还没有消息，发一句打个招呼吧' }}</p>
+        <button v-if="state.chatSearchQuery" class="cfw-btn primary sm" type="button" @click="closeSearch">清除搜索</button>
       </div>
+      </div>
+
+      <!-- 智能回到底部悬浮球 + 未读气泡 -->
+      <Transition name="fade">
+        <button
+          v-if="showScrollBottom || unreadBelow > 0"
+          class="cfw-scroll-bottom-fab"
+          type="button"
+          aria-label="回到底部"
+          @click="scrollToBottom(true)"
+        >
+          <span v-if="unreadBelow > 0" class="cfw-scroll-badge">{{ unreadBelow > 99 ? '99+' : unreadBelow }}</span>
+          <ArrowDown :size="18" :stroke-width="2.2" />
+        </button>
+      </Transition>
     </div>
 
     <!-- 引用回复条 -->
@@ -201,14 +237,23 @@
       </button>
     </div>
 
-    <!-- Telegram 悬浮智能输入栏：左回形针 + 中间宽胶囊（内嵌笑脸） + 右侧 Mic/Send 智能切换 -->
+    <!-- Telegram 悬浮智能输入栏：左回形针 + 中间宽胶囊（内嵌笑脸 / 录音脉冲条） + 右侧 Mic/Send 智能切换 -->
     <form id="composer" class="cfw-composer" :class="{ 'drawer-open': state.stickerOpen }" @submit.prevent="onSend">
-      <div class="cfw-composer-pill">
-        <button class="cfw-icon-btn" style="width:36px;height:36px" type="button" data-action="pick-file" aria-label="发送图片或文件" @click="pickFile">
+      <div class="cfw-composer-pill" :class="{ recording: uiStore.voiceRecording }">
+        <button v-show="!uiStore.voiceRecording" class="cfw-icon-btn" style="width:36px;height:36px" type="button" data-action="pick-file" aria-label="发送图片或文件" @click="pickFile">
           <Paperclip :size="20" :stroke-width="1.9" />
         </button>
-        <input id="messageInput" v-model="draftText" autocomplete="off" placeholder="消息…" @input="onMsgInput" />
+        <input
+          v-show="!uiStore.voiceRecording"
+          id="messageInput"
+          v-model="draftText"
+          autocomplete="off"
+          placeholder="消息…"
+          @input="onMsgInput"
+          @click="dismissStickers"
+        />
         <button
+          v-show="!uiStore.voiceRecording"
           class="cfw-icon-btn"
           :class="{ active: state.stickerOpen }"
           style="width:36px;height:36px"
@@ -219,9 +264,16 @@
         >
           <Smile :size="20" :stroke-width="1.9" />
         </button>
+
+        <div v-if="uiStore.voiceRecording" class="cfw-voice-rec-bar">
+          <span class="cfw-voice-rec-dot" aria-hidden="true"></span>
+          <span class="cfw-voice-rec-time">{{ voiceElapsedText }}</span>
+          <span class="cfw-voice-rec-hint">录音中…点右侧发送</span>
+          <button class="cfw-voice-cancel-btn" type="button" data-action="mob-voice-cancel" @click="cancelVoice">取消</button>
+        </div>
       </div>
 
-      <button v-if="hasDraft" class="cfw-send-orb" type="submit" aria-label="发送">
+      <button v-if="hasDraft && !uiStore.voiceRecording" class="cfw-send-orb" type="submit" aria-label="发送">
         <ArrowUp :size="20" :stroke-width="2.4" />
       </button>
       <button
@@ -231,7 +283,7 @@
         :class="uiStore.voiceRecording ? 'recording' : 'mic-idle'"
         type="button"
         data-action="mob-voice-rec"
-        aria-label="语音消息"
+        :aria-label="uiStore.voiceRecording ? '停止并发送语音' : '语音消息'"
         @click="toggleVoice"
       >
         <Square v-if="uiStore.voiceRecording" :size="16" fill="currentColor" />
@@ -313,8 +365,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
-import { ArrowUp, Check, CheckCheck, ChevronLeft, Clock, FileText, Mic, Paperclip, Phone, Plus, Search, Smile, Sparkles, Square, Star, Video, X } from 'lucide-vue-next';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronLeft, Clock, FileText, Mic, Paperclip, Phone, Plus, RefreshCw, Search, Smile, Sparkles, Square, Star, Video, WifiOff, X } from 'lucide-vue-next';
 import { avatarGradient, bumpUI, eng, uiStore } from '../store';
 
 const props = defineProps({
@@ -427,18 +479,194 @@ const timelineResult = computed(() => {
 const timeline = computed(() => timelineResult.value.items);
 const matchedCount = computed(() => timelineResult.value.matched);
 
-watch(() => activeFriend.value?.id, () => { draftText.value = ''; });
-watch(() => [activeFriend.value?.id, timeline.value.length], async () => {
-  await nextTick();
-  if (msgListEl.value) msgListEl.value.scrollTop = msgListEl.value.scrollHeight;
+const netBanner = computed(() => {
+  void uiStore.tick;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { kind: 'offline', text: '网络已离线 · 点此重试连接' };
+  }
+  if (isLocal.value || !state.value.me?.code) return null;
+  const net = window.MobileNet;
+  const open = !!(net?.signalWs?.readyState === 1 && net?.relayWs?.readyState === 1);
+  if (open) return null;
+  const connecting = !!(net && (net.signalWs?.readyState === 0 || net.relayWs?.readyState === 0));
+  if (connecting) return { kind: 'connecting', text: '正在连接云端服务器…' };
+  return { kind: 'disconnected', text: '云端连接已断开 · 点此一键重连' };
+});
+
+const queuedCount = computed(() => {
+  void uiStore.tick;
+  const f = activeFriend.value;
+  if (!f) return 0;
+  const wsId = state.value.activeWsId || 'local';
+  const outbox = Array.isArray(state.value.outbox) ? state.value.outbox : [];
+  return outbox.filter(t =>
+    t &&
+    (t.kind === 'message' || t.kind === 'attachment') &&
+    !t.paused &&
+    (!t.wsId || t.wsId === wsId) &&
+    t.sessionId === f.id
+  ).length;
+});
+
+function draftKey(wsId, fid) {
+  return `${wsId || 'local'}:${fid || ''}`;
+}
+function saveDraft(wsId, fid, text) {
+  if (!fid) return;
+  const k = draftKey(wsId, fid);
+  const val = String(text || '');
+  if (val.trim()) uiStore.drafts[k] = val;
+  else delete uiStore.drafts[k];
+}
+
+let lastWsId = state.value.activeWsId || 'local';
+let lastChatId = activeFriend.value?.id || null;
+if (lastChatId) {
+  draftText.value = uiStore.drafts[draftKey(lastWsId, lastChatId)] || '';
+}
+
+watch(
+  () => [state.value.activeWsId || 'local', activeFriend.value?.id || null],
+  ([nextWs, nextId], [prevWs, prevId]) => {
+    if (prevId && (prevId !== nextId || prevWs !== nextWs)) {
+      saveDraft(prevWs, prevId, draftText.value);
+      const e = eng();
+      if (e) {
+        e.state.chatSearchOpen = false;
+        e.state.chatSearchQuery = '';
+        e.state.stickerOpen = false;
+        bumpUI();
+      }
+    }
+    lastWsId = nextWs;
+    lastChatId = nextId;
+    draftText.value = nextId ? (uiStore.drafts[draftKey(nextWs, nextId)] || '') : '';
+  }
+);
+
+const isNearBottom = ref(true);
+const showScrollBottom = ref(false);
+const unreadBelow = ref(0);
+
+function onMsgScroll() {
+  const el = msgListEl.value;
+  if (!el) return;
+  const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+  isNearBottom.value = dist < 96;
+  showScrollBottom.value = dist > 160;
+  if (isNearBottom.value) unreadBelow.value = 0;
+}
+
+function scrollToBottom(smooth = false) {
+  const el = msgListEl.value;
+  if (!el) return;
+  unreadBelow.value = 0;
+  isNearBottom.value = true;
+  showScrollBottom.value = false;
+  if (smooth && typeof el.scrollTo === 'function') {
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  } else {
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+watch(
+  () => {
+    const fid = activeFriend.value?.id || null;
+    const msgs = fid ? (state.value.sessions?.[fid]?.messages || []) : [];
+    const last = msgs[msgs.length - 1];
+    return [fid, msgs.length, last?.mid || '', last?.who || ''];
+  },
+  async ([fid, len, _mid, who], prev) => {
+    const prevFid = prev ? prev[0] : null;
+    const prevLen = prev ? prev[1] : 0;
+    if (fid !== prevFid) {
+      unreadBelow.value = 0;
+      isNearBottom.value = true;
+      showScrollBottom.value = false;
+      await nextTick();
+      scrollToBottom(false);
+      return;
+    }
+    if (len > prevLen) {
+      if (who === 'me' || isNearBottom.value) {
+        await nextTick();
+        scrollToBottom(false);
+      } else {
+        unreadBelow.value += (len - prevLen);
+      }
+    }
+  },
+  { immediate: true }
+);
+
+const voiceSec = ref(0);
+let voiceTimer = null;
+watch(() => uiStore.voiceRecording, (rec) => {
+  if (voiceTimer) { clearInterval(voiceTimer); voiceTimer = null; }
+  if (rec) {
+    voiceSec.value = 0;
+    voiceTimer = setInterval(() => { voiceSec.value++; }, 1000);
+  } else {
+    voiceSec.value = 0;
+  }
+}, { immediate: true });
+const voiceElapsedText = computed(() => {
+  const m = String(Math.floor(voiceSec.value / 60)).padStart(2, '0');
+  const s = String(voiceSec.value % 60).padStart(2, '0');
+  return `${m}:${s}`;
+});
+
+let msgResizeObserver = null;
+onMounted(() => {
+  if (typeof ResizeObserver === 'function' && msgListEl.value) {
+    msgResizeObserver = new ResizeObserver(() => {
+      if (isNearBottom.value && msgListEl.value) {
+        msgListEl.value.scrollTop = msgListEl.value.scrollHeight;
+      }
+    });
+    msgResizeObserver.observe(msgListEl.value);
+  }
+  nextTick(() => scrollToBottom(false));
+});
+onBeforeUnmount(() => {
+  if (lastChatId) saveDraft(lastWsId, lastChatId, draftText.value);
+  if (msgResizeObserver) {
+    msgResizeObserver.disconnect();
+    msgResizeObserver = null;
+  }
+  if (voiceTimer) {
+    clearInterval(voiceTimer);
+    voiceTimer = null;
+  }
 });
 
 function displayName(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }
 function initialOf(n) { return String(n || '?').trim().slice(0, 1).toUpperCase(); }
 function goBack() {
-  eng().state.chatId = null;
+  const e = eng();
+  if (!e) return;
+  saveDraft(e.state.activeWsId || 'local', e.state.chatId, draftText.value);
+  e.state.chatId = null;
+  e.state.chatSearchOpen = false;
+  e.state.chatSearchQuery = '';
+  e.state.stickerOpen = false;
   window.__mobileReplyTo = null;
   bumpUI();
+}
+function tapReconnect() {
+  const e = eng();
+  if (e && typeof e.reconnectMobileNetwork === 'function') {
+    e.reconnectMobileNetwork();
+    e.showToast('正在尝试重新连接…');
+  } else {
+    window.MobileNet?.resume?.();
+  }
+  bumpUI();
+}
+function retryOutbox() {
+  const fp = activeFriend.value?.fp;
+  if (fp) eng()?.retryChatOutbox?.(fp);
 }
 function openChatInfo() { eng()?.openMobileChatInfoSheet(); }
 function toggleSearch() {
@@ -467,6 +695,18 @@ function onBubbleClick(ev, item) {
   if (ev.target.closest('img,video,audio,a,button')) return;
   eng()?.openMobileMsgSheet(item.idx);
 }
+function dismissStickers() {
+  const e = eng();
+  if (e && e.state.stickerOpen) {
+    e.state.stickerOpen = false;
+    bumpUI();
+  }
+}
+function onMsgListClick(ev) {
+  if (!state.value.stickerOpen) return;
+  if (ev.target.closest('.cfw-bubble, button, img, video, audio, a')) return;
+  dismissStickers();
+}
 function toggleReaction(idx, em) { eng()?.reactMsg(idx, em); }
 function previewImg(src) { uiStore.lightboxSrc = src; }
 function onMediaClick(item) {
@@ -487,13 +727,18 @@ function pickFile() { document.getElementById('mobileFileInput')?.click(); }
 function toggleStickers() { eng().state.stickerOpen = !eng().state.stickerOpen; bumpUI(); }
 function setStickerTab(tab) { eng().state.stickerTab = tab; bumpUI(); }
 function toggleVoice() { eng()?.toggleMobileVoiceRecord(); }
+function cancelVoice() { eng()?.cancelMobileVoiceRecord?.(); }
 function onMsgInput(ev) {
   draftText.value = ev.target.value;
+  saveDraft(state.value.activeWsId || 'local', activeFriend.value?.id, draftText.value);
   if (ev.target.value.trim()) eng()?.sendTyping();
 }
 function onSend(ev) {
+  const inp = document.getElementById('messageInput');
+  if (inp && !inp.value && draftText.value) inp.value = draftText.value;
   eng()?.sendMessage(ev);
   draftText.value = '';
+  if (activeFriend.value?.id) delete uiStore.drafts[draftKey(state.value.activeWsId || 'local', activeFriend.value.id)];
 }
 function insertEmoji(em) {
   const inp = document.getElementById('messageInput');
@@ -502,8 +747,14 @@ function insertEmoji(em) {
   const e = inp.selectionEnd ?? inp.value.length;
   const next = inp.value.slice(0, s) + em + inp.value.slice(e);
   draftText.value = next;
+  saveDraft(state.value.activeWsId || 'local', activeFriend.value?.id, next);
   inp.value = next;
-  inp.focus();
+  const caret = s + em.length;
+  nextTick(() => {
+    inp.focus();
+    try { inp.setSelectionRange(caret, caret); } catch {}
+  });
+  eng()?.sendTyping();
 }
 function sendWhaleSticker(id) { eng()?.sendMobileSticker(id); }
 function sendCustomSticker(id) { eng()?.sendMobileCustomSticker(id); }

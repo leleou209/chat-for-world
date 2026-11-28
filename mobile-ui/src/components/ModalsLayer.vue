@@ -1,19 +1,33 @@
 <template>
-  <!-- 图片灯箱（高于弹窗 12000，含双击缩放 + 保存至相册） -->
+  <!-- 图片灯箱（高于弹窗 12000，含双指捏合缩放、平移、下滑关闭、双击缩放 + 兼容 Android 返回键） -->
   <Transition name="fade">
-    <div v-if="uiStore.lightboxSrc" class="cfw-backdrop center" style="z-index:13500;background:rgba(8,14,24,.94)" @click="closeLightbox">
-      <button class="cfw-icon-btn" style="position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px;background:rgba(255,255,255,.16);color:#fff" type="button" aria-label="关闭预览" @click.stop="closeLightbox">
-        <X :size="20" />
+    <div
+      v-if="uiStore.lightboxSrc"
+      id="imgLightbox"
+      class="cfw-backdrop center cfw-lightbox"
+      :class="{ open: !!uiStore.lightboxSrc }"
+      :style="lightboxBackdropStyle"
+      @click="onLbBackdropClick"
+      @touchstart.passive="onLbTouchStart"
+      @touchmove="onLbTouchMove"
+      @touchend.passive="onLbTouchEnd"
+      @touchcancel.passive="onLbTouchEnd"
+    >
+      <button class="cfw-icon-btn cfw-lightbox-close" type="button" aria-label="关闭预览" @click.stop="closeLightbox">
+        <X :size="22" />
       </button>
       <img
         :src="uiStore.lightboxSrc"
         alt="图片预览"
-        :style="{ maxWidth: '94vw', maxHeight: '80dvh', borderRadius: '14px', boxShadow: '0 12px 40px rgba(0,0,0,.5)', transform: `scale(${lightboxZoom})`, transition: 'transform 0.2s ease', cursor: lightboxZoom > 1 ? 'zoom-out' : 'zoom-in' }"
-        @click.stop="lightboxZoom = lightboxZoom > 1 ? 1 : 2.1"
+        class="cfw-lightbox-img"
+        :style="lightboxImgStyle"
+        draggable="false"
+        @click.stop
+        @dblclick.stop="onLbImgDblClick"
       />
       <button
         class="cfw-btn"
-        style="position:absolute;bottom:calc(22px + env(safe-area-inset-bottom));background:rgba(255,255,255,.16);color:#fff;border-color:rgba(255,255,255,.22);border-radius:999px;padding:10px 22px"
+        style="position:absolute;bottom:calc(22px + env(safe-area-inset-bottom));z-index:2;background:rgba(255,255,255,.16);color:#fff;border-color:rgba(255,255,255,.22);border-radius:999px;padding:10px 22px"
         type="button"
         @click.stop="saveLightbox"
       >
@@ -1039,8 +1053,163 @@ const contactOverflowLabels = computed(() => {
   };
 });
 
-const lightboxZoom = ref(1);
-watch(() => uiStore.lightboxSrc, () => { lightboxZoom.value = 1; });
+const lbScale = ref(1);
+const lbPanX = ref(0);
+const lbPanY = ref(0);
+const lbSwipeY = ref(0);
+const lbDragging = ref(false);
+let lbMode = '';
+let lbStartX = 0, lbStartY = 0;
+let lbPanStartX = 0, lbPanStartY = 0;
+let lbPinchDist = 1, lbPinchScale = 1;
+let lbMoved = false, lbGestured = false;
+let lbLastTapAt = 0, lbLastTapX = 0, lbLastTapY = 0, lbLastTouchAt = 0;
+
+function resetLightboxGesture() {
+  lbScale.value = 1;
+  lbPanX.value = 0;
+  lbPanY.value = 0;
+  lbSwipeY.value = 0;
+  lbDragging.value = false;
+  lbMode = '';
+  lbMoved = false;
+  lbGestured = false;
+  lbLastTapAt = 0;
+}
+watch(() => uiStore.lightboxSrc, () => { resetLightboxGesture(); });
+
+const lightboxBackdropStyle = computed(() => {
+  const alpha = Math.max(0.24, 0.94 - (Math.max(0, lbSwipeY.value) / 340) * 0.7);
+  return { background: `rgba(8, 14, 24, ${alpha.toFixed(3)})` };
+});
+const lightboxImgStyle = computed(() => ({
+  transform: `translate3d(${lbPanX.value}px, ${lbPanY.value + lbSwipeY.value}px, 0) scale(${lbScale.value})`,
+  transition: lbDragging.value ? 'none' : 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
+  cursor: lbScale.value > 1 ? 'grab' : 'zoom-in'
+}));
+
+function toggleLightboxZoom() {
+  if (lbScale.value > 1.05) {
+    lbScale.value = 1;
+    lbPanX.value = 0;
+    lbPanY.value = 0;
+  } else {
+    lbScale.value = 2.2;
+    lbPanX.value = 0;
+    lbPanY.value = 0;
+  }
+}
+function onLbTouchStart(e) {
+  if (e.target.closest('button')) return;
+  if (e.touches.length === 2) {
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    lbMode = 'pinch';
+    lbDragging.value = true;
+    lbGestured = true;
+    lbPinchDist = Math.hypot(dx, dy) || 1;
+    lbPinchScale = lbScale.value;
+    lbSwipeY.value = 0;
+  } else if (e.touches.length === 1) {
+    const t = e.touches[0];
+    lbStartX = t.clientX;
+    lbStartY = t.clientY;
+    lbMoved = false;
+    lbDragging.value = true;
+    if (lbScale.value > 1.02) {
+      lbMode = 'pan';
+      lbPanStartX = lbPanX.value;
+      lbPanStartY = lbPanY.value;
+    } else {
+      lbMode = 'swipe';
+    }
+  }
+}
+function onLbTouchMove(e) {
+  if (e.target.closest('button')) return;
+  if (lbMode === 'pinch' && e.touches.length === 2) {
+    e.preventDefault();
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const next = Math.max(1, Math.min(4, lbPinchScale * ((Math.hypot(dx, dy) || 1) / lbPinchDist)));
+    lbScale.value = next;
+    if (next <= 1.01) { lbPanX.value = 0; lbPanY.value = 0; }
+  } else if (lbMode === 'pan' && e.touches.length === 1 && lbScale.value > 1.02) {
+    e.preventDefault();
+    const dx = e.touches[0].clientX - lbStartX;
+    const dy = e.touches[0].clientY - lbStartY;
+    if (Math.hypot(dx, dy) > 6) { lbMoved = true; lbGestured = true; }
+    const maxX = (window.innerWidth * (lbScale.value - 1)) / 2 + 80;
+    const maxY = (window.innerHeight * (lbScale.value - 1)) / 2 + 80;
+    lbPanX.value = Math.max(-maxX, Math.min(maxX, lbPanStartX + dx));
+    lbPanY.value = Math.max(-maxY, Math.min(maxY, lbPanStartY + dy));
+  } else if (lbMode === 'swipe' && e.touches.length === 1 && lbScale.value <= 1.02) {
+    const dx = e.touches[0].clientX - lbStartX;
+    const dy = e.touches[0].clientY - lbStartY;
+    if (Math.hypot(dx, dy) > 6) lbMoved = true;
+    if (dy > 0 && Math.abs(dy) >= Math.abs(dx)) {
+      e.preventDefault();
+      lbGestured = true;
+      lbSwipeY.value = dy;
+    }
+  }
+}
+function onLbTouchEnd(e) {
+  if (e.touches && e.touches.length > 0) {
+    if (e.touches.length === 1 && lbMode === 'pinch') {
+      lbMode = lbScale.value > 1.02 ? 'pan' : '';
+      lbStartX = e.touches[0].clientX;
+      lbStartY = e.touches[0].clientY;
+      lbPanStartX = lbPanX.value;
+      lbPanStartY = lbPanY.value;
+    }
+    return;
+  }
+  lbDragging.value = false;
+  if (lbMode === 'swipe') {
+    if (lbSwipeY.value > 90) {
+      lbSwipeY.value = 0;
+      lbMode = '';
+      lbLastTouchAt = Date.now();
+      closeLightbox();
+      return;
+    }
+    lbSwipeY.value = 0;
+  }
+  if (lbScale.value <= 1.03) {
+    lbScale.value = 1;
+    lbPanX.value = 0;
+    lbPanY.value = 0;
+  }
+  if (!lbMoved && !lbGestured) {
+    const now = Date.now();
+    const t = e.changedTouches?.[0];
+    const tapX = t ? t.clientX : lbStartX;
+    const tapY = t ? t.clientY : lbStartY;
+    if (now - lbLastTapAt < 280 && Math.hypot(tapX - lbLastTapX, tapY - lbLastTapY) < 32) {
+      lbLastTapAt = 0;
+      lbLastTouchAt = now;
+      toggleLightboxZoom();
+    } else {
+      lbLastTapAt = now;
+      lbLastTapX = tapX;
+      lbLastTapY = tapY;
+    }
+  } else {
+    lbLastTouchAt = Date.now();
+  }
+  lbMode = '';
+  setTimeout(() => { lbGestured = false; }, 60);
+}
+function onLbBackdropClick(e) {
+  if (lbGestured || Date.now() - lbLastTouchAt < 350) return;
+  if (e.target.closest('img, button')) return;
+  closeLightbox();
+}
+function onLbImgDblClick() {
+  if (Date.now() - lbLastTouchAt < 400) return;
+  toggleLightboxZoom();
+}
 
 const bootNick = ref('');
 const bootVc = ref('');

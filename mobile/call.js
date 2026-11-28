@@ -74,9 +74,11 @@
         .cfw-call-remote { width:100%; height:100%; object-fit:cover; background:#0f172a; }
         .cfw-call-audio { position:absolute; width:1px; height:1px; opacity:0.001; pointer-events:none; }
         .cfw-call-local { position:absolute; right:12px; bottom:12px; width:112px; aspect-ratio:3/4; border-radius:12px; object-fit:cover; border:2px solid rgba(255,255,255,.35); background:#1e293b; box-shadow:0 8px 24px rgba(0,0,0,.45); }
+        .cfw-call-local.mirrored { transform:scaleX(-1); }
         .cfw-call-av { width:88px; height:88px; border-radius:50%; background:linear-gradient(135deg,#0ea5e9,#2563eb); display:flex; align-items:center; justify-content:center; font-size:34px; font-weight:700; }
         .cfw-call-bar { display:flex; flex-wrap:wrap; gap:12px; justify-content:center; z-index:2; }
-        .cfw-call-btn { min-width:52px; height:52px; padding:0 15px; border-radius:999px; border:none; background:rgba(255,255,255,.15); color:#fff; font-size:13px; font-weight:600; display:flex; align-items:center; justify-content:center; gap:5px; }
+        .cfw-call-btn { min-width:52px; height:52px; padding:0 15px; border-radius:999px; border:none; background:rgba(255,255,255,.15); color:#fff; font-size:13px; font-weight:600; display:flex; align-items:center; justify-content:center; gap:5px; cursor:pointer; transition:transform .12s ease, opacity .12s ease, background .15s ease; }
+        .cfw-call-btn:active { transform:scale(0.92); opacity:0.82; }
         .cfw-call-btn.on { background:#0ea5e9; }
         .cfw-call-btn.accept { background:#16a34a; }
         .cfw-call-btn.hangup { background:#dc2626; }
@@ -106,16 +108,27 @@
     return overlayEl;
   }
 
-  function renderUI() {
-    const ov = ensureOverlay();
-    if (!state) { ov.classList.add('hidden'); return; }
-    ov.classList.remove('hidden');
-    ov.querySelector('#cfwCallName').textContent = state.peerName || state.fp;
+  function updateStatusText(ov) {
+    if (!ov || !state) return;
     const modeLabel = state.mode === 'video' ? '视频通话' : '语音通话';
     const statusEl = ov.querySelector('#cfwCallStatus');
+    if (!statusEl) return;
     if (state.phase === 'ringing') statusEl.textContent = state.dir === 'in' ? `邀请你进行${modeLabel}...` : `正在呼叫（${modeLabel}）...`;
     else if (state.phase === 'connecting') statusEl.textContent = '正在建立 P2P 加密媒体通道...';
     else statusEl.textContent = `${modeLabel} · ${fmtDur(state.startedAt ? Math.floor((Date.now() - state.startedAt) / 1000) : 0)}`;
+  }
+
+  function renderUI() {
+    const ov = ensureOverlay();
+    const bar = ov.querySelector('#cfwCallBar');
+    if (!state) {
+      ov.classList.add('hidden');
+      if (bar) bar.dataset.barKey = '';
+      return;
+    }
+    ov.classList.remove('hidden');
+    ov.querySelector('#cfwCallName').textContent = state.peerName || state.fp;
+    updateStatusText(ov);
 
     const rv = ov.querySelector('#cfwCallRemote');
     const ra = ov.querySelector('#cfwCallRemoteAudio');
@@ -132,26 +145,38 @@
 
     const hasLocalVideo = state.localStream && state.localStream.getVideoTracks().some(t => t.enabled && t.readyState === 'live') && !state.camOff;
     lv.style.display = hasLocalVideo ? 'block' : 'none';
+    lv.classList.toggle('mirrored', state.facingMode !== 'environment');
     if (state.localStream && lv.srcObject !== state.localStream) { lv.srcObject = state.localStream; lv.play().catch(() => {}); }
 
     const hasSpeakerApi = !!(window.CfwNative && typeof window.CfwNative.setSpeakerphone === 'function');
-    const bar = ov.querySelector('#cfwCallBar');
-    if (state.phase === 'ringing' && state.dir === 'in') {
-      bar.innerHTML = `
-        <button class="cfw-call-btn accept" data-act="accept-video">${state.mode === 'video' ? '📹 接听视频' : '📞 接听语音'}</button>
-        ${state.mode === 'video' ? '<button class="cfw-call-btn" data-act="accept-audio">📞 仅语音</button>' : ''}
-        <button class="cfw-call-btn hangup" data-act="reject">拒绝</button>
-      `;
-    } else {
-      bar.innerHTML = `
-        <button class="cfw-call-btn ${state.muted ? 'on' : ''}" data-act="mute">${state.muted ? '🔇 已静音' : '🎙 静音'}</button>
-        ${hasSpeakerApi ? `<button class="cfw-call-btn ${state.speakerOn ? 'on' : ''}" data-act="speaker">${state.speakerOn ? '🔊 扬声器' : '🔈 听筒'}</button>` : ''}
-        ${state.mode === 'video' ? `<button class="cfw-call-btn ${state.camOff ? 'on' : ''}" data-act="cam">${state.camOff ? '📷 关' : '📹 开'}</button>` : ''}
-        ${state.mode === 'video' && state.phase === 'active' ? '<button class="cfw-call-btn" data-act="flip">🔄 翻转</button>' : ''}
-        <button class="cfw-call-btn hangup" data-act="hangup">挂断</button>
-      `;
+    const isIncomingRing = state.phase === 'ringing' && state.dir === 'in';
+    const barKey = [
+      isIncomingRing ? 'in-ring' : 'ctrl',
+      state.mode,
+      state.phase === 'active' ? '1' : '0',
+      state.muted ? '1' : '0',
+      hasSpeakerApi ? (state.speakerOn ? '1' : '0') : 'x',
+      state.camOff ? '1' : '0'
+    ].join('|');
+    if (bar.dataset.barKey !== barKey) {
+      bar.dataset.barKey = barKey;
+      if (isIncomingRing) {
+        bar.innerHTML = `
+          <button class="cfw-call-btn accept" data-act="accept-video">${state.mode === 'video' ? '📹 接听视频' : '📞 接听语音'}</button>
+          ${state.mode === 'video' ? '<button class="cfw-call-btn" data-act="accept-audio">📞 仅语音</button>' : ''}
+          <button class="cfw-call-btn hangup" data-act="reject">拒绝</button>
+        `;
+      } else {
+        bar.innerHTML = `
+          <button class="cfw-call-btn ${state.muted ? 'on' : ''}" data-act="mute">${state.muted ? '🔇 已静音' : '🎙 静音'}</button>
+          ${hasSpeakerApi ? `<button class="cfw-call-btn ${state.speakerOn ? 'on' : ''}" data-act="speaker">${state.speakerOn ? '🔊 扬声器' : '🔈 听筒'}</button>` : ''}
+          ${state.mode === 'video' ? `<button class="cfw-call-btn ${state.camOff ? 'on' : ''}" data-act="cam">${state.camOff ? '📷 关' : '📹 开'}</button>` : ''}
+          ${state.mode === 'video' && state.phase === 'active' ? '<button class="cfw-call-btn" data-act="flip">🔄 翻转</button>' : ''}
+          <button class="cfw-call-btn hangup" data-act="hangup">挂断</button>
+        `;
+      }
+      bar.querySelectorAll('button').forEach(btn => { btn.onclick = () => handleAction(btn.dataset.act); });
     }
-    bar.querySelectorAll('button').forEach(btn => { btn.onclick = () => handleAction(btn.dataset.act); });
   }
 
   function stopRing(target) {
@@ -271,7 +296,7 @@
         if (state.phase !== 'active') {
           state.phase = 'active';
           state.startedAt = Date.now();
-          state.timer = setInterval(renderUI, 1000);
+          state.timer = setInterval(() => { if (overlayEl && state) updateStatusText(overlayEl); }, 1000);
           try { window.CfwNative && window.CfwNative.setCallActive && window.CfwNative.setCallActive(true); } catch {}
           try { window.CfwNative && window.CfwNative.setSpeakerphone && window.CfwNative.setSpeakerphone(!!state.speakerOn); } catch {}
           renderUI();

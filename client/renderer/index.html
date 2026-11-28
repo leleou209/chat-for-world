@@ -83,6 +83,7 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.8-3 8.5-7 10-4-1.5-7-5.2-7-10V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.6-3.8"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-logo" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#0E1E33" stroke="none"/><circle cx="32" cy="30" r="14" fill="none" stroke="#0EA5E9" stroke-width="2.6"/><path d="M18 30h28M32 16c-6 5-6 23 0 28M32 16c6 5 6 23 0 28" stroke="#0EA5E9" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M25 42l-7 10 13-5z" fill="#0EA5E9" stroke="none"/><circle cx="47" cy="14" r="2.6" fill="#7DD3FC" stroke="none"/></symbol>
   <symbol id="i-whale" viewBox="0 0 120 96">
     <circle cx="86" cy="16" r="9" fill="#0EA5E9"/><path d="M80 23l-7 9 12-3z" fill="#0EA5E9"/>
@@ -182,8 +183,8 @@
         <div class="chat-head-actions">
           <button class="at-btn" type="button" id="btnVoiceCall" onclick="startDesktopCall('audio')" title="P2P 加密语音通话"><svg class="ic"><use href="#i-phone"/></svg></button>
           <button class="at-btn" type="button" id="btnVideoCall" onclick="startDesktopCall('video')" title="P2P 加密视频通话"><svg class="ic"><use href="#i-video"/></svg></button>
-          <button class="at-btn" type="button" id="btnChatSearch" onclick="toggleDesktopChatSearch()" title="搜索聊天记录"><svg class="ic"><use href="#i-search"/></svg></button>
-          <span class="e2e" title="端到端加密"><svg class="ic"><use href="#i-lock"/></svg></span>
+          <button class="at-btn" type="button" id="btnChatSearch" onclick="toggleDesktopChatSearch()" title="搜索聊天记录 (Ctrl+F)"><svg class="ic"><use href="#i-search"/></svg></button>
+          <button type="button" class="e2e" id="peerE2eBtn" onclick="togglePeerCard(event)" title="端到端加密（X25519 + AES-256-GCM）：服务器无法解密内容 · 点击核对公钥指纹"><svg class="ic"><use href="#i-lock"/></svg></button>
         </div>
       </div>
       <div id="chatSearchBar" class="chat-search-bar hidden">
@@ -193,7 +194,14 @@
         <button class="at-btn" type="button" onclick="toggleDesktopChatSearch(false)" title="关闭搜索"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
       <div id="connLog" class="hidden"></div>
-      <div id="messages"></div>
+      <div id="chatStatusBanner" class="chat-status-banner hidden" role="status" aria-live="polite"></div>
+      <div class="messages-stage">
+        <div id="messages"></div>
+        <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn hidden" onclick="scrollDesktopMessagesToBottom()" title="回到底部" aria-label="回到底部">
+          <span id="scrollBottomBadge" class="scroll-bottom-badge hidden"></span>
+          <svg class="ic"><use href="#i-chev-down"/></svg>
+        </button>
+      </div>
       <div id="replyStrip" class="chat-reply-strip hidden">
         <span class="chat-reply-bar"></span>
         <span id="replyStripText" class="chat-reply-text"></span>
@@ -205,7 +213,14 @@
         <div class="composer-pill">
           <label class="at-btn" title="发送图片"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
           <label class="at-btn" title="发送文件"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
-          <input id="msgInput" placeholder="输入消息，回车发送（支持 Ctrl+V 贴图）…" oninput="onDesktopMsgInput()" onkeydown="if(event.key==='Enter')send()">
+          <textarea id="msgInput" rows="1" placeholder="输入消息，Enter 发送，Shift+Enter 换行（支持 Ctrl+V 贴图）…" oninput="onDesktopMsgInput()" onkeydown="onDesktopMsgKeydown(event)"></textarea>
+          <div id="voiceRecBar" class="voice-rec-bar hidden" aria-live="polite">
+            <span class="vrec-dot" aria-hidden="true"></span>
+            <span id="voiceRecTimer" class="vrec-timer">00:00</span>
+            <span class="vrec-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <button type="button" class="vrec-btn cancel" onclick="cancelDesktopVoiceRecord()">取消</button>
+            <button type="button" class="vrec-btn send" onclick="toggleDesktopVoiceRecord()">发送</button>
+          </div>
           <button class="at-btn" type="button" id="btnDeskSticker" onclick="toggleDesktopStickerPicker()" title="表情与泡泡鲸表情包"><svg class="ic"><use href="#i-smile"/></svg></button>
           <button class="at-btn" type="button" id="btnVoiceRec" onclick="toggleDesktopVoiceRecord()" title="录制语音消息"><svg class="ic"><use href="#i-mic"/></svg></button>
         </div>

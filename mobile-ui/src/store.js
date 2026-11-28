@@ -16,7 +16,8 @@ export const uiStore = reactive({
   devicesError: '',
   localSearchQuery: '',
   voiceRecording: false,
-  replyTo: null
+  replyTo: null,
+  drafts: {}
 });
 
 let toastTimer = null;
@@ -137,4 +138,6 @@ if (typeof window !== 'undefined') {
       uiStore.width = window.innerWidth;
     });
   });
+  window.addEventListener('online', () => bumpUI());
+  window.addEventListener('offline', () => bumpUI());
 }

@@ -26,6 +26,7 @@
   };
 
   let overlayEl = null;
+  let lastBarSig = '';
 
   function fmtDur(sec) {
     const m = Math.floor(sec / 60);
@@ -111,22 +112,10 @@
     return overlayEl;
   }
 
-  function renderUI() {
-    const ov = ensureOverlay();
-    if (!state) {
-      ov.classList.add('hidden');
-      return;
-    }
-    ov.classList.remove('hidden');
-    const nameEl = ov.querySelector('#cfwCallName');
-    const statusEl = ov.querySelector('#cfwCallStatus');
-    const remoteVid = ov.querySelector('#cfwCallRemote');
-    const remoteAudio = ov.querySelector('#cfwCallRemoteAudio');
-    const localVid = ov.querySelector('#cfwCallLocal');
-    const avEl = ov.querySelector('#cfwCallAvatar');
-    const bar = ov.querySelector('#cfwCallBar');
-
-    nameEl.textContent = state.peerName || state.fp;
+  function updateCallStatusText() {
+    if (!overlayEl || !state) return;
+    const statusEl = overlayEl.querySelector('#cfwCallStatus');
+    if (!statusEl) return;
     const modeLabel = state.mode === 'video' ? '视频通话' : '语音通话';
     if (state.phase === 'ringing') {
       statusEl.textContent = state.dir === 'in' ? `邀请你进行${modeLabel}...` : `正在呼叫（${modeLabel}）...`;
@@ -136,6 +125,27 @@
       const sec = state.startedAt ? Math.floor((Date.now() - state.startedAt) / 1000) : 0;
       statusEl.textContent = `${modeLabel} · ${fmtDur(sec)}`;
     }
+  }
+
+  function renderUI() {
+    const ov = ensureOverlay();
+    if (!state) {
+      ov.classList.add('hidden');
+      lastBarSig = '';
+      const bar = ov.querySelector('#cfwCallBar');
+      if (bar) bar.innerHTML = '';
+      return;
+    }
+    ov.classList.remove('hidden');
+    const nameEl = ov.querySelector('#cfwCallName');
+    const remoteVid = ov.querySelector('#cfwCallRemote');
+    const remoteAudio = ov.querySelector('#cfwCallRemoteAudio');
+    const localVid = ov.querySelector('#cfwCallLocal');
+    const avEl = ov.querySelector('#cfwCallAvatar');
+    const bar = ov.querySelector('#cfwCallBar');
+
+    nameEl.textContent = state.peerName || state.fp;
+    updateCallStatusText();
 
     const hasRemoteVideo = state.remoteStream && state.remoteStream.getVideoTracks().some(t => t.enabled && t.readyState === 'live');
     remoteVid.style.display = hasRemoteVideo ? 'block' : 'none';
@@ -157,24 +167,36 @@
       localVid.play().catch(() => {});
     }
 
-    if (state.phase === 'ringing' && state.dir === 'in') {
-      bar.innerHTML = `
-        <button class="cfw-call-btn accept" data-act="accept-video">${state.mode === 'video' ? '📹 接听视频' : '📞 接听语音'}</button>
-        ${state.mode === 'video' ? '<button class="cfw-call-btn" data-act="accept-audio">📞 仅语音接听</button>' : ''}
-        <button class="cfw-call-btn hangup" data-act="reject">拒绝</button>
-      `;
-    } else {
-      bar.innerHTML = `
-        <button class="cfw-call-btn ${state.muted ? 'on' : ''}" data-act="mute">${state.muted ? '🔇 已静音' : '🎙 静音'}</button>
-        ${state.mode === 'video' ? `<button class="cfw-call-btn ${state.camOff ? 'on' : ''}" data-act="cam">${state.camOff ? '📷 摄像头关' : '📹 摄像头开'}</button>` : ''}
-        ${!hooks.isMobile && state.mode === 'video' && state.phase === 'active' ? `<button class="cfw-call-btn ${state.screenTrack ? 'on' : ''}" data-act="screen">${state.screenTrack ? '🖥 停止共享' : '🖥 共享屏幕'}</button>` : ''}
-        ${hooks.isMobile && state.mode === 'video' && state.phase === 'active' ? '<button class="cfw-call-btn" data-act="flip">🔄 翻转镜头</button>' : ''}
-        <button class="cfw-call-btn hangup" data-act="hangup">挂断</button>
-      `;
+    const barSig = [
+      state.phase,
+      state.dir,
+      state.mode,
+      state.muted ? 1 : 0,
+      state.camOff ? 1 : 0,
+      state.screenTrack ? 1 : 0,
+      hooks.isMobile ? 1 : 0
+    ].join('|');
+    if (barSig !== lastBarSig) {
+      lastBarSig = barSig;
+      if (state.phase === 'ringing' && state.dir === 'in') {
+        bar.innerHTML = `
+          <button class="cfw-call-btn accept" data-act="accept-video">${state.mode === 'video' ? '📹 接听视频' : '📞 接听语音'}</button>
+          ${state.mode === 'video' ? '<button class="cfw-call-btn" data-act="accept-audio">📞 仅语音接听</button>' : ''}
+          <button class="cfw-call-btn hangup" data-act="reject">拒绝</button>
+        `;
+      } else {
+        bar.innerHTML = `
+          <button class="cfw-call-btn ${state.muted ? 'on' : ''}" data-act="mute">${state.muted ? '🔇 已静音' : '🎙 静音'}</button>
+          ${state.mode === 'video' ? `<button class="cfw-call-btn ${state.camOff ? 'on' : ''}" data-act="cam">${state.camOff ? '📷 摄像头关' : '📹 摄像头开'}</button>` : ''}
+          ${!hooks.isMobile && state.mode === 'video' && state.phase === 'active' ? `<button class="cfw-call-btn ${state.screenTrack ? 'on' : ''}" data-act="screen">${state.screenTrack ? '🖥 停止共享' : '🖥 共享屏幕'}</button>` : ''}
+          ${hooks.isMobile && state.mode === 'video' && state.phase === 'active' ? '<button class="cfw-call-btn" data-act="flip">🔄 翻转镜头</button>' : ''}
+          <button class="cfw-call-btn hangup" data-act="hangup">挂断</button>
+        `;
+      }
+      bar.querySelectorAll('button').forEach(btn => {
+        btn.onclick = () => handleAction(btn.dataset.act);
+      });
     }
-    bar.querySelectorAll('button').forEach(btn => {
-      btn.onclick = () => handleAction(btn.dataset.act);
-    });
   }
 
   function stopRing(target) {
@@ -314,7 +336,7 @@
         if (state.phase !== 'active') {
           state.phase = 'active';
           state.startedAt = Date.now();
-          state.timer = setInterval(renderUI, 1000);
+          state.timer = setInterval(updateCallStatusText, 1000);
           renderUI();
         }
       } else if (cs === 'failed' || cs === 'closed' || ics === 'failed' || ics === 'closed') {
