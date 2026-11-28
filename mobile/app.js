@@ -458,6 +458,15 @@ async function flushMobileOutbox(fp,notify,{force=false}={}){
         persist();
         if(state.chatId===task.sessionId)renderChat();
       }catch(error){
+        if(error&&error.code==='TARGET_OFFLINE'&&!task._routeHealTried){
+          task._routeHealTried=true;
+          const healed=await healMobileStalePeerRoutes([fp],{force:true}).catch(()=>false);
+          if(healed){
+            mobileOutboxReflush[fp]=true;
+            task.nextAt=0;
+            continue;
+          }
+        }
         if(task.kind==='attachment'&&error&&error.code==='ATTACHMENT_CANCELLED'){
           if(message.attachment)message.attachment={...message.attachment,transferState:'cancelled'};
           state.outbox=state.outbox.filter(item=>String(item&&item.id)!==String(task.id));
@@ -982,6 +991,59 @@ function onMobilePresence(code,online){
     else render();
   }
 }
+let mobileResolveUnsupportedApi=null;
+const mobileLastRouteHealAt={};
+async function healMobileStalePeerRoutes(targetFps=null,{force=false}={}){
+  if(!state.authenticated||!window.MobileNet||typeof MobileNet.resolvePeers!=='function')return false;
+  if(!MobileNet.started||!MobileNet.me||!MobileNet.me.code)return false;
+  if(mobileResolveUnsupportedApi&&mobileResolveUnsupportedApi===MobileNet.api)return false;
+  const now=Date.now();
+  const fpsSet=Array.isArray(targetFps)?new Set(targetFps):null;
+  const candidates=(state.friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp&&f.pub&&f.pub.x25519&&(!fpsSet?(!f.online):(fpsSet.has(f.fp)))&&(force||(now-Number(mobileLastRouteHealAt[f.fp]||0)>=15000)));
+  if(!candidates.length)return false;
+  candidates.forEach(f=>{mobileLastRouteHealAt[f.fp]=now;});
+  const res=await MobileNet.resolvePeers(candidates.map(f=>({fp:f.fp,pubX25519:f.pub.x25519}))).catch(()=>null);
+  if(!res)return false;
+  if(res.unsupported){mobileResolveUnsupportedApi=MobileNet.api;return false;}
+  if(!res.ok||!Array.isArray(res.peers)||!res.peers.length)return false;
+  let routeChanged=false,uiChanged=false,anyHealedOnline=false;
+  const wss=ensureMobileWorkspaces();
+  res.peers.forEach(p=>{
+    const f=(state.friends||[]).find(x=>x&&x.fp===p.fp);
+    if(!f)return;
+    if(p.code&&String(p.code)!==String(f.code||'')){
+      f.code=String(p.code);
+      routeChanged=true;uiChanged=true;
+      const localCopy=wss&&wss.local&&Array.isArray(wss.local.friends)?wss.local.friends.find(x=>x&&x.fp===p.fp):null;
+      if(localCopy)localCopy.code=String(p.code);
+    }
+    const dcOpen=!!(MobileNet.peers&&MobileNet.peers[f.fp]&&MobileNet.peers[f.fp].dc&&MobileNet.peers[f.fp].dc.readyState==='open');
+    if(p.online&&!f.online){
+      f.online=true;f.mode=dcOpen?'P2P 直连':'服务器中转（加密）';
+      uiChanged=true;anyHealedOnline=true;
+    }else if(p.online&&routeChanged){
+      anyHealedOnline=true;
+    }
+  });
+  if(routeChanged){
+    syncMobileWorkspacePeers();
+    persist();
+  }
+  if(uiChanged){
+    if(window.__CFW_F7_ACTIVE__)notifyF7('presence');
+    else render();
+  }
+  if(anyHealedOnline){
+    res.peers.forEach(p=>{
+      if(p.online){
+        flushMobileOutbox(p.fp,false,{force:true}).catch(()=>{});
+        retryMobileWaitingPullsFor(p.fp).catch(()=>{});
+        requestMobileSpaceDebounced(p.fp);
+      }
+    });
+  }
+  return routeChanged||anyHealedOnline;
+}
 async function refreshMobilePeerPresenceNow(){
   if(!state.authenticated||!window.MobileNet||typeof MobileNet.queryPresence!=='function')return;
   if(!MobileNet.started||!MobileNet.me||!MobileNet.me.code)return;
@@ -994,6 +1056,9 @@ async function refreshMobilePeerPresenceNow(){
     if(res.unsupported){mobilePresenceUnsupportedApi=MobileNet.api;return;}
     if(res.ok&&res.online&&typeof res.online==='object'){
       Object.entries(res.online).forEach(([c,on])=>onMobilePresence(c,!!on));
+      if((state.friends||[]).some(f=>f&&f.real&&!f.group&&!f.online&&f.pub&&f.pub.x25519)){
+        healMobileStalePeerRoutes().catch(()=>{});
+      }
     }
   }catch(e){}
 }
@@ -1004,7 +1069,7 @@ function restartMobilePresencePoll(){
     mobilePresenceTimer=setInterval(()=>{
       if(document.visibilityState==='hidden')return;
       refreshMobilePeerPresenceNow();
-    },12000);
+    },6000);
   }else{
     mobilePresenceTimer=null;
   }

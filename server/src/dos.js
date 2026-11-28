@@ -246,7 +246,7 @@ export class RegistryDO {
     if (guard) return guard;
     try {
       const limit = registryRateRule(sub);
-      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/devices/rename', '/devices/revoke', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
+      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/resolve-peers', '/devices/rename', '/devices/revoke', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
       const body = request.method === 'POST' && bodyRoutes.includes(sub) ? await request.json() : null;
       if (limit) {
         const keys = [`ip:${clientAddress(request)}|${sub}`];
@@ -271,6 +271,7 @@ export class RegistryDO {
       if (sub === '/auth/verify' && request.method === 'POST') return await this.authVerify(body);
       if (sub === '/search' && request.method === 'GET') return await this.search(url);
       if (sub === '/verify' && request.method === 'POST') return await this.verify(body);
+      if (sub === '/resolve-peers' && request.method === 'POST') return await this.resolvePeers(body);
       if (sub === '/prune' && request.method === 'POST') return await this.prune(await request.json());
       if (sub === '/reset' && request.method === 'POST') return await this.resetAll();
       // 内部专用两条（G4-K05）：NickIndex 锁判定「条目在但人没了」要回查账号是否真实存在，
@@ -963,6 +964,23 @@ export class RegistryDO {
     const ok = (await sha256Hex(u.vcSalt ? u.vcSalt + ':' + candidate : candidate)) === u.vcHash;
     if (!ok) return j({ ok: false, error: 'wrong vc' }, 403);
     return j({ ok: true, nick: u.nick, fp: u.fp, code: route, pub: u.pub, ...renamed });
+  }
+
+  async resolvePeers(body) {
+    const list = Array.isArray(body && body.peers) ? body.peers.slice(0, 50) : [];
+    const resolved = [];
+    for (const item of list) {
+      const fp = String(item && item.fp || '').trim();
+      const pubX = String(item && item.pubX25519 || '').trim();
+      if (!fp || !pubX) continue;
+      const u = await this.userByFp(fp);
+      if (!u) continue;
+      const actualPubX = String(u.pub && u.pub.x25519 || '').trim();
+      if (!actualPubX || actualPubX !== pubX) continue;
+      const route = u.renumberedTo || u.code;
+      resolved.push({ fp: u.fp, code: route, nick: u.nick || null, listed: !!u.listed, lastSeen: Number(u.lastSeen) || 0 });
+    }
+    return j({ ok: true, peers: resolved });
   }
 
   async search(url) {

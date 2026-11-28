@@ -517,6 +517,29 @@
     if (!data || !data.ok) return { ok: false, status: response.status };
     return { ok: true, online: data.online || {} };
   };
+  NET.resolvePeers = async function (peers) {
+    const list = (Array.isArray(peers) ? peers : []).map(p => ({
+      fp: String(p && p.fp || '').trim(),
+      pubX25519: String(p && p.pubX25519 || '').trim()
+    })).filter(p => p.fp && p.pubX25519).slice(0, 50);
+    if (!list.length || !NET.api || !NET.me.code) return { ok: true, peers: [] };
+    await ensureAuthReady();
+    const doPost = () => timedFetch(NET.api + '/registry/resolve-peers', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
+      body: JSON.stringify({ peers: list })
+    }, 10000);
+    let response = await doPost();
+    if (response.status === 401) {
+      const tok = await NET.authenticate(true).catch(() => null);
+      if (tok) response = await doPost();
+    }
+    if (response.status === 404) return { ok: false, unsupported: true };
+    if (!response.ok) return { ok: false, status: response.status };
+    const data = await response.json().catch(() => null);
+    if (!data || !data.ok) return { ok: false, status: response.status };
+    return { ok: true, peers: Array.isArray(data.peers) ? data.peers : [] };
+  };
   function handleServerControlMessage(d) {
     if (!d || typeof d !== 'object') return;
     if (d.t === 'pong') return;

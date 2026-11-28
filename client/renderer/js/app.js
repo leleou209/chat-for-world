@@ -1481,7 +1481,7 @@ function openSession(n){
   setAvatar($('peerHeadAv'),f,f.name);
   renderChatHeaderSub();
   hidePeerCard();
-  renderBadge();renderMessages();renderSessions();
+  renderBadge();renderMessages();renderSessions();renderWorkspaceRail();
   $('msgInput').disabled=false;
   $('msgInput').placeholder=f.online?'输入消息，回车发送（支持 Ctrl+V 贴图）…':'对方当前离线，发送后将暂存本机，上线自动补发…';
   $('sendBtn').disabled=false;
@@ -1888,6 +1888,15 @@ async function flushOutbox(fp,notify,{force=false}={}){
         persistState();
         if(current===task.sessionId){renderBadge();renderMessages()}
       }catch(error){
+        if(error&&error.code==='TARGET_OFFLINE'&&!task._routeHealTried){
+          task._routeHealTried=true;
+          const healed=await healDesktopStalePeerRoutes([fp],{force:true}).catch(()=>false);
+          if(healed){
+            outboxReflush[fp]=true;
+            task.nextAt=0;
+            continue;
+          }
+        }
         if(task.kind==='attachment'&&error&&error.code==='ATTACHMENT_CANCELLED'){
           if(message.attachment)message.attachment=Object.assign({},message.attachment,{transferState:'cancelled'});
           outbox=outbox.filter(item=>outboxTaskId(item)!==outboxTaskId(task));
@@ -3258,6 +3267,59 @@ function markPeerSeenOnline(fp,via){
 }
 let __presencePollInFlight=false;
 let __presenceUnsupportedApi=null;
+let __resolveUnsupportedApi=null;
+const __lastRouteHealAt={};
+async function healDesktopStalePeerRoutes(targetFps=null,{force=false}={}){
+  if(!me||!window.NET||typeof NET.resolvePeers!=='function')return false;
+  if(__resolveUnsupportedApi===API)return false;
+  const now=Date.now();
+  const fpsSet=Array.isArray(targetFps)?new Set(targetFps):null;
+  const candidates=(friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp&&f.pub&&f.pub.x25519&&(!fpsSet?(!f.online):(fpsSet.has(f.fp)))&&(force||(now-Number(__lastRouteHealAt[f.fp]||0)>=15000)));
+  if(!candidates.length)return false;
+  candidates.forEach(f=>{__lastRouteHealAt[f.fp]=now;});
+  const res=await NET.resolvePeers(candidates.map(f=>({fp:f.fp,pubX25519:f.pub.x25519}))).catch(()=>null);
+  if(!res)return false;
+  if(res.unsupported){__resolveUnsupportedApi=API;return false;}
+  if(!res.ok||!Array.isArray(res.peers)||!res.peers.length)return false;
+  let routeChanged=false,uiChanged=false,anyHealedOnline=false;
+  const st=ensureWsStore();
+  res.peers.forEach(p=>{
+    const f=(friends||[]).find(x=>x&&x.fp===p.fp);
+    if(!f)return;
+    if(p.code&&String(p.code)!==String(f.code||'')){
+      f.code=String(p.code);
+      routeChanged=true;uiChanged=true;
+      const localCopy=st&&st.workspaces&&st.workspaces.local&&Array.isArray(st.workspaces.local.friends)?st.workspaces.local.friends.find(x=>x&&x.fp===p.fp):null;
+      if(localCopy)localCopy.code=String(p.code);
+    }
+    const dcOpen=!!(NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
+    if(p.online&&!f.online){
+      f.online=true;f.mode=dcOpen?'direct':'relay';f.lastSeen='现在在线';
+      uiChanged=true;anyHealedOnline=true;
+    }else if(p.online&&routeChanged){
+      anyHealedOnline=true;
+    }
+  });
+  if(routeChanged){
+    syncDesktopWorkspacePeers();
+    persistState();
+  }
+  if(uiChanged){
+    renderBadge();renderSessions();
+    if(currentPage==='contacts'){renderContactsSidebar();renderContactsPage();}
+    if(currentPage==='space')renderSpaceSidebar();
+  }
+  if(anyHealedOnline){
+    res.peers.forEach(p=>{
+      if(p.online){
+        flushOutbox(p.fp,false,{force:true}).catch(()=>{});
+        retryWaitingPullsFor(p.fp).catch(()=>{});
+        requestSpaceDebounced(p.fp);
+      }
+    });
+  }
+  return routeChanged||anyHealedOnline;
+}
 async function refreshPeerPresenceNow(){
   if(!me||!window.NET||__presencePollInFlight)return;
   const realFriends=(friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp&&f.code);
@@ -3292,6 +3354,9 @@ async function refreshPeerPresenceNow(){
           renderBadge();renderSessions();
           if(currentPage==='contacts'){renderContactsSidebar();renderContactsPage();}
           if(currentPage==='space')renderSpaceSidebar();
+        }
+        if(realFriends.some(f=>!f.online&&f.pub&&f.pub.x25519)){
+          healDesktopStalePeerRoutes().catch(()=>{});
         }
         return;
       }
@@ -3340,7 +3405,7 @@ setInterval(() => {
 }, 45000);
 setInterval(() => {
   if(document.visibilityState!=='hidden')refreshPeerPresenceNow().catch(()=>{});
-}, 12000);
+}, 6000);
 window.addEventListener('focus',()=>{if(me)refreshPeerPresenceNow().catch(()=>{});});
 
 /* ===== B7/B8/B9/B10：网络事件处理（由 net.js 回调） ===== */

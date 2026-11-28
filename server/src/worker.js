@@ -714,6 +714,7 @@ async function routeRegistryRequest(request, env) {
   if (sub === '/login' && request.method === 'POST') return await handleLogin(request, env);
   if (sub === '/search' && request.method === 'GET') return await handleSearch(request, env);
   if (sub === '/verify' && request.method === 'POST') return await handleVerify(request, env);
+  if (sub === '/resolve-peers' && request.method === 'POST') return await handleResolvePeers(request, env);
 
   let code = null;
   let raw = null;
@@ -1147,6 +1148,83 @@ async function handleRelayPresence(request, env) {
     }
   }
   return json({ ok: true, online }, 200);
+}
+
+async function handleResolvePeers(request, env) {
+  const auth = await requireSessionAuth(request, env);
+  if (auth.error) return auth.error;
+  let body = null;
+  try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+  const rawPeers = Array.isArray(body && body.peers) ? body.peers : [];
+  const peers = [];
+  const seen = new Set();
+  for (const item of rawPeers) {
+    const fp = String(item && item.fp || '').trim();
+    const pubX25519 = String(item && item.pubX25519 || '').trim();
+    if (!fp || !pubX25519 || seen.has(fp)) continue;
+    seen.add(fp);
+    peers.push({ fp, pubX25519 });
+    if (peers.length >= 50) break;
+  }
+  if (!peers.length) return json({ ok: true, peers: [] }, 200);
+  const shardNames = new Set(['global']);
+  if (env.ADMIN) {
+    try {
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const stRes = await admin.fetch(new Request('https://internal/admin/status', { method: 'GET', headers: internalHeaders(env) }));
+      const stData = await stRes.json().catch(() => null);
+      if (stData && Array.isArray(stData.servers)) {
+        for (const s of stData.servers) {
+          if (Number.isInteger(s && s.rank) && s.rank >= 1) shardNames.add('user-' + s.rank);
+        }
+      }
+    } catch {}
+  }
+  if (shardNames.size === 1) {
+    for (let r = 1; r <= 3; r++) shardNames.add('user-' + r);
+  }
+  const byFp = new Map();
+  await Promise.all([...shardNames].map(async name => {
+    try {
+      const stub = env.REGISTRY.get(env.REGISTRY.idFromName(name));
+      const resp = await stub.fetch(new Request('https://internal/registry/resolve-peers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ peers })
+      }));
+      const data = await resp.json().catch(() => null);
+      if (data && data.ok && Array.isArray(data.peers)) {
+        for (const p of data.peers) {
+          const prev = byFp.get(p.fp);
+          if (!prev || Number(p.lastSeen || 0) >= Number(prev.lastSeen || 0)) byFp.set(p.fp, p);
+        }
+      }
+    } catch {}
+  }));
+  const resolved = [...byFp.values()];
+  const byRelayShard = new Map();
+  for (const p of resolved) {
+    const sid = routingInstanceFor(p.code);
+    if (!sid) continue;
+    let arr = byRelayShard.get(sid);
+    if (!arr) { arr = []; byRelayShard.set(sid, arr); }
+    arr.push(p.code);
+  }
+  const onlineMap = {};
+  await Promise.all([...byRelayShard.entries()].map(async ([sid, codes]) => {
+    try {
+      const stub = env.RELAY.get(env.RELAY.idFromName(sid));
+      const resp = await stub.fetch(new Request('https://internal/relay/presence', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ codes })
+      }));
+      const data = await resp.json().catch(() => null);
+      if (data && data.ok && data.online) Object.assign(onlineMap, data.online);
+    } catch {}
+  }));
+  const out = resolved.map(p => ({ ...p, online: !!onlineMap[p.code] }));
+  return json({ ok: true, peers: out }, 200);
 }
 
 export default {

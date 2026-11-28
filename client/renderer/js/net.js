@@ -124,6 +124,28 @@
     if (!r.ok || !d || d.ok === false) return { ok: false, status: r.status, error: (d && d.error) || ('HTTP ' + r.status) };
     return { ok: true, online: (d.online && typeof d.online === 'object') ? d.online : {} };
   };
+  NET.resolvePeers = async function (peers) {
+    const list = (Array.isArray(peers) ? peers : []).map(p => ({
+      fp: String(p && p.fp || '').trim(),
+      pubX25519: String(p && p.pubX25519 || '').trim()
+    })).filter(p => p.fp && p.pubX25519).slice(0, 50);
+    if (!list.length) return { ok: true, peers: [] };
+    await ensureValidToken();
+    const doPost = () => timedFetch(API + '/registry/resolve-peers', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
+      body: JSON.stringify({ peers: list })
+    }, 10000);
+    let r = await doPost();
+    if (r.status === 401) {
+      await NET.authenticate(true).catch(() => null);
+      r = await doPost();
+    }
+    if (r.status === 404) return { ok: false, unsupported: true, status: 404 };
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || d.ok === false) return { ok: false, status: r.status };
+    return { ok: true, peers: Array.isArray(d.peers) ? d.peers : [] };
+  };
   function clearWsTimers(ws) {
     try { ws && ws._cfwRetry && clearTimeout(ws._cfwRetry); } catch (e) { }
     try { ws && ws._cfwPing && clearInterval(ws._cfwPing); } catch (e) { }
