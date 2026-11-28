@@ -253,7 +253,22 @@ function copyText(t){if(!t){toast('暂无可复制的内容','err');return}
   if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(()=>toast('已复制'),fb)}else fb()}
 function openModal(id){$(id).classList.remove('hidden')}
 function closeModal(id){$(id).classList.add('hidden')}
-function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function safeMediaUrl(raw){
+  const s=String(raw||'').trim();
+  if(!s)return '';
+  if(/^data:(?:image|audio|video)\/[a-z0-9.+-]+(?:;[a-z0-9.=+-]+)*;base64,[a-z0-9+/=_-]+$/i.test(s))return s;
+  if(/^blob:/i.test(s))return s;
+  if(/^(?:\.\/)?(?:assets|img)\/[a-z0-9._/-]+$/i.test(s)&&!s.includes('..'))return s;
+  return '';
+}
+function safeDownloadUrl(raw){
+  const s=String(raw||'').trim();
+  if(!s)return '';
+  if(/^data:[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;[a-z0-9.=+-]+)*;base64,[a-z0-9+/=_-]+$/i.test(s)&&!/^data:(?:text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/javascript|application\/javascript)/i.test(s))return s;
+  if(/^blob:/i.test(s))return s;
+  return '';
+}
 function base64urlBytes(s){
   const normalized=String(s||'').replace(/-/g,'+').replace(/_/g,'/');
   const padded=normalized+'='.repeat((4-normalized.length%4)%4);
@@ -274,8 +289,8 @@ function avatarColorIdx(seed){
 }
 function avatarHTML(sp,fallbackName){
   const obj=sp&&typeof sp==='object'?sp:{};
-  const img=obj.avatarImg||(obj.space&&obj.space.avatarImg);
-  if(img)return '<img src="'+img+'" alt="">';
+  const img=safeMediaUrl(obj.avatarImg||(obj.space&&obj.space.avatarImg));
+  if(img)return '<img src="'+esc(img)+'" alt="">';
   const av=obj.avatar||(obj.space&&obj.space.avatar);
   if(AV_IDS.includes(av))return '<svg class="wav" viewBox="0 0 96 96"><use href="#av-'+av+'"/></svg>';
   const label=String(fallbackName||obj.name||obj.localNick||obj.cloudNick||av||'W').trim();
@@ -339,12 +354,13 @@ function syncDesktopWorkspacePeers(){
   (friends||[]).forEach(f=>{
     if(!f||!f.real||!f.fp)return;
     if(f.selfDevice&&f.deviceId&&NET.knownOwnDevices)NET.knownOwnDevices.add(f.deviceId);
-    const inLocal=!!(f.fp&&localFriends.some(x=>x&&x.fp===f.fp));
-    const allow=isLocal||!!f.selfDevice||inLocal;
+    // 隐私硬边界：云端工作区严禁对任何联系人启用 P2P（仅本地账户工作区或自有设备允许）
+    const allow=isLocal||!!f.selfDevice;
     if(f.code){
       if(!f.group)realFriendCodes.push(String(f.code));
       NET.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.name,deviceId:f.deviceId||null,allowP2P:allow});
     }
+    if(!allow&&NET.setPeerP2PAllowed)NET.setPeerP2PAllowed(f.fp,false);
     if(allow&&f.code)NET.connectPeer(f.fp);
   });
   if(NET.watchPeers)NET.watchPeers(realFriendCodes);
@@ -1593,8 +1609,9 @@ function renderMessages(){
       if(m.replyTo&&m.replyTo.preview){
         inner+='<div class="cfw-quote-box"><strong>'+esc(m.replyTo.nick||'回复')+'</strong>'+esc(String(m.replyTo.preview).slice(0,72))+'</div>';
       }
-      if(m.audio){
-        inner+='<div class="voice-box"><svg class="ic"><use href="#i-mic"/></svg><audio controls preload="metadata" src="'+esc(m.audio)+'"></audio></div>';
+      const safeAudioSrc=safeMediaUrl(m.audio);
+      if(safeAudioSrc){
+        inner+='<div class="voice-box"><svg class="ic"><use href="#i-mic"/></svg><audio controls preload="metadata" src="'+esc(safeAudioSrc)+'"></audio></div>';
       }else if(!m.audio&&m.text==='[语音]'){
         inner+='<span class="voice-fallback"><svg class="ic"><use href="#i-mic"/></svg>语音消息（本地未缓存）</span>';
       }
@@ -1604,13 +1621,16 @@ function renderMessages(){
       const imgTx=mediaAttachment?String(mediaAttachment.transferState||''):'';
       const imgPct=imgTx==='sending'||imgTx==='receiving'||imgTx==='pulling'||imgTx==='paused'?(mediaAttachment.progress==null?'':' '+mediaAttachment.progress+'%'):'';
       const imgInFlight=!!imgTx&&imgTx!=='complete'&&imgTx!=='failed'&&imgTx!=='cancelled'&&!(m.who==='me'&&imgTx==='ready');
-      const thumbData=mediaAttachment?attachmentThumbnailData(mediaAttachment):null;
+      const thumbData=safeMediaUrl(mediaAttachment?attachmentThumbnailData(mediaAttachment):null);
+      const safeImgSrc=safeMediaUrl(m.img);
+      const safeVidSrc=safeMediaUrl(m.fileData);
+      const safeFileHref=safeDownloadUrl(m.fileData);
       const canPull=m.who==='them'&&mediaAttachment&&mediaAttachment.fileId&&(imgTx==='ready'||imgTx==='failed'||imgTx==='waiting');
       const pullClick=canPull?' onclick="requestAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="cursor:pointer"':'';
       const waitCancel=imgTx==='waiting'&&mediaAttachment&&mediaAttachment.fileId?'<a class="pull-wait-cancel" title="停止等待" onclick="event.stopPropagation();cancelAttachmentPull(\''+esc(current)+'\',\''+esc(mediaAttachment.fileId)+'\')" style="display:inline-block;font-size:11px;color:var(--muted);cursor:pointer;margin-top:4px">取消等待</a>':'';
       const mediaTip=imgTx==='ready'?(m.who==='me'?(videoAttachment?'等待对方点击下载':'等待对方点击下载原图'):(videoAttachment?'视频 · 点击加载':'图片 · 点击查看原图')):imgTx==='pulling'?(videoAttachment?'视频下载中'+imgPct+'…':'原图下载中'+imgPct+'…'):imgTx==='paused'?'原图传输已暂停'+imgPct:imgTx==='waiting'?'等待对方上线后自动下载 · 点击立即重试':(m.who==='me'?(videoAttachment?'视频发送中'+imgPct+'…':'原图发送中'+imgPct+'…'):(imgTx==='failed'?'传输失败 · 点击重试':'原图接收中'+imgPct+'…'));
       if(videoAttachment){
-        if(m.fileData)inner+='<video class="msg-img" src="'+esc(m.fileData)+'" controls preload="metadata"></video>';
+        if(safeVidSrc)inner+='<video class="msg-img" src="'+esc(safeVidSrc)+'" controls preload="metadata"></video>';
         else if(thumbData)inner+='<img class="msg-img msg-thumb" src="'+esc(thumbData)+'" alt="视频预览" title="'+mediaTip+'"'+pullClick+'>'+(imgTx==='waiting'?waitCancel:'');
         else inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+pullClick+'>'+(imgTx==='failed'?'视频传输失败 · 点击重试':(imgTx==='waiting'?'视频 · 等待对方上线后自动下载 · 点击立即重试':(m.who==='me'?'视频发送中'+imgPct+'…':(imgTx==='pulling'?'视频下载中'+imgPct+'…':'视频 · 点击加载'))))+'</span>'+(imgTx==='waiting'?waitCancel:'');
       }
@@ -1618,13 +1638,13 @@ function renderMessages(){
         const stObj=CFWStickers.getById(m.stickerId);
         inner+='<img class="sticker-img" src="'+stObj.src+'" alt="'+esc(stObj.label)+'" title="'+esc(stObj.label)+'">';
       }
-      else if(m.img&&m.sticker)inner+='<img class="sticker-img" src="'+esc(m.img)+'" alt="表情包" title="点击预览" onclick="openImagePreview('+i+')" style="cursor:zoom-in">';
-      else if(m.img&&!imgInFlight)inner+='<img class="msg-img" src="'+esc(m.img)+'" alt="图片" title="点击预览" onclick="openImagePreview('+i+')">';
-      else if(imageAttachment&&imgInFlight&&(m.img||thumbData))inner+='<img class="msg-img msg-thumb" src="'+esc(m.img||thumbData)+'" alt="图片预览" title="'+mediaTip+'"'+pullClick+'>'+(imgTx==='waiting'?waitCancel:'');
+      else if(safeImgSrc&&m.sticker)inner+='<img class="sticker-img" src="'+esc(safeImgSrc)+'" alt="表情包" title="点击预览" onclick="openImagePreview('+i+')" style="cursor:zoom-in">';
+      else if(safeImgSrc&&!imgInFlight)inner+='<img class="msg-img" src="'+esc(safeImgSrc)+'" alt="图片" title="点击预览" onclick="openImagePreview('+i+')">';
+      else if(imageAttachment&&imgInFlight&&(safeImgSrc||thumbData))inner+='<img class="msg-img msg-thumb" src="'+esc(safeImgSrc||thumbData)+'" alt="图片预览" title="'+mediaTip+'"'+pullClick+'>'+(imgTx==='waiting'?waitCancel:'');
       else if(imageAttachment)inner+='<span class="attachment-placeholder'+(imgTx==='failed'?' failed':'')+'"'+(canPull?pullClick:'')+'>'+(imgTx==='failed'?'图片传输失败 · 点击重试':(imgTx==='waiting'?'图片 · 等待对方上线后自动下载 · 点击立即重试':(imgTx==='paused'?'图片传输已暂停'+imgPct:(m.who==='me'?'图片发送中'+imgPct+'…':(imgTx==='ready'?'图片 · 点击查看原图':'图片接收中'+imgPct+'…')))))+'</span>'+(imgTx==='waiting'?waitCancel:'');
       if(m.file){
-        const fileState=m.fileData?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='waiting'?' · 等待对方上线后自动下载':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
-        inner+=(m.fileData?'<a class="fchip" href="'+m.fileData+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+m.file.size+fileState+'</i>'+(m.fileData?'</a>':'</span>');
+        const fileState=safeFileHref?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='waiting'?' · 等待对方上线后自动下载':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
+        inner+=(safeFileHref?'<a class="fchip" href="'+esc(safeFileHref)+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+esc(m.file.size)+fileState+'</i>'+(safeFileHref?'</a>':'</span>');
       }
       if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]')&&(m.text!=='[语音]')&&!(m.stickerId)&&!(m.sticker&&m.text==='[表情包]')){
         inner+='<span class="cfw-msg-body">'+esc(m.text)+(m.edited?'<span class="cfw-edited">(已编辑)</span>':'')+'</span>';
@@ -1743,7 +1763,8 @@ function outboxTaskId(task){return String(task&&task.id||'')}
 function outboxMessage(sessionId,fp,m,payload){
   if(!m||!fp)return;
   const id='msg:'+String(m.mid||'');
-  if(!outbox.some(task=>outboxTaskId(task)===id))outbox.push({id,kind:'message',sessionId,fp,mid:m.mid,payload,attempts:0,nextAt:0,createdAt:Date.now()});
+  const curWsId=(activeWorkspace()&&activeWorkspace().id)||'local';
+  if(!outbox.some(task=>outboxTaskId(task)===id))outbox.push({id,kind:'message',wsId:curWsId,sessionId,fp,mid:m.mid,payload,attempts:0,nextAt:0,createdAt:Date.now()});
   persistState();
 }
 function scheduleOutbox(task,delay){
@@ -1774,7 +1795,8 @@ async function readAttachmentForTask(task,message){
 function queueAttachment(sessionId,fp,message,payload){
   const fileId=payload&&payload.attachment&&payload.attachment.fileId;if(!message||!fp||!fileId)return;
   const id='att:'+String(fileId);
-  if(!outbox.some(task=>outboxTaskId(task)===id))outbox.push({id,kind:'attachment',sessionId,fp,mid:message.mid,fileId,payload,attempts:0,nextAt:0,paused:false,createdAt:Date.now()});
+  const curWsId=(activeWorkspace()&&activeWorkspace().id)||'local';
+  if(!outbox.some(task=>outboxTaskId(task)===id))outbox.push({id,kind:'attachment',wsId:curWsId,sessionId,fp,mid:message.mid,fileId,payload,attempts:0,nextAt:0,paused:false,createdAt:Date.now()});
   if(message.attachment)message.attachment=Object.assign({},message.attachment,{transferState:'queued'});
   persistState();
 }
@@ -1890,15 +1912,22 @@ async function flushOutbox(fp,notify,{force=false}={}){
     });
   }
   if(outboxLocks[fp]){outboxReflush[fp]=true;return;}
-  const pending=outbox.filter(task=>task&&task.fp===fp&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&Number(task.nextAt||0)<=Date.now());
+  const curWsId=(activeWorkspace()&&activeWorkspace().id)||'local';
+  const pending=outbox.filter(task=>task&&task.fp===fp&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&(!task.wsId||task.wsId===curWsId)&&Number(task.nextAt||0)<=Date.now());
   if(!pending.length)return;
   outboxLocks[fp]=true;
   delete outboxReflush[fp];
   try{
     for(const task of pending){
       if(task.kind==='attachment'&&task.paused)continue;
+      if(task.wsId&&task.wsId!==curWsId)continue;
       const message=sessionFor(task.sessionId)?.msgs?.find(item=>item.mid===task.mid);
-      if(!message){outbox=outbox.filter(item=>outboxTaskId(item)!==outboxTaskId(task));continue}
+      if(!message){
+        const st=ensureWsStore();
+        const existsElsewhere=st&&st.workspaces&&Object.values(st.workspaces).some(w=>w&&w.sessions&&w.sessions[task.sessionId]&&(w.sessions[task.sessionId].msgs||[]).some(item=>item.mid===task.mid));
+        if(!existsElsewhere)outbox=outbox.filter(item=>outboxTaskId(item)!==outboxTaskId(task));
+        continue;
+      }
       let releaseAttachmentSlot=null;
       try{
         let via;
@@ -3166,7 +3195,10 @@ function saveNow(){ // 立即写盘：全量持久化 workspaces + activeId + �
   try{
     snapshotActiveWorkspace();
     const st=ensureWsStore();
-    const strip=s=>JSON.parse(JSON.stringify(s,(k,v)=>(k==='img'||k==='fileData'||k==='avatarImg'||k==='dataUrl'||k==='audio')?undefined:v));
+    const strip=s=>JSON.parse(JSON.stringify(s,function(k,v){
+      if(k==='dataUrl'&&this&&typeof this==='object'&&typeof v==='string'&&v.length<=200000&&/^data:image\/(?:jpeg|png);base64,/i.test(v))return v;
+      return (k==='img'||k==='fileData'||k==='avatarImg'||k==='dataUrl'||k==='audio')?undefined:v;
+    }));
     const slim={
       version:4,
       me:{
@@ -3187,7 +3219,7 @@ function saveNow(){ // 立即写盘：全量持久化 workspaces + activeId + �
       wsStore:st?strip({activeId:st.activeId,order:st.order,workspaces:st.workspaces,files:st.files}):null,
       friends:friends.filter(f=>f.real||f.group),
       sessions:strip(sessions),
-      outbox:outbox.map(task=>({id:task.id,kind:task.kind,sessionId:task.sessionId,fp:task.fp,mid:task.mid,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()})),
+      outbox:outbox.map(task=>({id:task.id,kind:task.kind,wsId:task.wsId||null,sessionId:task.sessionId,fp:task.fp,mid:task.mid,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()})),
       midSeq:MIDSEQ
     };
     window.cfw.appstore.save(slim).catch(()=>{});
@@ -3580,12 +3612,12 @@ async function netOnMessage(fp,obj){
       groupInvites.push({fromFp:fp,group:obj.group});showNextGroupInvite();
     }
   }
-  else if(obj.t==='g-join'){ // 群主收：登记成员与 fp 并广播（绝不使用 localNick）
+  else if(obj.t==='g-join'){ // 群主收：登记成员与 fp 并广播（绝不使用 localNick，且防伪造他人 memberFp）
     const g=friends.find(x=>x.group&&x.name===obj.gid);
     const myGroupNick=currentDisplayNick();
     const mName=String(obj.member||fpToName(fp)||'成员').slice(0,32);
-    const mFp=obj.memberFp||fp;
-    if(g){
+    const mFp=fp;
+    if(g&&(g.owner||!g.ownerFp||g.ownerFp===me.fp)){
       g.memberFps=Array.isArray(g.memberFps)?g.memberFps:[];
       if(mFp&&!g.memberFps.includes(mFp))g.memberFps.push(mFp);
       if(!g.members.includes(mName))g.members.push(mName);
@@ -3596,10 +3628,10 @@ async function netOnMessage(fp,obj){
       toast(mName+' 加入了 '+obj.gid,'ok');
     }
   }
-  else if(obj.t==='g-members'){ // 成员名单同步
+  else if(obj.t==='g-members'){ // 成员名单同步（仅接受群主下发）
     const g=friends.find(x=>x.group&&x.name===obj.gid);
     const myGroupNick=currentDisplayNick();
-    if(g){
+    if(g&&(!g.ownerFp||g.ownerFp===fp)){
       g.members=(obj.members||[]).filter(m=>m!==myGroupNick);
       if(Array.isArray(obj.memberFps))g.memberFps=obj.memberFps.filter(x=>x&&x!==me.fp);
       renderSessions();persistState();
@@ -3657,31 +3689,47 @@ function netOnStatus(fp,st){
 }
 function netOnFriendAdd(fp,from){
   if(!from)return;
-  const existing=friends.find(x=>x.fp===fp);
+  const st=ensureWsStore();
+  const curWs=activeWorkspace();
+  // 铁律 1+4：云端加好友通知绝不得落入 local 工作区（防止在 local 态误对陌生人开启 P2P 泄露 IP）
+  let targetWs=(curWs&&curWs.kind==='cloud')?curWs:null;
+  if(!targetWs&&st&&st.workspaces){
+    targetWs=Object.values(st.workspaces).find(w=>w&&w.kind==='cloud'&&normalizeApi(w.serverUrl)===normalizeApi(API))
+      ||Object.values(st.workspaces).find(w=>w&&w.kind==='cloud');
+  }
+  if(!targetWs||targetWs.kind!=='cloud')return;
+  const isCurrent=(curWs&&curWs.id===targetWs.id);
+  const targetFriends=isCurrent?friends:(targetWs.friends||(targetWs.friends=[]));
+  const targetSessions=isCurrent?sessions:(targetWs.sessions||(targetWs.sessions={}));
+  const existing=targetFriends.find(x=>x.fp===fp);
   if(existing){
     existing.code=from.code||existing.code;
     existing.pub=from.pub||existing.pub;
     if(from.nick){existing.cloudNick=from.nick;if(!existing.localNick)existing.name=from.nick;}
     existing.online=true;existing.mode='relay';existing.serverUrl=API;
-    const st=ensureWsStore();
     const lf=st&&st.workspaces&&st.workspaces.local&&st.workspaces.local.friends&&st.workspaces.local.friends.find(x=>x&&x.fp===fp);
     if(lf){lf.code=existing.code;lf.pub=existing.pub;}
-    const curWs=activeWorkspace();
-    NET.registerPeer(fp,{code:existing.code,pub:existing.pub,name:existing.name,allowP2P:!curWs||curWs.kind==='local'});
-    syncDesktopWorkspacePeers();
-    renderSessions();renderContactsSidebar();persistState();
-    flushOutbox(fp,false).catch(()=>{});
+    if(isCurrent){
+      NET.registerPeer(fp,{code:existing.code,pub:existing.pub,name:existing.name,allowP2P:false});
+      syncDesktopWorkspacePeers();
+      renderSessions();renderContactsSidebar();
+      flushOutbox(fp,false).catch(()=>{});
+    }
+    persistState();
     toast('已更新「'+(existing.cloudNick||existing.name)+'」的最新路由地址','ok');
     return;
   }
   const name=from.nick||('好友-'+fp.slice(0,5));
   // 铁律 4：云端新增好友仅走加密中继（allowP2P:false），不自动泄漏 localNick
   const fNew={name:name,localNick:null,cloudNick:name,serverUrl:API,localExchanged:false,fp:fp,code:from.code,pub:from.pub,ip:null,lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',space:{avatar:'whale',sign:'（对方未设置）',since:'—',posts:[]},real:true};
-  fNew.sid=friendId(fNew);friends.push(fNew);
-  sessions[fNew.sid]=sessions[fNew.sid]||{unread:0,lastT:Date.now(),msgs:[]};
-  NET.registerPeer(fp,{code:from.code,pub:from.pub,name:name,allowP2P:false});
-  syncDesktopWorkspacePeers();
-  renderSessions();renderContactsSidebar();persistState();
+  fNew.sid=friendId(fNew);targetFriends.push(fNew);
+  targetSessions[fNew.sid]=targetSessions[fNew.sid]||{unread:0,lastT:Date.now(),msgs:[]};
+  if(isCurrent){
+    NET.registerPeer(fp,{code:from.code,pub:from.pub,name:name,allowP2P:false});
+    syncDesktopWorkspacePeers();
+    renderSessions();renderContactsSidebar();
+  }
+  persistState();
   toast('「'+name+'」通过验证码添加了你（云端仅中继）','ok');
 }
 function netOnSpace(fp,space){ // B13：好友空间同步（即时重绘当前页面，fetchRemote:false 杜绝 space-req 乒乓死循环）

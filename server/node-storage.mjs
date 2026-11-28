@@ -17,14 +17,45 @@ export class PersistentDOStorage {
     this._load();
   }
 
+  _loadFile(p) {
+    if (!fs.existsSync(p)) return null;
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid store payload');
+    return raw;
+  }
+
   _load() {
+    const bak = this.filePath + '.bak';
+    if (!fs.existsSync(this.filePath)) {
+      try {
+        const fromBak = this._loadFile(bak);
+        if (fromBak) {
+          for (const [k, v] of Object.entries(fromBak)) this.map.set(k, v);
+        }
+      } catch { /* no valid backup */ }
+      return;
+    }
     try {
-      if (!fs.existsSync(this.filePath)) return;
-      const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-      if (raw && typeof raw === 'object') {
+      const raw = this._loadFile(this.filePath);
+      if (raw) {
         for (const [k, v] of Object.entries(raw)) this.map.set(k, v);
       }
-    } catch { /* 空库或损坏文件从空启动 */ }
+      return;
+    } catch (err) {
+      // 主库损坏：绝不静默清空覆写，隔离损坏文件并优先从 .bak 恢复
+      try {
+        fs.copyFileSync(this.filePath, `${this.filePath}.corrupt.${Date.now()}`);
+      } catch { /* ignore */ }
+      try {
+        const fromBak = this._loadFile(bak);
+        if (fromBak) {
+          for (const [k, v] of Object.entries(fromBak)) this.map.set(k, v);
+          console.error('[PersistentDOStorage] primary corrupt, recovered from .bak:', this.filePath);
+          return;
+        }
+      } catch { /* ignore */ }
+      console.error('[PersistentDOStorage] primary corrupt and no valid .bak:', this.filePath, err && err.message);
+    }
   }
 
   _scheduleSave() {
@@ -32,19 +63,31 @@ export class PersistentDOStorage {
     if (this._timer) return;
     this._timer = setTimeout(() => {
       this._timer = null;
-      this.flushSync();
+      try { this.flushSync(); } catch (err) {
+        console.error('[PersistentDOStorage] flushSync failed:', this.filePath, err && err.message);
+      }
     }, 80);
     if (this._timer.unref) this._timer.unref();
   }
 
   flushSync() {
     if (!this._dirty) return;
-    this._dirty = false;
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const obj = Object.fromEntries(this.map.entries());
     const tmp = this.filePath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
+    const bak = this.filePath + '.bak';
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(obj), 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (fs.existsSync(this.filePath)) {
+      try { fs.copyFileSync(this.filePath, bak); } catch { /* best-effort backup */ }
+    }
     fs.renameSync(tmp, this.filePath);
+    this._dirty = false;
   }
 
   async get(key) {
@@ -231,6 +274,12 @@ export class NodeSocketWebSocket {
   }
 
   _onData(chunk) {
+    const MAX_WS_FRAME_BYTES = 512 * 1024;
+    if (this._buf.length + chunk.length > MAX_WS_FRAME_BYTES + 1024) {
+      this._buf = Buffer.alloc(0);
+      this.close(1009, 'message too big');
+      return;
+    }
     this._buf = Buffer.concat([this._buf, chunk]);
     while (this._buf.length >= 2) {
       const b0 = this._buf[0];
@@ -245,8 +294,19 @@ export class NodeSocketWebSocket {
         offset = 4;
       } else if (payloadLen === 127) {
         if (this._buf.length < 10) return;
-        payloadLen = Number(this._buf.readBigUInt64BE(2));
+        const bigLen = this._buf.readBigUInt64BE(2);
+        if (bigLen > BigInt(MAX_WS_FRAME_BYTES)) {
+          this._buf = Buffer.alloc(0);
+          this.close(1009, 'frame too large');
+          return;
+        }
+        payloadLen = Number(bigLen);
         offset = 10;
+      }
+      if (payloadLen > MAX_WS_FRAME_BYTES) {
+        this._buf = Buffer.alloc(0);
+        this.close(1009, 'frame too large');
+        return;
       }
       const maskLen = masked ? 4 : 0;
       if (this._buf.length < offset + maskLen + payloadLen) return;

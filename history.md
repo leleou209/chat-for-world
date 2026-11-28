@@ -7,6 +7,19 @@
 
 ### 2026-11-28
 
+- **建构 165 · 全栈抗风险与工程健壮性加固 + 自动化抗风险门禁（`scripts/check-resilience.mjs` 接入统一构建链 + 双线上服热更 + 新加坡 `coturn` 证书自动续签）**（局部验证）
+  - **4 路独立子 Agent 交叉抗风险审计落盘落地**：针对安全红队、网络混沌/SRE、数据完整性/灾备、逆向架构与隐私边界 4 路审查发现的全部 P0/P1 工程健壮性隐患，一次性闭环并固化为可自动回归的构建门禁。
+  - **服务端健壮性与安全防线（`server/src/{auth,dos,worker,federation}.js`、`server/node-server.mjs`、`server/node-storage.mjs`、`mobile-gateway/_worker.js`）**：
+    - **封堵账号接管与公钥覆写**：无 `code` 新建注册（`x-cfw-new-registration: 1`）命中已存在 `fp` 直接返回 `409`；任何路径均禁止用不同公钥覆写已绑定的 `existed.pub.x25519`。
+    - **联邦面全线鉴权与防挂死**：`/federation/routes` 需外部管理令牌，`/federation/user-inbox` 与 `/federation/send` 强制 `requireSessionAuth`，`/federation/gossip` 与 `/federation/forward` 强制常量时间校验 `x-federation-token` 并为出站 `fetch` 增加 5 秒 `AbortController` 超时。
+    - **防远程 OOM 与损库静默清空**：`node-server.mjs` 增加 `512KB` HTTP body 上限（超限 `413`）、`requestTimeout=15s`、仅信任回环代理 `X-Forwarded-For` 与 `uncaughtException` 刷盘退出；`node-storage.mjs` 增加 `512KB` WS 帧上限（超限关 `1009`）、`fsyncSync` + `.bak` 原子轮转（改名成功后再清 `_dirty`），主库 JSON 损坏时隔离 `.corrupt.<ts>` 并自动从 `.bak` 恢复。
+    - **分片自愈、常量时间与 TURN 脱敏**：修复 `worker.js` `handleResolvePeers` 误调 `/admin/status` → `/admin/cluster`（修复 `user-4+` 路由自愈）；内外管理令牌比对改为常量时间 `timingSafeEqualStr`；TURN 用户名改单向哈希脱敏 Tag 且 TTL 收紧至 `3600s`；`mobile-gateway` CORS 放行 `authorization`；新加坡部署 `cfw-coturn-cert-sync.timer` 每周自动同步 Caddy Let's Encrypt 证书防 90 天过期。
+  - **客户端数据不丢、防消息黑洞、XSS/CSP 与隐私硬隔离（`client/{identity,appstore,main}.js`、`client/renderer/{index.html,js/{app,net}.js}`、`mobile/{index.html,app.js,net.js}`、`MainActivity.java`）**：
+    - **永不静默覆写私钥或删库**：桌面 `identity.js` / `appstore.js` 全量改 `fsyncSync` + `.bak` 原子写并在损坏时隔离 `.corrupt.<ts>` 回退 `.bak`（拒绝静默生成新密钥）；移动端 `loadPersisted` 遇错不再 `mobileVaultDelete(STATE_KEY)`、`importMobileLocalBackup` 保留既有云端工作区、`mobileVaultWrite` 在 `CfwNative.vaultSet` 成功后清除明文 `localStorage` 副本；双端 `stripHeavyMedia` 保留未拉取原图的 `thumbnail.dataUrl`。
+    - **防跨区丢消息、大文件超时与切网风暴**：双端 `outbox` 绑定 `wsId` 按工作区隔离（切区 flush 不再误删其他工作区排队消息）；`waitForAttachmentAck(30000)` 移至分块发送循环之后启动并为中继分块加 `180ms` 节流；双端 WS 重连退避增加随机抖动（Jitter），桌面 `NET.authenticate()` 补齐 `_authInFlight` 单飞去重；安卓 `MainActivity` 对 `onCapabilitiesChanged` 按 `online`/`transport` 去重过滤蜂窝信号格回调风暴。
+    - **XSS / WebView / P2P 隐私边界与加密卫生**：桌面 `esc()` 补全 `[&<>"']`，双端新增 `safeMediaUrl()` / `safeDownloadUrl()` 拦断 `javascript:` 与外链 `http(s)://` IP 探针；双端 `index.html` 加严格 CSP；Electron 增加 `will-navigate` / `setWindowOpenHandler` 与 `file://` 权限校验；Android 禁 `setAllowFileAccess(false)` 并加 `shouldOverrideUrlLoading` 锁死 `APP_ASSET_HOST`；云端工作区严格禁 P2P（移除 `inLocal` 越权）、桌面 `netOnFriendAdd` 严禁落入 `local` 工作区；拒绝全零 X25519 共享密钥、限制迁移包迭代次数范围 `100,000–2,000,000` 并补全 `g-members`/`g-join` 群主与身份校验。
+  - **自动化抗风险门禁（`scripts/check-resilience.mjs`，已接入 `scripts/build-all.ps1`）**：8/8 全绿（覆盖运行时账号接管 409、联邦 401、损库 `.bak` 恢复、XSS/外链拦截与静态安全/数据/隔离门禁），全仓 9 套回归测试（含 `check-plan`、`check-terminology`、`test-p2p-privacy-gate`、`test-devices`、`test-recovery`、`test-credential-auth`、`test-admin-api`、`test-local-backup`）100% 通过。
+
 - **建构 164 · 4G/5G 蜂窝切网断连根治、半开 P2P 通道黑洞清零、国内 STUN + 服务端动态 HMAC TURN（`GET /relay/ice` + 新加坡 `coturn`）与通话真实 ICE Restart 实机验收**（双设备通过）
   - **实机取证定位 4G 流量下「已断开 + P2P/通话中断」四大根因（vivo V2339FA 中国电信 4G+ ↔ Windows Desktop Wi-Fi）**：
     1. **移动端切网死锁**：`startMobileNetwork()` 在 Wi-Fi → 4G 切换瞬时失败后置 `window.__mobileNetError = true` 且未执行 `MobileNet.init()`（`MobileNet.started === false`），导致 4G 恢复后 `MobileNet.resume()` 与「重新连接」按钮均空转，顶部永久锁死「已断开」（连接诊断显示信令/中转均「未启动」）；此外 `connectSocket()` 吞掉 `ensureAuthReady()` 异常未调度退避重试，且 `onclose` 在 `hidden` 态跳过重连。

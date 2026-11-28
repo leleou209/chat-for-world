@@ -55,23 +55,67 @@ function decrypt(raw) {
   return buf.toString('utf8');
 }
 
+function atomicWriteJson(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = filePath + '.tmp';
+  const bak = filePath + '.bak';
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, content, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (fs.existsSync(filePath)) {
+    try { fs.copyFileSync(filePath, bak); } catch (e) {}
+  }
+  fs.renameSync(tmp, filePath);
+}
+
 function persist() {
-  fs.mkdirSync(path.dirname(storePath()), { recursive: true });
-  fs.writeFileSync(storePath(), JSON.stringify(encrypt(cache), null, 2));
+  atomicWriteJson(storePath(), JSON.stringify(encrypt(cache), null, 2));
+}
+
+function loadStoreFile(p) {
+  const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+  const parsed = JSON.parse(decrypt(raw));
+  if (!parsed || !parsed.fp || !parsed.x25519 || !parsed.x25519.priv) {
+    throw new Error('incomplete identity store');
+  }
+  return parsed;
 }
 
 function init() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(storePath(), 'utf8'));
-    cache = JSON.parse(decrypt(raw));
-    if (!cache.deviceId) {
-      cache.deviceId = 'win:' + crypto.randomBytes(12).toString('hex');
-      cache.platform = 'windows';
-      cache.deviceLabel = '我的电脑';
-      persist();
+  const mainPath = storePath();
+  const bakPath = mainPath + '.bak';
+  if (fs.existsSync(mainPath)) {
+    try {
+      cache = loadStoreFile(mainPath);
+    } catch (primaryErr) {
+      // 主身份文件损坏或 DPAPI 暂不可用：先隔离副本并尝试 .bak，绝不静默生成新密钥覆盖老身份
+      try { fs.copyFileSync(mainPath, `${mainPath}.corrupt.${Date.now()}`); } catch (e) {}
+      if (fs.existsSync(bakPath)) {
+        try {
+          cache = loadStoreFile(bakPath);
+          persist();
+        } catch (bakErr) {
+          throw new Error('身份密钥文件解密失败（已保留 .corrupt 备份，请检查系统凭据保护或导入本地迁移包）：' + (primaryErr && primaryErr.message || primaryErr));
+        }
+      } else {
+        throw new Error('身份密钥文件解密失败（已保留 .corrupt 备份，请检查系统凭据保护或导入本地迁移包）：' + (primaryErr && primaryErr.message || primaryErr));
+      }
     }
-  } catch (e) {
+  } else if (fs.existsSync(bakPath)) {
+    cache = loadStoreFile(bakPath);
+    persist();
+  } else {
     cache = generate();
+    persist();
+  }
+  if (!cache.deviceId) {
+    cache.deviceId = 'win:' + crypto.randomBytes(12).toString('hex');
+    cache.platform = 'windows';
+    cache.deviceLabel = '我的电脑';
     persist();
   }
   return cache;

@@ -6,7 +6,7 @@ import { AliasDO } from './alias-do.js';
 import { routingInstanceFor, LEGACY_INSTANCE, nickShardOf, legacyCodeKey, aliasShardOf, parseRouteId, MAX_SERVER_NUMBER } from './shard.js';
 import {
   validateCredentialCode, checkAuthCooldown, recordAuthFailure, clearAuthFailures,
-  verifySessionToken, extractSessionToken
+  verifySessionToken, extractSessionToken, timingSafeEqualStr
 } from './auth.js';
 import { hasModule, nodeCapabilities } from './modules.js';
 import { handleFederation } from './federation.js';
@@ -998,7 +998,10 @@ async function identityNewAccount(request, env, raw) {
   for (let attempt = 0; attempt < 40; attempt++) {
     const allocated = await allocateRankInstance(env);
     if (allocated.error) return json({ ok: false, error: allocated.error }, allocated.status);
-    const upstream = await allocated.instance.fetch(rebuildRequest(request, raw));
+    const regReq = rebuildRequest(request, raw);
+    const regHeaders = new Headers(regReq.headers);
+    regHeaders.set('x-cfw-new-registration', '1');
+    const upstream = await allocated.instance.fetch(new Request(regReq.url, { method: regReq.method, headers: regHeaders, body: raw }));
     const text = await upstream.text();
     let parsed = null;
     try { parsed = JSON.parse(text); } catch { /* 原样回传 */ }
@@ -1024,7 +1027,7 @@ async function identityNewAccount(request, env, raw) {
 function requireExternalAdmin(request, env) {
   const expected = String(env.ADMIN_RESET_TOKEN || '');
   const provided = String(request.headers.get('x-admin-token') || '');
-  if (!expected || !provided || provided !== expected) return json({ ok: false, error: 'unauthorized' }, 401);
+  if (!expected || !provided || !timingSafeEqualStr(provided, expected)) return json({ ok: false, error: 'unauthorized' }, 401);
   return null;
 }
 
@@ -1157,13 +1160,15 @@ const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' }
 ];
 
-async function buildEphemeralTurnEntry(turnUrlsRaw, turnSecret, subjectTag, ttlSec = 43200) {
+async function buildEphemeralTurnEntry(turnUrlsRaw, turnSecret, subjectTag, ttlSec = 3600) {
   const urls = String(turnUrlsRaw || '').split(',').map(s => s.trim()).filter(Boolean);
   const secret = String(turnSecret || '').trim();
   if (!urls.length || !secret) return null;
-  const expiry = Math.floor(Date.now() / 1000) + Math.max(300, Math.min(86400, Number(ttlSec) || 43200));
-  const cleanTag = String(subjectTag || 'cfw').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'cfw';
-  const username = `${expiry}:${cleanTag}`;
+  const expiry = Math.floor(Date.now() / 1000) + Math.max(300, Math.min(7200, Number(ttlSec) || 3600));
+  // 使用单向哈希脱敏标签而非明文路由号，避免 TURN 侧日志关联真实账号
+  const tagDigest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`cfw-turn:${secret}:${String(subjectTag || 'cfw')}`));
+  const opaqueTag = [...new Uint8Array(tagDigest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+  const username = `${expiry}:${opaqueTag}`;
   const key = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(secret),
@@ -1184,7 +1189,7 @@ async function handleRelayIce(request, env) {
   if (auth.error) return auth.error;
   const iceServers = DEFAULT_ICE_SERVERS.map(item => ({ ...item }));
   let hasTurn = false;
-  const ttlSec = 43200;
+  const ttlSec = 3600;
   try {
     if (env.TURN_URLS && env.TURN_SECRET) {
       const turnEntry = await buildEphemeralTurnEntry(env.TURN_URLS, env.TURN_SECRET, auth.session && auth.session.code, ttlSec);
@@ -1230,7 +1235,7 @@ async function handleResolvePeers(request, env) {
   if (env.ADMIN) {
     try {
       const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
-      const stRes = await admin.fetch(new Request('https://internal/admin/status', { method: 'GET', headers: internalHeaders(env) }));
+      const stRes = await admin.fetch(new Request('https://internal/admin/cluster', { method: 'GET', headers: internalHeaders(env) }));
       const stData = await stRes.json().catch(() => null);
       if (stData && Array.isArray(stData.servers)) {
         for (const s of stData.servers) {
@@ -1314,7 +1319,7 @@ export default {
       if (!hasModule(env, 'federation')) {
         return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
       }
-      return await handleFederation(request, env, { requireExternalAdmin });
+      return await handleFederation(request, env, { requireExternalAdmin, requireSessionAuth });
     }
 
     // B7 / G4-K11：加好友通知——以昵称+验证码为入口，经 NickIndexDO 解析到目标那一台校验验证码，再转发目标 SignalDO

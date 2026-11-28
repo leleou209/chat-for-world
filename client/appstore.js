@@ -23,16 +23,45 @@ function decrypt(raw) {
 }
 function persist() {
   if (!cache) return;
-  fs.mkdirSync(path.dirname(storePath()), { recursive: true });
-  fs.writeFileSync(storePath(), JSON.stringify(encrypt(JSON.stringify(cache)), null, 2));
+  const p = storePath();
+  const tmp = p + '.tmp';
+  const bak = p + '.bak';
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(encrypt(JSON.stringify(cache)), null, 2), 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (fs.existsSync(p)) {
+    try { fs.copyFileSync(p, bak); } catch (e) {}
+  }
+  fs.renameSync(tmp, p);
+}
+function readAppStateFile(p) {
+  const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+  const parsed = JSON.parse(decrypt(raw));
+  return typeof parsed === 'string' ? JSON.parse(parsed) : parsed;
 }
 function load() {
+  const p = storePath();
+  const bak = p + '.bak';
   try {
-    const raw = JSON.parse(fs.readFileSync(storePath(), 'utf8'));
-    const parsed = JSON.parse(decrypt(raw));
-    // 兼容 B12 初版把 JSON 字符串再次序列化的存档格式。
-    cache = typeof parsed === 'string' ? JSON.parse(parsed) : parsed;
-  } catch (e) { cache = null; }
+    if (fs.existsSync(p)) {
+      cache = readAppStateFile(p);
+      return cache;
+    }
+  } catch (e) {
+    try { fs.copyFileSync(p, `${p}.corrupt.${Date.now()}`); } catch (e2) {}
+  }
+  try {
+    if (fs.existsSync(bak)) {
+      cache = readAppStateFile(bak);
+      return cache;
+    }
+  } catch (e) {}
+  cache = null;
   return cache;
 }
 function save(patch) {

@@ -136,12 +136,18 @@ let consoleHtml = null;
 if (fs.existsSync(consolePath)) consoleHtml = fs.readFileSync(consolePath, 'utf8');
 else if (fs.existsSync(fallbackConsolePath)) consoleHtml = fs.readFileSync(fallbackConsolePath, 'utf8');
 
+const MAX_HTTP_BODY_BYTES = 512 * 1024;
+const TRUSTED_PROXY_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
 function clientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
-  const realIp = req.headers['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
-  return (req.socket && req.socket.remoteAddress) || '127.0.0.1';
+  const remote = String((req.socket && req.socket.remoteAddress) || '127.0.0.1').trim();
+  if (TRUSTED_PROXY_IPS.has(remote)) {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+    const realIp = req.headers['x-real-ip'];
+    if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
+  }
+  return remote;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -159,7 +165,21 @@ const server = http.createServer(async (req, res) => {
   }
 
   const chunks = [];
-  for await (const c of req) chunks.push(c);
+  let totalBytes = 0;
+  try {
+    for await (const c of req) {
+      totalBytes += c.length;
+      if (totalBytes > MAX_HTTP_BODY_BYTES) {
+        res.writeHead(413, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'request body too large' }));
+        try { req.destroy(); } catch {}
+        return;
+      }
+      chunks.push(c);
+    }
+  } catch {
+    return;
+  }
   const bodyBuf = Buffer.concat(chunks);
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
@@ -217,13 +237,22 @@ server.on('upgrade', (req, socket) => {
   });
 });
 
-function shutdown() {
-  for (const [name] of namespaces) env[name].flushAll();
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 2000).unref();
+server.requestTimeout = 15000;
+server.headersTimeout = 10000;
+
+function shutdown(exitCode = 0) {
+  for (const [name] of namespaces) {
+    try { env[name].flushAll(); } catch { /* ignore */ }
+  }
+  server.close(() => process.exit(exitCode));
+  setTimeout(() => process.exit(exitCode), 2000).unref();
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('SIGINT', () => shutdown(0));
+process.on('SIGTERM', () => shutdown(0));
+process.on('uncaughtException', err => {
+  console.error('[cfw-server] uncaughtException:', err && err.stack || err);
+  shutdown(1);
+});
 
 server.listen(PORT, HOST, () => {
   console.log('CFW_LINUX_SERVER_READY', JSON.stringify({

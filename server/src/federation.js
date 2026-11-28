@@ -217,10 +217,45 @@ function json(obj, status = 200) {
   });
 }
 
-async function broadcastGossip(st, myNodeId) {
+function federationToken(env) {
+  return String((env && (env.FEDERATION_SECRET || env.ADMIN_RESET_TOKEN)) || '').trim();
+}
+
+function constantTimeEq(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function requireFederationPeerAuth(request, env) {
+  const expected = federationToken(env);
+  if (!expected) {
+    if (String(env && env.CFW_ENV || 'dev') === 'production') {
+      return json({ ok: false, error: 'federation peer auth secret is not configured' }, 503);
+    }
+    return null;
+  }
+  const provided = String(request.headers.get('x-federation-token') || '').trim();
+  if (!provided || !constantTimeEq(provided, expected)) {
+    return json({ ok: false, error: 'unauthorized federation peer' }, 401);
+  }
+  return null;
+}
+
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 5000) {
+  if (typeof AbortController !== 'function') return fetch(url, opts);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try { return await fetch(url, { ...opts, signal: controller.signal }); }
+  finally { clearTimeout(timer); }
+}
+
+async function broadcastGossip(st, env, myNodeId) {
   recomputeRoutes(st, myNodeId);
   let sent = 0;
   const results = [];
+  const fedToken = federationToken(env);
   for (const peer of st.peers.values()) {
     if (!peer.enabled) continue;
     // 水平分割（Split Horizon）：不把「下一跳就是该邻居」的路由回灌给它，防止路由环路
@@ -234,11 +269,13 @@ async function broadcastGossip(st, myNodeId) {
     try {
       st.stats.gossipTx++;
       sent++;
-      const resp = await fetch(`${peer.endpoint}/federation/gossip`, {
+      const headers = { 'content-type': 'application/json', 'x-peer-from': myNodeId };
+      if (fedToken) headers['x-federation-token'] = fedToken;
+      const resp = await fetchWithTimeout(`${peer.endpoint}/federation/gossip`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-peer-from': myNodeId },
+        headers,
         body: JSON.stringify({ fromPeer: myNodeId, vector })
-      });
+      }, 5000);
       const rttMs = Date.now() - t0;
       const body = await resp.json().catch(() => null);
       if (!resp.ok || !body || body.ok !== true) {
@@ -383,15 +420,18 @@ async function forwardEnvelope(st, env, cfg, envelope, fromPeer) {
     iv
   });
 
+  const fedToken = federationToken(env);
   for (const peer of candidates) {
     try {
       peer.tx++;
       st.stats.forwarded++;
-      const resp = await fetch(`${peer.endpoint}/federation/forward`, {
+      const headers = { 'content-type': 'application/json', 'x-peer-from': cfg.nodeId };
+      if (fedToken) headers['x-federation-token'] = fedToken;
+      const resp = await fetchWithTimeout(`${peer.endpoint}/federation/forward`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-peer-from': cfg.nodeId },
+        headers,
         body: payload
-      });
+      }, 5000);
       const data = await resp.json().catch(() => null);
       if (resp.ok && data && data.action === 'delivered') {
         return {
@@ -418,7 +458,7 @@ async function forwardEnvelope(st, env, cfg, envelope, fromPeer) {
   return { status: 502, body: { ok: false, action: 'dropped', reason: 'unreachable-via-neighbors', nodeId: cfg.nodeId, msgId } };
 }
 
-export async function handleFederation(request, env, { requireExternalAdmin }) {
+export async function handleFederation(request, env, { requireExternalAdmin, requireSessionAuth } = {}) {
   const url = new URL(request.url);
   const sub = url.pathname.replace(/^\/federation/, '') || '/';
   const cfg = parseNodeConfig(env);
@@ -426,6 +466,8 @@ export async function handleFederation(request, env, { requireExternalAdmin }) {
 
   // GET /federation/routes — 查本单元的距离矢量路由表（可达性、下一跳、跳数开销）
   if (sub === '/routes' && request.method === 'GET') {
+    const denied = requireExternalAdmin ? requireExternalAdmin(request, env) : null;
+    if (denied) return denied;
     recomputeRoutes(st, cfg.nodeId);
     const target = String(url.searchParams.get('target') || '').trim();
     const list = [...st.routes.values()].sort((a, b) => a.hops - b.hops || a.targetNode.localeCompare(b.targetNode));
@@ -453,8 +495,10 @@ export async function handleFederation(request, env, { requireExternalAdmin }) {
     });
   }
 
-  // POST /federation/gossip — 接收直连邻居宣告的距离矢量并更新本地路由表
+  // POST /federation/gossip — 接收直连邻居宣告的距离矢量并更新本地路由表（必须校验节点间令牌）
   if (sub === '/gossip' && request.method === 'POST') {
+    const peerDenied = requireFederationPeerAuth(request, env);
+    if (peerDenied) return peerDenied;
     let body = null;
     try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
     const fromPeer = String(request.headers.get('x-peer-from') || (body && body.fromPeer) || '').trim();
@@ -482,7 +526,7 @@ export async function handleFederation(request, env, { requireExternalAdmin }) {
   if (sub === '/sync-routes' && request.method === 'POST') {
     const denied = requireExternalAdmin(request, env);
     if (denied) return denied;
-    const { sent, results } = await broadcastGossip(st, cfg.nodeId);
+    const { sent, results } = await broadcastGossip(st, env, cfg.nodeId);
     await saveState(env, st);
     return json({ ok: true, nodeId: cfg.nodeId, notifiedPeers: sent, reachableCount: st.routes.size, results });
   }
@@ -564,10 +608,17 @@ export async function handleFederation(request, env, { requireExternalAdmin }) {
     return json({ ok: true, nodeId: cfg.nodeId, items: st.inbox.slice().reverse() });
   }
 
-  // POST /federation/send — 用户视角跨服发送端到端加密消息（先查路由表可达性与开销，再沿最优路径转发）
+  // POST /federation/send — 用户视角跨服发送端到端加密消息（强制 Session 鉴权防伪造发送方）
   if (sub === '/send' && request.method === 'POST') {
     let body = null;
     try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+    if (requireSessionAuth) {
+      const auth = await requireSessionAuth(request, env, {
+        expectCode: body && body.fromCode ? String(body.fromCode) : null,
+        expectSender: body && body.fromFp ? String(body.fromFp) : null
+      });
+      if (auth.error) return auth.error;
+    }
     const targetNode = String(body && body.targetNode || '').trim();
     const targetCode = String(body && body.targetCode || '').trim();
     const ciphertext = String(body && body.ciphertext || '');
@@ -596,10 +647,14 @@ export async function handleFederation(request, env, { requireExternalAdmin }) {
     return json(result.body, result.status);
   }
 
-  // GET /federation/user-inbox?code=<routeId> — 本服用户拉取收到的跨服端到端密文信封
+  // GET /federation/user-inbox?code=<routeId> — 本服用户拉取收到的跨服端到端密文信封（强制归属鉴权）
   if (sub === '/user-inbox' && request.method === 'GET') {
     const code = String(url.searchParams.get('code') || '').trim();
     if (!code) return json({ ok: false, error: 'code required' }, 400);
+    if (requireSessionAuth) {
+      const auth = await requireSessionAuth(request, env, { expectCode: code });
+      if (auth.error) return auth.error;
+    }
     const drain = url.searchParams.get('drain') === '1';
     const items = st.userInbox.get(code) || [];
     if (drain && items.length) {
@@ -609,8 +664,10 @@ export async function handleFederation(request, env, { requireExternalAdmin }) {
     return json({ ok: true, nodeId: cfg.nodeId, code, items });
   }
 
-  // POST /federation/forward — 节点间多跳转发入口
+  // POST /federation/forward — 节点间多跳转发入口（必须校验节点间令牌）
   if (sub === '/forward' && request.method === 'POST') {
+    const peerDenied = requireFederationPeerAuth(request, env);
+    if (peerDenied) return peerDenied;
     let body = null;
     try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
     const msgId = String(body && body.msgId || '').trim();

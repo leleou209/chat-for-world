@@ -316,7 +316,12 @@
     if (!obj || obj.format !== 'cfw-local-backup-v1' || !obj.salt || !obj.iv || !obj.ct) {
       throw new Error('不是有效的 chat for world 本地迁移包（cfw-local-backup-v1）');
     }
-    const iterations = Number(obj.iterations) || 210000;
+    if (obj.kdf && obj.kdf !== 'PBKDF2-SHA256') throw new Error('不支持的迁移包 KDF 算法');
+    if (obj.cipher && obj.cipher !== 'AES-256-GCM') throw new Error('不支持的迁移包加密算法');
+    const iterations = Number(obj.iterations);
+    if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 2000000) {
+      throw new Error('迁移包密钥派生迭代次数超出安全范围（100,000–2,000,000）');
+    }
     const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
     const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: b64ToBuf(obj.salt), iterations, hash: 'SHA-256' }, material, 256);
     const key = await crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['decrypt']);
@@ -667,7 +672,8 @@
       if (!NET.started || NET.paused) return;
       const slot = socketSlot(kind);
       const base = document.visibilityState === 'hidden' ? 5000 : 1500;
-      const delay = Math.min(30000, base * (2 ** Math.min(curAttempt, 4)));
+      const rawDelay = Math.min(30000, base * (2 ** Math.min(curAttempt, 4)));
+      const delay = Math.round(rawDelay * (0.7 + Math.random() * 0.6));
       socket._cfwRetry = setTimeout(() => {
         if (!NET.started || NET.paused || NET[slot] !== socket) return;
         connectSocket(kind, curAttempt + 1);
@@ -924,6 +930,11 @@
       // 老 WebView 兜底：纯 JS 标量乘，输出与 WebCrypto deriveBits 逐字节一致
       shared = xjsScalarMult(b64ToBuf(NET.identity.privateJwk.d), b64ToBuf(x));
     }
+    // RFC 7748 §6.1：拒绝低阶点产生的全零共享密钥
+    const sharedView = shared instanceof Uint8Array ? shared : new Uint8Array(shared);
+    let nonZero = 0;
+    for (let i = 0; i < sharedView.length; i++) nonZero |= sharedView[i];
+    if (nonZero === 0) throw new Error('拒绝不安全的全零 X25519 共享密钥');
     const raw = await crypto.subtle.digest('SHA-256', shared);
     const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
     NET.keys[fp] = key;
@@ -1445,11 +1456,11 @@
     }
     if(totalChunks>ATTACHMENT_MAX_CHUNKS)throw new Error('附件分块数量超出协议范围');
     const header=Object.assign({},meta||{},{t:'attachment',totalChunks,chunkSize});
-    const tx=NET.attachmentTx[header.fileId]={fileId:header.fileId,fp,totalChunks,sent:0,state:'sending',paused:false,cancelled:false},ack=waitForAttachmentAck(fp,header.fileId);ack.catch(()=>{});NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,tx);
-    try{await waitAttachmentResume(tx);if(options.announce!==false)await NET.sendTo(fp,header);const remoteResume=await waitForAttachmentResume(fp,header.fileId),received=new Set(remoteResume&&remoteResume.totalChunks===totalChunks?remoteResume.received:[]);for(let seq=0;seq<totalChunks;seq++){await waitAttachmentResume(tx);if(received.has(seq)){tx.sent=seq+1;NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,tx);continue}let part;if(isBlob){const buffer=await dataSource.slice(seq*byteChunkSize,Math.min(Number(dataSource.size),(seq+1)*byteChunkSize)).arrayBuffer();part=bufToB64(new Uint8Array(buffer));}else part=raw.slice(seq*chunkSize,(seq+1)*chunkSize);await sendWithRetry(fp,await encryptFor(fp,{t:'attachment-chunk',fileId:header.fileId,seq,totalChunks,part}));tx.sent=seq+1;NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,tx);}await ack;tx.state='complete';NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,tx);return (NET.peers[fp]?.dc?.readyState==='open')?'direct':'relay';}catch(error){cancelAttachmentAck(fp,header.fileId,error);tx.state=error&&error.code==='ATTACHMENT_CANCELLED'?'cancelled':'failed';NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,Object.assign({},tx,{error:error.message}));throw error}finally{setTimeout(()=>{if(NET.attachmentTx[header.fileId]===tx)delete NET.attachmentTx[header.fileId]},10*60*1000)};
+    const tx=NET.attachmentTx[header.fileId]={fileId:header.fileId,fp,totalChunks,sent:0,state:'sending',paused:false,cancelled:false};NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,tx);
+    try{await waitAttachmentResume(tx);if(options.announce!==false)await NET.sendTo(fp,header);const remoteResume=await waitForAttachmentResume(fp,header.fileId),received=new Set(remoteResume&&remoteResume.totalChunks===totalChunks?remoteResume.received:[]);for(let seq=0;seq<totalChunks;seq++){await waitAttachmentResume(tx);if(received.has(seq)){tx.sent=seq+1;NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,tx);continue}let part;if(isBlob){const buffer=await dataSource.slice(seq*byteChunkSize,Math.min(Number(dataSource.size),(seq+1)*byteChunkSize)).arrayBuffer();part=bufToB64(new Uint8Array(buffer));}else part=raw.slice(seq*chunkSize,(seq+1)*chunkSize);const via=await sendWithRetry(fp,await encryptFor(fp,{t:'attachment-chunk',fileId:header.fileId,seq,totalChunks,part}));tx.sent=seq+1;NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,tx);if(via==='relay'&&seq+1<totalChunks)await new Promise(r=>setTimeout(r,180));}const ack=waitForAttachmentAck(fp,header.fileId,30000);ack.catch(()=>{});await ack;tx.state='complete';NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,tx);return (NET.peers[fp]?.dc?.readyState==='open')?'direct':'relay';}catch(error){cancelAttachmentAck(fp,header.fileId,error);tx.state=error&&error.code==='ATTACHMENT_CANCELLED'?'cancelled':'failed';NET.hooks.onAttachmentProgress&&NET.hooks.onAttachmentProgress(fp,Object.assign({},tx,{error:error.message}));throw error}finally{setTimeout(()=>{if(NET.attachmentTx[header.fileId]===tx)delete NET.attachmentTx[header.fileId]},10*60*1000)};
   };
   function waitForDataChannelDrain(channel){if(!channel||channel.bufferedAmount<=1024*1024)return Promise.resolve();return new Promise(resolve=>{const done=()=>{clearTimeout(timer);channel.removeEventListener('bufferedamountlow',done);resolve()};const timer=setTimeout(done,10000);channel.bufferedAmountLowThreshold=512*1024;channel.addEventListener('bufferedamountlow',done,{once:true})})}
-  async function sendWithRetry(fp,envelope){let lastError;for(let attempt=0;attempt<3;attempt++){try{await sendEnvelope(fp,envelope);return}catch(error){lastError=error;if(error&&error.code==='TARGET_OFFLINE')throw error;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,250*(2**attempt)))}}throw lastError||new Error('附件分块发送失败')}
+  async function sendWithRetry(fp,envelope){let lastError;for(let attempt=0;attempt<3;attempt++){try{return await sendEnvelope(fp,envelope)}catch(error){lastError=error;if(error&&error.code==='TARGET_OFFLINE')throw error;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,250*(2**attempt)))}}throw lastError||new Error('附件分块发送失败')}
   // 页面隐藏时保留已建立的长连接以免无推送机制的试用端漏消息；仅在回到前台时补建失败槽位。
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') NET.resume(); });
   window.addEventListener('online', () => NET.onNativeNetworkChanged({ online: true, transport: 'browser' }));

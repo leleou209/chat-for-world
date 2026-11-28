@@ -12,7 +12,7 @@ import { USER_MODULUS, formatRouteId, routingInstanceFor, legacyCodeKey, parseRo
 import {
   generateCredentialCode, hashCredentialCode, verifyCredentialCode, validateCredentialCode,
   AUTH_CHALLENGE_TTL_MS, generateEphemeralX25519, deriveSharedKeyBytes, computeAuthProof,
-  verifyAuthProofConstantTime, signSessionToken
+  verifyAuthProofConstantTime, signSessionToken, timingSafeEqualStr
 } from './auth.js';
 
 function j(obj, status = 200) {
@@ -207,7 +207,7 @@ const INTERNAL_ADMIN_SUBS = new Set(['/reset', '/prune']);
 function adminTokenOk(request, env) {
   const expected = String(env && env.ADMIN_RESET_TOKEN || '');
   const provided = String(request.headers.get('x-internal-admin') || '');
-  return !!expected && provided === expected;
+  return !!expected && timingSafeEqualStr(provided, expected);
 }
 function internalAdminGuard(request, env, sub, scope) {
   if (!INTERNAL_ADMIN_SUBS.has(sub)) return null;
@@ -259,7 +259,7 @@ export class RegistryDO {
           if (!result.ok) return rateLimited(sub, result.retryAfter);
         }
       }
-      if (sub === '/identity' && request.method === 'POST') return await this.identity(body);
+      if (sub === '/identity' && request.method === 'POST') return await this.identity(body, request);
       if (sub === '/login' && request.method === 'POST') return await this.login(body);
       if (sub === '/bootstrap' && request.method === 'POST') return await this.bootstrap(body);
       if (sub === '/unbootstrap' && request.method === 'POST') return await this.unbootstrap(body);
@@ -609,8 +609,9 @@ export class RegistryDO {
     throw new Error('路由号空间已耗尽');
   }
 
-  async identity({ fp, pub, password, recovery, deviceId, platform, deviceLabel }) {
+  async identity({ fp, pub, password, recovery, deviceId, platform, deviceLabel }, req) {
     if (!fp) return j({ ok: false, error: 'fp required' }, 400);
+    const isNewRegistration = !!(req && req.headers && req.headers.get('x-cfw-new-registration') === '1');
     const existed = await this.userByFp(fp);
     if (existed) {
       // 别名目录查不到（或尚未提交）时，旧记录上的墓碑是最后一道提示：告诉 Worker 去新台，
@@ -618,9 +619,15 @@ export class RegistryDO {
       if (existed.renumberedTo) {
         return j({ ok: false, error: 'route id changed', code: existed.renumberedTo, previousCode: existed.code, renumbered: true }, 409);
       }
-      // 旧客户端可能在身份创建时没有提交公钥；后续带上公钥时补写，
-      // 这样移动端首次接入网络层不会被旧的 null 公钥卡住。
-      if (pub && (!existed.pub || existed.pub.x25519 !== pub.x25519)) {
+      // 抗风险硬门禁：无 code 的新建注册绝不允许覆盖/接管已存在 fp 的账号，且绝不允许替换已绑定的 X25519 公钥。
+      if (isNewRegistration) {
+        return j({ ok: false, error: 'identity already registered; authenticate with existing code' }, 409);
+      }
+      if (pub && existed.pub && existed.pub.x25519 && pub.x25519 && existed.pub.x25519 !== pub.x25519) {
+        return j({ ok: false, error: 'public key mismatch for existing identity' }, 409);
+      }
+      // 旧客户端可能在身份创建时没有提交公钥；仅当原公钥为空时允许首次补写。
+      if (pub && (!existed.pub || !existed.pub.x25519)) {
         existed.pub = pub;
       }
       if (password !== undefined || recovery !== undefined) {

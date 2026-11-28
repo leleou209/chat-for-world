@@ -18,6 +18,14 @@ const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev';
 const LEGACY_API='https://cfw-mobile-gateway.pages.dev';
 const mascot='assets/mascot-bubble-whale.png';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function safeMediaUrl(raw){
+  const s=String(raw||'').trim();
+  if(!s)return '';
+  if(/^data:(?:image|audio|video)\/[a-z0-9.+-]+(?:;[a-z0-9.=+-]+)*;base64,[a-z0-9+/=_-]+$/i.test(s))return s;
+  if(/^blob:/i.test(s))return s;
+  if(/^(?:\.\/)?(?:assets|img)\/[a-z0-9._/-]+$/i.test(s)&&!s.includes('..'))return s;
+  return '';
+}
 const initials=name=>String(name||'?').trim().slice(0,1).toUpperCase();
 const avatar=(person,cls='')=>person&&person.whale?`<div class="avatar ${cls}"><img src="${mascot}" alt="泡泡鲸"></div>`:`<div class="avatar ${person&&person.group?'group ':''}${cls}">${esc(initials(person&&person.name))}</div>`;
 const nowTime=()=>new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
@@ -32,17 +40,20 @@ function mobileVaultRead(key){
   }catch(e){}
   const ls=localStorage.getItem(key);
   if(ls&&window.CfwNative&&typeof window.CfwNative.vaultSet==='function'){
-    try{window.CfwNative.vaultSet(mobileVaultKey(key),ls);}catch(e){}
+    try{if(window.CfwNative.vaultSet(mobileVaultKey(key),ls))localStorage.removeItem(key);}catch(e){}
   }
   return ls;
 }
 function mobileVaultWrite(key,val){
-  try{localStorage.setItem(key,val);}catch(e){}
   try{
     if(window.CfwNative&&typeof window.CfwNative.vaultSet==='function'){
-      window.CfwNative.vaultSet(mobileVaultKey(key),val);
+      if(window.CfwNative.vaultSet(mobileVaultKey(key),val)){
+        try{localStorage.removeItem(key);}catch(e){}
+        return;
+      }
     }
   }catch(e){}
+  try{localStorage.setItem(key,val);}catch(e){}
 }
 function mobileVaultDelete(key){
   try{localStorage.removeItem(key);}catch(e){}
@@ -305,7 +316,7 @@ const mobileOutboxTimers={},mobileOutboxLocks={};
 function queueMobileMessage(sessionId,fp,message,payload){
   if(!message||!fp)return;
   const id='msg:'+String(message.mid||'');
-  if(!state.outbox.some(task=>String(task&&task.id)===id))state.outbox.push({id,kind:'message',sessionId,fp,mid:message.mid,payload,attempts:0,nextAt:0,createdAt:Date.now()});
+  if(!state.outbox.some(task=>String(task&&task.id)===id))state.outbox.push({id,kind:'message',wsId:state.activeWsId||'local',sessionId,fp,mid:message.mid,payload,attempts:0,nextAt:0,createdAt:Date.now()});
   persist();
 }
 function scheduleMobileOutbox(task,delay){
@@ -324,7 +335,7 @@ async function readMobileAttachmentForTask(task,message){
 function queueMobileAttachment(sessionId,fp,message,payload){
   const fileId=payload&&payload.attachment&&payload.attachment.fileId;if(!message||!fp||!fileId)return;
   const id='att:'+String(fileId);
-  if(!state.outbox.some(task=>String(task&&task.id)===id))state.outbox.push({id,kind:'attachment',sessionId,fp,mid:message.mid,fileId,payload,attempts:0,nextAt:0,paused:false,createdAt:Date.now()});
+  if(!state.outbox.some(task=>String(task&&task.id)===id))state.outbox.push({id,kind:'attachment',wsId:state.activeWsId||'local',sessionId,fp,mid:message.mid,fileId,payload,attempts:0,nextAt:0,paused:false,createdAt:Date.now()});
   if(message.attachment)message.attachment={...message.attachment,transferState:'queued'};
   persist();
 }
@@ -431,15 +442,21 @@ async function flushMobileOutbox(fp,notify,{force=false}={}){
     });
   }
   if(mobileOutboxLocks[fp]){mobileOutboxReflush[fp]=true;return;}
-  const pending=state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&task.fp===fp&&Number(task.nextAt||0)<=Date.now());
+  const pending=state.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&!task.paused&&task.fp===fp&&(!task.wsId||task.wsId===state.activeWsId)&&Number(task.nextAt||0)<=Date.now());
   if(!pending.length)return;
   mobileOutboxLocks[fp]=true;
   delete mobileOutboxReflush[fp];
   try{
     for(const task of pending){
       if(task.kind==='attachment'&&task.paused)continue;
+      if(task.wsId&&task.wsId!==state.activeWsId)continue;
       const message=state.sessions[task.sessionId]?.messages?.find(item=>item.mid===task.mid);
-      if(!message){state.outbox=state.outbox.filter(item=>String(item&&item.id)!==String(task.id));continue}
+      if(!message){
+        // 若为未带 wsId 的历史任务且在其他工作区仍存在该消息，切勿误删
+        const existsElsewhere=Object.values(state.workspaces||{}).some(w=>w&&w.sessions&&w.sessions[task.sessionId]&&(w.sessions[task.sessionId].messages||[]).some(item=>item.mid===task.mid));
+        if(!existsElsewhere)state.outbox=state.outbox.filter(item=>String(item&&item.id)!==String(task.id));
+        continue;
+      }
       let releaseAttachmentSlot=null;
       try{
         let via;
@@ -533,7 +550,10 @@ function snapshotMobileActiveWorkspace(){
   }
 }
 function stripHeavyMedia(obj){
-  return JSON.parse(JSON.stringify(obj,(key,value)=>(key==='img'||key==='fileData'||key==='dataUrl'||key==='audio')?undefined:value));
+  return JSON.parse(JSON.stringify(obj,function(key,value){
+    if(key==='dataUrl'&&this&&typeof this==='object'&&typeof value==='string'&&value.length<=200000&&/^data:image\/(?:jpeg|png);base64,/i.test(value))return value;
+    return (key==='img'||key==='fileData'||key==='dataUrl'||key==='audio')?undefined:value;
+  }));
 }
 function persist(){
   snapshotMobileActiveWorkspace();
@@ -541,7 +561,7 @@ function persist(){
   const workspaces=stripHeavyMedia(state.workspaces||{});
   const files=state.files.map(file=>{const copy={...file};delete copy.data;return copy});
   const folders=Array.isArray(state.folders)?state.folders.filter(f=>f&&f.id&&f.name):[];
-  const outbox=state.outbox.map(task=>({id:task.id,kind:task.kind,sessionId:task.sessionId,fp:task.fp,mid:task.mid,fileId:task.fileId||null,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()}));
+  const outbox=state.outbox.map(task=>({id:task.id,kind:task.kind,wsId:task.wsId||null,sessionId:task.sessionId,fp:task.fp,mid:task.mid,fileId:task.fileId||null,payload:task.payload,attempts:task.attempts||0,nextAt:task.nextAt||0,paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()}));
   mobileVaultWrite(STATE_KEY,JSON.stringify({version:4,activeWsId:state.activeWsId,workspaces,me:state.me,servers:state.servers||[],friends:state.friends.filter(f=>f.real),sessions,files,folders,outbox}));
   const reg=readAccountRegistry();
   let cur=reg.accounts.find(a=>a.id===activeAccountId);
@@ -571,7 +591,7 @@ function loadPersisted(){
       const cleaned={local:saved.workspaces.local};
       Object.entries(saved.workspaces).forEach(([id,w])=>{
         if(id==='local'||!w)return;
-        if(w.kind==='cloud'&&w.cloudNick&&w.code)cleaned[id]=w;
+        if(w.kind==='cloud'&&(w.cloudNick||w.code||w.serverUrl))cleaned[id]=w;
       });
       state.workspaces=cleaned;
       state.activeWsId=(saved.activeWsId&&cleaned[saved.activeWsId])?saved.activeWsId:'local';
@@ -602,7 +622,10 @@ function loadPersisted(){
     if(Array.isArray(saved.files))state.files=saved.files;
     if(Array.isArray(saved.folders))state.folders=saved.folders.filter(f=>f&&f.id&&f.name);
     if(Array.isArray(saved.outbox))state.outbox=saved.outbox.filter(task=>task&&(task.kind==='message'||task.kind==='attachment')&&task.fp&&task.mid&&task.payload&&(task.kind!=='attachment'||task.fileId)).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}));
-  }catch(e){mobileVaultDelete(STATE_KEY)}
+  }catch(e){
+    // 解析失败时绝不静默删库，保留原密文供后续诊断或恢复
+    console.warn('[mobile] loadPersisted failed (vault preserved):', e && e.message);
+  }
 }
 function setPage(page){
   state.page=page;
@@ -692,9 +715,10 @@ function syncMobileWorkspacePeers(){
     }
   });
   (state.friends||[]).filter(f=>f&&f.real&&f.fp&&f.code).forEach(f=>{
-    const inLocal=!!(wss&&wss.local&&wss.local.friends&&wss.local.friends.some(x=>x&&x.fp===f.fp));
-    const allow=isLocal||!!f.selfDevice||inLocal;
+    // 隐私硬边界：云端工作区绝不对任何联系人启用 P2P（仅本地工作区或自有设备允许）
+    const allow=isLocal||!!f.selfDevice;
     MobileNet.registerPeer(f.fp,{code:f.code,pub:f.pub,name:f.name,deviceId:f.deviceId||null,allowP2P:allow});
+    if(!allow&&MobileNet.setPeerP2PAllowed)MobileNet.setPeerP2PAllowed(f.fp,false);
     if(allow)MobileNet.connectPeer(f.fp);
   });
   const realFriendCodes=Array.from(new Set((state.friends||[]).filter(f=>f&&f.real&&!f.group&&f.code).map(f=>String(f.code))));
@@ -1339,9 +1363,9 @@ async function onMobileMessage(fp,object){
     }
   }else if(object.t==='g-join'&&object.gid){
     const g=state.friends.find(x=>x.group&&x.name===object.gid);
-    if(g){
+    if(g&&(!g.ownerFp||g.ownerFp===state.me.fp)){
       const mName=String(object.member||f.cloudNick||f.localNick||f.name||'成员').slice(0,32);
-      const mFp=object.memberFp||fp;
+      const mFp=fp;
       g.members=Array.isArray(g.members)?g.members:[];
       g.memberFps=Array.isArray(g.memberFps)?g.memberFps:[];
       if(!g.members.includes(mName))g.members.push(mName);
@@ -1354,7 +1378,7 @@ async function onMobileMessage(fp,object){
     }
   }else if(object.t==='g-members'&&object.gid){
     const g=state.friends.find(x=>x.group&&x.name===object.gid);
-    if(g){
+    if(g&&(!g.ownerFp||g.ownerFp===fp)){
       const myNick=currentMobileDisplayNick();
       g.members=(object.members||[]).filter(m=>m&&m!==myNick);
       if(Array.isArray(object.memberFps))g.memberFps=object.memberFps.filter(x=>x&&x!==state.me.fp);
@@ -2448,6 +2472,8 @@ async function importMobileLocalBackup(event){
     const text=await file.text();
     const res=await MobileNet.importLocalBackup(text,pwd);
     const restoredNick=res.localNick||state.me.localNick||'本地账户';
+    snapshotMobileActiveWorkspace();
+    const wss=ensureMobileWorkspaces();
     state.me={...state.me,fp:res.identity.fp,pub:res.identity.pub,deviceId:res.identity.deviceId,name:restoredNick,localNick:restoredNick,code:null,credentialCode:null,bootstrapped:false};
     state.authenticated=true;
     state.activeWsId='local';
@@ -2459,15 +2485,21 @@ async function importMobileLocalBackup(event){
         else state.servers.push({url:sv.url,code:sv.code,credentialCode:sv.credentialCode||null,cloudNick:sv.cloudNick||'',vc:null,bootstrapped:false});
       });
     }
-    state.workspaces=null;
+    const localWs=wss.local;
+    localWs.name=restoredNick;
+    localWs.friends=Array.isArray(localWs.friends)?localWs.friends:[];
+    localWs.sessions=localWs.sessions||{};
     if(Array.isArray(res.friends)){
       res.friends.forEach(fr=>{
-        if(!fr||!fr.fp||state.friends.some(x=>x.fp===fr.fp))return;
+        if(!fr||!fr.fp||localWs.friends.some(x=>x.fp===fr.fp))return;
         const id='remote-'+String(fr.fp).replace(/[^A-Z0-9]/gi,'').slice(0,20);
-        state.friends.push({id,name:fr.name||'好友',localNick:fr.name||'好友',localExchanged:true,online:false,mode:'等待对方上线',sign:fr.sign||'已从本地迁移包还原',fp:fr.fp,code:fr.code||null,pub:fr.pub||null,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}});
-        if(!state.sessions[id])state.sessions[id]={unread:0,last:'已从迁移包还原',time:nowTime(),messages:[]};
+        localWs.friends.push({id,name:fr.name||'好友',localNick:fr.name||'好友',localExchanged:true,online:false,mode:'等待对方上线',sign:fr.sign||'已从本地迁移包还原',fp:fr.fp,code:fr.code||null,pub:fr.pub||null,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}});
+        if(!localWs.sessions[id])localWs.sessions[id]={unread:0,last:'已从迁移包还原',time:nowTime(),messages:[]};
       });
     }
+    state.friends=localWs.friends;
+    state.sessions=localWs.sessions;
+    if(window.MobileNet){MobileNet.keys={};MobileNet.sessionToken=null;MobileNet.sessionExpiresAt=0;}
     ensureMobileWorkspaces();
     persist();closeModal();render();
     showToast(`已离线还原本地身份（指纹 ${state.me.fp}）`);

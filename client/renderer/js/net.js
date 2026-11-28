@@ -78,34 +78,43 @@
     }
   }
 
+  let _authInFlight = null;
+  let _authInFlightKey = '';
   NET.authenticate = async function (force = false) {
     NET.lastAuthStatus = 0;
     if (!NET.me.code || !(window.cfw && window.cfw.crypto && window.cfw.crypto.shared)) return null;
     if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
     const targetApi = API;
     const targetCode = NET.me.code;
-    const chRes = await timedFetch(targetApi + '/registry/auth/challenge', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: targetCode, deviceId: NET.me.deviceId || null })
-    });
-    NET.lastAuthStatus = chRes.status;
-    const ch = await chRes.json().catch(() => null);
-    if (!chRes.ok || !ch || !ch.ok) return null;
-    const sharedB64 = await window.cfw.crypto.shared(ch.serverEphemPub);
-    const proof = await computeAuthProofHex(sharedB64, {
-      challengeId: ch.challengeId, code: ch.code, deviceId: NET.me.deviceId || '', nonce: ch.nonce
-    });
-    const vRes = await timedFetch(targetApi + '/registry/auth/verify', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
-    });
-    NET.lastAuthStatus = vRes.status;
-    const v = await vRes.json().catch(() => null);
-    if (!vRes.ok || !v || !v.ok || !v.token) return null;
-    if (API !== targetApi || NET.me.code !== targetCode) return null;
-    NET.sessionToken = v.token;
-    NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
-    return NET.sessionToken;
+    const key = targetApi + '|' + targetCode + '|' + (NET.me.deviceId || '');
+    if (_authInFlight && _authInFlightKey === key) return _authInFlight;
+    _authInFlightKey = key;
+    const run = (async () => {
+      const chRes = await timedFetch(targetApi + '/registry/auth/challenge', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: targetCode, deviceId: NET.me.deviceId || null })
+      });
+      NET.lastAuthStatus = chRes.status;
+      const ch = await chRes.json().catch(() => null);
+      if (!chRes.ok || !ch || !ch.ok) return null;
+      const sharedB64 = await window.cfw.crypto.shared(ch.serverEphemPub);
+      const proof = await computeAuthProofHex(sharedB64, {
+        challengeId: ch.challengeId, code: ch.code, deviceId: NET.me.deviceId || '', nonce: ch.nonce
+      });
+      const vRes = await timedFetch(targetApi + '/registry/auth/verify', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: NET.me.deviceId || null, proof })
+      });
+      NET.lastAuthStatus = vRes.status;
+      const v = await vRes.json().catch(() => null);
+      if (!vRes.ok || !v || !v.ok || !v.token) return null;
+      if (API !== targetApi || NET.me.code !== targetCode) return null;
+      NET.sessionToken = v.token;
+      NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
+      return NET.sessionToken;
+    })().finally(() => { if (_authInFlight === run) { _authInFlight = null; _authInFlightKey = ''; } });
+    _authInFlight = run;
+    return run;
   };
 
   /* ---------- WS（B7 信令 + B10 中继共用连接管理） ---------- */
@@ -225,7 +234,8 @@
       notifyServerState();
       if (!NET.started || document.visibilityState === 'hidden') return;
       const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
-      const delay = Math.min(30000, 2000 * (2 ** Math.min(curAttempt, 4)));
+      const rawDelay = Math.min(30000, 2000 * (2 ** Math.min(curAttempt, 4)));
+      const delay = Math.round(rawDelay * (0.7 + Math.random() * 0.6));
       ws._cfwRetry = setTimeout(async () => {
         if (!NET.started || NET[slot] !== ws) return;
         await ensureValidToken();
@@ -1134,8 +1144,6 @@
     if (totalChunks > ATTACHMENT_MAX_CHUNKS) throw new Error('附件分块数量超出协议范围');
     const header = Object.assign({}, meta || {}, { t: 'attachment', totalChunks, chunkSize });
     const tx = NET.attachmentTx[header.fileId] = { fileId: header.fileId, fp, totalChunks, sent: 0, state: 'sending', paused: false, cancelled: false };
-    const ack = waitForAttachmentAck(fp, header.fileId);
-    ack.catch(() => {});
     NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);
     try {
       await waitAttachmentResume(tx);
@@ -1160,7 +1168,10 @@
         await sendWithRetry(fp, envelope);
         tx.sent = seq + 1;
         NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);
+        if (viaOf(fp) === 'relay' && seq + 1 < totalChunks) await new Promise(r => setTimeout(r, 180));
       }
+      const ack = waitForAttachmentAck(fp, header.fileId, 30000);
+      ack.catch(() => {});
       await ack;
       tx.state = 'complete';
       NET.hooks.onAttachmentProgress && NET.hooks.onAttachmentProgress(fp, tx);

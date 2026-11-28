@@ -78,6 +78,8 @@ public final class MainActivity extends Activity {
     private PermissionRequest pendingWebPermission;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private Boolean lastReportedOnline = null;
+    private String lastReportedTransport = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -92,7 +94,7 @@ public final class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(true);
+        settings.setAllowFileAccess(false);
         // 页面固定为 https://appassets.androidplatform.net；联调本地 http 后端（10.0.2.2 / adb reverse）
         // 属跨协议混合内容，默认被 WebView 拦截。仅在 debug 构建放行，release 维持默认禁 mixed content。
         if (debuggable) {
@@ -112,6 +114,16 @@ public final class MainActivity extends Activity {
         registerNetworkCallback();
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request == null ? null : request.getUrl();
+                if (uri != null && APP_ASSET_HOST.equals(uri.getHost())) {
+                    return false;
+                }
+                // 阻止 WebView 顶层跳转到外部未知站点（防止外部页面访问 CfwNative JSBridge）
+                return true;
+            }
+
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -622,7 +634,7 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
-                notifyNetworkChanged();
+                notifyNetworkChanged(false);
             }
         };
         try {
@@ -630,7 +642,7 @@ public final class MainActivity extends Activity {
         } catch (Exception error) {
             networkCallback = null;
         }
-        notifyNetworkChanged();
+        notifyNetworkChanged(true);
     }
 
     private void unregisterNetworkCallback() {
@@ -643,6 +655,10 @@ public final class MainActivity extends Activity {
     }
 
     private void notifyNetworkChanged() {
+        notifyNetworkChanged(true);
+    }
+
+    private void notifyNetworkChanged(boolean force) {
         if (webView == null) return;
         boolean online = false;
         String transport = "unknown";
@@ -657,6 +673,12 @@ public final class MainActivity extends Activity {
                 else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) transport = "vpn";
             }
         }
+        // 过滤蜂窝信号强度/带宽抖动引发的无效 onCapabilitiesChanged 风暴，仅在 online 或 transport 真变化时通知 JS
+        if (!force && lastReportedOnline != null && lastReportedOnline == online && transport.equals(lastReportedTransport)) {
+            return;
+        }
+        lastReportedOnline = online;
+        lastReportedTransport = transport;
         final String script = "window.MobileNet && window.MobileNet.onNativeNetworkChanged && window.MobileNet.onNativeNetworkChanged({online:"
                 + online + ",transport:'" + transport + "'})";
         webView.post(() -> webView.evaluateJavascript(script, null));

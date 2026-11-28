@@ -108,6 +108,9 @@ if (-not $SkipChecks) {
   }
   Invoke-Checked -File 'git' -Arguments @('diff', '--check') -WorkingDirectory $root
   Invoke-Checked -File 'node' -Arguments @('scripts/check-plan.mjs') -WorkingDirectory $root
+  Invoke-Checked -File 'node' -Arguments @('scripts/check-terminology.mjs') -WorkingDirectory $root
+  Invoke-Checked -File 'node' -Arguments @('scripts/test-p2p-privacy-gate.mjs') -WorkingDirectory $root
+  Invoke-Checked -File 'node' -Arguments @('scripts/check-resilience.mjs') -WorkingDirectory $root
 }
 
 if (-not $SkipWindows) {

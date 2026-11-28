@@ -100,6 +100,15 @@ function createTray() {
   tray.on('click', showMainWindow);
 }
 
+app.on('web-contents-created', (event, contents) => {
+  contents.on('will-navigate', (navEvent, navUrl) => {
+    if (!String(navUrl || '').startsWith('file://')) navEvent.preventDefault();
+  });
+  if (typeof contents.setWindowOpenHandler === 'function') {
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  }
+});
+
 if (hasSingleInstanceLock) {
   app.on('second-instance', () => showMainWindow());
 }
@@ -111,7 +120,8 @@ app.whenReady().then(() => {
     if (session && session.defaultSession) {
       if (typeof session.defaultSession.setPermissionRequestHandler === 'function') {
         session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-          callback(ALLOWED_PERMISSIONS.has(permission));
+          const url = String((webContents && webContents.getURL && webContents.getURL()) || '');
+          callback(url.startsWith('file://') && ALLOWED_PERMISSIONS.has(permission));
         });
       }
       if (typeof session.defaultSession.setDisplayMediaRequestHandler === 'function') {
