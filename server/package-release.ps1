@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Version)
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +20,7 @@ if (Test-Path -LiteralPath $stage) {
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-$files = @('src', 'wrangler.toml', 'package.json', 'package-lock.json', 'deploy.ps1', 'login.mjs', 'SELF-HOST.md', 'ENVIRONMENTS.md')
+$files = @('src', 'systemd', 'node-server.mjs', 'node-storage.mjs', 'wrangler.toml', 'package.json', 'package-lock.json', 'deploy.ps1', 'login.mjs', 'SELF-HOST.md', 'ENVIRONMENTS.md')
 foreach ($file in $files) {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $stage $file) -Recurse -Force
 }
