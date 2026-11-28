@@ -700,11 +700,38 @@ function syncMobileWorkspacePeers(){
   const realFriendCodes=Array.from(new Set((state.friends||[]).filter(f=>f&&f.real&&!f.group&&f.code).map(f=>String(f.code))));
   if(MobileNet.watchPeers)MobileNet.watchPeers(realFriendCodes);
 }
+function backfillMobileLocalOriginPeer(wss,localWs){
+  if(!wss||!localWs||!Array.isArray(localWs.friends)||!localWs.friends.length)return null;
+  const existing=localWs.friends.find(f=>f&&f.real&&f.originServerUrl&&f.originCode);
+  if(existing)return existing;
+  const cloudWorkspaces=Object.values(wss).filter(w=>w&&w.kind==='cloud'&&w.serverUrl&&w.code);
+  let patched=null;
+  localWs.friends.forEach(lf=>{
+    if(!lf||!lf.real||lf.group)return;
+    let srcWs=null,srcFriend=null;
+    for(const cw of cloudWorkspaces){
+      const match=(cw.friends||[]).find(x=>x&&x.fp&&x.fp===lf.fp);
+      if(match){srcWs=cw;srcFriend=match;break;}
+    }
+    if(!srcWs&&cloudWorkspaces.length)srcWs=cloudWorkspaces[0];
+    if(srcWs){
+      lf.originServerUrl=lf.originServerUrl||srcWs.serverUrl;
+      lf.originCode=lf.originCode||srcWs.code;
+      if(srcFriend){
+        if(srcFriend.code)lf.code=srcFriend.code;
+        if(srcFriend.pub)lf.pub=srcFriend.pub;
+      }
+      if(!patched&&lf.originServerUrl&&lf.originCode)patched=lf;
+    }
+  });
+  if(patched)persist();
+  return patched;
+}
 async function ensureMobileLocalOriginSignaling(){
   if(!window.MobileNet||!state.authenticated)return false;
   const wss=ensureMobileWorkspaces(), localWs=wss.local;
   if(!localWs)return false;
-  const bootstrapPeer=(localWs.friends||[]).find(f=>f&&f.real&&f.originServerUrl&&f.originCode);
+  const bootstrapPeer=backfillMobileLocalOriginPeer(wss,localWs);
   if(!bootstrapPeer)return false;
   const targetApi=String(bootstrapPeer.originServerUrl||'').trim().replace(/\/+$/,'');
   const targetCode=String(bootstrapPeer.originCode||'').trim();
@@ -753,7 +780,7 @@ function switchMobileWorkspace(targetId){
     state.me.name=state.me.localNick||next.name||'本地账户';
     state.me.code=null;state.me.credentialCode=null;state.me.vc=null;state.me.bootstrapped=false;
     // P0-C：如果本地账户已有经云端放行的 P2P 好友，保留其来源信令通道以便完成 WebRTC 握手与 id-exchange（不发心跳不自举）；纯本地零好友则彻底停服
-    const bootstrapPeer=(next.friends||[]).find(f=>f&&f.real&&f.originServerUrl&&f.originCode);
+    const bootstrapPeer=backfillMobileLocalOriginPeer(wss,next);
     if(!bootstrapPeer){
       if(window.MobileNet){
         if(MobileNet.stopServerOnly)MobileNet.stopServerOnly();
@@ -1131,8 +1158,39 @@ function onMobileStatus(fp,status){
   if(window.__CFW_F7_ACTIVE__)notifyF7('presence');
   else if(state.page==='chat')renderChat();
 }
+let mobileInitRetryTimer=null;
+let mobileInitRetryCount=0;
+function clearMobileInitRetry(){
+  if(mobileInitRetryTimer){clearTimeout(mobileInitRetryTimer);mobileInitRetryTimer=null;}
+  mobileInitRetryCount=0;
+}
+function reconnectMobileNetwork(){
+  clearMobileInitRetry();
+  if(!state.authenticated||!window.MobileNet)return;
+  if(state.activeWsId==='local'){
+    ensureMobileLocalOriginSignaling().then(ok=>{
+      if(ok&&MobileNet.started)MobileNet.forceReconnect?.();
+    }).catch(()=>{});
+    return;
+  }
+  if(!MobileNet.started||window.__mobileNetError){
+    startMobileNetwork({registerIfMissing:false});
+  }else if(MobileNet.forceReconnect){
+    MobileNet.forceReconnect();
+  }else{
+    MobileNet.resume?.();
+  }
+}
 function onMobileNetwork(info){
   if(info&&info.online){
+    if(state.authenticated){
+      if(state.activeWsId==='local'){
+        ensureMobileLocalOriginSignaling().catch(()=>{});
+      }else if(state.me.code&&(!window.MobileNet?.started||window.__mobileNetError)){
+        clearMobileInitRetry();
+        startMobileNetwork({registerIfMissing:false});
+      }
+    }
     sendMobileHeartbeat();
     refreshMobilePeerPresenceNow();
     flushAllMobileOutbox({force:true});
@@ -1408,11 +1466,31 @@ function broadcastMobileSpace(){
 }
 function wireMobileNetHooks(){
   if(!window.MobileNet)return;
-  MobileNet.hooks={onStatus:onMobileStatus,onPresence:onMobilePresence,onNetwork:onMobileNetwork,onMessage:onMobileMessage,onAttachmentMeta:onMobileAttachmentMeta,onAttachmentProgress:onMobileAttachmentProgress,onAttachment:onMobileAttachment,onAttachmentError:onMobileAttachmentError,onFriendAdd:onMobileFriendAdd,onSpace:onMobileSpace,onSpaceReq:onMobileSpaceReq,onCallSignal:(fp,d)=>window.CFWCall&&window.CFWCall.onSignal(fp,d),onServerState:()=>updateHeader()};
+  MobileNet.hooks={
+    onStatus:onMobileStatus,
+    onPresence:onMobilePresence,
+    onNetwork:onMobileNetwork,
+    onTransportChanged:()=>{ if(window.CFWCall&&window.CFWCall.restartIce)window.CFWCall.restartIce(); },
+    onMessage:onMobileMessage,
+    onAttachmentMeta:onMobileAttachmentMeta,
+    onAttachmentProgress:onMobileAttachmentProgress,
+    onAttachment:onMobileAttachment,
+    onAttachmentError:onMobileAttachmentError,
+    onFriendAdd:onMobileFriendAdd,
+    onSpace:onMobileSpace,
+    onSpaceReq:onMobileSpaceReq,
+    onCallSignal:(fp,d)=>window.CFWCall&&window.CFWCall.onSignal(fp,d),
+    onServerState:()=>{
+      const open=!!(MobileNet.signalWs&&MobileNet.signalWs.readyState===1&&MobileNet.relayWs&&MobileNet.relayWs.readyState===1);
+      if(open){window.__mobileNetError=false;clearMobileInitRetry();}
+      updateHeader();
+    }
+  };
   if(window.CFWCall){
     window.CFWCall.configure({
       sendSignal:(fp,d)=>MobileNet.sendCallSignal(fp,d),
       canCall:(fp)=>MobileNet.canP2PCall(fp),
+      getIceConfig:()=>MobileNet.getRtcConfig?MobileNet.getRtcConfig():null,
       peerName:(fp)=>{ const f=mobileFriendByFp(fp); return (f&&(f.localNick||f.name))||fp; },
       onToast:(msg)=>showToast(msg),
       isMobile:true,
@@ -1502,13 +1580,29 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     state.sessions=wss[cid].sessions;
     persist();render();
     MobileNet.init({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name||'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
+    clearMobileInitRetry();
     probeMobileServerHealth(startApi);
     setTimeout(()=>flushAllMobileOutbox({force:true}),500);
     restartMobileHeartbeat();
     syncMobileWorkspacePeers();
     restartMobilePresencePoll();
     (async()=>{for(let attempt=1;attempt<=3;attempt++){if(epoch!==mobileNetEpoch)return;try{await syncOwnDeviceSessions();return}catch(error){if(attempt===3)showToast(`自有设备同步失败：${error.message}`,true);else await new Promise(r=>setTimeout(r,1500*attempt))}}})();
-  }catch(error){if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;window.__mobileNetError=true;updateHeader();showToast(`网络初始化失败：${formatNetworkError(error,startApi)}`,true);}
+  }catch(error){
+    if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
+    window.__mobileNetError=true;
+    updateHeader();
+    if(mobileInitRetryCount===0)showToast(`网络初始化失败：${formatNetworkError(error,startApi)}`,true);
+    // 切网（Wi-Fi -> 4G/5G）期间偶发握手失败后自动指数退避重试，绝不永久锁死在“已断开”
+    const delay=Math.min(20000,3000*(2**Math.min(mobileInitRetryCount,3)));
+    mobileInitRetryCount++;
+    if(mobileInitRetryTimer)clearTimeout(mobileInitRetryTimer);
+    mobileInitRetryTimer=setTimeout(()=>{
+      mobileInitRetryTimer=null;
+      if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId||!state.authenticated)return;
+      if(window.MobileNet&&MobileNet.network&&MobileNet.network.online===false)return;
+      startMobileNetwork({registerIfMissing:false});
+    },delay);
+  }
 }
 let welcomeMode='register';
 function renderWelcome(){
@@ -2716,7 +2810,7 @@ function handleAction(target){
   if(action==='open-devices')return openDevices();
   if(action==='refresh-devices')return refreshMobileDevices();
   if(action==='open-diagnostics')return openDiagnostics();
-  if(action==='resume-network'){MobileNet.resume?.();closeModal();return showToast('已请求重新连接')}
+  if(action==='resume-network'){reconnectMobileNetwork();closeModal();return showToast('已请求重新连接')}
   if(action==='pause-attachment')return pauseMobileAttachment(target.dataset.fileId);
   if(action==='resume-attachment')return resumeMobileAttachment(target.dataset.fileId);
   if(action==='cancel-attachment')return cancelMobileAttachment(target.dataset.fileId);
@@ -3069,7 +3163,7 @@ window.CFWEngine={
   formatDateDivider,classifyMobileFile,fileWorkspaceTag,displayRouteId,mobileAttachmentThumbnailData,
   readAccountRegistry,setPage,switchMobileWorkspace,removeMobileCloudWorkspace,
   promoteMobileFriendToLocal,openPromotedFriendInLocal,removeMobileContact,refreshMobileContact,
-  startMobileNetwork,setupLocalOnlyAccount,joinMobileCloudServer,openFriendRequest,sendFriendRequest,
+  startMobileNetwork,reconnectMobileNetwork,setupLocalOnlyAccount,joinMobileCloudServer,openFriendRequest,sendFriendRequest,
   saveBootstrap,cancelBootstrap,saveSpace,publishSpacePost,deleteSpacePost,
   sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileVoiceRecord,
   downloadMobileFile,shareMobileAttachment,createMobileFolder,deleteMobileFolder,openMoveFileFolderModal,

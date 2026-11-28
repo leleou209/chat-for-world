@@ -3,6 +3,15 @@
    app.js 通过 NET.hooks 注入回调，NET.registerPeer 登记好友的 code/pub。 */
 (function () {
   let API = 'https://chat-for-world-server.leleou209.workers.dev'; // 正式服集群 Worker
+  const DEFAULT_ICE_SERVERS = [
+    { urls: 'stun:stun.chat.bilibili.com:3478' },
+    { urls: 'stun:stun.hitv.com:3478' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.l.google.com:19302' }
+  ];
+  let _iceFetchedAt = 0;
+  let _iceApi = '';
+  let _iceInFlight = null;
 
   const NET = {
     me: { code: null, fp: null, deviceId: null },
@@ -34,6 +43,9 @@
       API = next;
       NET.sessionToken = null;
       NET.sessionExpiresAt = 0;
+      _iceFetchedAt = 0;
+      _iceApi = '';
+      NET.iceServers = DEFAULT_ICE_SERVERS.slice();
     }
   };
 
@@ -198,6 +210,7 @@
         try { ws.send(JSON.stringify({ t: 'watch', codes: NET._watchedCodes })); } catch (e) { }
       }
       if (kind === 'signal') {
+        NET.refreshIceServers().catch(() => {});
         Object.keys(NET.peerCodes).forEach(fp => {
           if (!NET.isP2PAllowed(fp)) return;
           const cur = NET.peers[fp];
@@ -470,12 +483,42 @@
   }
 
   /* ---------- WebRTC 直连（B8） ---------- */
-  const RTC_CFG = {
-    iceServers: [
-      { urls: 'stun:stun.cloudflare.com:3478' },
-      { urls: 'stun:stun.miwifi.com:3478' },
-      { urls: 'stun:stun.qq.com:3478' }
-    ]
+  NET.iceServers = DEFAULT_ICE_SERVERS.slice();
+  NET.getRtcConfig = function () {
+    const list = Array.isArray(NET.iceServers) && NET.iceServers.length ? NET.iceServers : DEFAULT_ICE_SERVERS;
+    return { iceServers: list.map(s => Object.assign({}, s)), iceCandidatePoolSize: 2 };
+  };
+  NET.refreshIceServers = async function (force = false) {
+    if (!API || !NET.me.code) return NET.iceServers;
+    const now = Date.now();
+    if (!force && _iceApi === API && _iceFetchedAt && now - _iceFetchedAt < 30 * 60 * 1000) return NET.iceServers;
+    if (_iceInFlight) return _iceInFlight;
+    const reqApi = API;
+    const run = (async () => {
+      try {
+        await ensureValidToken();
+        const doGet = () => timedFetch(reqApi + '/relay/ice', {
+          method: 'GET',
+          headers: NET.authHeaders()
+        }, 8000);
+        let r = await doGet();
+        if (r.status === 401) {
+          await NET.authenticate(true).catch(() => null);
+          r = await doGet();
+        }
+        if (r.ok) {
+          const d = await r.json().catch(() => null);
+          if (d && d.ok && Array.isArray(d.iceServers) && d.iceServers.length && API === reqApi) {
+            NET.iceServers = d.iceServers;
+            _iceFetchedAt = Date.now();
+            _iceApi = reqApi;
+          }
+        }
+      } catch (e) { }
+      return NET.iceServers;
+    })().finally(() => { if (_iceInFlight === run) _iceInFlight = null; });
+    _iceInFlight = run;
+    return run;
   };
 
   function teardownPeerPC(fp, emitOffline = false) {
@@ -490,7 +533,8 @@
     delete NET.peers[fp];
     if (emitOffline) {
       const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
-      if (!relayOpen) NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline');
+      if (relayOpen) NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+      else NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline');
     }
   }
 
@@ -506,16 +550,31 @@
     dc.onmessage = e => { try { handleEnvelope(fp, JSON.parse(e.data), 'direct'); } catch (err) { } };
     dc.onclose = () => {
       if (NET.peers[fp] === p) {
-        p.status = 'offline';
         const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
-        if (!relayOpen) NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline');
+        p.status = relayOpen ? 'relay' : 'offline';
+        NET.hooks.onStatus && NET.hooks.onStatus(fp, p.status);
       }
     };
+  }
+  function triggerPeerIceRestart(fp, p) {
+    if (!p || !p.pc || !NET.started) return;
+    if (NET.signalWs && NET.signalWs.readyState !== WebSocket.OPEN) return;
+    if (!isP2POfferer(fp)) {
+      sendP2PReadyDebounced(fp);
+      return;
+    }
+    try {
+      if (p.pc.signalingState !== 'stable') return;
+      p.pc.createOffer({ iceRestart: true })
+        .then(o => p.pc.setLocalDescription(o))
+        .then(() => signalSend(fp, { t: 'sdp', s: p.pc.localDescription, iceRestart: true }))
+        .catch(() => { });
+    } catch (e) { }
   }
   function ensurePC(fp) {
     let p = NET.peers[fp];
     if (p && p.pc && !['closed', 'failed'].includes(p.pc.connectionState)) return p;
-    const pc = new RTCPeerConnection(RTC_CFG);
+    const pc = new RTCPeerConnection(NET.getRtcConfig());
     pc.onicecandidate = e => { if (e.candidate) queueIceCandidate(fp, e.candidate.toJSON ? e.candidate.toJSON() : e.candidate); };
     pc.ondatachannel = e => wireDC(fp, e.channel);
     p = NET.peers[fp] = NET.peers[fp] || {};
@@ -524,7 +583,7 @@
     p.connectTimer = setTimeout(() => {
       if (NET.peers[fp] !== p || p.pc !== pc) return;
       if (!p.dc || p.dc.readyState !== 'open') teardownPeerPC(fp, true);
-    }, 15000);
+    }, 18000);
     const onState = () => {
       if (NET.peers[fp] !== p || p.pc !== pc) return;
       const cs = pc.connectionState;
@@ -539,13 +598,13 @@
       }
       if (cs === 'disconnected' || ics === 'disconnected') {
         if (!p.disconnectTimer) {
-          try { if (typeof pc.restartIce === 'function') pc.restartIce(); } catch (e) { }
+          triggerPeerIceRestart(fp, p);
           p.disconnectTimer = setTimeout(() => {
             if (NET.peers[fp] !== p || p.pc !== pc) return;
             if (['disconnected', 'failed', 'closed'].includes(pc.connectionState) || ['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
               teardownPeerPC(fp, true);
             }
-          }, 8000);
+          }, 10000);
         }
       }
     };
@@ -610,18 +669,19 @@
     if (!NET.isP2PAllowed(fp)) return;
     if (d.t === 'p2p-ready') {
       const cur = NET.peers[fp];
-      if (cur && cur.dc && cur.dc.readyState === 'open') return;
+      if (!d.reset && cur && cur.dc && cur.dc.readyState === 'open') return;
       const now = Date.now();
-      if (now - (p2pReadyHandledAt[fp] || 0) < 1000) return;
+      if (!d.reset && now - (p2pReadyHandledAt[fp] || 0) < 1000) return;
       p2pReadyHandledAt[fp] = now;
-      teardownPeerPC(fp, false);
-      NET.connectPeer(fp, { forceOffer: true });
+      teardownPeerPC(fp, !!d.reset);
+      if (isP2POfferer(fp) || !d.reset) NET.connectPeer(fp, { forceOffer: true });
       return;
     }
     let p = ensurePC(fp);
     if (d.t === 'sdp') {
       const polite = !isP2POfferer(fp);
-      if (p.pc.remoteDescription || (p.pc.signalingState && p.pc.signalingState !== 'stable')) {
+      const isIceRestart = !!d.iceRestart && p.pc.signalingState === 'stable';
+      if (!isIceRestart && (p.pc.remoteDescription || (p.pc.signalingState && p.pc.signalingState !== 'stable'))) {
         if (p.pc.signalingState === 'have-local-offer' && !polite) return;
         teardownPeerPC(fp, false);
         p = ensurePC(fp);
@@ -1134,9 +1194,14 @@
     }
     throw lastError || new Error('附件分块发送失败');
   }
+  function isDirectHealthy(p) {
+    if (!p || !p.dc || p.dc.readyState !== 'open') return false;
+    if (p.pc && (['disconnected', 'failed', 'closed'].includes(p.pc.iceConnectionState) || ['disconnected', 'failed', 'closed'].includes(p.pc.connectionState))) return false;
+    return true;
+  }
   async function sendRaw(fp, env) {
     const p = NET.peers[fp];
-    if (p && p.dc && p.dc.readyState === 'open') { await waitForDataChannelDrain(p.dc); p.dc.send(JSON.stringify(env)); return; }
+    if (isDirectHealthy(p)) { await waitForDataChannelDrain(p.dc); p.dc.send(JSON.stringify(env)); return; }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
     await ensureValidToken();
@@ -1153,7 +1218,7 @@
     const result = await r.json().catch(() => null);
     if (!result || result.delivered !== true) {
       const curPeer = NET.peers[fp];
-      if (!curPeer || !curPeer.dc || curPeer.dc.readyState !== 'open') {
+      if (!isDirectHealthy(curPeer)) {
         NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline');
       }
       const error = new Error('对方未在线，消息已保持本地阻塞');
@@ -1162,7 +1227,7 @@
     }
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
   }
-  function viaOf(fp) { const p = NET.peers[fp]; return (p && p.dc && p.dc.readyState === 'open') ? 'direct' : 'relay'; }
+  function viaOf(fp) { return isDirectHealthy(NET.peers[fp]) ? 'direct' : 'relay'; }
   NET.notifyAdd = async function (toNick, vc) {
     const r = await fetch(API + '/signal/notify-add', {
       method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),

@@ -46,7 +46,10 @@ const env = {
   CFW_NODE_ID: process.env.CFW_NODE_ID || 'linux-unit',
   CFW_ROLE: process.env.CFW_ROLE || 'center',
   CFW_MODULES: process.env.CFW_MODULES || (process.env.CFW_ROLE === 'worker' ? '' : 'center,federation'),
-  CFW_UNIT_TYPE: process.env.CFW_UNIT_TYPE || (INIT_CORES > 1 ? `linux-${INIT_CORES}core` : 'linux-solo')
+  CFW_UNIT_TYPE: process.env.CFW_UNIT_TYPE || (INIT_CORES > 1 ? `linux-${INIT_CORES}core` : 'linux-solo'),
+  TURN_URLS: process.env.TURN_URLS || persistedSecrets.TURN_URLS || '',
+  TURN_SECRET: process.env.TURN_SECRET || persistedSecrets.TURN_SECRET || '',
+  TURN_ICE_JSON: process.env.TURN_ICE_JSON || ''
 };
 
 const namespaces = [

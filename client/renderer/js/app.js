@@ -349,11 +349,39 @@ function syncDesktopWorkspacePeers(){
   });
   if(NET.watchPeers)NET.watchPeers(realFriendCodes);
 }
+function backfillDesktopLocalOriginPeer(){
+  const existing=(friends||[]).find(f=>f&&f.real&&f.originServerUrl&&f.originCode);
+  if(existing)return existing;
+  const st=ensureWsStore();
+  if(!st||!st.workspaces)return null;
+  const cloudWorkspaces=Object.values(st.workspaces).filter(w=>w&&w.kind==='cloud'&&w.serverUrl&&w.code);
+  let patched=null;
+  (friends||[]).forEach(lf=>{
+    if(!lf||!lf.real||lf.group)return;
+    let srcWs=null,srcFriend=null;
+    for(const cw of cloudWorkspaces){
+      const match=(cw.friends||[]).find(x=>x&&x.fp&&x.fp===lf.fp);
+      if(match){srcWs=cw;srcFriend=match;break;}
+    }
+    if(!srcWs&&cloudWorkspaces.length)srcWs=cloudWorkspaces[0];
+    if(srcWs){
+      lf.originServerUrl=lf.originServerUrl||srcWs.serverUrl;
+      lf.originCode=lf.originCode||srcWs.code;
+      if(srcFriend){
+        if(srcFriend.code)lf.code=srcFriend.code;
+        if(srcFriend.pub)lf.pub=srcFriend.pub;
+      }
+      if(!patched&&lf.originServerUrl&&lf.originCode)patched=lf;
+    }
+  });
+  if(patched)saveAll();
+  return patched;
+}
 async function ensureDesktopLocalOriginSignaling(){
   if(!window.NET||!me)return;
   const ws=activeWorkspace();
   if(ws&&ws.kind!=='local')return;
-  const bootstrapPeer=(friends||[]).find(f=>f&&f.real&&f.originServerUrl&&f.originCode);
+  const bootstrapPeer=backfillDesktopLocalOriginPeer();
   if(!bootstrapPeer){
     if(NET.stopServerOnly)NET.stopServerOnly();
     else if(NET.stop)NET.stop();
@@ -423,6 +451,7 @@ function wireDesktopNetHooks(){
     window.CFWCall.configure({
       sendSignal:(fp,d)=>NET.sendCallSignal(fp,d),
       canCall:(fp)=>NET.canP2PCall(fp),
+      getIceConfig:()=>NET.getRtcConfig?NET.getRtcConfig():null,
       peerName:(fp)=>{ const f=friends.find(x=>x.fp===fp); return (f&&(f.localNick||f.name))||fp; },
       onToast:(msg)=>toast(msg),
       isMobile:false,

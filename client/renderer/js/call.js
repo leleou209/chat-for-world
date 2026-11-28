@@ -6,16 +6,19 @@
 (function () {
   const RTC_CFG = {
     iceServers: [
+      { urls: 'stun:stun.chat.bilibili.com:3478' },
+      { urls: 'stun:stun.hitv.com:3478' },
       { urls: 'stun:stun.cloudflare.com:3478' },
-      { urls: 'stun:stun.miwifi.com:3478' },
-      { urls: 'stun:stun.qq.com:3478' }
-    ]
+      { urls: 'stun:stun.l.google.com:19302' }
+    ],
+    iceCandidatePoolSize: 2
   };
 
   let state = null; // { callId, fp, peerName, mode: 'audio'|'video', dir: 'out'|'in', phase: 'ringing'|'connecting'|'active', pc, localStream, remoteStream, screenTrack, muted, camOff, startedAt, timer, pendingIce, ringTimer, connectingTimer, disconnectTimer, iceBatchQueue, iceBatchTimer }
   let hooks = {
     sendSignal: null,
     canCall: null,
+    getIceConfig: null,
     peerName: fp => fp,
     onToast: msg => console.log('[CFWCall]', msg),
     onCallLog: null,
@@ -236,8 +239,29 @@
     return await navigator.mediaDevices.getUserMedia(constraints);
   }
 
+  function sendIceRestartOffer(reason) {
+    if (!state || !state.pc || (state.phase !== 'active' && state.phase !== 'connecting')) return;
+    const now = Date.now();
+    if (now - (state.lastIceRestartAt || 0) < 2500) return;
+    const callId = state.callId;
+    const fp = state.fp;
+    const pc = state.pc;
+    if (pc.signalingState !== 'stable') return;
+    state.lastIceRestartAt = now;
+    (async () => {
+      try {
+        const offer = await pc.createOffer({ iceRestart: true });
+        if (!state || state.callId !== callId || state.pc !== pc) return;
+        await pc.setLocalDescription(offer);
+        if (!state || state.callId !== callId || state.pc !== pc) return;
+        await hooks.sendSignal(fp, { t: 'call-offer', callId, sdp: pc.localDescription, iceRestart: true, reason: reason || 'network' });
+      } catch {}
+    })();
+  }
+
   function createCallPC(fp, callId) {
-    const pc = new RTCPeerConnection(RTC_CFG);
+    const cfg = (hooks.getIceConfig && hooks.getIceConfig()) || RTC_CFG;
+    const pc = new RTCPeerConnection(cfg);
     const remoteStream = new MediaStream();
     state.pc = pc;
     state.remoteStream = remoteStream;
@@ -297,13 +321,18 @@
         cleanup('disconnected', false);
       } else if (cs === 'disconnected' || ics === 'disconnected') {
         if (!state.disconnectTimer) {
-          try { if (typeof pc.restartIce === 'function') pc.restartIce(); } catch {}
+          if (state.dir === 'out') sendIceRestartOffer('disconnected');
+          else setTimeout(() => {
+            if (state && state.callId === callId && (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')) {
+              sendIceRestartOffer('disconnected-callee');
+            }
+          }, 2200);
           state.disconnectTimer = setTimeout(() => {
             if (!state || state.callId !== callId) return;
             if (['disconnected', 'failed', 'closed'].includes(pc.connectionState) || ['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
               cleanup('disconnected', false);
             }
-          }, 8000);
+          }, 15000);
         }
       }
     };
@@ -506,14 +535,19 @@
     }
     if (d.t === 'call-offer' && state.pc) {
       try {
+        if (state.pc.signalingState === 'have-local-offer') {
+          await state.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+        }
         await state.pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
         await flushPendingIce();
         const answer = await state.pc.createAnswer();
         await state.pc.setLocalDescription(answer);
         await hooks.sendSignal(fp, { t: 'call-answer', callId: state.callId, sdp: state.pc.localDescription });
       } catch (err) {
-        hooks.onToast('媒体应答失败');
-        cleanup('failed', true);
+        if (!d.iceRestart) {
+          hooks.onToast('媒体应答失败');
+          cleanup('failed', true);
+        }
       }
       return;
     }
@@ -545,11 +579,23 @@
     }
   }
 
+  function restartIce() {
+    if (!state || !state.pc) return;
+    const callId = state.callId;
+    setTimeout(() => { if (state && state.callId === callId) sendIceRestartOffer('transport-change'); }, 1200);
+    setTimeout(() => {
+      if (state && state.callId === callId && state.pc && state.pc.connectionState !== 'connected') {
+        sendIceRestartOffer('transport-change-retry');
+      }
+    }, 3800);
+  }
+
   window.CFWCall = {
     configure(opts) { hooks = Object.assign(hooks, opts || {}); },
     startVoice(fp) { return startCall(fp, 'audio'); },
     startVideo(fp) { return startCall(fp, 'video'); },
     onSignal,
+    restartIce,
     isActive() { return !!state; },
     hangup() { cleanup('ended', true); }
   };

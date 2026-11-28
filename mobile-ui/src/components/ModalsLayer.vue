@@ -1345,7 +1345,13 @@ async function resetLocal() {
 function renameDevice(id) { eng()?.renameMobileDevice(id).then(() => loadDevices()); }
 function revokeDevice(id) { eng()?.revokeMobileDevice(id).then(() => loadDevices()); }
 function refreshDevices() { loadDevices(); }
-function resumeNet() { window.MobileNet?.resume?.(); close(); eng()?.showToast('已请求重新连接'); }
+function resumeNet() {
+  const e = eng();
+  if (e && typeof e.reconnectMobileNetwork === 'function') e.reconnectMobileNetwork();
+  else window.MobileNet?.resume?.();
+  close();
+  e?.showToast('已请求重新连接');
+}
 
 function cancelDialog() {
   if (!uiStore.dialog) return;

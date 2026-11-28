@@ -4,16 +4,19 @@
 (function () {
   const RTC_CFG = {
     iceServers: [
+      { urls: 'stun:stun.chat.bilibili.com:3478' },
+      { urls: 'stun:stun.hitv.com:3478' },
       { urls: 'stun:stun.cloudflare.com:3478' },
-      { urls: 'stun:stun.miwifi.com:3478' },
-      { urls: 'stun:stun.qq.com:3478' }
-    ]
+      { urls: 'stun:stun.l.google.com:19302' }
+    ],
+    iceCandidatePoolSize: 2
   };
 
   let state = null;
   let hooks = {
     sendSignal: null,
     canCall: null,
+    getIceConfig: null,
     peerName: fp => fp,
     onToast: msg => console.log('[CFWCall]', msg),
     onCallLog: null,
@@ -162,10 +165,30 @@
     if (state.connectingTimer) clearTimeout(state.connectingTimer);
     state.connectingTimer = setTimeout(() => {
       if (state && state.callId === callId && state.phase === 'connecting') {
-        hooks.onToast('媒体连接超时，请检查网络后重试');
+        hooks.onToast('媒体连接超时，请检查网络或 TURN 穿透配置后重试');
         cleanup('timeout', true);
       }
-    }, 20000);
+    }, 25000);
+  }
+
+  function sendIceRestartOffer(reason) {
+    if (!state || !state.pc || (state.phase !== 'active' && state.phase !== 'connecting')) return;
+    const now = Date.now();
+    if (now - (state.lastIceRestartAt || 0) < 2500) return;
+    const callId = state.callId;
+    const fp = state.fp;
+    const pc = state.pc;
+    if (pc.signalingState !== 'stable') return;
+    state.lastIceRestartAt = now;
+    (async () => {
+      try {
+        const offer = await pc.createOffer({ iceRestart: true });
+        if (!state || state.callId !== callId || state.pc !== pc) return;
+        await pc.setLocalDescription(offer);
+        if (!state || state.callId !== callId || state.pc !== pc) return;
+        await hooks.sendSignal(fp, { t: 'call-offer', callId, sdp: pc.localDescription, iceRestart: true, reason: reason || 'network' });
+      } catch {}
+    })();
   }
 
   function cleanup(outcome, notifyPeer) {
@@ -204,7 +227,8 @@
   }
 
   function createCallPC(fp, callId) {
-    const pc = new RTCPeerConnection(RTC_CFG);
+    const cfg = (hooks.getIceConfig && hooks.getIceConfig()) || RTC_CFG;
+    const pc = new RTCPeerConnection(cfg);
     const remoteStream = new MediaStream();
     state.pc = pc;
     state.remoteStream = remoteStream;
@@ -254,7 +278,12 @@
         }
       } else if (cs === 'disconnected' || ics === 'disconnected') {
         if (!state.disconnectTimer) {
-          try { if (typeof pc.restartIce === 'function') pc.restartIce(); } catch {}
+          if (state.dir === 'out') sendIceRestartOffer('disconnected');
+          else setTimeout(() => {
+            if (state && state.callId === callId && (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')) {
+              sendIceRestartOffer('disconnected-callee');
+            }
+          }, 2200);
           state.disconnectTimer = setTimeout(() => {
             if (!state || state.callId !== callId) return;
             state.disconnectTimer = null;
@@ -263,7 +292,7 @@
               hooks.onToast('通话连接已中断');
               cleanup('disconnected', false);
             }
-          }, 8000);
+          }, 15000);
         }
       } else if (cs === 'failed' || cs === 'closed' || ics === 'failed' || ics === 'closed') {
         cleanup('disconnected', false);
@@ -434,12 +463,15 @@
     }
     if (d.t === 'call-offer' && state.pc) {
       try {
+        if (state.pc.signalingState === 'have-local-offer') {
+          await state.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+        }
         await state.pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
         await flushPendingIce();
         const answer = await state.pc.createAnswer();
         await state.pc.setLocalDescription(answer);
         await hooks.sendSignal(fp, { t: 'call-answer', callId: state.callId, sdp: state.pc.localDescription });
-      } catch { hooks.onToast('媒体应答失败'); cleanup('failed', true); }
+      } catch { if (!d.iceRestart) { hooks.onToast('媒体应答失败'); cleanup('failed', true); } }
       return;
     }
     if (d.t === 'call-answer' && state.pc) {
@@ -461,11 +493,24 @@
     }
   }
 
+  function restartIce() {
+    if (!state || !state.pc) return;
+    const callId = state.callId;
+    // 切网时信令 WS 可能刚触发重建，稍候 1.2s 与 3.5s 尝试发送 ICE 重启 Offer
+    setTimeout(() => { if (state && state.callId === callId) sendIceRestartOffer('transport-change'); }, 1200);
+    setTimeout(() => {
+      if (state && state.callId === callId && state.pc && state.pc.connectionState !== 'connected') {
+        sendIceRestartOffer('transport-change-retry');
+      }
+    }, 3800);
+  }
+
   window.CFWCall = {
     configure(opts) { hooks = Object.assign(hooks, opts || {}); },
     startVoice(fp) { return startCall(fp, 'audio'); },
     startVideo(fp) { return startCall(fp, 'video'); },
     onSignal,
+    restartIce,
     isActive() { return !!state; },
     hangup() { cleanup('ended', true); }
   };

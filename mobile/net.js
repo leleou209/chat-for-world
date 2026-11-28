@@ -21,6 +21,12 @@
     serverConns: {},
     started: false,
     paused: false,
+    iceServers: [
+      { urls: 'stun:stun.chat.bilibili.com:3478' },
+      { urls: 'stun:stun.hitv.com:3478' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun.l.google.com:19302' }
+    ],
     network: { online: typeof navigator === 'undefined' ? true : navigator.onLine, transport: 'browser' }
   };
   window.MobileNet = NET;
@@ -355,6 +361,51 @@
   let _authInFlight = null;
   let _authInFlightKey = '';
   let _socketEpoch = 0;
+  let _iceFetchedAt = 0;
+  let _iceApi = '';
+  let _iceInFlight = null;
+  const DEFAULT_ICE_SERVERS = [
+    { urls: 'stun:stun.chat.bilibili.com:3478' },
+    { urls: 'stun:stun.hitv.com:3478' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.l.google.com:19302' }
+  ];
+  NET.getRtcConfig = function () {
+    const list = Array.isArray(NET.iceServers) && NET.iceServers.length ? NET.iceServers : DEFAULT_ICE_SERVERS;
+    return { iceServers: list.map(s => Object.assign({}, s)), iceCandidatePoolSize: 2 };
+  };
+  NET.refreshIceServers = async function (force = false) {
+    if (!NET.api || !NET.me.code) return NET.iceServers;
+    const now = Date.now();
+    if (!force && _iceApi === NET.api && _iceFetchedAt && now - _iceFetchedAt < 30 * 60 * 1000) return NET.iceServers;
+    if (_iceInFlight) return _iceInFlight;
+    const reqApi = NET.api;
+    const run = (async () => {
+      try {
+        await ensureAuthReady();
+        const doGet = () => timedFetch(reqApi + '/relay/ice', {
+          method: 'GET',
+          headers: NET.authHeaders()
+        }, 8000);
+        let resp = await doGet();
+        if (resp.status === 401) {
+          const tok = await NET.authenticate(true).catch(() => null);
+          if (tok) resp = await doGet();
+        }
+        if (resp.ok) {
+          const data = await resp.json().catch(() => null);
+          if (data && data.ok && Array.isArray(data.iceServers) && data.iceServers.length && NET.api === reqApi) {
+            NET.iceServers = data.iceServers;
+            _iceFetchedAt = Date.now();
+            _iceApi = reqApi;
+          }
+        }
+      } catch (e) {}
+      return NET.iceServers;
+    })().finally(() => { if (_iceInFlight === run) _iceInFlight = null; });
+    _iceInFlight = run;
+    return run;
+  };
   NET._watchedCodes = [];
   NET.setApi = base => {
     const next = normalizeApi(base);
@@ -363,6 +414,9 @@
       NET.sessionExpiresAt = 0;
       _authInFlight = null;
       _authInFlightKey = '';
+      _iceFetchedAt = 0;
+      _iceApi = '';
+      NET.iceServers = DEFAULT_ICE_SERVERS.slice();
     }
     NET.api = next;
   };
@@ -558,6 +612,7 @@
     let curAttempt = attempt;
     let socket;
     try { socket = new WebSocket(signalUrl(kind)); } catch (e) { notifyServerState(); return null; }
+    socket._cfwOpenedAt = Date.now();
     socket._cfwLastPongAt = Date.now();
     socket.onmessage = event => {
       socket._cfwLastPongAt = Date.now();
@@ -588,8 +643,17 @@
       }, 15000);
       if (kind === 'relay') sendWatchPeers(socket);
       if (kind === 'signal') {
+        NET.refreshIceServers().catch(() => {});
+        const needReset = !!NET._pendingP2PReset;
+        NET._pendingP2PReset = false;
         Object.keys(NET.peerCodes).forEach(fp => {
           if (!NET.isP2PAllowed(fp)) return;
+          if (needReset) {
+            teardownMobilePeerPC(fp);
+            signalSend(fp, { t: 'p2p-ready', reset: true }).catch(() => {});
+            if (isP2POfferer(fp)) connectPeer(fp, { forceOffer: true });
+            return;
+          }
           const cur = NET.peers[fp];
           if (cur && cur.dc && cur.dc.readyState === 'open') return;
           connectPeer(fp);
@@ -600,11 +664,12 @@
     socket.onclose = () => {
       clearSocketTimers(socket);
       notifyServerState();
-      if (!NET.started || NET.paused || document.visibilityState === 'hidden') return;
+      if (!NET.started || NET.paused) return;
       const slot = socketSlot(kind);
-      const delay = Math.min(30000, 2000 * (2 ** Math.min(curAttempt, 4)));
+      const base = document.visibilityState === 'hidden' ? 5000 : 1500;
+      const delay = Math.min(30000, base * (2 ** Math.min(curAttempt, 4)));
       socket._cfwRetry = setTimeout(() => {
-        if (!NET.started || NET[slot] !== socket) return;
+        if (!NET.started || NET.paused || NET[slot] !== socket) return;
         connectSocket(kind, curAttempt + 1);
       }, delay);
     };
@@ -612,19 +677,59 @@
     NET[socketSlot(kind)] = socket;
     return socket;
   }
+  const _authRetryTimers = { signal: null, relay: null };
+  function clearAuthRetryTimers() {
+    ['signal', 'relay'].forEach(k => {
+      if (_authRetryTimers[k]) { clearTimeout(_authRetryTimers[k]); _authRetryTimers[k] = null; }
+    });
+  }
+  function scheduleConnectRetry(kind, attempt, epoch) {
+    if (_authRetryTimers[kind]) clearTimeout(_authRetryTimers[kind]);
+    const delay = Math.min(30000, 1500 * (2 ** Math.min(attempt, 4)));
+    _authRetryTimers[kind] = setTimeout(() => {
+      _authRetryTimers[kind] = null;
+      if (epoch !== _socketEpoch || !NET.started || NET.paused || !NET.me.code) return;
+      connectSocket(kind, attempt + 1);
+    }, delay);
+  }
   function connectSocket(kind, attempt = 0) {
     if (!NET.me.code || !NET.started || NET.paused) return null;
+    if (_authRetryTimers[kind]) { clearTimeout(_authRetryTimers[kind]); _authRetryTimers[kind] = null; }
     if (NET.sessionToken && Date.now() <= (Number(NET.sessionExpiresAt) || 0) - 60000) {
       return openSocketNow(kind, attempt);
     }
     const epoch = _socketEpoch;
-    ensureAuthReady().then(() => {
+    ensureAuthReady().then(tok => {
       if (epoch !== _socketEpoch || !NET.started || NET.paused || !NET.me.code) return;
+      if (!tok) {
+        notifyServerState();
+        scheduleConnectRetry(kind, attempt, epoch);
+        return;
+      }
       const slot = socketSlot(kind), cur = NET[slot];
       if (cur && (cur.readyState === WebSocket.OPEN || cur.readyState === WebSocket.CONNECTING)) return;
       openSocketNow(kind, attempt);
-    }).catch(() => {});
+    }).catch(() => {
+      if (epoch !== _socketEpoch || !NET.started || NET.paused || !NET.me.code) return;
+      notifyServerState();
+      scheduleConnectRetry(kind, attempt, epoch);
+    });
     return null;
+  }
+  function forceReconnectSockets() {
+    if (!NET.started || !NET.me.code) return;
+    NET.paused = false;
+    _socketEpoch++;
+    clearAuthRetryTimers();
+    _authInFlight = null;
+    _authInFlightKey = '';
+    const previous = [NET.signalWs, NET.relayWs];
+    NET.signalWs = NET.relayWs = null;
+    previous.forEach(socket => { clearSocketTimers(socket); try { socket && socket.close(); } catch (e) {} });
+    notifyServerState();
+    connectSocket('signal', 0);
+    connectSocket('relay', 0);
+    NET.refreshIceServers(true).catch(() => {});
   }
   function probeOrReconnectSockets() {
     if (!NET.started || NET.paused || !NET.me.code) return;
@@ -656,7 +761,13 @@
         }, 3500);
         return;
       }
-      if (current && current.readyState === WebSocket.CONNECTING) return;
+      if (current && current.readyState === WebSocket.CONNECTING) {
+        // 切网（Wi-Fi <-> 4G/5G）时旧网卡上的 CONNECTING 套接字会卡死很久，超过 6s 强制中止重开
+        if (Date.now() - (current._cfwOpenedAt || 0) < 6000) return;
+        clearSocketTimers(current);
+        try { current.close(); } catch (e) {}
+        NET[slot] = null;
+      }
       if (current && current._cfwRetry) clearTimeout(current._cfwRetry);
       connectSocket(kind, 0);
     });
@@ -675,12 +786,22 @@
     NET.started = true;
     NET.paused = false;
     _socketEpoch++;
+    clearAuthRetryTimers();
     const previous = [NET.signalWs, NET.relayWs];
     NET.signalWs = NET.relayWs = null;
     previous.forEach(socket => { clearSocketTimers(socket); try { socket && socket.close(); } catch (e) {} });
     connectSocket('signal');
     connectSocket('relay');
+    NET.refreshIceServers().catch(() => {});
     Object.keys(NET.peerCodes).forEach(fp => connectPeer(fp));
+  };
+  NET.forceReconnect = function () {
+    if (!NET.started || !NET.me.code) return;
+    forceReconnectSockets();
+    Object.keys(NET.peers).forEach(fp => {
+      const p = NET.peers[fp];
+      if (!p || !p.dc || p.dc.readyState !== 'open') teardownMobilePeerPC(fp);
+    });
   };
   NET.resume = function () {
     if (!NET.started) return;
@@ -690,18 +811,36 @@
   };
   NET.onNativeNetworkChanged = function (info) {
     if (!info || typeof info !== 'object') return;
-    NET.network = { online: info.online !== false, transport: String(info.transport || 'unknown') };
-    if (NET.network.online) NET.resume();
-    if (NET.hooks.onNetwork) NET.hooks.onNetwork(NET.network);
+    const prev = NET.network || { online: true, transport: 'unknown' };
+    const next = { online: info.online !== false, transport: String(info.transport || 'unknown') };
+    const isConcrete = t => !!t && t !== 'browser' && t !== 'unknown' && t !== 'none';
+    const transportChanged = next.online && isConcrete(prev.transport) && isConcrete(next.transport) && prev.transport !== next.transport;
+    const recoveredOnline = !prev.online && next.online;
+    NET.network = next;
+    if (next.online && NET.started) {
+      if (transportChanged || recoveredOnline) {
+        // Wi-Fi <-> 4G/5G 切换：旧接口上的 WS / P2P 链路均可能半开假死，立刻强制重建并通知对端拆除半开 DataChannel
+        NET._pendingP2PReset = true;
+        forceReconnectSockets();
+        Object.keys(NET.peers).forEach(fp => teardownMobilePeerPC(fp));
+        if (NET.hooks.onTransportChanged) {
+          try { NET.hooks.onTransportChanged(next); } catch (e) {}
+        }
+      } else {
+        NET.resume();
+      }
+    }
+    if (NET.hooks.onNetwork) NET.hooks.onNetwork(NET.network, { transportChanged, recoveredOnline });
   };
   NET.pause = function () {
     if (!NET.started || NET.paused) return;
     NET.paused = true;
     _socketEpoch++;
+    clearAuthRetryTimers();
     [NET.signalWs, NET.relayWs].forEach(socket => { clearSocketTimers(socket); try { socket && socket.close(); } catch (e) {} });
     NET.signalWs = NET.relayWs = null;
     Object.values(NET.peers).forEach(peer => {
-      try { peer.connectTimer && clearTimeout(peer.connectTimer); peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
+      try { peer.connectTimer && clearTimeout(peer.connectTimer); peer.disconnectTimer && clearTimeout(peer.disconnectTimer); peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
     });
     NET.peers = {};
   };
@@ -709,10 +848,11 @@
     NET.started = false;
     NET.paused = false;
     _socketEpoch++;
+    clearAuthRetryTimers();
     [NET.signalWs, NET.relayWs].forEach(socket => { clearSocketTimers(socket); try { socket && socket.close(); } catch (e) {} });
     NET.signalWs = NET.relayWs = null;
     Object.values(NET.peers).forEach(peer => {
-      try { peer.connectTimer && clearTimeout(peer.connectTimer); peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
+      try { peer.connectTimer && clearTimeout(peer.connectTimer); peer.disconnectTimer && clearTimeout(peer.disconnectTimer); peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
     });
     NET.peers = {};
     try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) {}
@@ -1056,38 +1196,92 @@
     if (object.t === 'space-req') return NET.hooks.onSpaceReq && NET.hooks.onSpaceReq(fp);
     if (NET.hooks.onMessage) NET.hooks.onMessage(fp, object);
   }
-  const RTC_ICE_SERVERS = [
-    { urls: 'stun:stun.cloudflare.com:3478' },
-    { urls: 'stun:stun.miwifi.com:3478' },
-    { urls: 'stun:stun.qq.com:3478' }
-  ];
   function wireDataChannel(fp, channel) {
     const peer = NET.peers[fp] = NET.peers[fp] || {};
     peer.dc = channel;
     channel.onopen = () => {
       clearTimeout(peer.connectTimer);
       peer.connectTimer = null;
+      clearTimeout(peer.disconnectTimer);
+      peer.disconnectTimer = null;
       peer.status = 'direct';
       NET.hooks.onStatus && NET.hooks.onStatus(fp, 'direct');
     };
     channel.onmessage = event => { try { handleEnvelope(fp, JSON.parse(event.data), 'direct'); } catch (e) {} };
-    channel.onclose = () => { if (NET.peers[fp]) { NET.peers[fp].status = 'offline'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline'); } };
+    channel.onclose = () => {
+      if (NET.peers[fp] === peer) {
+        const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+        peer.status = relayOpen ? 'relay' : 'offline';
+        NET.hooks.onStatus && NET.hooks.onStatus(fp, peer.status);
+      }
+    };
+  }
+  function triggerMobilePeerIceRestart(fp, peer) {
+    if (!peer || !peer.pc || !NET.started || NET.paused) return;
+    if (NET.signalWs && NET.signalWs.readyState !== WebSocket.OPEN) return;
+    if (!isP2POfferer(fp)) {
+      sendP2PReadyDebounced(fp);
+      return;
+    }
+    try {
+      if (peer.pc.signalingState !== 'stable') return;
+      peer.pc.createOffer({ iceRestart: true })
+        .then(offer => peer.pc.setLocalDescription(offer))
+        .then(() => signalSend(fp, { t: 'sdp', s: peer.pc.localDescription, iceRestart: true }))
+        .catch(() => {});
+    } catch (e) {}
   }
   function ensurePeerConnection(fp) {
     const old = NET.peers[fp];
     if (old && old.pc && !['closed', 'failed'].includes(old.pc.connectionState)) return old;
-    const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+    const pc = new RTCPeerConnection(NET.getRtcConfig());
     const peer = NET.peers[fp] = Object.assign(old || {}, { pc, pendingIce: [], status: 'connecting', createdAt: Date.now() });
     clearTimeout(peer.connectTimer);
     peer.connectTimer = setTimeout(() => {
-      if (NET.peers[fp] !== peer) return;
+      if (NET.peers[fp] !== peer || peer.pc !== pc) return;
       if (peer.dc && peer.dc.readyState === 'open') return;
-      try { clearTimeout(peer.offerRetry); clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
-      delete NET.peers[fp];
-    }, 15000);
+      teardownMobilePeerPC(fp);
+      const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+      if (relayOpen) NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+    }, 18000);
     pc.onicecandidate = event => { if (event.candidate) queueIceCandidate(fp, event.candidate.toJSON ? event.candidate.toJSON() : event.candidate); };
     pc.ondatachannel = event => wireDataChannel(fp, event.channel);
-    pc.onconnectionstatechange = () => { if (['failed', 'disconnected'].includes(pc.connectionState) && peer.status === 'direct') { peer.status = 'offline'; NET.hooks.onStatus && NET.hooks.onStatus(fp, 'offline'); } };
+    const onState = () => {
+      if (NET.peers[fp] !== peer || peer.pc !== pc) return;
+      const cs = pc.connectionState;
+      const ics = pc.iceConnectionState;
+      if (cs === 'connected' || ics === 'connected' || ics === 'completed') {
+        clearTimeout(peer.disconnectTimer); peer.disconnectTimer = null;
+        return;
+      }
+      if (cs === 'failed' || cs === 'closed' || ics === 'failed' || ics === 'closed') {
+        const wasDirect = peer.status === 'direct';
+        teardownMobilePeerPC(fp);
+        if (wasDirect) {
+          const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+          NET.hooks.onStatus && NET.hooks.onStatus(fp, relayOpen ? 'relay' : 'offline');
+        }
+        return;
+      }
+      if (cs === 'disconnected' || ics === 'disconnected') {
+        if (!peer.disconnectTimer) {
+          triggerMobilePeerIceRestart(fp, peer);
+          peer.disconnectTimer = setTimeout(() => {
+            if (NET.peers[fp] !== peer || peer.pc !== pc) return;
+            if (['disconnected', 'failed', 'closed'].includes(pc.connectionState) || ['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
+              const wasDirect = peer.status === 'direct';
+              teardownMobilePeerPC(fp);
+              if (wasDirect) {
+                const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+                NET.hooks.onStatus && NET.hooks.onStatus(fp, relayOpen ? 'relay' : 'offline');
+              }
+            }
+          }, 10000);
+        }
+      }
+    };
+    pc.onconnectionstatechange = onState;
+    pc.oniceconnectionstatechange = onState;
     NET.hooks.onStatus && NET.hooks.onStatus(fp, 'connecting');
     return peer;
   }
@@ -1109,7 +1303,7 @@
   function teardownMobilePeerPC(fp) {
     const cur = NET.peers[fp];
     if (!cur) return;
-    try { clearTimeout(cur.connectTimer); clearTimeout(cur.offerRetry); clearTimeout(cur.iceTimer); cur.dc && cur.dc.close(); cur.pc && cur.pc.close(); } catch (e) {}
+    try { clearTimeout(cur.connectTimer); clearTimeout(cur.disconnectTimer); clearTimeout(cur.offerRetry); clearTimeout(cur.iceTimer); cur.dc && cur.dc.close(); cur.pc && cur.pc.close(); } catch (e) {}
     delete NET.peers[fp];
   }
   function connectPeer(fp, options = {}) {
@@ -1146,12 +1340,14 @@
     if (!NET.isP2PAllowed(fp)) return;
     if (data.t === 'p2p-ready') {
       const cur = NET.peers[fp];
-      if (cur && cur.dc && cur.dc.readyState === 'open') return;
+      if (!data.reset && cur && cur.dc && cur.dc.readyState === 'open') return;
       const now = Date.now();
-      if (now - (p2pReadyHandledAt[fp] || 0) < 1000) return;
+      if (!data.reset && now - (p2pReadyHandledAt[fp] || 0) < 1000) return;
       p2pReadyHandledAt[fp] = now;
       teardownMobilePeerPC(fp);
-      connectPeer(fp, { forceOffer: true });
+      const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+      if (data.reset && relayOpen) NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
+      if (isP2POfferer(fp) || !data.reset) connectPeer(fp, { forceOffer: true });
       return;
     }
     let peer = ensurePeerConnection(fp), pc = peer.pc;
@@ -1164,7 +1360,8 @@
     }
     if (data.t === 'sdp') {
       const polite = !isP2POfferer(fp);
-      if (pc.remoteDescription || (pc.signalingState && pc.signalingState !== 'stable')) {
+      const isIceRestart = !!data.iceRestart && pc.signalingState === 'stable';
+      if (!isIceRestart && (pc.remoteDescription || (pc.signalingState && pc.signalingState !== 'stable'))) {
         if (pc.signalingState === 'have-local-offer' && !polite) return;
         teardownMobilePeerPC(fp);
         peer = ensurePeerConnection(fp);
@@ -1184,7 +1381,8 @@
   }
   async function sendEnvelope(fp, envelope) {
     const peer = NET.peers[fp];
-    if (peer && peer.dc && peer.dc.readyState === 'open') { await waitForDataChannelDrain(peer.dc); peer.dc.send(JSON.stringify(envelope)); return 'direct'; }
+    const pcHealthy = !peer || !peer.pc || (!['disconnected', 'failed', 'closed'].includes(peer.pc.iceConnectionState) && !['disconnected', 'failed', 'closed'].includes(peer.pc.connectionState));
+    if (peer && peer.dc && peer.dc.readyState === 'open' && pcHealthy) { await waitForDataChannelDrain(peer.dc); peer.dc.send(JSON.stringify(envelope)); return 'direct'; }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
     await ensureAuthReady();

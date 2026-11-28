@@ -7,6 +7,21 @@
 
 ### 2026-11-28
 
+- **建构 164 · 4G/5G 蜂窝切网断连根治、半开 P2P 通道黑洞清零、国内 STUN + 服务端动态 HMAC TURN（`GET /relay/ice` + 新加坡 `coturn`）与通话真实 ICE Restart 实机验收**（双设备通过）
+  - **实机取证定位 4G 流量下「已断开 + P2P/通话中断」四大根因（vivo V2339FA 中国电信 4G+ ↔ Windows Desktop Wi-Fi）**：
+    1. **移动端切网死锁**：`startMobileNetwork()` 在 Wi-Fi → 4G 切换瞬时失败后置 `window.__mobileNetError = true` 且未执行 `MobileNet.init()`（`MobileNet.started === false`），导致 4G 恢复后 `MobileNet.resume()` 与「重新连接」按钮均空转，顶部永久锁死「已断开」（连接诊断显示信令/中转均「未启动」）；此外 `connectSocket()` 吞掉 `ensureAuthReady()` 异常未调度退避重试，且 `onclose` 在 `hidden` 态跳过重连。
+    2. **Wi-Fi → 4G 切网半开 DataChannel 黑洞**：手机从同局域网 Wi-Fi 切到 4G 后，手机侧断开 P2P，但桌面侧旧局域网 `dc.readyState` 在 SCTP 超时前仍保持 `'open'`，导致切网初期发出的消息被投入死通道丢失。
+    3. **双对称 NAT（4G CGNAT）+ 失效 STUN + 无动态 TURN**：实测原配置 `stun.miwifi.com:3478`、`stun.qq.com:3478` 均超时；WebRTC `getStats()` 证实中国电信 4G（`124.127.73.124` 为 4 个目标分配 4 个不同外网端口 `20837-20840`）与桌面端为**双对称 NAT**，仅靠 STUN 数学上无法打洞，必须经 TURN 中继；且旧版通话/P2P 仅调 `pc.restartIce()` 未发 `createOffer({ iceRestart: true })` 重协商 SDP。
+    4. **旧版本地升入好友缺失来源信令字段**：历史升入本地账户的好友缺少 `originServerUrl` / `originCode`，切入本地工作区时误停信令连接。
+  - **全栈修复与部署（`server/src/worker.js`、`server/node-server.mjs`、`mobile/{net,app,call}.js`、`mobile-ui/src/components/ModalsLayer.vue`、`client/renderer/js/{net,app,call}.js`）**：
+    - **服务端动态 ICE/TURN**：新增认证接口 `GET /relay/ice`（校验 Session Token），默认下发国内实测可用 STUN（`stun.chat.bilibili.com:3478`、`stun.hitv.com:3478`、`stun.cloudflare.com:3478`、`stun.l.google.com:19302`），并在配置 `TURN_URLS` + `TURN_SECRET` 时生成 12 小时 RFC HMAC-SHA1 动态 TURN 凭证；新加坡节点已安装并启用 `coturn`（`3478 UDP/TCP` + `5349 TLS` 复用 Caddy Let's Encrypt 证书，阿里云安全组放行 `3478`/`5349` 后即可立启 4G 对称 NAT 全量 TURN 穿透），同步热更至新加坡 3 核与 Cloudflare Workers 正式服（Version `8436f222-2d97-474b-81ce-f553010875a2`）。
+    - **移动端 4G 切网自愈 & 半开通道清零**：`startMobileNetwork()` 失败自动指数退避重试；`onMobileNetwork()` 与 `reconnectMobileNetwork()` 在 `!MobileNet.started || __mobileNetError` 时完整重启初始化；`onNativeNetworkChanged` 感知 `wifi <-> cellular` 切换后强制关闭旧网卡假死/卡死 `CONNECTING` 套接字、置 `_pendingP2PReset = true` 并在 `signalWs` 恢复瞬间向对端广播 `p2p-ready { reset: true }`；双端收到 `reset: true` 立即拆除陈旧半开 `dc`/`pc` 并优雅降级为加密中继（`sendRaw`/`sendEnvelope` 同步校验 `iceConnectionState`/`connectionState` 健康态，杜绝黑洞与假离线）。
+    - **真实 ICE Restart & 本地工作区自动回填**：双端 `call.js` 与 `net.js` 接入 `GET /relay/ice` 动态配置并实现真正带 `iceRestart: true` SDP Offer/Answer 重协商（含 glare `rollback` 与 15s 切网宽限期）；桌面与移动端切入本地工作区自动从对应云端工作区回填旧好友缺失的 `originServerUrl` / `originCode` / 最新路由号。
+  - **实机验证结果（Build 164 APK 安装至 vivo V2339FA 电信 4G+ ↔ Build 164 Windows Electron）**：
+    - 纯 4G+ 启动自动连上 **`新加坡 3 核 · 已连`**（绿灯），桌面 Wi-Fi → vivo 4G+ 云端加密消息 **`185 ms`** 送达；
+    - 实机 **Wi-Fi P2P 直连（`direct`）→ 实时关闭 Wi-Fi 切 4G+** 后，vivo 自动恢复绿灯并派发 `reset: true`，桌面瞬间拆除半开局域网通道切加密中继，**`239 ms`** 必达 `4G切网必达_17151` 至 vivo 4G+ 屏幕（0 丢包、0 卡死「已断开」）；
+    - 本地工作区自动回填 `originServerUrl`/`originCode` 并成功拉取 `GET /relay/ice` 动态 STUN+TURN 凭证，消息经端到端加密中继正常送达。
+
 - **建构 163 · 实机联测发现并根治「好友旧路由号僵死导致双端均在线却互报离线」（新增零信任免绕过验证码的 `POST /registry/resolve-peers` 自动自愈 + 双云线上服实装 + 真机实测全通）**（双设备通过）
   - **真机实测揪出真实线上根因（Windows 桌面 `ber` ↔ vivo V2339FA `bum` · 新加坡线上服）**：实机联测时发现 `ber` 与 `bum` 均已绿灯在线，却仍互显离线——排查新加坡线上注册表证实双方因历史重登换号，各自本地仍存着对方的旧死路由号（`1157549` vs 现号 `2743956`；`1185662` vs 现号 `1456740`），且旧版无自动按已信任公钥自愈路由机制。
   - **零绕过验证码的安全自动自愈方案（`server/src/dos.js`、`worker.js`、`client/renderer/js/{net,app}.js`、`mobile/{net,app}.js`）**：

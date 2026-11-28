@@ -1150,6 +1150,65 @@ async function handleRelayPresence(request, env) {
   return json({ ok: true, online }, 200);
 }
 
+const DEFAULT_ICE_SERVERS = [
+  { urls: 'stun:stun.chat.bilibili.com:3478' },
+  { urls: 'stun:stun.hitv.com:3478' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.l.google.com:19302' }
+];
+
+async function buildEphemeralTurnEntry(turnUrlsRaw, turnSecret, subjectTag, ttlSec = 43200) {
+  const urls = String(turnUrlsRaw || '').split(',').map(s => s.trim()).filter(Boolean);
+  const secret = String(turnSecret || '').trim();
+  if (!urls.length || !secret) return null;
+  const expiry = Math.floor(Date.now() / 1000) + Math.max(300, Math.min(86400, Number(ttlSec) || 43200));
+  const cleanTag = String(subjectTag || 'cfw').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'cfw';
+  const username = `${expiry}:${cleanTag}`;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-1' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(username));
+  const bytes = new Uint8Array(sig);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const credential = btoa(bin);
+  return { urls: urls.length === 1 ? urls[0] : urls, username, credential };
+}
+
+async function handleRelayIce(request, env) {
+  const auth = await requireSessionAuth(request, env);
+  if (auth.error) return auth.error;
+  const iceServers = DEFAULT_ICE_SERVERS.map(item => ({ ...item }));
+  let hasTurn = false;
+  const ttlSec = 43200;
+  try {
+    if (env.TURN_URLS && env.TURN_SECRET) {
+      const turnEntry = await buildEphemeralTurnEntry(env.TURN_URLS, env.TURN_SECRET, auth.session && auth.session.code, ttlSec);
+      if (turnEntry) {
+        iceServers.push(turnEntry);
+        hasTurn = true;
+      }
+    }
+    if (env.TURN_ICE_JSON) {
+      const extra = JSON.parse(String(env.TURN_ICE_JSON));
+      if (Array.isArray(extra)) {
+        for (const item of extra) {
+          if (item && item.urls) {
+            iceServers.push(item);
+            const u = Array.isArray(item.urls) ? item.urls.join(',') : String(item.urls);
+            if (/^turns?:/i.test(u) || /turns?:/i.test(u)) hasTurn = true;
+          }
+        }
+      }
+    }
+  } catch { /* ignore malformed optional TURN env */ }
+  return json({ ok: true, ttlSec, hasTurn, iceServers }, 200);
+}
+
 async function handleResolvePeers(request, env) {
   const auth = await requireSessionAuth(request, env);
   if (auth.error) return auth.error;
@@ -1569,6 +1628,11 @@ export default {
     // 真实套接字在线态批量查询（跨分片按 routingInstanceFor 扇出至对应 RelayDO）
     if (path === '/relay/presence' && request.method === 'POST') {
       return await handleRelayPresence(request, env);
+    }
+
+    // 鉴权后的动态 ICE / TURN 凭证下发（支持 4G/5G 对称 NAT 穿透）
+    if (path === '/relay/ice' && request.method === 'GET') {
+      return await handleRelayIce(request, env);
     }
 
     // 信令与中继按台分片（K04a）。注册表仍以昵称/fp 寻址的入口尚未切换，见 plan.md §14.10。
