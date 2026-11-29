@@ -14,7 +14,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -23,12 +26,18 @@ import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.PowerManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.util.Log;
+import android.view.View;
 import android.view.Window;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.ConsoleMessage;
@@ -51,10 +60,14 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.crypto.Cipher;
@@ -70,9 +83,19 @@ public final class MainActivity extends Activity {
     private static final String KEYSTORE_ALIAS = "cfw.identity.v1";
     private static final String VAULT_KEYSTORE_ALIAS = "cfw.vault.v1";
     private static final String SECRET_PREFS = "cfw-native-secrets";
-    private static final String CHANNEL_MSG = "cfw_msg_v1";
-    private static final String CHANNEL_CALL = "cfw_call_v1";
+    private static final String APP_PREFS = "cfw-native-prefs";
+    private static final String PREF_KEEPALIVE_ENABLED = "keepalive_enabled";
+    private static final String CHANNEL_MSG_LEGACY = "cfw_msg_v1";
+    private static final String CHANNEL_CALL_LEGACY = "cfw_call_v1";
+    private static final String CHANNEL_MSG = "cfw_msg_v2";
+    private static final String CHANNEL_CALL = "cfw_call_v2";
+    private static final String EXTRA_OPEN_CHAT_ID = "cfw_open_chat_id";
+    private static final int CALL_NOTIFY_ID = 2999;
     private static final AtomicInteger NOTIFY_ID = new AtomicInteger(2000);
+    private static final Set<Integer> ACTIVE_MSG_NOTIFY_IDS = Collections.synchronizedSet(new HashSet<>());
+    private static volatile WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
+    private static volatile boolean currentlyInForeground = false;
+
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
@@ -80,6 +103,26 @@ public final class MainActivity extends Activity {
     private ConnectivityManager.NetworkCallback networkCallback;
     private Boolean lastReportedOnline = null;
     private String lastReportedTransport = null;
+    private volatile String pendingOpenChatId = null;
+
+    public static boolean isCurrentlyInForeground() {
+        return currentlyInForeground;
+    }
+
+    public static void onKeepAliveTick() {
+        MainActivity inst = activeInstance.get();
+        if (inst == null || inst.isFinishing() || inst.isDestroyed()) return;
+        WebView wv = inst.webView;
+        if (wv == null) return;
+        wv.post(() -> {
+            try {
+                wv.resumeTimers();
+                wv.evaluateJavascript(
+                        "window.MobileNet && window.MobileNet.backgroundTick && window.MobileNet.backgroundTick()",
+                        null);
+            } catch (Exception ignored) {}
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -109,6 +152,8 @@ public final class MainActivity extends Activity {
         settings.setTextZoom(100);
         CookieManager.getInstance().setAcceptCookie(true);
         ensureNotificationChannels();
+        activeInstance = new WeakReference<>(this);
+        handleLaunchIntent(getIntent(), false);
         webView.addJavascriptInterface(new NativeSecretBridge(this), "CfwNative");
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         registerNetworkCallback();
@@ -206,10 +251,10 @@ public final class MainActivity extends Activity {
      * serialized private JWK so a normal localStorage dump does not reveal it.
      */
     private static final class NativeSecretBridge {
-        private final Activity activity;
+        private final MainActivity activity;
         private final Context context;
 
-        NativeSecretBridge(Activity activity) {
+        NativeSecretBridge(MainActivity activity) {
             this.activity = activity;
             this.context = activity.getApplicationContext();
         }
@@ -437,6 +482,11 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean notify(String title, String body, String kind) {
+            return notifyChat("", title, body, kind, 1);
+        }
+
+        @JavascriptInterface
+        public boolean notifyChat(String chatId, String title, String body, String kind, int unreadCount) {
             try {
                 if (Build.VERSION.SDK_INT >= 33 &&
                         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -444,25 +494,305 @@ public final class MainActivity extends Activity {
                 }
                 NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (nm == null) return false;
-                String channelId = "call".equals(kind) ? CHANNEL_CALL : CHANNEL_MSG;
+                boolean isCall = "call".equals(kind);
+                String channelId = isCall ? CHANNEL_CALL : CHANNEL_MSG;
+                String safeChatId = chatId == null ? "" : chatId.trim();
+                int notifyId;
+                if (isCall) {
+                    notifyId = CALL_NOTIFY_ID;
+                } else if (!safeChatId.isEmpty()) {
+                    notifyId = chatNotifyId(safeChatId);
+                    ACTIVE_MSG_NOTIFY_IDS.add(notifyId);
+                } else {
+                    notifyId = NOTIFY_ID.incrementAndGet();
+                    ACTIVE_MSG_NOTIFY_IDS.add(notifyId);
+                }
+
                 Intent launch = new Intent(context, MainActivity.class);
-                launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
-                PendingIntent pi = PendingIntent.getActivity(context, 0, launch, piFlags);
+                launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (!safeChatId.isEmpty()) {
+                    launch.putExtra(EXTRA_OPEN_CHAT_ID, safeChatId);
+                }
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                        | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+                PendingIntent pi = PendingIntent.getActivity(context, notifyId, launch, piFlags);
+
+                String safeTitle = (title == null || title.trim().isEmpty()) ? "chat for world" : title.trim();
+                String safeBody = body == null ? "" : body;
+
                 Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                         ? new Notification.Builder(context, channelId)
                         : new Notification.Builder(context);
-                builder.setSmallIcon(context.getApplicationInfo().icon)
-                        .setContentTitle(title == null || title.isEmpty() ? "chat for world" : title)
-                        .setContentText(body == null ? "" : body)
-                        .setAutoCancel(true)
+                builder.setSmallIcon(R.drawable.ic_stat_cfw)
+                        .setColor(0xFF11A8E8)
+                        .setContentTitle(safeTitle)
+                        .setContentText(safeBody)
+                        .setWhen(System.currentTimeMillis())
+                        .setShowWhen(true)
+                        .setAutoCancel(!isCall)
+                        .setOngoing(isCall)
+                        .setOnlyAlertOnce(false)
+                        .setCategory(isCall ? Notification.CATEGORY_CALL : Notification.CATEGORY_MESSAGE)
                         .setContentIntent(pi);
-                nm.notify(NOTIFY_ID.incrementAndGet(), builder.build());
+                if (unreadCount > 0) {
+                    builder.setNumber(unreadCount);
+                }
+                if (safeBody.length() > 28) {
+                    builder.setStyle(new Notification.BigTextStyle().bigText(safeBody));
+                }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    builder.setPriority(Notification.PRIORITY_HIGH);
+                    builder.setDefaults(Notification.DEFAULT_ALL);
+                }
+                if (isCall) {
+                    try {
+                        builder.setFullScreenIntent(pi, true);
+                    } catch (Exception ignored) {}
+                }
+                nm.notify(notifyId, builder.build());
                 return true;
             } catch (Exception error) {
-                Log.w("CfwNative", "notify failed: " + error.getMessage());
+                Log.w("CfwNative", "notifyChat failed: " + error.getMessage());
                 return false;
             }
+        }
+
+        @JavascriptInterface
+        public void cancelNotification(String chatId) {
+            try {
+                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm == null) return;
+                if ("call".equals(chatId)) {
+                    nm.cancel(CALL_NOTIFY_ID);
+                    return;
+                }
+                if (chatId == null || chatId.trim().isEmpty()) {
+                    clearAllMessageNotifications();
+                    return;
+                }
+                int id = chatNotifyId(chatId.trim());
+                nm.cancel(id);
+                ACTIVE_MSG_NOTIFY_IDS.remove(id);
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void clearAllMessageNotifications() {
+            try {
+                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm == null) return;
+                synchronized (ACTIVE_MSG_NOTIFY_IDS) {
+                    for (Integer id : ACTIVE_MSG_NOTIFY_IDS) {
+                        if (id != null) nm.cancel(id);
+                    }
+                    ACTIVE_MSG_NOTIFY_IDS.clear();
+                }
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public boolean isForeground() {
+            return currentlyInForeground;
+        }
+
+        @JavascriptInterface
+        public String consumePendingChatId() {
+            String id = activity.pendingOpenChatId;
+            activity.pendingOpenChatId = null;
+            return id == null ? "" : id;
+        }
+
+        @JavascriptInterface
+        public boolean setKeepAliveEnabled(boolean enabled) {
+            context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_KEEPALIVE_ENABLED, enabled).apply();
+            if (enabled) {
+                KeepAliveService.start(context, "chat for world", "后台加密通道运行中 · 点击返回");
+                return true;
+            } else {
+                KeepAliveService.stop(context);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isKeepAliveRunning() {
+            return KeepAliveService.isRunning();
+        }
+
+        @JavascriptInterface
+        public void updateKeepAliveStatus(String title, String subtitle) {
+            if (!KeepAliveService.isRunning()) return;
+            KeepAliveService.update(context, title, subtitle);
+        }
+
+        @JavascriptInterface
+        public String getSystemStatusJson() {
+            boolean notifGranted = Build.VERSION.SDK_INT < 33
+                    || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+            boolean batteryIgnored = false;
+            try {
+                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                if (pm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    batteryIgnored = pm.isIgnoringBatteryOptimizations(context.getPackageName());
+                }
+            } catch (Exception ignored) {}
+            boolean keepAlivePref = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(PREF_KEEPALIVE_ENABLED, true);
+            String mfg = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.replace("\"", "").replace("\\", "");
+            return "{\"notifGranted\":" + notifGranted
+                    + ",\"batteryIgnored\":" + batteryIgnored
+                    + ",\"keepAliveEnabled\":" + keepAlivePref
+                    + ",\"keepAliveRunning\":" + KeepAliveService.isRunning()
+                    + ",\"sdkInt\":" + Build.VERSION.SDK_INT
+                    + ",\"manufacturer\":\"" + mfg + "\"}";
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            activity.runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        if (activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                            activity.requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, NOTIFY_PERMISSION_REQUEST);
+                        } else {
+                            // 首次或曾勾选“不再询问”：先请求，如果已被系统永久拒绝则可由 openNotificationSettings 兜底
+                            activity.requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, NOTIFY_PERMISSION_REQUEST);
+                        }
+                        return;
+                    }
+                }
+                openNotificationSettings();
+            });
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            activity.runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        intent.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+                    } else {
+                        intent.setAction(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        intent.setData(Uri.parse("package:" + context.getPackageName()));
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(intent);
+                } catch (Exception error) {
+                    Log.w("CfwNative", "openNotificationSettings failed: " + error.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void requestIgnoreBatteryOptimizations() {
+            activity.runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                        if (pm != null && !pm.isIgnoringBatteryOptimizations(context.getPackageName())) {
+                            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                            intent.setData(Uri.parse("package:" + context.getPackageName()));
+                            activity.startActivity(intent);
+                            return;
+                        }
+                    }
+                    openAppBatterySettings();
+                } catch (Exception error) {
+                    openAppBatterySettings();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openAppBatterySettings() {
+            activity.runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    intent.setData(Uri.parse("package:" + context.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(intent);
+                } catch (Exception error) {
+                    Log.w("CfwNative", "openAppBatterySettings failed: " + error.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void vibrate(int ms) {
+            int dur = Math.max(8, Math.min(ms, 400));
+            try {
+                Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+                if (v == null || !v.hasVibrator()) return;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(VibrationEffect.createOneShot(dur, VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    v.vibrate(dur);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void haptic(String kind) {
+            try {
+                Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+                if (v == null || !v.hasVibrator()) return;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    if ("msg".equals(kind)) {
+                        v.vibrate(VibrationEffect.createWaveform(new long[]{0, 28, 60, 28}, new int[]{0, 120, 0, 150}, -1));
+                    } else if ("longpress".equals(kind)) {
+                        v.vibrate(VibrationEffect.createOneShot(22, 140));
+                    } else if ("error".equals(kind)) {
+                        v.vibrate(VibrationEffect.createWaveform(new long[]{0, 35, 45, 35}, -1));
+                    } else {
+                        v.vibrate(VibrationEffect.createOneShot(12, 85));
+                    }
+                } else {
+                    v.vibrate("msg".equals(kind) ? 45 : 15);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void setSystemBars(boolean darkIcons, String statusHex, String navHex) {
+            activity.runOnUiThread(() -> {
+                try {
+                    Window win = activity.getWindow();
+                    if (win == null) return;
+                    win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                    if (statusHex != null && !statusHex.isEmpty()) {
+                        win.setStatusBarColor(Color.parseColor(statusHex));
+                    }
+                    if (navHex != null && !navHex.isEmpty()) {
+                        win.setNavigationBarColor(Color.parseColor(navHex));
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        WindowInsetsController ctrl = win.getInsetsController();
+                        if (ctrl != null) {
+                            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                            ctrl.setSystemBarsAppearance(darkIcons ? mask : 0, mask);
+                        }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        View decor = win.getDecorView();
+                        int flags = decor.getSystemUiVisibility();
+                        if (darkIcons) {
+                            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            }
+                        } else {
+                            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            }
+                        }
+                        decor.setSystemUiVisibility(flags);
+                    }
+                } catch (Exception ignored) {}
+            });
         }
 
         @JavascriptInterface
@@ -525,12 +855,47 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static int chatNotifyId(String chatId) {
+        int h = chatId.hashCode();
+        if (h == Integer.MIN_VALUE) h = 0;
+        return 3000 + (Math.abs(h) % 50000);
+    }
+
     private void ensureNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
-                NotificationChannel msgCh = new NotificationChannel(CHANNEL_MSG, "聊天消息", NotificationManager.IMPORTANCE_DEFAULT);
+                try { nm.deleteNotificationChannel(CHANNEL_MSG_LEGACY); } catch (Exception ignored) {}
+                try { nm.deleteNotificationChannel(CHANNEL_CALL_LEGACY); } catch (Exception ignored) {}
+
+                NotificationChannel msgCh = new NotificationChannel(CHANNEL_MSG, "聊天消息", NotificationManager.IMPORTANCE_HIGH);
+                msgCh.setDescription("新聊天消息横幅、提示音与震动提醒");
+                msgCh.enableLights(true);
+                msgCh.setLightColor(0xFF11A8E8);
+                msgCh.enableVibration(true);
+                msgCh.setVibrationPattern(new long[]{0, 110, 70, 110});
+                msgCh.setShowBadge(true);
+                msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                AudioAttributes msgAudio = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                msgCh.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), msgAudio);
+
                 NotificationChannel callCh = new NotificationChannel(CHANNEL_CALL, "语音与视频通话", NotificationManager.IMPORTANCE_HIGH);
+                callCh.setDescription("来电全屏与铃声提醒");
+                callCh.enableLights(true);
+                callCh.setLightColor(0xFF11A8E8);
+                callCh.enableVibration(true);
+                callCh.setVibrationPattern(new long[]{0, 450, 350, 450});
+                callCh.setShowBadge(true);
+                callCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                AudioAttributes callAudio = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                callCh.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), callAudio);
+
                 nm.createNotificationChannel(msgCh);
                 nm.createNotificationChannel(callCh);
             }
@@ -539,6 +904,31 @@ public final class MainActivity extends Activity {
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, NOTIFY_PERMISSION_REQUEST);
         }
+    }
+
+    private void handleLaunchIntent(Intent intent, boolean dispatchToWeb) {
+        if (intent == null) return;
+        String chatId = intent.getStringExtra(EXTRA_OPEN_CHAT_ID);
+        if (chatId == null || chatId.trim().isEmpty()) return;
+        final String clean = chatId.trim();
+        pendingOpenChatId = clean;
+        if (dispatchToWeb && webView != null) {
+            final String escaped = clean.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "");
+            webView.postDelayed(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "window.__cfwOpenChatFromNotification && window.__cfwOpenChatFromNotification('" + escaped + "')",
+                            null);
+                }
+            }, 150);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleLaunchIntent(intent, true);
     }
 
     private void handleWebPermissionRequest(PermissionRequest request) {
@@ -600,17 +990,49 @@ public final class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {}
         }
+        if (requestCode == NOTIFY_PERMISSION_REQUEST && webView != null) {
+            webView.post(() -> webView.evaluateJavascript(
+                    "window.__cfwNativeStatusChanged && window.__cfwNativeStatusChanged()", null));
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        currentlyInForeground = true;
+        activeInstance = new WeakReference<>(this);
         if (webView != null) {
-            webView.postDelayed(() -> webView.evaluateJavascript(
-                    "window.MobileNet && window.MobileNet.resume && window.MobileNet.resume()",
-                    null), 180);
+            webView.resumeTimers();
+            webView.postDelayed(() -> {
+                if (webView == null) return;
+                webView.evaluateJavascript(
+                        "window.__cfwNativeLifecycle && window.__cfwNativeLifecycle('foreground');"
+                                + "window.MobileNet && window.MobileNet.resume && window.MobileNet.resume();"
+                                + "window.__cfwNativeStatusChanged && window.__cfwNativeStatusChanged();",
+                        null);
+            }, 180);
         }
         notifyNetworkChanged();
+    }
+
+    @Override
+    protected void onPause() {
+        currentlyInForeground = false;
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "window.__cfwNativeLifecycle && window.__cfwNativeLifecycle('background')", null);
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        currentlyInForeground = false;
+        super.onStop();
+        // 后台保活运行中时保持 WebView JS 定时器活跃，防止退到后台瞬间冻结 WS 心跳与消息接收
+        if (webView != null && KeepAliveService.isRunning()) {
+            try { webView.resumeTimers(); } catch (Exception ignored) {}
+        }
     }
 
     private void registerNetworkCallback() {
@@ -757,13 +1179,16 @@ public final class MainActivity extends Activity {
                 + "return false; })()";
         webView.evaluateJavascript(script, value -> {
             if (!"true".equals(value)) {
-                MainActivity.super.onBackPressed();
+                // 主流 IM 交互：根页面按返回键最小化到后台保活，而不是销毁 Activity 切断所有连接
+                moveTaskToBack(true);
             }
         });
     }
 
     @Override
     protected void onDestroy() {
+        currentlyInForeground = false;
+        KeepAliveService.stop(this);
         unregisterNetworkCallback();
         try {
             AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);

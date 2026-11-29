@@ -226,6 +226,7 @@
     if (finished.disconnectTimer) clearTimeout(finished.disconnectTimer);
     if (finished.iceBatchTimer) clearTimeout(finished.iceBatchTimer);
     try { window.CfwNative && window.CfwNative.setCallActive && window.CfwNative.setCallActive(false); } catch {}
+    try { window.CfwNative && window.CfwNative.cancelNotification && window.CfwNative.cancelNotification('call'); } catch {}
     if (notifyPeer && hooks.sendSignal) {
       hooks.sendSignal(finished.fp, { t: 'call-hangup', callId: finished.callId, reason: outcome || 'ended' }).catch(() => {});
     }
@@ -373,6 +374,7 @@
   async function acceptIncoming(forceMode) {
     if (!state || state.dir !== 'in' || state.phase !== 'ringing') return;
     stopRing();
+    try { window.CfwNative && window.CfwNative.cancelNotification && window.CfwNative.cancelNotification('call'); } catch {}
     state.mode = forceMode || state.mode;
     state.speakerOn = state.mode === 'video';
     state.phase = 'connecting';
@@ -456,9 +458,16 @@
         }, 45000)
       };
       try { window.CfwNative && window.CfwNative.setCallActive && window.CfwNative.setCallActive(true); } catch {}
+      try { window.CfwNative && window.CfwNative.haptic && window.CfwNative.haptic('msg'); } catch {}
       renderUI();
-      if (document.hidden && window.CfwNative && window.CfwNative.notify) {
-        window.CfwNative.notify(peerName, mode === 'video' ? '邀请你进行视频通话' : '邀请你进行语音通话', 'call');
+      const inBg = document.hidden || (window.CfwNative && typeof window.CfwNative.isForeground === 'function' && !window.CfwNative.isForeground());
+      if (inBg && window.CfwNative) {
+        const body = mode === 'video' ? '邀请你进行视频通话' : '邀请你进行语音通话';
+        if (typeof window.CfwNative.notifyChat === 'function') {
+          window.CfwNative.notifyChat(fp, peerName, body, 'call', 1);
+        } else if (typeof window.CfwNative.notify === 'function') {
+          window.CfwNative.notify(peerName, body, 'call');
+        }
       }
       return;
     }

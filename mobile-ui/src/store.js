@@ -8,6 +8,7 @@ export const uiStore = reactive({
   dialog: null, // { kind: 'confirm' | 'prompt', title, message, defaultValue, placeholder, confirmText, cancelText, danger }
   panelOpen: false,
   toast: null, // 单条替换胶囊，绝不堆叠遮挡导航或正文
+  inAppBanner: null, // 前台非当前会话新消息顶部横幅（点击直达会话）
   lightboxSrc: null,
   searchLoading: false,
   searchError: '',
@@ -21,6 +22,7 @@ export const uiStore = reactive({
 });
 
 let toastTimer = null;
+let bannerTimer = null;
 let dialogResolver = null;
 
 export function eng() {
@@ -48,6 +50,28 @@ export function showUiToast(text, isError = false) {
 export function clearUiToast() {
   clearTimeout(toastTimer);
   uiStore.toast = null;
+}
+
+export function showInAppBanner(payload) {
+  if (!payload || !payload.title) return;
+  clearTimeout(bannerTimer);
+  const id = Date.now() + Math.random();
+  uiStore.inAppBanner = {
+    id,
+    chatId: String(payload.chatId || ''),
+    wsId: payload.wsId || null,
+    title: String(payload.title || '新消息'),
+    body: String(payload.body || '收到一条新加密消息'),
+    kind: payload.kind || 'msg'
+  };
+  bannerTimer = setTimeout(() => {
+    if (uiStore.inAppBanner && uiStore.inAppBanner.id === id) uiStore.inAppBanner = null;
+  }, 4200);
+}
+
+export function clearInAppBanner() {
+  clearTimeout(bannerTimer);
+  uiStore.inAppBanner = null;
 }
 
 export function openUiModal(type, payload = {}) {

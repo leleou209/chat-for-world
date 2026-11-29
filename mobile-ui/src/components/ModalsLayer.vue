@@ -131,13 +131,131 @@
             <!-- 域 3：外观与通用 -->
             <section v-else-if="domain.id === 'appearance'" class="cfw-settings-domain">
               <div class="cfw-section-title" style="margin:14px 2px 8px">{{ domain.title }}</div>
-              <div class="cfw-segmented" style="margin-bottom:2px">
+              <div class="cfw-segmented" style="margin-bottom:12px">
                 <button class="cfw-seg-btn" :class="{ active: uiStore.theme === 'paper' }" type="button" data-action="set-theme" data-theme="paper" @click="setTheme('paper')">
                   <Sun :size="15" /> 浅海 · 白昼
                 </button>
                 <button class="cfw-seg-btn" :class="{ active: uiStore.theme === 'deep' }" type="button" data-action="set-theme" data-theme="deep" @click="setTheme('deep')">
                   <Moon :size="15" /> 深海 · 夜航
                 </button>
+              </div>
+
+              <!-- 后台保活与消息提醒优化（Android 原生 + 移动通用） -->
+              <div class="cfw-section-title" style="margin:6px 2px 8px">后台保活与消息提醒</div>
+              <div class="cfw-inset-list" style="margin-bottom:8px">
+                <template v-if="androidStatus">
+                  <div class="cfw-setting-row">
+                    <Bell :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                    <div class="cfw-row-main">
+                      <div class="cfw-row-title" style="font-size:14px">系统通知权限</div>
+                      <div class="cfw-row-sub" style="font-size:12px">允许锁屏与后台弹出新消息横幅和提示音</div>
+                    </div>
+                    <button
+                      v-if="!androidStatus.notifGranted"
+                      class="cfw-btn primary sm"
+                      type="button"
+                      data-action="req-notif-perm"
+                      @click="requestNotifPerm"
+                    >去开启</button>
+                    <button
+                      v-else
+                      class="cfw-status-chip ok"
+                      type="button"
+                      @click="openNotifSettings"
+                    >已开启</button>
+                  </div>
+
+                  <div class="cfw-setting-row">
+                    <Radio :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                    <div class="cfw-row-main">
+                      <div class="cfw-row-title" style="font-size:14px">
+                        后台常驻保活
+                        <span class="cfw-status-chip" :class="androidStatus.keepAliveRunning ? 'ok' : 'warn'" style="margin-left:4px">
+                          {{ androidStatus.keepAliveRunning ? '运行中' : '未启动' }}
+                        </span>
+                      </div>
+                      <div class="cfw-row-sub" style="font-size:12px">前台服务 + 22s 心跳，切后台和息屏不掉线</div>
+                    </div>
+                    <button
+                      class="cfw-switch"
+                      :class="{ on: notifyPrefs.keepAliveEnabled }"
+                      type="button"
+                      role="switch"
+                      :aria-checked="notifyPrefs.keepAliveEnabled"
+                      data-action="toggle-keepalive"
+                      @click="togglePref('keepAliveEnabled')"
+                    ></button>
+                  </div>
+
+                  <div class="cfw-setting-row">
+                    <BatteryCharging :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                    <div class="cfw-row-main">
+                      <div class="cfw-row-title" style="font-size:14px">忽略电池优化白名单</div>
+                      <div class="cfw-row-sub" style="font-size:12px">{{ oemBatteryHint }}</div>
+                    </div>
+                    <button
+                      v-if="!androidStatus.batteryIgnored"
+                      class="cfw-btn primary sm"
+                      type="button"
+                      data-action="req-battery-whitelist"
+                      @click="requestBatteryWhitelist"
+                    >一键放行</button>
+                    <button
+                      v-else
+                      class="cfw-status-chip ok"
+                      type="button"
+                      @click="openBatteryDetails"
+                    >已放行</button>
+                  </div>
+                </template>
+
+                <div class="cfw-setting-row">
+                  <Bell :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14px">新消息提醒</div>
+                    <div class="cfw-row-sub" style="font-size:12px">前台悬浮横幅 + 后台系统通知提醒</div>
+                  </div>
+                  <button
+                    class="cfw-switch"
+                    :class="{ on: notifyPrefs.notifyEnabled }"
+                    type="button"
+                    role="switch"
+                    :aria-checked="notifyPrefs.notifyEnabled"
+                    @click="togglePref('notifyEnabled')"
+                  ></button>
+                </div>
+
+                <div class="cfw-setting-row">
+                  <Shield :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14px">通知显示消息内容</div>
+                    <div class="cfw-row-sub" style="font-size:12px">关闭后仅显示「收到一条新加密消息」</div>
+                  </div>
+                  <button
+                    class="cfw-switch"
+                    :class="{ on: notifyPrefs.notifyPreview }"
+                    type="button"
+                    role="switch"
+                    :aria-checked="notifyPrefs.notifyPreview"
+                    @click="togglePref('notifyPreview')"
+                  ></button>
+                </div>
+
+                <div class="cfw-setting-row">
+                  <Volume2 :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14px">提示音与震动反馈</div>
+                    <div class="cfw-row-sub" style="font-size:12px">收到新消息时播放轻提示音与触感震动</div>
+                  </div>
+                  <button
+                    class="cfw-switch"
+                    :class="{ on: notifyPrefs.notifySound && notifyPrefs.notifyVibrate }"
+                    type="button"
+                    role="switch"
+                    :aria-checked="notifyPrefs.notifySound && notifyPrefs.notifyVibrate"
+                    @click="toggleSoundAndVibrate"
+                  ></button>
+                </div>
               </div>
             </section>
           </template>
@@ -1019,10 +1137,10 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import {
-  Activity, Check, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, Folder, FolderInput,
+  Activity, BatteryCharging, Bell, Check, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, Folder, FolderInput,
   FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, KeyRound, MessageCircle,
-  Moon, Pencil, Pin, Plus, Radio, RefreshCw, Reply, Search, Send, Server, Settings, Share2,
-  Smartphone, Sun, Trash2, Undo2, User, UserPlus, Users, X
+  Moon, Pencil, Pin, Plus, Radio, RefreshCw, Reply, Search, Send, Server, Settings, Share2, Shield,
+  Smartphone, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
 } from 'lucide-vue-next';
 import { CONTACT_ACTION_TIERS, SETTINGS_DOMAINS } from '../config/uiSchema';
 import { avatarGradient, bumpUI, closeUiModal, eng, loadDevices, openUiModal, resolveUiDialog, uiStore } from '../store';
@@ -1364,6 +1482,40 @@ function maskedCred(code) {
   return s.length > 4 ? `${s.slice(0, 4)}-••••-••••` : '••••-••••-••••';
 }
 function setTheme(t) { eng()?.applyMobileTheme(t); }
+
+const notifyPrefs = computed(() => {
+  void uiStore.tick;
+  return eng()?.getMobileNotifyPrefs?.() || { notifyEnabled: true, notifyPreview: true, notifySound: true, notifyVibrate: true, keepAliveEnabled: true };
+});
+const androidStatus = computed(() => {
+  void uiStore.tick;
+  return eng()?.getAndroidSystemStatus?.() || null;
+});
+const oemBatteryHint = computed(() => {
+  const mfg = String(androidStatus.value?.manufacturer || '').toLowerCase();
+  if (mfg.includes('vivo') || mfg.includes('iqoo')) return 'vivo/OriginOS 建议同时在「耗电管理」中允许后台高耗电';
+  if (mfg.includes('xiaomi') || mfg.includes('redmi')) return '小米/澎湃 OS 建议在「省电策略」选择无限制并开启自启动';
+  if (mfg.includes('oppo') || mfg.includes('oneplus') || mfg.includes('realme')) return 'ColorOS 建议在「耗电管理」允许完全后台行为';
+  if (mfg.includes('huawei') || mfg.includes('honor')) return '华为/荣耀建议在「应用启动管理」设为手动并允许后台活动';
+  return '避免息屏后系统休眠切断加密长连接';
+});
+function togglePref(key) {
+  const cur = !!notifyPrefs.value[key];
+  eng()?.setMobileNotifyPref?.(key, !cur);
+  eng()?.syncMobileKeepAliveStatus?.();
+  bumpUI();
+}
+function toggleSoundAndVibrate() {
+  const next = !(notifyPrefs.value.notifySound && notifyPrefs.value.notifyVibrate);
+  eng()?.setMobileNotifyPref?.('notifySound', next);
+  eng()?.setMobileNotifyPref?.('notifyVibrate', next);
+  if (next) eng()?.mobileHaptic?.('send');
+  bumpUI();
+}
+function requestNotifPerm() { window.CfwNative?.requestNotificationPermission?.(); }
+function openNotifSettings() { window.CfwNative?.openNotificationSettings?.(); }
+function requestBatteryWhitelist() { window.CfwNative?.requestIgnoreBatteryOptimizations?.(); }
+function openBatteryDetails() { window.CfwNative?.openAppBatterySettings?.(); }
 function switchServerWs(u) { close(); eng()?.switchMobileWorkspace('cloud:' + normKey(u)); }
 function openServerDetail(url, returnTo = 'settings') { eng()?.openServerDetail(url, returnTo); }
 function onServerDetailBack() {

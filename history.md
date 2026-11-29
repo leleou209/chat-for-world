@@ -5,6 +5,18 @@
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 > **归档提示**：本文件只保留 **2026-11-26 之后**的近期开发经历。更早的建构史（**2026-08-30 – 2026-10-21**，含 B1–B42、建构 1–117 与集群前中期设计细节）已迁至 [docs/olddoc/history-2026-08-30-to-2026-10-21.md](docs/olddoc/history-2026-08-30-to-2026-10-21.md)；归档索引见 [docs/olddoc/README.md](docs/olddoc/README.md)。
 
+### 2026-11-29
+
+- **建构 167 · 安卓原生后台保活服务（`KeepAliveService`）、高优悬浮通知与点击直达会话、前台新消息横幅/提示音/震动反馈、系统栏日夜同步与一键电池优化白名单**（局部验证）
+  - **原生后台生存力与生命周期重构（`android/app/src/main/{AndroidManifest.xml,res/drawable/ic_stat_cfw.xml,java/com/chatforworld/mobile/{KeepAliveService,MainActivity}.java}`）**：
+    - 新增 **`KeepAliveService`** 前台服务（Android 14+ 优先 `FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING`，Android 10–13 回退 `DATA_SYNC`，避免 Android 15/16 `dataSync` 6 小时配额限制），并由原生 `Handler` 每 22 秒通过短时 `PARTIAL_WAKE_LOCK`（3.5s）唤醒 `MainActivity.onKeepAliveTick()` → `MobileNet.backgroundTick()` 发送心跳/自愈断连，绕过 Chromium WebView 后台定时器冻结；用户从最近任务划掉卡片时在 `onTaskRemoved` 体面退出。
+    - `MainActivity` 升级 `launchMode="singleTask"` + `configChanges` 防切屏/暗色切换销毁 WebView；根页面按系统返回键改为 `moveTaskToBack(true)` 后台保活（不再销毁 Activity 切断连接）；`onStop` 保活态保持 `webView.resumeTimers()`；`onNewIntent` 支持点击通知深链直达指定好友/群会话。
+    - 通知通道升级至 `cfw_msg_v2` / `cfw_call_v2`（`IMPORTANCE_HIGH` 悬浮横幅 + 提示音 + 震动 + 角标 + 单色状态栏矢量图标 `ic_stat_cfw.xml` + 按会话聚合 ID + 来电 `setFullScreenIntent`）；新增 `CfwNative` 系统状态查询、一键申请忽略电池优化白名单、原生触感震动 `haptic()` 与跟随 `浅海 · 白昼 / 深海 · 夜航` 动态变色的系统状态栏/导航栏 `setSystemBars()`。
+  - **移动端提醒链路与设置中心闭环（`mobile/{net,app,call}.js`、`mobile-ui/src/{store,main,App.vue,components/ModalsLayer.vue,styles/theme.css}`）**：
+    - `MobileNet.backgroundTick()` 在后台自动心跳、检测半开僵尸 Socket（>52s 无响应重连）并提前 3 分钟续签会话令牌。
+    - 统一私聊、群聊、群邀请、新好友 4 类事件走 `triggerMobileIncomingAlert()`：后台发高优系统通知并刷新保活条未读计数；前台停留在其他页/其他会话时顶部弹出 WeChat/TG 风格悬浮横幅（点击直达）+ Web Audio 双音提示 + 触感震动；来电接听/挂断自动清除来电通知。
+    - 设置中心新增「后台保活与消息提醒」面板：可视化展示通知权限、后台常驻保活开关、厂商适配提示（vivo/OriginOS 等）+ 一键电池优化白名单、锁屏隐私摘要开关与提示音/震动开关；全量门禁（`test-call-and-ux`、`check-resilience` 8/8、`check-terminology` 0 违规、`test-p2p-privacy-gate` 4/4）与 Gradle Release/Debug APK 编译全部通过。
+
 ### 2026-11-28
 
 - **建构 166 · 双端使用体验专员 16 项高频体感打磨（多行草稿与中文输入法防误发、防抢滚动回底胶囊、断线/离线队列横幅、灯箱缩放手势与安卓返回键修复、录音实时计时取消、通话防吞点击与深海夜航对比度升级）**（局部验证）

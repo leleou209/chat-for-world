@@ -671,7 +671,8 @@
       notifyServerState();
       if (!NET.started || NET.paused) return;
       const slot = socketSlot(kind);
-      const base = document.visibilityState === 'hidden' ? 5000 : 1500;
+      const nativeKeepAlive = !!(window.CfwNative && typeof window.CfwNative.isKeepAliveRunning === 'function' && window.CfwNative.isKeepAliveRunning());
+      const base = (document.visibilityState === 'hidden' && !nativeKeepAlive) ? 5000 : 1800;
       const rawDelay = Math.min(30000, base * (2 ** Math.min(curAttempt, 4)));
       const delay = Math.round(rawDelay * (0.7 + Math.random() * 0.6));
       socket._cfwRetry = setTimeout(() => {
@@ -814,6 +815,45 @@
     NET.paused = false;
     probeOrReconnectSockets();
     Object.keys(NET.peerCodes).forEach(fp => connectPeer(fp));
+  };
+  NET.backgroundTick = function () {
+    if (!NET.started || NET.paused || !NET.me.code) return;
+    const now = Date.now();
+    if (NET.sessionToken && NET.sessionExpiresAt && now > (Number(NET.sessionExpiresAt) - 180000)) {
+      NET.authenticate(true).catch(() => {});
+    }
+    ['signal', 'relay'].forEach(kind => {
+      const slot = socketSlot(kind), cur = NET[slot];
+      if (cur && cur.readyState === WebSocket.OPEN) {
+        const lastActivity = Math.max(cur._cfwLastPongAt || 0, cur._cfwOpenedAt || 0);
+        if (lastActivity > 0 && now - lastActivity > 52000) {
+          clearSocketTimers(cur);
+          try { cur.close(); } catch (e) {}
+          if (NET[slot] === cur) {
+            NET[slot] = null;
+            connectSocket(kind, 0);
+          }
+          return;
+        }
+        try { cur.send('{"t":"ping"}'); } catch (e) {
+          clearSocketTimers(cur);
+          try { cur.close(); } catch (err) {}
+          if (NET[slot] === cur) {
+            NET[slot] = null;
+            connectSocket(kind, 0);
+          }
+        }
+        return;
+      }
+      if (cur && cur.readyState === WebSocket.CONNECTING) {
+        if (now - (cur._cfwOpenedAt || 0) < 8000) return;
+        clearSocketTimers(cur);
+        try { cur.close(); } catch (e) {}
+        NET[slot] = null;
+      }
+      if (cur && cur._cfwRetry) clearTimeout(cur._cfwRetry);
+      connectSocket(kind, 0);
+    });
   };
   NET.onNativeNetworkChanged = function (info) {
     if (!info || typeof info !== 'object') return;

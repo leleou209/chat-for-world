@@ -2184,3 +2184,133 @@ body[data-theme="deep"] .cfw-net-strip.connecting {
 .cfw-emoji-grid .cfw-icon-btn::after {
   min-width: 100%;
 }
+
+/* 前台新消息顶部悬浮横幅（WeChat/Telegram 风格，点击直达对应会话） */
+.cfw-inapp-banner {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  max-width: 520px;
+  margin: 0 auto;
+  z-index: 12800;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 0.5px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+  color: var(--tg-ink);
+}
+.cfw-shell.dark .cfw-inapp-banner {
+  background: rgba(23, 33, 43, 0.94);
+  border-color: rgba(148, 163, 184, 0.2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.cfw-inapp-banner-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cfw-inapp-banner-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cfw-inapp-banner-top strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+.cfw-inapp-banner-top span {
+  font-size: 11px;
+  color: var(--tg-muted);
+  flex: none;
+}
+.cfw-inapp-banner-text {
+  font-size: 13px;
+  color: var(--tg-muted);
+}
+.banner-drop-enter-active,
+.banner-drop-leave-active {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+.banner-drop-enter-from,
+.banner-drop-leave-to {
+  opacity: 0;
+  transform: translateY(-20px) scale(0.97);
+}
+
+/* 设置页开关行 & 状态徽章 */
+.cfw-setting-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px;
+  border-bottom: 0.5px solid var(--tg-sep);
+}
+.cfw-setting-row:last-child { border-bottom: 0; }
+.cfw-switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(148, 163, 184, 0.38);
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+.cfw-switch::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.cfw-switch.on {
+  background: var(--tg-accent);
+}
+.cfw-switch.on::before {
+  transform: translateX(18px);
+}
+.cfw-status-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+}
+.cfw-status-chip.ok {
+  background: rgba(34, 197, 94, 0.14);
+  color: #16a34a;
+}
+.cfw-shell.dark .cfw-status-chip.ok {
+  background: rgba(34, 197, 94, 0.22);
+  color: #4ade80;
+}
+.cfw-status-chip.warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #d97706;
+}
+.cfw-shell.dark .cfw-status-chip.warn {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}

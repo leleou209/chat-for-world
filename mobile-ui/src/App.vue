@@ -55,6 +55,40 @@
     <AccountDrawer />
     <ModalsLayer />
 
+    <!-- 前台新消息顶部悬浮横幅（点击直达对应会话，4.2s 自动收起） -->
+    <Transition name="banner-drop">
+      <div
+        v-if="uiStore.inAppBanner"
+        class="cfw-inapp-banner"
+        role="status"
+        aria-live="polite"
+        @click="openBannerChat"
+      >
+        <div
+          class="cfw-avatar sm"
+          :style="{ background: avatarGradient(uiStore.inAppBanner.chatId || uiStore.inAppBanner.title) }"
+        >
+          <span>{{ String(uiStore.inAppBanner.title || '?').trim().slice(0, 1).toUpperCase() }}</span>
+        </div>
+        <div class="cfw-inapp-banner-body">
+          <div class="cfw-inapp-banner-top">
+            <strong class="cfw-ellipsis">{{ uiStore.inAppBanner.title }}</strong>
+            <span>刚刚</span>
+          </div>
+          <div class="cfw-inapp-banner-text cfw-ellipsis">{{ uiStore.inAppBanner.body }}</div>
+        </div>
+        <button
+          class="cfw-icon-btn"
+          style="width:30px;height:30px;flex:none"
+          type="button"
+          aria-label="关闭消息提醒"
+          @click.stop="clearInAppBanner"
+        >
+          <X :size="16" />
+        </button>
+      </div>
+    </Transition>
+
     <!-- 底部单条悬浮 Toast（点击可立刻收起，绝不遮挡顶部导航与搜索栏） -->
     <Transition name="fade">
       <div v-if="uiStore.toast" id="toastRoot" class="cfw-toast-stack" aria-live="polite">
@@ -68,8 +102,8 @@
 
 <script setup>
 import { computed, watchEffect } from 'vue';
-import { RefreshCw, WifiOff } from 'lucide-vue-next';
-import { bumpUI, clearUiToast, eng, uiStore } from './store';
+import { RefreshCw, WifiOff, X } from 'lucide-vue-next';
+import { avatarGradient, bumpUI, clearInAppBanner, clearUiToast, eng, uiStore } from './store';
 import TopBar from './components/TopBar.vue';
 import BottomTabBar from './components/BottomTabBar.vue';
 import WelcomeView from './components/WelcomeView.vue';
@@ -166,6 +200,18 @@ function tapReconnect() {
     e.showToast('正在尝试重新连接…');
   } else {
     window.MobileNet?.resume?.();
+  }
+  bumpUI();
+}
+
+function openBannerChat() {
+  const b = uiStore.inAppBanner;
+  clearInAppBanner();
+  if (!b || !b.chatId) return;
+  if (typeof window.__cfwOpenChatFromNotification === 'function') {
+    window.__cfwOpenChatFromNotification(b.chatId);
+  } else {
+    eng()?.openChatSession?.(b.chatId);
   }
   bumpUI();
 }
