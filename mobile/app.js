@@ -1797,7 +1797,8 @@ async function onMobileMessage(fp,object){
     const message={who:'them',text:isSticker?text:(isImage?'[图片]':(object.kind==='audio'?'[语音]':text)),time:nowTime(),ts:Number(object.ts)||Date.now(),mid:object.id||null,read:state.chatId===f.id,img:isImage&&typeof object.img==='string'?object.img:null,stickerId:object.stickerId||null,sticker:!!object.sticker,audio:object.audio||null,replyTo:object.replyTo||null,file:isFile?file:null,fileData:isFile&&typeof object.fileData==='string'?object.fileData:null,attachment:receivedAttachment};
     s.messages=s.messages||[];s.messages.push(message);s.last=object.kind==='audio'?'[语音]':text;s.time=nowTime();s.lastTs=Date.now();
     if(state.chatId!==f.id||isMobileInBackground())s.unread=(s.unread||0)+1;
-    triggerMobileIncomingAlert({chatId:f.id,title:f.localNick||f.cloudNick||f.name||'新消息',preview:object.kind==='audio'?'[语音消息]':text,kind:'msg',wsId:state.activeWsId});
+    const alertTitle=state.activeWsId==='local'?(f.localNick||f.name||'新消息'):(f.cloudNick||f.name||'新消息');
+    triggerMobileIncomingAlert({chatId:f.id,title:alertTitle,preview:object.kind==='audio'?'[语音消息]':text,kind:'msg',wsId:state.activeWsId});
     if((isFile||isImage)&&!object.sticker){state.files.unshift({id:'remote-'+Date.now(),workspaceId:state.activeWsId,fileId:attachment?.fileId||null,session:f.id,name:file?.name||attachment?.name||'图片',size:file?.size|| (attachment?.size?Math.max(1,Math.round(attachment.size/1024))+' KB':'图片'),mime:attachment?.mime||(isImage?'image/png':isVideo?'video/mp4':'application/octet-stream'),kind:isVideo?'video':isImage?'img':'file',folderId:null,direction:'download',status:message.img||message.fileData?'已下载':(attachment&&(attachment.kind==='img'||attachment.kind==='video')?'等待下载 · 点击获取':'下载中 · 等待上传者'),data:message.img||message.fileData||null,meta:f.name+' · '+nowTime()});}
     const inline=object.img||object.fileData||object.audio;
     if(inline){

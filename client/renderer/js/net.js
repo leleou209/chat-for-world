@@ -232,9 +232,10 @@
     ws.onclose = () => {
       clearWsTimers(ws);
       notifyServerState();
-      if (!NET.started || document.visibilityState === 'hidden') return;
+      if (!NET.started) return;
       const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
-      const rawDelay = Math.min(30000, 2000 * (2 ** Math.min(curAttempt, 4)));
+      const hiddenBase = document.visibilityState === 'hidden' ? 4000 : 2000;
+      const rawDelay = Math.min(30000, hiddenBase * (2 ** Math.min(curAttempt, 4)));
       const delay = Math.round(rawDelay * (0.7 + Math.random() * 0.6));
       ws._cfwRetry = setTimeout(async () => {
         if (!NET.started || NET[slot] !== ws) return;
