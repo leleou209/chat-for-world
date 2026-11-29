@@ -63,3 +63,7 @@ CFW_MODULES = "center,federation,trust-wall"
 CFW_PEERS = ""
 # 可选：若启用自建 coturn（RFC HMAC-SHA1 动态凭证），填写你的 TURN 域名或 IP
 # CFW_TURN_URLS = "turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp"
+
+# 大服评分墙每 15 分钟分层错峰巡检（CF 免费额度原生支持）
+[env.production.triggers]
+crons = ["*/15 * * * *"]

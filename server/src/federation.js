@@ -711,6 +711,35 @@ export async function listFederationPeers(env, cfg) {
   return [...st.peers.values()];
 }
 
+export async function upsertFederationPeer(env, cfg, { peerId, endpoint, label = '', enabled = true } = {}) {
+  const nodeCfg = cfg || parseNodeConfig(env);
+  const cleanId = String(peerId || '').trim();
+  const normEp = String(endpoint || '').trim().replace(/\/+$/, '');
+  if (!cleanId || cleanId === nodeCfg.nodeId || !normEp || !/^https?:\/\//i.test(normEp)) return null;
+  const st = await loadState(env, nodeCfg);
+  const prev = st.peers.get(cleanId);
+  const rec = prev ? {
+    ...prev,
+    endpoint: normEp,
+    label: String(label || prev.label || cleanId),
+    enabled: typeof enabled === 'boolean' ? enabled : prev.enabled
+  } : {
+    peerId: cleanId,
+    endpoint: normEp,
+    label: String(label || cleanId),
+    enabled: enabled !== false,
+    tx: 0,
+    rx: 0,
+    errors: 0,
+    addedAt: Date.now()
+  };
+  st.peers.set(cleanId, rec);
+  if (st.removedSeedPeers) st.removedSeedPeers.delete(cleanId);
+  recomputeRoutes(st, nodeCfg.nodeId);
+  await saveState(env, st);
+  return rec;
+}
+
 export async function expelFederationPeer(env, cfg, targetNodeId, endpoint = '') {
   const nodeCfg = cfg || parseNodeConfig(env);
   const st = await loadState(env, nodeCfg);

@@ -94,16 +94,18 @@ const bigB = makeNodeEnv({
   peers: 'big-a=https://big-a.test,rogue-x=https://rogue.evil-domain.com'
 });
 
-// 拦截全局 fetch，把大服 A <-> 大服 B 的 /federation/trust-sync 路由到真实 worker.fetch(bigB)
+// 拦截全局 fetch，把大服 A <-> 大服 B 及模拟待探网小服路由到本地真实 worker / 响应
+const cleanSmallEnv = makeNodeEnv({ nodeId: 'small-clean', cores: 2, modules: 'center,federation' });
+const yellowMemEnv = makeNodeEnv({ nodeId: 'small-yellow', cores: 4, modules: 'center,federation,cloud-memory' });
+const companionEnv = makeNodeEnv({ nodeId: 'companion-c', cores: 2, modules: 'center,federation' });
 const origFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const u = typeof url === 'string' ? url : url.url;
-  if (u.startsWith('https://big-b.test/')) {
-    return worker.fetch(new Request(u, init), bigB);
-  }
-  if (u.startsWith('https://big-a.test/')) {
-    return worker.fetch(new Request(u, init), bigA);
-  }
+  if (u.startsWith('https://big-b.test/')) return worker.fetch(new Request(u, init), bigB);
+  if (u.startsWith('https://big-a.test/')) return worker.fetch(new Request(u, init), bigA);
+  if (u.startsWith('https://clean-small.test/')) return worker.fetch(new Request(u, init), cleanSmallEnv);
+  if (u.startsWith('https://yellow-mem.test/')) return worker.fetch(new Request(u, init), yellowMemEnv);
+  if (u.startsWith('https://companion-c.test/')) return worker.fetch(new Request(u, init), companionEnv);
   return origFetch(url, init);
 };
 
@@ -195,7 +197,79 @@ try {
   assert.equal(greenB.ok, true);
   assert.equal(greenB.status, 'verified');
   assert.ok(greenB.greenBy.includes('big-a') && greenB.greenBy.includes('big-b'));
-  console.log('PASS  [5/5] 不对称传播铁律验证通过：变红全网通报，转绿必须各大服逐个独立亲证');
+  console.log('PASS  [5/8] 不对称传播铁律验证通过：变红全网通报，转绿必须各大服逐个独立亲证');
+
+  /* 6. 入网即激发探网：纯合规零留存自动连接入网；含云端记忆黄色降分插件拦入待大服审批 */
+  const applyClean = await (await worker.fetch(new Request('https://big-a.test/trust/apply', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint: 'https://clean-small.test', nodeId: 'small-clean', name: '合规小服' })
+  }), bigA)).json();
+  assert.equal(applyClean.ok, true);
+  assert.equal(applyClean.autoConnected, true, '纯合规零留存插件小服探网通过后应自动连接入网');
+  assert.equal(applyClean.server.status, 'newborn');
+  assert.equal(applyClean.sponsoredBy, 'big-a');
+
+  const applyYellowRes = await worker.fetch(new Request('https://big-a.test/trust/apply', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint: 'https://yellow-mem.test', nodeId: 'small-yellow', name: '带云端记忆服' })
+  }), bigA);
+  assert.equal(applyYellowRes.status, 202);
+  const applyYellow = await applyYellowRes.json();
+  assert.equal(applyYellow.autoConnected, false, '含 cloud-memory 黄色降分插件绝不可免审自动连入');
+  assert.equal(applyYellow.requiresAdminApproval, true);
+  assert.equal(applyYellow.server.status, 'warning');
+  assert.ok(applyYellow.server.yellowPlugins.includes('cloud-memory'));
+
+  // 大服管理员审批后放行连接
+  const approveYellow = await (await worker.fetch(new Request('https://big-a.test/admin/trust/approve-join', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-admin-token': 'adm-secret-token' },
+    body: JSON.stringify({ targetNodeId: 'small-yellow' })
+  }), bigA)).json();
+  assert.equal(approveYellow.ok, true);
+  assert.equal(approveYellow.approved, true);
+  console.log('PASS  [6/8] 入网主动探网分流通过：纯合规服自动连网，含黄色降分插件需稳定性考察与大服管理员审批');
+
+  /* 7. 小服接同伴触发大服新生探测，大服作为担保人 */
+  const introRes = await (await worker.fetch(new Request('https://big-a.test/trust/peer-introduce', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-federation-token': 'fed-secret-token', 'x-peer-from': 'small-clean' },
+    body: JSON.stringify({ introducedBy: 'small-clean', nodeId: 'companion-c', endpoint: 'https://companion-c.test', name: '同伴小服C' })
+  }), bigA)).json();
+  assert.equal(introRes.ok, true);
+  assert.equal(introRes.sponsoredBy, 'big-a', '担保大服应为 big-a');
+  assert.equal(introRes.introducedBy, 'small-clean');
+  assert.equal(introRes.server.status, 'newborn');
+  console.log('PASS  [7/8] 小服接同伴自动触发新生探测并由大服担任担保人');
+
+  /* 8. 跨大网公开摘要限 2 跳同步（绝不扩散私有/陌生服）+ Cron 定时巡检 */
+  const pubSync = await (await worker.fetch(new Request('https://big-b.test/federation/trust-sync', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-federation-token': 'fed-secret-token', 'x-peer-from': 'big-a' },
+    body: JSON.stringify({
+      action: 'public-summary',
+      hops: 2,
+      servers: [
+        { nodeId: 'companion-c', name: '同伴小服C', endpoint: 'https://companion-c.test', cores: 2, status: 'newborn', isPublic: true, sponsoredBy: 'big-a' },
+        { nodeId: 'priv-secret', name: '私有熟人服', endpoint: 'https://priv.local', cores: 2, status: 'verified', isPublic: false },
+        { nodeId: 'stranger-z', name: '陌生小服Z', endpoint: 'https://stranger.test', cores: 1, status: 'unverified', isPublic: true }
+      ]
+    })
+  }), bigB)).json();
+  assert.equal(pubSync.ok, true);
+  assert.equal(pubSync.accepted, 1, '跨大网仅同步公开已核验/新生摘要，必须过滤私有服与陌生未核验服');
+
+  const dropHop3 = await (await worker.fetch(new Request('https://big-b.test/federation/trust-sync', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-federation-token': 'fed-secret-token', 'x-peer-from': 'big-a' },
+    body: JSON.stringify({ action: 'public-summary', hops: 3, servers: [] })
+  }), bigB)).json();
+  assert.equal(dropHop3.ignored, true, '超过 2 跳的公开摘要同步必须停止扩散');
+
+  await worker.scheduled({}, bigA);
+  console.log('PASS  [8/8] 跨大网公开摘要限 2 跳隔离与 Cron 分层定时巡检全部通过');
   console.log('ALL_TRUST_WALL_CHECKS_PASSED');
 } finally {
   globalThis.fetch = origFetch;

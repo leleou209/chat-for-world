@@ -14,9 +14,32 @@ import { parseNodeConfig, MIN_TRUST_WALL_CORES } from './modules.js';
 import { timingSafeEqualStr } from './auth.js';
 
 export const BLACKLIST_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 天全网黑名单
+const NEWBORN_PROMOTE_MS = 7 * 24 * 60 * 60 * 1000;       // 7 天新生观察期
 const DEFAULT_WARN_THRESHOLD = 2;
 const MAX_SIGHTINGS_LOG = 300;
 const MAX_SEEN_ALERTS = 500;
+const MAX_PUBLIC_SUMMARY_HOPS = 2;
+
+// 降分黄色敏感功能件：含云端记忆/离线暂存/历史留存的服务器不可免审自动绿通，须经稳定性检测与大服管理员审批
+export const YELLOW_PLUGINS = new Set([
+  'offline-mailbox',
+  'cloud-memory',
+  'cloud-storage',
+  'history-archive',
+  'message-cache'
+]);
+
+export const PROBE_INTERVALS_MS = {
+  warning: 5 * 60 * 1000,       // 5 分钟高频盯防
+  newborn: 15 * 60 * 1000,      // 15 分钟新生考察
+  verified: 30 * 60 * 1000,     // 30 分钟低频保活
+  unverified: 6 * 60 * 60 * 1000 // 6 小时低耗（但热度激增会插队）
+};
+
+export function detectYellowPlugins(modules = []) {
+  if (!Array.isArray(modules)) return [];
+  return modules.map(m => String(m || '').trim().toLowerCase()).filter(m => YELLOW_PLUGINS.has(m));
+}
 
 // 常见双段公共后缀，用于准确区分「二级主域（整域封锁）」与「三级及以上子域（精确子域封锁，防误伤公共平台邻居）」
 const MULTI_PART_PUBLIC_SUFFIXES = new Set([
@@ -137,9 +160,25 @@ function emptyTrustState() {
 
 function pruneExpiredBlacklist(st, now = Date.now()) {
   if (!Array.isArray(st.blacklist)) { st.blacklist = []; return false; }
-  const before = st.blacklist.length;
-  st.blacklist = st.blacklist.filter(item => item && Number(item.expiresAt || 0) > now);
-  return st.blacklist.length !== before;
+  const kept = [];
+  let changed = false;
+  for (const item of st.blacklist) {
+    if (!item) { changed = true; continue; }
+    if (Number(item.expiresAt || 0) > now) {
+      kept.push(item);
+    } else {
+      changed = true;
+      // 30 天黑名单到期绝不自动变绿：自动回落为 warning（预警态），仍须各大服逐个独立复核转绿
+      const rec = st.servers && item.nodeId ? st.servers[item.nodeId] : null;
+      if (rec && rec.status === 'high-risk') {
+        rec.status = 'warning';
+        rec.highRiskExpiredAt = now;
+        rec.updatedAt = now;
+      }
+    }
+  }
+  st.blacklist = kept;
+  return changed;
 }
 
 function computeSafetyGrade(rec) {
@@ -236,6 +275,81 @@ async function fetchWithTimeout(url, init, timeoutMs = 5000) {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * 入网主动探网引擎（On-Join Active Structure Probe）：
+ * 1. 拉取 /health 验证连通性、nodeId、真实核数与已装载功能件清单；
+ * 2. 安全底线黑盒测试（未鉴权 /relay/send 不得 200，无令牌 /admin/cluster 与 /registry/reset 不得 200）；
+ * 3. 4 路并发轻量吞吐试探计算平均/P95 延迟，并识别降分黄色功能件（如云端记忆/离线暂存）。
+ */
+export async function probeTargetServer(endpoint, expectedNodeId = '') {
+  const ep = normalizeUrl(endpoint);
+  const startedAt = Date.now();
+  if (!ep || !/^https?:\/\//i.test(ep)) {
+    return { ok: false, error: 'invalid endpoint url', securityOk: false };
+  }
+  try {
+    const t0 = Date.now();
+    const hRes = await fetchWithTimeout(`${ep}/health`, { method: 'GET' }, 5000);
+    const firstRtt = Date.now() - t0;
+    const hData = await hRes.json().catch(() => null);
+    if (!hRes.ok || !hData || hData.ok !== true) {
+      return { ok: false, error: `health check failed (HTTP ${hRes.status})`, securityOk: false, avgRttMs: firstRtt };
+    }
+    const reportedNodeId = String(hData.nodeId || '').trim();
+    if (expectedNodeId && reportedNodeId && reportedNodeId !== expectedNodeId) {
+      return { ok: false, error: `nodeId mismatch (expected ${expectedNodeId}, got ${reportedNodeId})`, securityOk: false };
+    }
+    const modules = Array.isArray(hData.modules) ? hData.modules.map(m => String(m).trim().toLowerCase()).filter(Boolean) : [];
+    const coresDeclared = Math.max(1, Number(hData.cores) || (String(hData.unitType || '').toLowerCase() === 'cf-cluster' ? MIN_TRUST_WALL_CORES : 1));
+    const yellowPlugins = detectYellowPlugins(modules);
+
+    // 安全底线探针：绝不允许未鉴权中继发送或未鉴权管理面返回 200
+    const [relayProbe, adminProbe, resetProbe] = await Promise.all([
+      fetchWithTimeout(`${ep}/relay/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }, 4000).catch(() => null),
+      fetchWithTimeout(`${ep}/admin/cluster`, { method: 'GET' }, 4000).catch(() => null),
+      fetchWithTimeout(`${ep}/registry/reset`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }, 4000).catch(() => null)
+    ]);
+    const securityIssues = [];
+    if (relayProbe && relayProbe.status === 200) securityIssues.push('unauthenticated /relay/send allowed');
+    if (adminProbe && adminProbe.status === 200) securityIssues.push('unauthenticated /admin/cluster exposed');
+    if (resetProbe && resetProbe.status === 200) securityIssues.push('public /registry/reset exposed');
+
+    // 4 路并发轻量探针试探真实承载延迟
+    const rtts = [firstRtt];
+    const burst = await Promise.all([0, 1, 2, 3].map(async () => {
+      const s = Date.now();
+      try {
+        const r = await fetchWithTimeout(`${ep}/health`, { method: 'GET' }, 4000);
+        return r.ok ? (Date.now() - s) : null;
+      } catch { return null; }
+    }));
+    let burstOk = 0;
+    for (const v of burst) { if (Number.isFinite(v)) { burstOk++; rtts.push(v); } }
+    rtts.sort((a, b) => a - b);
+    const avgRttMs = Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length);
+    const p95RttMs = rtts[Math.min(rtts.length - 1, Math.floor(rtts.length * 0.95))];
+    const coresPlausible = !(coresDeclared >= MIN_TRUST_WALL_CORES && (burstOk < 3 || p95RttMs > 2500));
+
+    return {
+      ok: securityIssues.length === 0,
+      securityOk: securityIssues.length === 0,
+      securityIssues,
+      nodeId: reportedNodeId || expectedNodeId || keyForTarget('', ep),
+      cores: coresDeclared,
+      coresPlausible,
+      unitType: String(hData.unitType || 'cluster'),
+      modules,
+      yellowPlugins,
+      avgRttMs,
+      p95RttMs,
+      burstOk,
+      probedAt: startedAt
+    };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err), securityOk: false, probedAt: startedAt };
   }
 }
 
@@ -398,6 +512,11 @@ export async function handleTrustWall(request, env, helpers = {}) {
           greenBy: greens,
           greenCount: greens.length,
           totalBigNodes: bigNodeCount,
+          sponsoredBy: s.sponsoredBy || null,
+          introducedBy: s.introducedBy || null,
+          yellowPlugins: Array.isArray(s.yellowPlugins) ? s.yellowPlugins : detectYellowPlugins(s.modules),
+          approvalState: s.approvalState || null,
+          probeSummary: s.probeSummary || null,
           warningCount: Number(s.warningCount || 0),
           sightingCount: Number(s.sightingCount || 0),
           highRisk: s.status === 'high-risk' ? (s.highRisk || null) : null,
@@ -536,6 +655,167 @@ export async function handleTrustWall(request, env, helpers = {}) {
       }, 200);
     }
     return json({ ok: false, error: 'session auth unavailable' }, 503);
+  }
+
+  // 3b) POST /trust/apply — 服务器入集群申请：自动激发入网探网！
+  //     - 纯绿色零留存插件 → 探网通过后自动连接入网并入墙 newborn（本大服作为担保人）
+  //     - 含黄色降分插件（云端记忆/离线存储等）→ 标黄 warning，进入稳定性考察与大服管理员审批队列（不自动放行）
+  //     - skipProbe: true → 保持转发意愿但标为 unverified 陌生服
+  if (path === '/trust/apply' && request.method === 'POST') {
+    const body = await request.json().catch(() => null);
+    if (!body || !body.endpoint) return json({ ok: false, error: 'endpoint required' }, 400);
+    const normEp = normalizeUrl(body.endpoint);
+    const reqNodeId = String(body.nodeId || '').trim();
+    const blHit = (st.blacklist || []).find(b => matchBlacklistEntry(b, normEp, body.ip || '', reqNodeId, now));
+    if (blHit) {
+      return json({ ok: false, error: 'server is on 30-day high-risk blacklist', blacklist: blHit }, 403);
+    }
+    if (body.skipProbe === true) {
+      const id = keyForTarget(reqNodeId, normEp);
+      const rec = Object.assign(st.servers[id] || { warningReporters: {}, warningCount: 0, sightingCount: 0, greenAttestations: {}, createdAt: now }, {
+        nodeId: id,
+        name: String(body.name || id).slice(0, 64),
+        endpoint: normEp,
+        cores: Math.max(1, Number(body.cores) || 1),
+        unitType: String(body.unitType || 'federated-peer').slice(0, 32),
+        modules: [],
+        status: 'unverified',
+        verifiedStructure: false,
+        isPublic: body.isPublic !== false,
+        updatedAt: now
+      });
+      st.servers[id] = rec;
+      if (typeof helpers.upsertFederationPeer === 'function') {
+        await helpers.upsertFederationPeer(env, cfg, { peerId: id, endpoint: normEp, label: rec.name, enabled: true });
+      }
+      await saveTrustState(env, st);
+      return json({ ok: true, mode: 'unverified-forward-only', autoConnected: true, server: rec }, 200);
+    }
+
+    const probe = await probeTargetServer(normEp, reqNodeId);
+    if (!probe.ok) {
+      return json({ ok: false, error: probe.error || 'on-join probe failed', probe }, probe.securityOk === false ? 403 : 502);
+    }
+    const id = probe.nodeId;
+    const hasYellow = probe.yellowPlugins.length > 0;
+    const prev = st.servers[id] || { warningReporters: {}, warningCount: 0, sightingCount: 0, greenAttestations: {}, createdAt: now };
+    const rec = Object.assign(prev, {
+      nodeId: id,
+      name: String(body.name || id).slice(0, 64),
+      endpoint: normEp,
+      cores: probe.cores,
+      unitType: probe.unitType,
+      modules: probe.modules,
+      yellowPlugins: probe.yellowPlugins,
+      verifiedStructure: true,
+      isPublic: body.isPublic !== false,
+      probeSummary: {
+        probedAt: probe.probedAt,
+        avgRttMs: probe.avgRttMs,
+        p95RttMs: probe.p95RttMs,
+        securityOk: probe.securityOk,
+        coresPlausible: probe.coresPlausible
+      },
+      probeHistory: { ok: Number(prev.probeHistory?.ok || 0) + 1, total: Number(prev.probeHistory?.total || 0) + 1 },
+      nextProbeAt: now + (hasYellow ? PROBE_INTERVALS_MS.warning : PROBE_INTERVALS_MS.newborn),
+      updatedAt: now
+    });
+
+    if (hasYellow) {
+      // 含云端记忆/离线暂存等黄色降分插件：禁止免审自动连入，须稳定性检测与大服管理员审批
+      rec.status = 'warning';
+      rec.approvalState = 'pending_stability_and_admin';
+      rec.sponsoredBy = null;
+      st.servers[id] = rec;
+      await saveTrustState(env, st);
+      return json({
+        ok: true,
+        autoConnected: false,
+        requiresAdminApproval: true,
+        reason: 'detected yellow degraded plugins: ' + probe.yellowPlugins.join(', '),
+        server: rec,
+        probe
+      }, 202);
+    }
+
+    rec.status = 'newborn';
+    rec.approvalState = 'auto_connected';
+    rec.sponsoredBy = cfg.nodeId;
+    st.servers[id] = rec;
+    if (typeof helpers.upsertFederationPeer === 'function') {
+      await helpers.upsertFederationPeer(env, cfg, { peerId: id, endpoint: normEp, label: rec.name, enabled: true });
+    }
+    await saveTrustState(env, st);
+    return json({ ok: true, autoConnected: true, requiresAdminApproval: false, sponsoredBy: cfg.nodeId, server: rec, probe }, 200);
+  }
+
+  // 3c) POST /trust/peer-introduce — 小服接同伴时向担保大服报备，触发一次新生探测，由大服作担保人
+  if (path === '/trust/peer-introduce' && request.method === 'POST') {
+    const authErr = requireFederationAuth(request, env);
+    if (authErr) return authErr;
+    const body = await request.json().catch(() => null);
+    if (!body || !body.endpoint) return json({ ok: false, error: 'endpoint required' }, 400);
+    const normEp = normalizeUrl(body.endpoint);
+    const introducedBy = String(body.introducedBy || request.headers.get('x-peer-from') || '').trim() || 'peer-node';
+    const reqNodeId = String(body.nodeId || '').trim();
+    const blHit = (st.blacklist || []).find(b => matchBlacklistEntry(b, normEp, body.ip || '', reqNodeId, now));
+    if (blHit) {
+      return json({ ok: false, error: 'companion server is on 30-day high-risk blacklist', blacklist: blHit }, 403);
+    }
+    const probe = await probeTargetServer(normEp, reqNodeId);
+    if (!probe.ok) {
+      return json({ ok: false, error: probe.error || 'newborn companion probe failed', probe }, 403);
+    }
+    const id = probe.nodeId;
+    const hasYellow = probe.yellowPlugins.length > 0;
+    const prev = st.servers[id] || { warningReporters: {}, warningCount: 0, sightingCount: 0, greenAttestations: {}, createdAt: now };
+    const rec = Object.assign(prev, {
+      nodeId: id,
+      name: String(body.name || id).slice(0, 64),
+      endpoint: normEp,
+      cores: probe.cores,
+      unitType: probe.unitType,
+      modules: probe.modules,
+      yellowPlugins: probe.yellowPlugins,
+      verifiedStructure: true,
+      introducedBy,
+      sponsoredBy: hasYellow ? null : cfg.nodeId,
+      status: hasYellow ? 'warning' : 'newborn',
+      approvalState: hasYellow ? 'pending_stability_and_admin' : 'sponsored_newborn',
+      probeSummary: { probedAt: probe.probedAt, avgRttMs: probe.avgRttMs, p95RttMs: probe.p95RttMs, securityOk: true, coresPlausible: probe.coresPlausible },
+      probeHistory: { ok: Number(prev.probeHistory?.ok || 0) + 1, total: Number(prev.probeHistory?.total || 0) + 1 },
+      nextProbeAt: now + (hasYellow ? PROBE_INTERVALS_MS.warning : PROBE_INTERVALS_MS.newborn),
+      updatedAt: now
+    });
+    st.servers[id] = rec;
+    await saveTrustState(env, st);
+    return json({
+      ok: true,
+      sponsoredBy: rec.sponsoredBy,
+      introducedBy,
+      requiresAdminApproval: hasYellow,
+      server: rec
+    }, hasYellow ? 202 : 200);
+  }
+
+  // 3d) POST /admin/trust/approve-join — 大服管理员审批通过带黄色降分插件的服务器入网
+  if (path === '/admin/trust/approve-join' && request.method === 'POST') {
+    const authErr = helpers.requireExternalAdmin ? helpers.requireExternalAdmin(request, env) : json({ ok: false, error: 'admin guard missing' }, 503);
+    if (authErr) return authErr;
+    const body = await request.json().catch(() => null);
+    if (!body || (!body.targetNodeId && !body.endpoint)) return json({ ok: false, error: 'targetNodeId or endpoint required' }, 400);
+    const id = keyForTarget(body.targetNodeId, body.endpoint);
+    const rec = st.servers[id];
+    if (!rec) return json({ ok: false, error: 'server not found' }, 404);
+    if (rec.status === 'high-risk') return json({ ok: false, error: 'cannot approve high-risk blacklisted server' }, 409);
+    rec.approvalState = 'approved_with_warning';
+    rec.sponsoredBy = cfg.nodeId;
+    rec.updatedAt = now;
+    if (rec.endpoint && typeof helpers.upsertFederationPeer === 'function') {
+      await helpers.upsertFederationPeer(env, cfg, { peerId: id, endpoint: rec.endpoint, label: rec.name, enabled: true });
+    }
+    await saveTrustState(env, st);
+    return json({ ok: true, approved: true, server: rec }, 200);
   }
 
   // 4) POST /admin/trust/register — 大服管理者登记/核验服务器结构（verified 或 newborn）
@@ -762,8 +1042,97 @@ export async function handleTrustWall(request, env, helpers = {}) {
       }, 200);
     }
 
+    if (body.action === 'public-summary') {
+      // 跨大网公开认证摘要限跳同步（<= 2 跳），绝不扩散私有服或陌生未核验小服
+      const hops = Number(body.hops || 1);
+      if (!Number.isInteger(hops) || hops < 1 || hops > MAX_PUBLIC_SUMMARY_HOPS) {
+        return json({ ok: true, ignored: true, reason: 'hop limit exceeded' }, 200);
+      }
+      const items = Array.isArray(body.servers) ? body.servers.slice(0, 60) : [];
+      let accepted = 0;
+      for (const item of items) {
+        if (!item || !item.nodeId || !item.endpoint || item.isPublic === false) continue;
+        if (item.status !== 'verified' && item.status !== 'newborn') continue;
+        const bl = (st.blacklist || []).find(b => matchBlacklistEntry(b, item.endpoint, '', item.nodeId, now));
+        if (bl) continue;
+        const cur = st.servers[item.nodeId];
+        if (cur && cur.status === 'high-risk') continue;
+        if (!cur) {
+          st.servers[item.nodeId] = {
+            nodeId: String(item.nodeId),
+            name: String(item.name || item.nodeId).slice(0, 64),
+            endpoint: normalizeUrl(item.endpoint),
+            cores: Math.max(1, Number(item.cores) || 1),
+            unitType: String(item.unitType || 'cluster'),
+            modules: Array.isArray(item.modules) ? item.modules.slice(0, 16) : [],
+            status: item.status,
+            verifiedStructure: true,
+            isPublic: true,
+            sponsoredBy: String(item.sponsoredBy || request.headers.get('x-peer-from') || ''),
+            warningReporters: {},
+            warningCount: 0,
+            sightingCount: 0,
+            greenAttestations: item.greenAttestations && typeof item.greenAttestations === 'object' ? item.greenAttestations : {},
+            createdAt: now,
+            updatedAt: now
+          };
+          accepted++;
+        }
+      }
+      if (accepted > 0) await saveTrustState(env, st);
+      return json({ ok: true, applied: 'public-summary', accepted, hops }, 200);
+    }
+
     return json({ ok: false, error: 'unknown trust-sync action' }, 400);
   }
 
   return json({ ok: false, error: 'unknown trust-wall route', path }, 404);
+}
+
+/**
+ * 分层错峰定时巡检任务（供 Cloudflare Workers scheduled() Cron 与 Linux Node setInterval 共用）：
+ * - warning: 5m / newborn: 15m / verified: 30m / unverified: 6h（热度 >=10 自动插队） / high-risk: 停止探测
+ * - 新生服连续 7 天稳定在线且可用率 >= 95% 自动晋升 verified；30 天黑名单到期自动回落 warning
+ */
+export async function runScheduledTrustProbes(env, { maxPerRun = 6 } = {}) {
+  const cfg = parseNodeConfig(env);
+  if (!cfg.modules.includes('trust-wall')) return { ok: true, skipped: true };
+  const st = await loadTrustState(env);
+  const now = Date.now();
+  const pruned = pruneExpiredBlacklist(st, now);
+  const due = Object.values(st.servers || []).filter(s => {
+    if (!s || !s.endpoint || s.nodeId === cfg.nodeId) return false;
+    if (s.status === 'high-risk') return false;
+    if (s.status === 'unverified' && Number(s.sightingCount || 0) >= 10 && (!s.probeSummary || now - Number(s.probeSummary.probedAt || 0) > PROBE_INTERVALS_MS.newborn)) {
+      return true;
+    }
+    return now >= Number(s.nextProbeAt || 0);
+  }).slice(0, maxPerRun);
+
+  const results = [];
+  for (const s of due) {
+    const p = await probeTargetServer(s.endpoint, s.nodeId);
+    const hist = s.probeHistory || { ok: 0, total: 0 };
+    hist.total++;
+    if (p.ok) hist.ok++;
+    s.probeHistory = hist;
+    if (p.ok) {
+      s.cores = p.cores;
+      s.modules = p.modules;
+      s.yellowPlugins = p.yellowPlugins;
+      s.probeSummary = { probedAt: p.probedAt, avgRttMs: p.avgRttMs, p95RttMs: p.p95RttMs, securityOk: true, coresPlausible: p.coresPlausible };
+      // 新生观察满 7 天且无黄色插件且在线率 >= 95% 自动转绿 verified
+      if (s.status === 'newborn' && p.yellowPlugins.length === 0 && now - Number(s.createdAt || now) >= NEWBORN_PROMOTE_MS && (hist.ok / Math.max(1, hist.total)) >= 0.95) {
+        s.status = 'verified';
+        s.greenAttestations = s.greenAttestations || {};
+        s.greenAttestations[cfg.nodeId] = { at: now, by: cfg.nodeId, note: '7d-auto-verified' };
+      }
+    }
+    const interval = PROBE_INTERVALS_MS[s.status] || PROBE_INTERVALS_MS.unverified;
+    s.nextProbeAt = now + interval;
+    s.updatedAt = now;
+    results.push({ nodeId: s.nodeId, ok: p.ok, status: s.status });
+  }
+  if (pruned || results.length > 0) await saveTrustState(env, st);
+  return { ok: true, pruned, probed: results.length, results };
 }

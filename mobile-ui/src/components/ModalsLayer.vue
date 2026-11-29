@@ -332,8 +332,15 @@
                 </div>
               </div>
             </div>
+            <div v-if="detailBlacklist" class="cfw-inline-action-strip danger" style="border-radius:10px;margin-bottom:8px;border:0">
+              <span class="cfw-inline-strip-text">此服务器已被 30 天高危黑名单封锁（禁止打开与发消息）。你仍可离线导出本地备份或移除此工作区。</span>
+            </div>
+            <div v-if="detailBlacklist" style="display:flex;gap:8px">
+              <button class="cfw-btn sm" style="flex:1" type="button" @click="openBackup('export')">离线导出备份</button>
+              <button class="cfw-btn sm danger" style="flex:1" type="button" @click="removeProviderWs(detailServer.url)">移除高危服</button>
+            </div>
             <button
-              v-if="!isCurServer(detailServer.url)"
+              v-else-if="!isCurServer(detailServer.url)"
               class="cfw-btn primary full"
               type="button"
               data-action="switch-ws"
@@ -439,12 +446,17 @@
                 <div class="cfw-trust-meta">
                   <span>{{ s.cores || 1 }}核 · {{ s.unitType || 'cluster' }}</span>
                   <span v-if="s.status !== 'unverified'">{{ s.safetyGrade || 'A' }} · {{ s.trustScore ?? 80 }}分</span>
+                  <span v-if="s.sponsoredBy">担保：{{ s.sponsoredBy }}</span>
+                  <span v-if="s.introducedBy">引荐：{{ s.introducedBy }}</span>
                   <span v-if="s.totalBigNodes > 1">大服复核 {{ s.greenCount || 0 }}/{{ s.totalBigNodes }}</span>
                 </div>
                 <div v-if="(s.modules || []).length" class="cfw-trust-tags">
                   <span v-for="m in s.modules.slice(0, 5)" :key="m" class="cfw-trust-tag">{{ m }}</span>
                 </div>
-                <div v-if="s.status === 'unverified'" class="cfw-trust-note">
+                <div v-if="(s.yellowPlugins || []).length" class="cfw-trust-note" style="color:#d97706">
+                  含云端记忆/暂存降分插件（{{ s.yellowPlugins.join(', ') }}）{{ s.approvalState === 'pending_stability_and_admin' ? ' · 待稳定性检测与大服审批' : '' }}
+                </div>
+                <div v-else-if="s.status === 'unverified'" class="cfw-trust-note">
                   已共网可转发，但未向大服申请核验网络结构（接入时会二次确认并记录检索）。
                 </div>
                 <div v-else-if="s.status === 'high-risk'" class="cfw-trust-note danger">
@@ -1248,6 +1260,11 @@ import ContactDetailContent from './ContactDetailContent.vue';
 const modal = computed(() => uiStore.modal);
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');
+const detailBlacklist = computed(() => {
+  void uiStore.tick;
+  const u = detailServer.value?.url;
+  return u ? eng()?.findMobileBlacklistedEntry?.(u) : null;
+});
 const singaporeApi = computed(() => eng()?.SINGAPORE_API || '');
 const defaultApi = computed(() => eng()?.DEFAULT_API || '');
 const joinedServers = computed(() => (state.value.servers || []).filter(s => s && s.code && s.cloudNick));

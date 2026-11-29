@@ -7,6 +7,15 @@
 
 ### 2026-11-29
 
+- **建构 171 · 入网即激发主动探网（绿色插件自动连网 / 黄色降分插件待大服审批）+ 小服接同伴担保探测 + 跨大网 2 跳公开摘要同步 + 分层 Cron 巡检与老用户高危离线撤离（`v0.1.171`）**（局部验证）
+  - **入网探网与担保人机制（`server/src/{trust-wall,federation,worker}.js`、`server/node-server.mjs`、`server/wrangler*.toml`）**：
+    - 新增 `probeTargetServer` 主动探网引擎（`/health` 能力与核数验真 + `401/404` 安全底线黑盒探针 + 4 路并发延迟试探 + 黄色降分插件识别 `offline-mailbox / cloud-memory / cloud-storage / history-archive / message-cache`）。
+    - 新增 `POST /trust/apply`：纯合规零留存小服探网通过后**自动连入联邦并上墙 `newborn`（本大服作担保人）**；含云端记忆等黄色降分插件的服务器标黄 `warning` 进入稳定性考察与大服管理员审批队列（`POST /admin/trust/approve-join`）；勾选 `skipProbe` 的则以 `unverified` 陌生服维持转发。
+    - 新增 `POST /trust/peer-introduce`：小服接入同伴小服时向担保大服报备，触发一次新生探测并记录 `sponsoredBy` + `introducedBy`。
+    - 新增跨大网 `public-summary` 限 2 跳同步（仅同步公开已核验/新生摘要，严禁扩散私有服与陌生小服）；落地 30 天黑名单到期自动回落 `warning`（绝不自动变绿）与 `runScheduledTrustProbes` 分层错峰巡检（CF Workers `scheduled()` 每 15 分钟 Cron + Node 大服定时器，新生满 7 天在线率 ≥95% 自动晋升 `verified`）。
+  - **双端 UI 与高危撤离（`mobile-ui/src/components/ModalsLayer.vue`、`client/renderer/js/app.js`）**：
+    - 评分墙卡片透明展示「担保大服」「引荐同伴」与「黄色降分插件提示」；老用户面对已被 30 天封锁的旧服时，在禁连禁聊前提下提供「离线导出本地备份」与「一键移除高危服」安全撤离通道；[test-trust-wall.mjs](file:///c:/Users/zongy/Desktop/Projects/chat%20for%20world/scripts/test-trust-wall.mjs) 扩充至 8/8 全部通过。
+
 - **建构 170 · 大服联合制评分墙插件（`trust-wall`，≥10 核准入）+ 陌生未核验服转发与检索上报 + 高危驱逐与 30 天 IP/分级 DNS 封锁 + 双端服务器搜索器与三禁拦断（`v0.1.170`）**（局部验证）
   - **服务端大服联合评分墙插件（`server/src/{modules,admin-do,trust-wall,federation,worker}.js`、`server/node-server.mjs`）**：
     - `modules.js` 硬执行 `MIN_TRUST_WALL_CORES = 10` 准入门禁（仅 `>= 10` 核宿主机或 `cf-cluster` 可激活 `trust-wall`，低于 10 核自动剥离插件并返回 `403`）。

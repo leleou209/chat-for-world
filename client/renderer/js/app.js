@@ -191,10 +191,13 @@ function renderDesktopTrustWall(){
     const stCls=blocked?'high-risk':(s.status||'unverified');
     const tags=(s.modules||[]).slice(0,5).map(m=>`<span class="desk-tw-tag">${esc(m)}</span>`).join('');
     const prog=s.totalBigNodes>1?`<span>大服复核 ${s.greenCount||0}/${s.totalBigNodes}</span>`:'';
+    const sponsor=s.sponsoredBy?`<span>担保：${esc(s.sponsoredBy)}</span>`:'';
+    const yellowNote=(s.yellowPlugins&&s.yellowPlugins.length)?`<div style="font-size:11px;color:#d97706">含云端记忆/暂存降分插件（${esc(s.yellowPlugins.join(', '))}）</div>`:'';
     return `<div class="desk-tw-card${blocked?' blocked':''}">
       <div class="desk-tw-top"><strong>${esc(s.name||s.nodeId)}</strong><span class="desk-tw-badge st-${esc(stCls)}">${esc(badgeTxt(s))}</span></div>
-      <div class="desk-tw-meta"><span>${Number(s.cores)||1}核 · ${esc(s.unitType||'cluster')}</span>${s.status!=='unverified'?`<span>${esc(s.safetyGrade||'A')} · ${Number(s.trustScore??80)}分</span>`:''}${prog}</div>
+      <div class="desk-tw-meta"><span>${Number(s.cores)||1}核 · ${esc(s.unitType||'cluster')}</span>${s.status!=='unverified'?`<span>${esc(s.safetyGrade||'A')} · ${Number(s.trustScore??80)}分</span>`:''}${sponsor}${prog}</div>
       ${tags?`<div class="desk-tw-tags">${tags}</div>`:''}
+      ${yellowNote}
       <div class="desk-tw-acts">
         <button class="btn-mini acc" type="button" ${blocked||!s.endpoint?'disabled':''} onclick="selectDesktopWallServer('${esc(s.endpoint||'')}','${esc(s.name||s.nodeId)}','${esc(stCls)}','${esc(s.nodeId||'')}')">${blocked?'已封锁（禁入）':'选用此服'}</button>
         ${!blocked?`<button class="btn-mini" type="button" onclick="reportDesktopWallServer('${esc(s.nodeId||'')}','${esc(s.endpoint||'')}')">危险预警</button>`:''}

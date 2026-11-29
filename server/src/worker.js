@@ -9,8 +9,8 @@ import {
   verifySessionToken, extractSessionToken, timingSafeEqualStr
 } from './auth.js';
 import { hasModule, nodeCapabilities } from './modules.js';
-import { handleFederation, listFederationPeers, expelFederationPeer } from './federation.js';
-import { handleTrustWall } from './trust-wall.js';
+import { handleFederation, listFederationPeers, upsertFederationPeer, expelFederationPeer } from './federation.js';
+import { handleTrustWall, runScheduledTrustProbes } from './trust-wall.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -1321,6 +1321,7 @@ export default {
         requireExternalAdmin,
         requireSessionAuth,
         listFederationPeers,
+        upsertFederationPeer,
         expelFederationPeer
       });
     }
@@ -1685,5 +1686,11 @@ export default {
     // login/search/verify 仍按昵称或 fp 寻址，只能先留给旧实例——它们是 K06 的内容，
     // 现在改会把「查不到新账号」伪装成「账号不存在」。
     return await routeRegistryRequest(request, env);
+  },
+
+  async scheduled(event, env, ctx) {
+    const task = runScheduledTrustProbes(env).catch(() => null);
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+    else await task;
   }
 };

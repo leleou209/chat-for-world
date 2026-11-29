@@ -19,6 +19,7 @@ import { AdminDO } from './src/admin-do.js';
 import { NickIndexDO } from './src/nick-index-do.js';
 import { AliasDO } from './src/alias-do.js';
 import { hasModule, nodeCapabilities } from './src/modules.js';
+import { runScheduledTrustProbes } from './src/trust-wall.js';
 import { persistentNamespaceFor, upgradeHttpToWebSocket } from './node-storage.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
@@ -264,4 +265,10 @@ server.listen(PORT, HOST, () => {
     dataDir: DATA_DIR,
     ...nodeCapabilities(env)
   }));
+  if (hasModule(env, 'trust-wall')) {
+    const probeTimer = setInterval(() => {
+      runScheduledTrustProbes(env).catch(() => {});
+    }, 5 * 60 * 1000);
+    probeTimer.unref();
+  }
 });
