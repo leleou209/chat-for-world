@@ -7,6 +7,14 @@
 
 ### 2026-11-29
 
+- **建构 168 · 双端快速切服防竞态与页内分层报错规范化 + 全安卓多厂商后台白名单与开机保活 + 开源部署模板与安全策略（`v0.1.168`）**（局部验证）
+  - **双端切服防竞态与规范化错误体系（`mobile/app.js`、`mobile-ui/src/{store.js,App.vue,components/ChatDetailPane.vue}`、`client/renderer/js/app.js`）**：
+    - 为移动端与桌面端分别建立工作区级 `AbortController` 请求作用域（`abortWorkspaceInFlight` / `abortDesktopWorkspaceInFlight`）与 **160ms 切服防抖**：快速连切多个服务器时立即中止旧服全部在途 HTTP/鉴权/重试定时器，仅真正连接最终目标服；彻底修复旧服 `connectServer` 失败后回滚覆盖新服与旧 `syncOwnDeviceSessions` 跨区弹红条的真实 Bug。
+    - 严格区分 **切换中断（`WORKSPACE_SWITCHED` / `cfwSuperseded`，完全静默零报错）** 与 **加载超时（8.5s 后转页内「加载超时 · 点击重试」状态条，绝不乱弹红窗/弹窗）**，并引入 **1.6s 切换宽限期**避免切服瞬时闪红。
+  - **全安卓多厂商通用后台适配（`android/app/src/main/{AndroidManifest.xml,java/com/chatforworld/mobile/{BootReceiver,MainActivity}.java}`、`mobile-ui/src/components/ModalsLayer.vue`）**：
+    - `MainActivity` 新增多厂商后台/自启动设置直达表 `openOemBackgroundSettings()`（覆盖小米/澎湃 OS、OPPO/一加/真我 ColorOS、vivo/iQOO OriginOS、华为/荣耀 HarmonyOS/MagicOS、三星 One UI 及原生 AOSP 兜底），新增可选 `BootReceiver`（默认关闭，用户开启后重启自动恢复 `KeepAliveService`），升级 APK 版本至 `versionCode=168` / `versionName=0.1.168`。
+  - **开源前基础设施准备**：新增脱敏部署模板 `server/wrangler.example.toml` 与安全漏洞披露文档 `SECURITY.md`，并将切服防竞态与全安卓保活断言纳入 `scripts/test-call-and-ux.mjs` 永久门禁。
+
 - **建构 167 · 安卓原生后台保活服务（`KeepAliveService`）、高优悬浮通知与点击直达会话、前台新消息横幅/提示音/震动反馈、系统栏日夜同步与一键电池优化白名单**（局部验证）
   - **原生后台生存力与生命周期重构（`android/app/src/main/{AndroidManifest.xml,res/drawable/ic_stat_cfw.xml,java/com/chatforworld/mobile/{KeepAliveService,MainActivity}.java}`）**：
     - 新增 **`KeepAliveService`** 前台服务（Android 14+ 优先 `FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING`，Android 10–13 回退 `DATA_SYNC`，避免 Android 15/16 `dataSync` 6 小时配额限制），并由原生 `Handler` 每 22 秒通过短时 `PARTIAL_WAKE_LOCK`（3.5s）唤醒 `MainActivity.onKeepAliveTick()` → `MobileNet.backgroundTick()` 发送心跳/自愈断连，绕过 Chromium WebView 后台定时器冻结；用户从最近任务划掉卡片时在 `onTaskRemoved` 体面退出。

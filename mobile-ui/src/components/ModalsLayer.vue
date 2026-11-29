@@ -193,19 +193,44 @@
                       <div class="cfw-row-title" style="font-size:14px">忽略电池优化白名单</div>
                       <div class="cfw-row-sub" style="font-size:12px">{{ oemBatteryHint }}</div>
                     </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex:none">
+                      <button
+                        v-if="!androidStatus.batteryIgnored"
+                        class="cfw-btn primary sm"
+                        type="button"
+                        data-action="req-battery-whitelist"
+                        @click="requestBatteryWhitelist"
+                      >一键放行</button>
+                      <button
+                        v-else
+                        class="cfw-status-chip ok"
+                        type="button"
+                        @click="openOemBgSettings"
+                      >已放行</button>
+                      <button
+                        class="cfw-btn sm"
+                        type="button"
+                        data-action="open-oem-bg-settings"
+                        @click="openOemBgSettings"
+                      >厂商管理</button>
+                    </div>
+                  </div>
+
+                  <div class="cfw-setting-row">
+                    <Smartphone :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                    <div class="cfw-row-main">
+                      <div class="cfw-row-title" style="font-size:14px">开机自动恢复保活</div>
+                      <div class="cfw-row-sub" style="font-size:12px">重启手机后自动拉起加密保活服务（可选）</div>
+                    </div>
                     <button
-                      v-if="!androidStatus.batteryIgnored"
-                      class="cfw-btn primary sm"
+                      class="cfw-switch"
+                      :class="{ on: !!androidStatus.bootAutoStart }"
                       type="button"
-                      data-action="req-battery-whitelist"
-                      @click="requestBatteryWhitelist"
-                    >一键放行</button>
-                    <button
-                      v-else
-                      class="cfw-status-chip ok"
-                      type="button"
-                      @click="openBatteryDetails"
-                    >已放行</button>
+                      role="switch"
+                      :aria-checked="!!androidStatus.bootAutoStart"
+                      data-action="toggle-boot-autostart"
+                      @click="toggleBootAutoStart"
+                    ></button>
                   </div>
                 </template>
 
@@ -1493,16 +1518,22 @@ const androidStatus = computed(() => {
 });
 const oemBatteryHint = computed(() => {
   const mfg = String(androidStatus.value?.manufacturer || '').toLowerCase();
-  if (mfg.includes('vivo') || mfg.includes('iqoo')) return 'vivo/OriginOS 建议同时在「耗电管理」中允许后台高耗电';
-  if (mfg.includes('xiaomi') || mfg.includes('redmi')) return '小米/澎湃 OS 建议在「省电策略」选择无限制并开启自启动';
-  if (mfg.includes('oppo') || mfg.includes('oneplus') || mfg.includes('realme')) return 'ColorOS 建议在「耗电管理」允许完全后台行为';
-  if (mfg.includes('huawei') || mfg.includes('honor')) return '华为/荣耀建议在「应用启动管理」设为手动并允许后台活动';
-  return '避免息屏后系统休眠切断加密长连接';
+  if (mfg.includes('vivo') || mfg.includes('iqoo')) return 'vivo/OriginOS 建议同时在「厂商管理」允许后台高耗电';
+  if (mfg.includes('xiaomi') || mfg.includes('redmi') || mfg.includes('poco')) return '小米/澎湃 OS 建议在「厂商管理」开启自启动与无限制省电';
+  if (mfg.includes('oppo') || mfg.includes('oneplus') || mfg.includes('realme')) return 'ColorOS 建议在「厂商管理」允许完全后台行为与自启动';
+  if (mfg.includes('huawei') || mfg.includes('honor')) return '华为/荣耀建议在「厂商管理」设为手动并允许后台活动';
+  if (mfg.includes('samsung')) return '三星 One UI 建议在「厂商管理」将应用移出深度休眠列表';
+  return '全安卓通用：放行后可防止息屏休眠切断加密长连接';
 });
 function togglePref(key) {
   const cur = !!notifyPrefs.value[key];
   eng()?.setMobileNotifyPref?.(key, !cur);
   eng()?.syncMobileKeepAliveStatus?.();
+  bumpUI();
+}
+function toggleBootAutoStart() {
+  const next = !androidStatus.value?.bootAutoStart;
+  window.CfwNative?.setBootAutoStartEnabled?.(next);
   bumpUI();
 }
 function toggleSoundAndVibrate() {
@@ -1516,6 +1547,10 @@ function requestNotifPerm() { window.CfwNative?.requestNotificationPermission?.(
 function openNotifSettings() { window.CfwNative?.openNotificationSettings?.(); }
 function requestBatteryWhitelist() { window.CfwNative?.requestIgnoreBatteryOptimizations?.(); }
 function openBatteryDetails() { window.CfwNative?.openAppBatterySettings?.(); }
+function openOemBgSettings() {
+  if (typeof window.CfwNative?.openOemBackgroundSettings === 'function') window.CfwNative.openOemBackgroundSettings();
+  else openBatteryDetails();
+}
 function switchServerWs(u) { close(); eng()?.switchMobileWorkspace('cloud:' + normKey(u)); }
 function openServerDetail(url, returnTo = 'settings') { eng()?.openServerDetail(url, returnTo); }
 function onServerDetailBack() {

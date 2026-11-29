@@ -44,21 +44,74 @@ function formatDesktopNetError(err,targetUrl){
   }
   return msg;
 }
-async function fetchWithTimeout(url,opts={},timeoutMs=12000){
+let desktopWsEpoch=0;
+let desktopWsAbortCtrl=typeof AbortController==='function'?new AbortController():null;
+let desktopSwitchTimer=null;
+let desktopGraceTimer=null;
+let desktopConnectTimeoutTimer=null;
+let desktopNetState={phase:'idle',wsId:'local',message:'',graceUntil:0,since:0};
+function isDesktopSupersededError(err){
+  return !!(err&&(err.cfwSuperseded===true||err.code==='WORKSPACE_SWITCHED'));
+}
+function isDesktopTimeoutError(err){
+  return !!(err&&(err.code==='REQUEST_TIMEOUT'||err.name==='AbortError'||/超时|timeout/i.test(String(err.message||''))));
+}
+function setDesktopNetPhase(phase,wsId,message='',graceMs=0){
+  const now=Date.now();
+  desktopNetState={phase,wsId:wsId||(wsStore&&wsStore.activeId)||'local',message:String(message||''),graceUntil:graceMs>0?now+graceMs:0,since:now};
+  if(desktopGraceTimer){clearTimeout(desktopGraceTimer);desktopGraceTimer=null;}
+  if(graceMs>0){
+    desktopGraceTimer=setTimeout(()=>{desktopGraceTimer=null;renderWorkspaceRail();renderChatStatusBanner();},graceMs+60);
+  }
+  renderWorkspaceRail();
+  renderChatStatusBanner();
+}
+function abortDesktopWorkspaceInFlight(){
+  if(desktopSwitchTimer){clearTimeout(desktopSwitchTimer);desktopSwitchTimer=null;}
+  if(desktopConnectTimeoutTimer){clearTimeout(desktopConnectTimeoutTimer);desktopConnectTimeoutTimer=null;}
+  if(desktopWsAbortCtrl){try{desktopWsAbortCtrl.abort();}catch(e){}}
+  if(typeof AbortController==='function')desktopWsAbortCtrl=new AbortController();
+}
+async function fetchWithTimeout(url,opts={},timeoutMs=10000){
   if(typeof AbortController!=='function')return fetch(url,opts);
+  const {scopeSignal,...fetchOpts}=opts||{};
+  if(scopeSignal&&scopeSignal.aborted){
+    const err=new Error('请求已随切换取消');err.code='WORKSPACE_SWITCHED';err.cfwSuperseded=true;
+    throw err;
+  }
   const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),timeoutMs);
-  try{return await fetch(url,{...opts,signal:controller.signal});}
-  finally{clearTimeout(timer);}
+  let timedOut=false,superseded=false;
+  const onScopeAbort=()=>{superseded=true;try{controller.abort();}catch(e){}};
+  if(scopeSignal)scopeSignal.addEventListener('abort',onScopeAbort,{once:true});
+  const timer=setTimeout(()=>{timedOut=true;try{controller.abort();}catch(e){}},timeoutMs);
+  try{
+    return await fetch(url,{...fetchOpts,signal:controller.signal});
+  }catch(err){
+    if(superseded||(scopeSignal&&scopeSignal.aborted)){
+      const se=new Error('请求已随切换取消');se.code='WORKSPACE_SWITCHED';se.cfwSuperseded=true;
+      throw se;
+    }
+    if(timedOut){
+      const te=new Error('服务器加载超时');te.code='REQUEST_TIMEOUT';te.name='AbortError';
+      throw te;
+    }
+    throw err;
+  }finally{
+    clearTimeout(timer);
+    if(scopeSignal)scopeSignal.removeEventListener('abort',onScopeAbort);
+  }
 }
 async function api(path,opts={}){
   const auth=window.NET&&NET.authHeaders?NET.authHeaders():{};
-  let r=await fetchWithTimeout(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',...auth,...(opts.headers||{})}});
+  const scopeSignal=opts&&opts.scopeSignal===false?null:(opts&&opts.scopeSignal)||(desktopWsAbortCtrl?desktopWsAbortCtrl.signal:null);
+  let r=await fetchWithTimeout(API+'/registry'+path,{...opts,scopeSignal,headers:{'content-type':'application/json',...auth,...(opts.headers||{})}});
   let d=await r.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
   if(r.status===401&&window.NET&&NET.authenticate&&NET.me?.code&&!path.startsWith('/auth/')){
+    if(scopeSignal&&scopeSignal.aborted){const se=new Error('请求已随切换取消');se.code='WORKSPACE_SWITCHED';se.cfwSuperseded=true;throw se;}
     const token=await NET.authenticate(true).catch(()=>null);
+    if(scopeSignal&&scopeSignal.aborted){const se=new Error('请求已随切换取消');se.code='WORKSPACE_SWITCHED';se.cfwSuperseded=true;throw se;}
     if(token){
-      r=await fetchWithTimeout(API+'/registry'+path,{...opts,headers:{'content-type':'application/json',authorization:'Bearer '+token,...(opts.headers||{})}});
+      r=await fetchWithTimeout(API+'/registry'+path,{...opts,scopeSignal,headers:{'content-type':'application/json',authorization:'Bearer '+token,...(opts.headers||{})}});
       d=await r.json().catch(()=>({ok:false,error:'响应不是 JSON'}));
     }
   }
@@ -479,7 +532,15 @@ function wireDesktopNetHooks(){
   NET.hooks.onSpace=netOnSpace;
   NET.hooks.onSpaceReq=netOnSpaceReq;
   NET.hooks.onCallSignal=(fp,d)=>{ if(window.CFWCall)window.CFWCall.onSignal(fp,d); };
-  NET.hooks.onServerState=()=>{ renderWorkspaceRail(); renderChatStatusBanner(); };
+  NET.hooks.onServerState=()=>{
+    const wsOpen=!!(NET.signalWs&&NET.signalWs.readyState===WebSocket.OPEN&&NET.relayWs&&NET.relayWs.readyState===WebSocket.OPEN);
+    if(wsOpen){
+      if(desktopConnectTimeoutTimer){clearTimeout(desktopConnectTimeoutTimer);desktopConnectTimeoutTimer=null;}
+      desktopNetState={phase:'connected',wsId:(wsStore&&wsStore.activeId)||'local',message:'',graceUntil:0,since:Date.now()};
+    }
+    renderWorkspaceRail();
+    renderChatStatusBanner();
+  };
   if(window.CFWCall){
     window.CFWCall.configure({
       sendSignal:(fp,d)=>NET.sendCallSignal(fp,d),
@@ -647,11 +708,22 @@ function renderWorkspaceRail(){
     nameEl.textContent=isLocal?(me.localNick||me.nick||'本地账户'):(activeWs.cloudNick||activeWs.serverName||'云端账户');
   }
   if(metaEl&&activeWs){
-    metaEl.textContent=isLocal?'本地账户 · 仅 P2P':`${activeWs.serverName} · ${me.code?(wsOpen?'已连 · 加密中继':'连接中…'):'未连通'}`;
+    if(isLocal){
+      metaEl.textContent='本地账户 · 仅 P2P';
+    }else if(me.code&&wsOpen){
+      metaEl.textContent=`${activeWs.serverName} · 已连 · 加密中继`;
+    }else if(me.code&&desktopNetState.wsId===activeWs.id&&desktopNetState.phase==='timeout'){
+      metaEl.textContent=`${activeWs.serverName} · 加载超时`;
+    }else if(me.code&&desktopNetState.wsId===activeWs.id&&desktopNetState.phase==='offline'){
+      metaEl.textContent=`${activeWs.serverName} · 暂不可达`;
+    }else{
+      metaEl.textContent=`${activeWs.serverName} · ${me.code?'连接中…':'未连通'}`;
+    }
   }
   if(dotEl){
+    const inGrace=!isLocal&&desktopNetState.wsId===activeWs?.id&&(desktopNetState.graceUntil>Date.now()||desktopNetState.phase==='switching'||desktopNetState.phase==='connecting');
     dotEl.classList.toggle('ok',isLocal||!!(me.code&&wsOpen));
-    dotEl.classList.toggle('off',!isLocal&&!(me.code&&wsOpen));
+    dotEl.classList.toggle('off',!isLocal&&!inGrace&&!(me.code&&wsOpen));
   }
   if(avEl&&activeWs&&activeWs.space){
     setAvatar(avEl,activeWs.space);
@@ -661,6 +733,8 @@ function renderWorkspaceRail(){
 function switchDesktopWorkspace(targetId){
   const st=ensureWsStore();if(!st||!st.workspaces[targetId])return;
   if(st.activeId===targetId){renderWorkspaceRail();return;}
+  desktopWsEpoch++;
+  abortDesktopWorkspaceInFlight();
   if(desktopVoiceRec&&desktopVoiceRec.state==='recording')cancelDesktopVoiceRecord();
   if(current&&sessions[current])saveDesktopSessionDraft(current);
   snapshotActiveWorkspace();
@@ -675,11 +749,12 @@ function switchDesktopWorkspace(targetId){
   const msgInp=$('msgInput');if(msgInp){msgInp.value='';resizeDesktopMsgInput();}
   clearDesktopReply();
   updateScrollBottomBtn();
-  renderChatStatusBanner();
   if(next.kind==='local'){
     me.cur=-1;me.code=null;me.credentialCode=null;me.vc='';me.bootstrapped=false;
+    setDesktopNetPhase('idle','local','',0);
     // P0-C：如果本地账户已有放行好友，保留其来源信令通道以便完成 P2P 握手与 id-exchange（不发心跳不自举）；纯本地零好友则停服
-    ensureDesktopLocalOriginSignaling().then(()=>refreshPeerPresenceNow().catch(()=>{})).catch(()=>{});
+    const myEpoch=desktopWsEpoch;
+    ensureDesktopLocalOriginSignaling().then(()=>{if(myEpoch===desktopWsEpoch)refreshPeerPresenceNow().catch(()=>{});}).catch(()=>{});
   }else if(next.kind==='cloud'){
     if(window.NET){
       if(NET.stopServerOnly)NET.stopServerOnly();
@@ -697,21 +772,27 @@ function switchDesktopWorkspace(targetId){
     setActiveServer({url:next.serverUrl});
     syncDesktopWorkspacePeers();
     if(targetSrv&&me.code){
-      connectServer(idx).then(()=>refreshPeerPresenceNow().catch(()=>{})).catch(()=>{});
+      // 1.6s 切换宽限期 + 160ms 防抖：快速连切多个服务器不闪红条、不弹假报错，只真正连最终停留的服务器
+      setDesktopNetPhase('switching',targetId,`正在切换至 ${next.serverName}…`,1600);
+      const switchEpoch=desktopWsEpoch;
+      desktopSwitchTimer=setTimeout(()=>{
+        desktopSwitchTimer=null;
+        if(switchEpoch!==desktopWsEpoch||!wsStore||wsStore.activeId!==targetId)return;
+        connectServer(idx,{epoch:switchEpoch,silentSwitch:true}).then(ok=>{if(ok&&switchEpoch===desktopWsEpoch)refreshPeerPresenceNow().catch(()=>{});}).catch(()=>{});
+      },160);
     }else{
-      toast(`尚未在「${next.serverName}」注册云端身份，请先创建独立马甲或登录`);
+      setDesktopNetPhase('idle',targetId,'',0);
       openCloudJoinModal(next.serverUrl,next.serverName);
     }
   }
   persistState();
   hydrateAttachmentMessages().catch(()=>{});
-  renderWorkspaceRail();renderIdentity();renderServers();renderSessions();
+  renderWorkspaceRail();renderIdentity();renderServers();renderSessions();renderChatStatusBanner();
   if(currentPage==='contacts'){renderContactsSidebar();renderContactsPage();}
   else if(currentPage==='space'){renderSpaceSidebar();renderSpacePage();}
   else if(currentPage==='files'){renderFilesSidebar();renderFilesPage();}
   const empty=$('chatEmpty'),box=$('chatBox');
   if(empty&&box){empty.classList.remove('hidden');box.classList.add('hidden');}
-  toast(next.kind==='local'?'已切至「本地账户」（本地直连 · 可看本机全部文件）':`已切至云端账户「${next.serverName}${next.cloudNick?' · '+next.cloudNick:''}」`,'ok');
 }
 function promoteFriendToLocal(fp){
   const st=ensureWsStore();if(!st||st.activeId==='local')return;
@@ -1692,8 +1773,18 @@ function renderChatStatusBanner(){
   const queuedCount=(outbox||[]).filter(t=>t&&t.fp===f.fp&&(!t.wsId||t.wsId===curWsId)&&!t.paused).length;
   const dcOpen=!!(window.NET&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
   if(isCloud&&me&&me.code&&!wsOpen){
+    const inGrace=desktopNetState.wsId===curWsId&&(desktopNetState.graceUntil>Date.now()||desktopNetState.phase==='switching'||desktopNetState.phase==='connecting');
+    const isTimeout=desktopNetState.wsId===curWsId&&desktopNetState.phase==='timeout';
+    if(inGrace){
+      el.className='chat-status-banner info';
+      el.innerHTML=`<span class="csb-text">${esc(desktopNetState.message||'正在连接云端服务器…')}</span>`;
+      return;
+    }
     el.className='chat-status-banner warn';
-    el.innerHTML=`<span class="csb-text">服务器连接已断开，正在重连…${queuedCount?'（本地暂存 '+queuedCount+' 条待发）':''}</span><button type="button" class="csb-btn" onclick="if(window.NET&&NET.resume)NET.resume();toast('正在重新连接服务器…')">立即重连</button>`;
+    const label=isTimeout
+      ?`服务器加载超时${queuedCount?'（本地暂存 '+queuedCount+' 条待发）':''}`
+      :`服务器连接已断开，正在重连…${queuedCount?'（本地暂存 '+queuedCount+' 条待发）':''}`;
+    el.innerHTML=`<span class="csb-text">${esc(label)}</span><button type="button" class="csb-btn" onclick="if(me&&me.cur>=0){connectServer(me.cur,{silentSwitch:true});}else if(window.NET&&NET.resume){NET.resume();}">立即重试</button>`;
     return;
   }
   if(!f.group&&!f.online&&!dcOpen){
@@ -3299,7 +3390,7 @@ function removeServerProvider(i){
   }
   toast(`已移除云端服务器「${s.name}」`,'ok');
 }
-async function connectServer(i){
+async function connectServer(i,opts={}){
   const s=me.servers[i];
   if(!s)return false;
   // 铁律 3：绝不在未注册的服务器上静默调用 /identity，引导走独立空白马甲弹窗
@@ -3309,34 +3400,51 @@ async function connectServer(i){
     return false;
   }
   if(!me.localNick)me.localNick=me.nick;
+  const silentSwitch=!!(opts&&opts.silentSwitch);
+  const myEpoch=(opts&&opts.epoch)?opts.epoch:(++desktopWsEpoch);
+  if(!(opts&&opts.epoch))abortDesktopWorkspaceInFlight();
+  const scopeSignal=desktopWsAbortCtrl?desktopWsAbortCtrl.signal:null;
+  const targetWsId='cloud:'+normalizeApi(s.url);
   const prev=curSrv(),prevApi=API,prevCode=me.code,prevCred=me.credentialCode,prevCur=me.cur;
   if(prev){prev.code=me.code||prev.code;if(me.credentialCode)prev.credentialCode=me.credentialCode;}
-  toast('正在连接 '+s.name+'…');
+  setDesktopNetPhase('connecting',targetWsId,`正在连接 ${s.name}…`,silentSwitch?1200:0);
+  if(desktopConnectTimeoutTimer)clearTimeout(desktopConnectTimeoutTimer);
+  desktopConnectTimeoutTimer=setTimeout(()=>{
+    desktopConnectTimeoutTimer=null;
+    if(myEpoch!==desktopWsEpoch)return;
+    const wsOpen=!!(window.NET&&NET.signalWs&&NET.signalWs.readyState===WebSocket.OPEN&&NET.relayWs&&NET.relayWs.readyState===WebSocket.OPEN);
+    if(!wsOpen)setDesktopNetPhase('timeout',targetWsId,`连接 ${s.name} 加载超时`,0);
+  },8500);
   try{
     setActiveServer(s);
     const info=await window.cfw.identity.get();
+    if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
     let reuseCode=s.code;
     if(window.NET){
       NET.sessionToken=null;NET.sessionExpiresAt=0;
       NET.setApi(normalizeApi(s.url));
       NET.setMe({code:s.code,fp:info.fp,nick:s.cloudNick||'',pub:info.pub,deviceId:info.deviceId});
       const tok=await NET.authenticate(true).catch(()=>null);
+      if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
       if(!tok&&NET.lastAuthStatus===404){reuseCode=undefined;}
     }
-    const d=await api('/identity',{method:'POST',body:JSON.stringify({code:reuseCode,fp:info.fp,pub:info.pub,...devicePayload(info)})});
+    const d=await api('/identity',{method:'POST',scopeSignal,body:JSON.stringify({code:reuseCode,fp:info.fp,pub:info.pub,...devicePayload(info)})});
+    if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
     const reissued=!reuseCode&&!!s.code&&d.code!==s.code;
     s.code=d.code;me.code=d.code;me.fp=info.fp;me.pub=info.pub;me.deviceId=info.deviceId;me.deviceLabel=info.deviceLabel||'我的电脑';me.cur=i;
     if(d.credentialCode){s.credentialCode=d.credentialCode;me.credentialCode=d.credentialCode;}
     else{me.credentialCode=s.credentialCode||null;}
     if(d.previousCode)await applyRouteIdChange(d,{reconnect:false});
+    if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
     if(reissued&&window.NET){
       NET.setApi(normalizeApi(s.url));
       NET.setMe({code:s.code,fp:info.fp,nick:s.cloudNick||'',pub:info.pub,deviceId:info.deviceId});
       await NET.authenticate(true).catch(()=>null);
+      if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
       if(s.cloudNick){
-        await api('/bootstrap',{method:'POST',body:JSON.stringify({code:s.code,nick:s.cloudNick,vc:s.vc||''})}).then(()=>{s.bootstrapped=true;me.bootstrapped=true;}).catch(()=>{});
+        await api('/bootstrap',{method:'POST',scopeSignal,body:JSON.stringify({code:s.code,nick:s.cloudNick,vc:s.vc||''})}).then(()=>{s.bootstrapped=true;me.bootstrapped=true;}).catch(()=>{});
       }
-      toast('服务器原路由号已失效，已自动重新接入 '+s.name,'ok');
+      if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
     }
     const st=ensureWsStore();
     let ws=st?CFWWorkspaces.listWorkspaces(st).find(w=>w.kind==='cloud'&&normalizeApi(w.serverUrl)===normalizeApi(s.url)):null;
@@ -3349,25 +3457,31 @@ async function connectServer(i){
       CFWWorkspaces.switchWorkspace(st,ws.id);
       friends=ws.friends;sessions=ws.sessions;me.space=ws.space;
     }
-    current=null;contactsTarget=null;spaceTarget='me';deviceCache=[];
-    chatPinnedToBottom=true;chatScrollUnread=0;
-    const msgInp=$('msgInput');if(msgInp){msgInp.value='';resizeDesktopMsgInput();}
-    clearDesktopReply();
-    renderChatStatusBanner();
-    updateScrollBottomBtn();
-    const empty=$('chatEmpty'),box=$('chatBox');
-    if(empty&&box){empty.classList.remove('hidden');box.classList.add('hidden');}
+    if(switchedWs){
+      current=null;contactsTarget=null;spaceTarget='me';deviceCache=[];
+      chatPinnedToBottom=true;chatScrollUnread=0;
+      const msgInp=$('msgInput');if(msgInp){msgInp.value='';resizeDesktopMsgInput();}
+      clearDesktopReply();
+      renderChatStatusBanner();
+      updateScrollBottomBtn();
+      const empty=$('chatEmpty'),box=$('chatBox');
+      if(empty&&box){empty.classList.remove('hidden');box.classList.add('hidden');}
+    }
     if(window.NET&&me.code){
       NET.setApi(normalizeApi(s.url));
       NET.setMe({code:me.code,fp:me.fp,nick:s.cloudNick||'',pub:me.pub,deviceId:me.deviceId});
       await NET.authenticate(true).catch(()=>null);
+      if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
     }
     s.bootstrapped=false;
     try{
-      const hb=await api('/heartbeat',{method:'POST',body:JSON.stringify({code:s.code,...devicePayload(info)})});
+      const hb=await api('/heartbeat',{method:'POST',scopeSignal,body:JSON.stringify({code:s.code,...devicePayload(info)})});
+      if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
       s.bootstrapped=!!hb.listed;
       if(hb.nick)s.cloudNick=hb.nick;
-    }catch(e){}
+    }catch(e){
+      if(isDesktopSupersededError(e)||myEpoch!==desktopWsEpoch)return false;
+    }
     if(ws){ws.code=s.code;ws.credentialCode=s.credentialCode||null;ws.cloudNick=s.cloudNick||'';ws.bootstrapped=!!s.bootstrapped;}
     me.bootstrapped=!!s.bootstrapped;me.vc=s.vc||'';
     syncDesktopWorkspacePeers();
@@ -3382,15 +3496,20 @@ async function connectServer(i){
     else if(currentPage==='space'){renderSpaceSidebar();renderSpacePage();}
     else if(currentPage==='files'){renderFilesSidebar();renderFilesPage();}
     persistState();
-    const nickNote=s.cloudNick?('（云端马甲「'+s.cloudNick+'」）'):'（尚未自举）';
-    toast('已切换到 '+s.name+nickNote,'ok');
     return true;
   }catch(err){
-    me.cur=prevCur;me.code=prevCode;me.credentialCode=prevCred;
-    if(prev) setActiveServer(prev); else API=prevApi;
-    if(window.NET){NET.sessionToken=null;NET.sessionExpiresAt=0;}
-    renderIdentity();renderServers();
-    toast('连接 '+s.name+' 失败：'+err.message,'err');
+    if(desktopConnectTimeoutTimer){clearTimeout(desktopConnectTimeoutTimer);desktopConnectTimeoutTimer=null;}
+    // 快速切换工作区导致的中断静默退出：绝不回滚覆盖当前新服务器，也不激发假报错
+    if(myEpoch!==desktopWsEpoch||isDesktopSupersededError(err))return false;
+    const isTo=isDesktopTimeoutError(err);
+    setDesktopNetPhase(isTo?'timeout':'offline',targetWsId,isTo?`连接 ${s.name} 加载超时`:`暂时无法连接 ${s.name}`,0);
+    if(!silentSwitch){
+      me.cur=prevCur;me.code=prevCode;me.credentialCode=prevCred;
+      if(prev) setActiveServer(prev); else API=prevApi;
+      if(window.NET){NET.sessionToken=null;NET.sessionExpiresAt=0;}
+      renderIdentity();renderServers();
+      toast(isTo?`连接 ${s.name} 加载超时，请稍后重试`:`暂时无法连接 ${s.name}，请检查网络`,'err');
+    }
     return false;
   }
 }

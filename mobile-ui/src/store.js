@@ -130,7 +130,10 @@ export async function loadDevices() {
     const data = await e.fetchMobileDevices();
     uiStore.devices = Array.isArray(data) ? data : [];
   } catch (err) {
-    uiStore.devicesError = err?.message || '读取设备失败';
+    if (err && (err.cfwSuperseded || err.code === 'WORKSPACE_SWITCHED')) return;
+    uiStore.devicesError = (err && (err.code === 'REQUEST_TIMEOUT' || err.name === 'AbortError'))
+      ? '加载设备列表超时，请点击重试'
+      : (err?.message || '读取设备失败');
   } finally {
     uiStore.devicesLoading = false;
   }

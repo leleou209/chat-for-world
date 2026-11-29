@@ -7,6 +7,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -85,6 +86,7 @@ public final class MainActivity extends Activity {
     private static final String SECRET_PREFS = "cfw-native-secrets";
     private static final String APP_PREFS = "cfw-native-prefs";
     private static final String PREF_KEEPALIVE_ENABLED = "keepalive_enabled";
+    private static final String PREF_BOOT_AUTOSTART = "boot_autostart_enabled";
     private static final String CHANNEL_MSG_LEGACY = "cfw_msg_v1";
     private static final String CHANNEL_CALL_LEGACY = "cfw_call_v1";
     private static final String CHANNEL_MSG = "cfw_msg_v2";
@@ -639,13 +641,61 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) {}
             boolean keepAlivePref = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .getBoolean(PREF_KEEPALIVE_ENABLED, true);
+            boolean bootAutoPref = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(PREF_BOOT_AUTOSTART, false);
             String mfg = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.replace("\"", "").replace("\\", "");
             return "{\"notifGranted\":" + notifGranted
                     + ",\"batteryIgnored\":" + batteryIgnored
                     + ",\"keepAliveEnabled\":" + keepAlivePref
                     + ",\"keepAliveRunning\":" + KeepAliveService.isRunning()
+                    + ",\"bootAutoStart\":" + bootAutoPref
                     + ",\"sdkInt\":" + Build.VERSION.SDK_INT
                     + ",\"manufacturer\":\"" + mfg + "\"}";
+        }
+
+        @JavascriptInterface
+        public boolean setBootAutoStartEnabled(boolean enabled) {
+            context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_BOOT_AUTOSTART, enabled).apply();
+            return enabled;
+        }
+
+        @JavascriptInterface
+        public void openOemBackgroundSettings() {
+            activity.runOnUiThread(() -> {
+                String[][] candidates = new String[][]{
+                        // 小米 / 澎湃 OS / MIUI 自启动与省电管理
+                        {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+                        {"com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"},
+                        // OPPO / 一加 / 真我 ColorOS
+                        {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+                        {"com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"},
+                        {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"},
+                        // vivo / iQOO OriginOS / FuntouchOS
+                        {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+                        {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
+                        // 华为 / 荣耀 HarmonyOS / MagicOS
+                        {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                        {"com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"},
+                        {"com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                        // 三星 One UI 电池与设备维护
+                        {"com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"},
+                        {"com.samsung.android.sm", "com.samsung.android.sm.battery.ui.BatteryActivity"}
+                };
+                PackageManager pm = context.getPackageManager();
+                for (String[] pair : candidates) {
+                    try {
+                        Intent intent = new Intent();
+                        intent.setComponent(new ComponentName(pair[0], pair[1]));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        if (pm != null && pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                            activity.startActivity(intent);
+                            return;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                openAppBatterySettings();
+            });
         }
 
         @JavascriptInterface

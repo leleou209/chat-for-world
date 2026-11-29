@@ -488,9 +488,16 @@ const netBanner = computed(() => {
   const net = window.MobileNet;
   const open = !!(net?.signalWs?.readyState === 1 && net?.relayWs?.readyState === 1);
   if (open) return null;
+  const ns = window.__mobileNetState || {};
+  const inGrace = ns.wsId === state.value.activeWsId && ns.graceUntil > Date.now();
+  if (ns.wsId === state.value.activeWsId && ns.phase === 'timeout') {
+    return { kind: 'disconnected', text: ns.message || '服务器加载超时 · 点此重试' };
+  }
   const connecting = !!(net && (net.signalWs?.readyState === 0 || net.relayWs?.readyState === 0));
-  if (connecting) return { kind: 'connecting', text: '正在连接云端服务器…' };
-  return { kind: 'disconnected', text: '云端连接已断开 · 点此一键重连' };
+  if (inGrace || connecting || (ns.wsId === state.value.activeWsId && (ns.phase === 'switching' || ns.phase === 'connecting'))) {
+    return { kind: 'connecting', text: (ns.wsId === state.value.activeWsId && ns.message) || '正在连接云端服务器…' };
+  }
+  return { kind: 'disconnected', text: (ns.wsId === state.value.activeWsId && ns.message) || '云端连接已断开 · 点此一键重连' };
 });
 
 const queuedCount = computed(() => {

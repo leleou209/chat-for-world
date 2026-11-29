@@ -401,22 +401,77 @@ function markMobileAttachmentFailed(fileId){
   persist();render();
 }
 const SINGAPORE_API='https://cfw-sg.47.79.233.21.sslip.io:5076';
+let mobileWsAbortCtrl=typeof AbortController==='function'?new AbortController():null;
+let mobileSwitchTimer=null;
+let mobileOutboxDelayTimer=null;
+let mobileGraceTimer=null;
+let mobileConnectTimeoutTimer=null;
+window.__mobileNetState={phase:'idle',wsId:'local',message:'',graceUntil:0,since:0};
+function isSupersededError(err){
+  return !!(err&&(err.cfwSuperseded===true||err.code==='WORKSPACE_SWITCHED'));
+}
+function isTimeoutError(err){
+  return !!(err&&(err.code==='REQUEST_TIMEOUT'||err.name==='AbortError'||/超时|timeout/i.test(String(err.message||''))));
+}
+function setMobileNetPhase(phase,wsId,message='',graceMs=0){
+  const now=Date.now();
+  window.__mobileNetState={phase,wsId:wsId||state.activeWsId,message:String(message||''),graceUntil:graceMs>0?now+graceMs:0,since:now};
+  if(mobileGraceTimer){clearTimeout(mobileGraceTimer);mobileGraceTimer=null;}
+  if(graceMs>0){
+    mobileGraceTimer=setTimeout(()=>{mobileGraceTimer=null;notifyF7('net-grace');},graceMs+60);
+  }
+  updateHeader();
+  notifyF7('net-phase');
+}
+function abortWorkspaceInFlight(){
+  if(mobileSwitchTimer){clearTimeout(mobileSwitchTimer);mobileSwitchTimer=null;}
+  if(mobileOutboxDelayTimer){clearTimeout(mobileOutboxDelayTimer);mobileOutboxDelayTimer=null;}
+  if(mobileConnectTimeoutTimer){clearTimeout(mobileConnectTimeoutTimer);mobileConnectTimeoutTimer=null;}
+  if(typeof clearMobileInitRetry==='function')clearMobileInitRetry();
+  if(mobileWsAbortCtrl){
+    try{mobileWsAbortCtrl.abort();}catch(e){}
+  }
+  if(typeof AbortController==='function')mobileWsAbortCtrl=new AbortController();
+}
 function formatNetworkError(err,targetUrl){
+  if(isSupersededError(err))return '';
   const msg=String(err&&err.message||err||'网络异常');
-  const isTimeout=err&&err.name==='AbortError';
+  const isTimeout=isTimeoutError(err);
   const isWorkers=String(targetUrl||API).includes('workers.dev');
   if(isTimeout||/Failed to fetch|NetworkError|Load failed/i.test(msg)){
     if(isWorkers)return '连接超时：国内直连 *.workers.dev 常被阻断，请改选「新加坡 3核（国内直连）」或自建 HTTPS 节点';
-    return isTimeout?'连接服务器超时（12 秒），请检查网络或服务器地址':'无法连接到该服务器，请检查网络或确认服务器为有效 HTTPS 地址';
+    return isTimeout?'服务器加载超时，请检查网络或点击重试':'暂时无法连接到该服务器，请检查网络或服务器地址';
   }
   return msg;
 }
-async function fetchWithTimeout(url,opts={},timeoutMs=12000){
+async function fetchWithTimeout(url,opts={},timeoutMs=10000){
   if(typeof AbortController!=='function')return fetch(url,opts);
+  const {scopeSignal,...fetchOpts}=opts||{};
+  if(scopeSignal&&scopeSignal.aborted){
+    const err=new Error('请求已随切换取消');err.code='WORKSPACE_SWITCHED';err.cfwSuperseded=true;
+    throw err;
+  }
   const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),timeoutMs);
-  try{return await fetch(url,{...opts,signal:controller.signal});}
-  finally{clearTimeout(timer);}
+  let timedOut=false,superseded=false;
+  const onScopeAbort=()=>{superseded=true;try{controller.abort();}catch(e){}};
+  if(scopeSignal)scopeSignal.addEventListener('abort',onScopeAbort,{once:true});
+  const timer=setTimeout(()=>{timedOut=true;try{controller.abort();}catch(e){}},timeoutMs);
+  try{
+    return await fetch(url,{...fetchOpts,signal:controller.signal});
+  }catch(err){
+    if(superseded||(scopeSignal&&scopeSignal.aborted)){
+      const se=new Error('请求已随切换取消');se.code='WORKSPACE_SWITCHED';se.cfwSuperseded=true;
+      throw se;
+    }
+    if(timedOut){
+      const te=new Error('服务器加载超时');te.code='REQUEST_TIMEOUT';te.name='AbortError';
+      throw te;
+    }
+    throw err;
+  }finally{
+    clearTimeout(timer);
+    if(scopeSignal)scopeSignal.removeEventListener('abort',onScopeAbort);
+  }
 }
 let API=localStorage.getItem(API_KEY)||SINGAPORE_API;
 if(API===LEGACY_API){API=SINGAPORE_API;localStorage.setItem(API_KEY,API)}
@@ -424,17 +479,31 @@ if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);
 async function mobFetch(url,opts={}){
   if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);
   const auth=window.MobileNet&&MobileNet.authHeaders?MobileNet.authHeaders():{};
-  let res=await fetchWithTimeout(url,{...opts,headers:{...(opts.headers||{}),...auth}});
+  const scopeSignal=opts&&opts.scopeSignal===false?null:(opts&&opts.scopeSignal)||(mobileWsAbortCtrl?mobileWsAbortCtrl.signal:null);
+  let res=await fetchWithTimeout(url,{...opts,scopeSignal,headers:{...(opts.headers||{}),...auth}});
   if(res.status===401&&window.MobileNet&&state.me&&state.me.code&&MobileNet.authenticate){
+    if(scopeSignal&&scopeSignal.aborted){const se=new Error('请求已随切换取消');se.code='WORKSPACE_SWITCHED';se.cfwSuperseded=true;throw se;}
     MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,deviceId:state.me.deviceId});
     const tok=await MobileNet.authenticate(true).catch(()=>null);
-    if(tok)res=await fetchWithTimeout(url,{...opts,headers:{...(opts.headers||{}),authorization:'Bearer '+tok}});
+    if(scopeSignal&&scopeSignal.aborted){const se=new Error('请求已随切换取消');se.code='WORKSPACE_SWITCHED';se.cfwSuperseded=true;throw se;}
+    if(tok)res=await fetchWithTimeout(url,{...opts,scopeSignal,headers:{...(opts.headers||{}),authorization:'Bearer '+tok}});
   }
   return res;
 }
 
 function friend(id){return state.friends.find(f=>f.id===id)}
-function showToast(message,error=false){if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Toast==='function'){window.__cfwF7Toast(message,error);return;}const root=document.getElementById('toastRoot');if(!root)return;const el=document.createElement('div');while(root.children.length>=2)root.firstChild.remove();el.className='toast'+(error?' error':'');el.textContent=message;root.appendChild(el);setTimeout(()=>el.remove(),2400)}
+let _lastMobileToastText='',_lastMobileToastAt=0;
+function showToast(message,error=false){
+  const text=String(message||'').trim();
+  if(!text)return;
+  const now=Date.now();
+  if(text===_lastMobileToastText&&now-_lastMobileToastAt<1500)return;
+  _lastMobileToastText=text;_lastMobileToastAt=now;
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Toast==='function'){window.__cfwF7Toast(text,error);return;}
+  const root=document.getElementById('toastRoot');if(!root)return;
+  const el=document.createElement('div');while(root.children.length>=2)root.firstChild.remove();
+  el.className='toast'+(error?' error':'');el.textContent=text;root.appendChild(el);setTimeout(()=>el.remove(),2400);
+}
 function isNativeBrowserDialog(fn){return typeof fn==='function'&&/\[native code\]/.test(Function.prototype.toString.call(fn));}
 async function askMobileConfirm(message,opts={}){
   if(window.__CFW_AUTO_CONFIRM__===true)return true;
@@ -927,6 +996,8 @@ function switchMobileWorkspace(targetId){
   const wss=ensureMobileWorkspaces();
   if(!wss[targetId]||state.activeWsId===targetId)return;
   if(typeof mobileNetEpoch!=='undefined')mobileNetEpoch++;
+  abortWorkspaceInFlight();
+  window.__mobileNetError=false;
   snapshotMobileActiveWorkspace();
   if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
   if(typeof mobilePresenceTimer!=='undefined'&&mobilePresenceTimer){clearInterval(mobilePresenceTimer);mobilePresenceTimer=null;}
@@ -939,6 +1010,7 @@ function switchMobileWorkspace(targetId){
   if(next.kind==='local'){
     state.me.name=state.me.localNick||next.name||'本地账户';
     state.me.code=null;state.me.credentialCode=null;state.me.vc=null;state.me.bootstrapped=false;
+    setMobileNetPhase('idle','local','',0);
     // P0-C：如果本地账户已有经云端放行的 P2P 好友，保留其来源信令通道以便完成 WebRTC 握手与 id-exchange（不发心跳不自举）；纯本地零好友则彻底停服
     const bootstrapPeer=backfillMobileLocalOriginPeer(wss,next);
     if(!bootstrapPeer){
@@ -953,7 +1025,6 @@ function switchMobileWorkspace(targetId){
       ensureMobileLocalOriginSignaling().catch(()=>{});
     }
     persist();render();
-    showToast('已切至本地账户（仅 P2P 直连 · 可看本机全部文件）');
   }else{
     if(window.MobileNet){
       if(MobileNet.stopServerOnly)MobileNet.stopServerOnly();
@@ -968,10 +1039,18 @@ function switchMobileWorkspace(targetId){
     state.me.name=next.cloudNick||'';
     state.me.vc=next.vc||null;
     state.me.bootstrapped=!!next.bootstrapped;
+    // 1.6s 切换宽限期：快速连切服务器不闪红条、不弹假报错，160ms 防抖只真正连接最终目标服
+    setMobileNetPhase('switching',targetId,`正在切换至 ${friendlyServerLabel(next.serverUrl)}…`,1600);
     syncMobileWorkspacePeers();
     persist();render();
-    if(state.me.code)startMobileNetwork({registerIfMissing:false});
-    showToast(`已切至云端账户「${next.cloudNick||friendlyServerLabel(next.serverUrl)}」`);
+    if(state.me.code){
+      const switchEpoch=mobileNetEpoch;
+      mobileSwitchTimer=setTimeout(()=>{
+        mobileSwitchTimer=null;
+        if(switchEpoch!==mobileNetEpoch||state.activeWsId!==targetId)return;
+        startMobileNetwork({registerIfMissing:false});
+      },160);
+    }
   }
 }
 function promoteMobileFriendToLocal(fp){
@@ -1646,7 +1725,12 @@ function wireMobileNetHooks(){
     onCallSignal:(fp,d)=>window.CFWCall&&window.CFWCall.onSignal(fp,d),
     onServerState:()=>{
       const open=!!(MobileNet.signalWs&&MobileNet.signalWs.readyState===1&&MobileNet.relayWs&&MobileNet.relayWs.readyState===1);
-      if(open){window.__mobileNetError=false;clearMobileInitRetry();}
+      if(open){
+        window.__mobileNetError=false;
+        clearMobileInitRetry();
+        if(mobileConnectTimeoutTimer){clearTimeout(mobileConnectTimeoutTimer);mobileConnectTimeoutTimer=null;}
+        window.__mobileNetState={phase:'connected',wsId:state.activeWsId,message:'',graceUntil:0,since:Date.now()};
+      }
       updateHeader();
       syncMobileKeepAliveStatus();
     }
@@ -1693,6 +1777,14 @@ async function startMobileNetwork({registerIfMissing=false}={}){
   }
   try{
     window.__mobileNetError=false;
+    setMobileNetPhase('connecting',startWsId,`正在连接 ${friendlyServerLabel(startApi)}…`,1200);
+    if(mobileConnectTimeoutTimer)clearTimeout(mobileConnectTimeoutTimer);
+    mobileConnectTimeoutTimer=setTimeout(()=>{
+      mobileConnectTimeoutTimer=null;
+      if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
+      const wsOpen=!!(MobileNet.signalWs&&MobileNet.signalWs.readyState===1&&MobileNet.relayWs&&MobileNet.relayWs.readyState===1);
+      if(!wsOpen)setMobileNetPhase('timeout',startWsId,'服务器加载超时 · 点此重试',0);
+    },8500);
     const id=await MobileNet.ensureIdentity();
     if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
     state.me={...state.me,fp:id.fp,pub:id.pub,deviceId:id.deviceId};
@@ -1727,7 +1819,6 @@ async function startMobileNetwork({registerIfMissing=false}={}){
       const bootData=bootRes?await bootRes.json().catch(()=>null):null;
       if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
       if(bootRes&&bootRes.ok&&bootData&&bootData.ok)state.me.bootstrapped=true;
-      showToast('服务器原账号已重置，已自动重新接入');
     }
     syncCurrentServerRecord();
     const wss=ensureMobileWorkspaces();
@@ -1747,17 +1838,24 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     MobileNet.init({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name||'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
     clearMobileInitRetry();
     probeMobileServerHealth(startApi);
-    setTimeout(()=>flushAllMobileOutbox({force:true}),500);
+    if(mobileOutboxDelayTimer)clearTimeout(mobileOutboxDelayTimer);
+    mobileOutboxDelayTimer=setTimeout(()=>{
+      mobileOutboxDelayTimer=null;
+      if(epoch!==mobileNetEpoch||state.activeWsId!==cid)return;
+      flushAllMobileOutbox({force:true});
+    },500);
     restartMobileHeartbeat();
     syncMobileWorkspacePeers();
     restartMobilePresencePoll();
-    (async()=>{for(let attempt=1;attempt<=3;attempt++){if(epoch!==mobileNetEpoch)return;try{await syncOwnDeviceSessions();return}catch(error){if(attempt===3)showToast(`自有设备同步失败：${error.message}`,true);else await new Promise(r=>setTimeout(r,1500*attempt))}}})();
+    (async()=>{for(let attempt=1;attempt<=3;attempt++){if(epoch!==mobileNetEpoch||state.activeWsId!==cid)return;try{await syncOwnDeviceSessions();return}catch(error){if(epoch!==mobileNetEpoch||state.activeWsId!==cid||isSupersededError(error))return;if(attempt<3)await new Promise(r=>setTimeout(r,1500*attempt));}}})();
   }catch(error){
-    if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId)return;
+    if(mobileConnectTimeoutTimer){clearTimeout(mobileConnectTimeoutTimer);mobileConnectTimeoutTimer=null;}
+    // 切换服务器导致的中断完全静默，绝不激发假报错或弹窗
+    if(epoch!==mobileNetEpoch||state.activeWsId!==startWsId||isSupersededError(error))return;
     window.__mobileNetError=true;
-    updateHeader();
-    if(mobileInitRetryCount===0)showToast(`网络初始化失败：${formatNetworkError(error,startApi)}`,true);
-    // 切网（Wi-Fi -> 4G/5G）期间偶发握手失败后自动指数退避重试，绝不永久锁死在“已断开”
+    const isTo=isTimeoutError(error);
+    setMobileNetPhase(isTo?'timeout':'offline',startWsId,isTo?'服务器加载超时 · 点此重试':'暂时无法连通服务器 · 点此重试',0);
+    // 切网（Wi-Fi -> 4G/5G）期间偶发握手失败后自动指数退避重试，状态仅在页内横幅呈现，不弹红窗
     const delay=Math.min(20000,3000*(2**Math.min(mobileInitRetryCount,3)));
     mobileInitRetryCount++;
     if(mobileInitRetryTimer)clearTimeout(mobileInitRetryTimer);

@@ -18,17 +18,19 @@ console.log('PASS  [语法] 桌面端与移动端 6 个核心 JS 文件全部通
 
 // 1. 安卓原生壳持久化、后台保活、WebRTC 权限与通知守卫
 const manifest = fs.readFileSync('android/app/src/main/AndroidManifest.xml', 'utf8');
-for (const perm of ['CAMERA', 'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'POST_NOTIFICATIONS', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_REMOTE_MESSAGING', 'WAKE_LOCK', 'VIBRATE']) {
+for (const perm of ['CAMERA', 'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'POST_NOTIFICATIONS', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_REMOTE_MESSAGING', 'WAKE_LOCK', 'VIBRATE', 'RECEIVE_BOOT_COMPLETED']) {
   assert.ok(manifest.includes(`android.permission.${perm}`), `Manifest 缺少 ${perm}`);
 }
-assert.ok(manifest.includes('.KeepAliveService') && manifest.includes('android:launchMode="singleTask"'), 'Manifest 缺少 KeepAliveService 或 singleTask');
+assert.ok(manifest.includes('.KeepAliveService') && manifest.includes('.BootReceiver') && manifest.includes('android:launchMode="singleTask"'), 'Manifest 缺少 KeepAliveService / BootReceiver 或 singleTask');
 const java = fs.readFileSync('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java', 'utf8');
-for (const sym of ['public boolean vaultSet', 'public String vaultGet', 'public boolean vaultDelete', 'public boolean notify', 'public boolean notifyChat', 'moveTaskToBack(true)', 'onKeepAliveTick', 'setSystemBars', 'onPermissionRequest', 'setMediaPlaybackRequiresUserGesture(false)']) {
+for (const sym of ['public boolean vaultSet', 'public String vaultGet', 'public boolean vaultDelete', 'public boolean notify', 'public boolean notifyChat', 'moveTaskToBack(true)', 'onKeepAliveTick', 'setSystemBars', 'openOemBackgroundSettings', 'setBootAutoStartEnabled', 'onPermissionRequest', 'setMediaPlaybackRequiresUserGesture(false)']) {
   assert.ok(java.includes(sym), `MainActivity.java 缺少 ${sym}`);
 }
 const keepAliveJava = fs.readFileSync('android/app/src/main/java/com/chatforworld/mobile/KeepAliveService.java', 'utf8');
 assert.ok(keepAliveJava.includes('FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING') && keepAliveJava.includes('MainActivity.onKeepAliveTick'), 'KeepAliveService.java 缺少前台服务保活或心跳');
-console.log('PASS  [安卓原生壳] Keystore Vault、后台保活服务、高优通知深链与 WebRTC 权限桥接完备');
+const bootJava = fs.readFileSync('android/app/src/main/java/com/chatforworld/mobile/BootReceiver.java', 'utf8');
+assert.ok(bootJava.includes('ACTION_BOOT_COMPLETED') && bootJava.includes('KeepAliveService.start'), 'BootReceiver.java 缺少开机恢复保活逻辑');
+console.log('PASS  [安卓原生壳] Keystore Vault、全安卓后台保活与厂商白名单、高优通知深链与 WebRTC 权限桥接完备');
 
 // 2. 双端 P2P 音视频通话隐私硬闸门守卫（云端联系人禁 P2P 通话防暴露 IP）
 const dNet = fs.readFileSync('client/renderer/js/net.js', 'utf8');
@@ -45,10 +47,10 @@ console.log('PASS  [通话隐私闸门] 双端 call-* 信令与 sendCallSignal �
 // 3. 双端 QQ/TG 高频消息交互 + 语音消息 + 服务器能力自报 + 移动端原生持久化接入
 const dApp = fs.readFileSync('client/renderer/js/app.js', 'utf8');
 const mApp = fs.readFileSync('mobile/app.js', 'utf8');
-for (const sym of ['startDesktopCall', 'setDesktopReply', 'reactDesktopMsg', 'editDesktopMsg', 'toggleDesktopVoiceRecord', 'toggleDesktopChatSearch', 'probeDesktopServerCapabilities', "'msg-recall'", "'msg-edit'", "'msg-react'"]) {
+for (const sym of ['startDesktopCall', 'setDesktopReply', 'reactDesktopMsg', 'editDesktopMsg', 'toggleDesktopVoiceRecord', 'toggleDesktopChatSearch', 'probeDesktopServerCapabilities', 'abortDesktopWorkspaceInFlight', 'isDesktopSupersededError', "'WORKSPACE_SWITCHED'", "'msg-recall'", "'msg-edit'", "'msg-react'"]) {
   assert.ok(dApp.includes(sym), `Desktop app.js 缺少 ${sym}`);
 }
-for (const sym of ['mobileVaultRead', 'mobileVaultWrite', 'CfwNative.vaultGet', 'CfwNative.vaultSet', 'CfwNative.notify', 'toggleMobileVoiceRecord', 'call-voice', 'call-video', "'msg-recall'", "'msg-edit'", "'msg-react'", 'mob-reply']) {
+for (const sym of ['mobileVaultRead', 'mobileVaultWrite', 'CfwNative.vaultGet', 'CfwNative.vaultSet', 'CfwNative.notify', 'toggleMobileVoiceRecord', 'abortWorkspaceInFlight', 'isSupersededError', "'WORKSPACE_SWITCHED'", 'call-voice', 'call-video', "'msg-recall'", "'msg-edit'", "'msg-react'", 'mob-reply']) {
   assert.ok(mApp.includes(sym), `Mobile app.js 缺少 ${sym}`);
 }
 console.log('PASS  [双端 IM 交互] 音视频通话、引用回复、撤回/编辑、表情回应、语音消息、原生持久化与能力徽章全部接入');
