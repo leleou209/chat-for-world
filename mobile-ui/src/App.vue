@@ -125,10 +125,11 @@ const showGlobalTabbar = computed(() => isAuth.value && !isPhoneInChat.value && 
 
 watchEffect(() => {
   if (typeof document !== 'undefined') {
+    const isDark = uiStore.theme === 'deep' || uiStore.theme === 'graphite';
     document.body.classList.toggle('in-chat', isPhoneInChat.value);
-    document.documentElement.classList.toggle('dark', uiStore.theme === 'deep');
+    document.documentElement.classList.toggle('dark', isDark);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', uiStore.theme === 'deep' ? '#17212b' : '#ffffff');
+    if (meta) meta.setAttribute('content', uiStore.theme === 'graphite' ? '#181b1f' : (isDark ? '#17212b' : '#ffffff'));
   }
 });
 

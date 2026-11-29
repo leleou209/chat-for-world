@@ -98,6 +98,7 @@ CFW_PARENT_RANK = "1"
 CFW_PARENT_URL = "https://cfw-sg.47.79.233.21.sslip.io:5076"
 CFW_PUBLIC_URL = "https://cfw-mobile-gateway.pages.dev"
 CFW_MODULES = ""
+CFW_PLUGINS = "quota-guard,offline-mailbox,cloud-drive,media-relay,ai-bot"
 
 [env.production.triggers]
 crons = ["*/15 * * * *"]

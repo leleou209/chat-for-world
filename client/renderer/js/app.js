@@ -3465,13 +3465,134 @@ function setTab(t){
   if(t==='id')refreshDevices();
 }
 let zoom=Number(localStorage.getItem('cfw-zoom'))||100;
+const DESKTOP_THEMES={paper:'浅海 · 白昼',deep:'深海 · 夜航',forest:'翠林 · 青岚',sunset:'暖阳 · 琥珀',sakura:'樱落 · 微光',graphite:'极简 · 石墨'};
+const DESKTOP_WALLPAPERS=new Set(['wave','minimal','dots','aurora','dusk','custom']);
+const DESKTOP_AVATAR_PRESETS=['whale','hat','sprout','kite','scarf','hp'];
+
 function setTheme(t,{silent=false}={}){
-  const next=t==='deep'?'deep':'paper';
+  const next=Object.prototype.hasOwnProperty.call(DESKTOP_THEMES,t)?t:'paper';
   document.body.dataset.theme=next;
   try{localStorage.setItem('cfw-theme',next);}catch(e){}
   renderLook();
-  if(!silent)toast(next==='deep'?'已切换：深海 · 夜航':'已切换：浅海 · 白昼','ok');
+  if(!silent)toast('已切换风格：'+DESKTOP_THEMES[next],'ok');
 }
+function applyWallpaperToDom(){
+  const wp=localStorage.getItem('cfw-wallpaper')||'wave';
+  const safeWp=DESKTOP_WALLPAPERS.has(wp)?wp:'wave';
+  const customUrl=localStorage.getItem('cfw-wallpaper-custom')||'';
+  const dim=Number(localStorage.getItem('cfw-wallpaper-dim'));
+  const safeDim=Number.isFinite(dim)?Math.max(0,Math.min(65,dim)):22;
+  document.body.dataset.wallpaper=(safeWp==='custom'&&!customUrl)?'wave':safeWp;
+  document.documentElement.style.setProperty('--chat-bg-dim',(safeDim/100).toFixed(2));
+  if(customUrl&&safeMediaUrl(customUrl)){
+    document.documentElement.style.setProperty('--chat-custom-bg',`url("${customUrl.replace(/"/g,'')}")`);
+  }else{
+    document.documentElement.style.removeProperty('--chat-custom-bg');
+  }
+}
+function setWallpaper(wp,{silent=false}={}){
+  const next=DESKTOP_WALLPAPERS.has(wp)?wp:'wave';
+  if(next==='custom'&&!localStorage.getItem('cfw-wallpaper-custom')){
+    triggerCustomWallpaperUpload();
+    return;
+  }
+  try{localStorage.setItem('cfw-wallpaper',next);}catch(e){}
+  applyWallpaperToDom();
+  renderLook();
+  if(!silent)toast('聊天背景已更新（仅存本机）','ok');
+}
+function setWallpaperDim(v){
+  const n=Math.max(0,Math.min(65,Number(v)||0));
+  try{localStorage.setItem('cfw-wallpaper-dim',String(n));}catch(e){}
+  applyWallpaperToDom();
+}
+function triggerCustomWallpaperUpload(){
+  const inp=$('customWallpaperInput');if(inp){inp.value='';inp.click();}
+}
+function compressImageFileToDataUrl(file,{maxEdge=1440,square=false,quality=0.82}={}){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onerror=()=>reject(new Error('读取图片失败'));
+    reader.onload=()=>{
+      const img=new Image();
+      img.onerror=()=>reject(new Error('图片格式不支持'));
+      img.onload=()=>{
+        const c=document.createElement('canvas');
+        const ctx=c.getContext('2d');
+        if(square){
+          const side=Math.min(img.width,img.height);
+          const sx=Math.floor((img.width-side)/2);
+          const sy=Math.floor((img.height-side)/2);
+          const out=Math.min(maxEdge,side);
+          c.width=out;c.height=out;
+          ctx.drawImage(img,sx,sy,side,side,0,0,out,out);
+        }else{
+          const scale=Math.min(1,maxEdge/Math.max(img.width,img.height));
+          c.width=Math.max(1,Math.round(img.width*scale));
+          c.height=Math.max(1,Math.round(img.height*scale));
+          ctx.drawImage(img,0,0,c.width,c.height);
+        }
+        resolve(c.toDataURL('image/jpeg',quality));
+      };
+      img.src=reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+async function handleCustomWallpaperFile(input){
+  const file=input&&input.files&&input.files[0];if(!file)return;
+  try{
+    const dataUrl=await compressImageFileToDataUrl(file,{maxEdge:1440,square:false,quality:0.8});
+    localStorage.setItem('cfw-wallpaper-custom',dataUrl);
+    localStorage.setItem('cfw-wallpaper','custom');
+    applyWallpaperToDom();renderLook();
+    toast('已设置自定义聊天壁纸（仅存本机）','ok');
+  }catch(e){toast('设置自定义背景失败：'+(e.message||e),'err');}
+}
+function clearCustomWallpaper(){
+  try{localStorage.removeItem('cfw-wallpaper-custom');localStorage.setItem('cfw-wallpaper','wave');}catch(e){}
+  applyWallpaperToDom();renderLook();
+  toast('已恢复默认聊天背景','ok');
+}
+function triggerCustomAvatarUpload(){
+  const inp=$('customAvatarInput');if(inp){inp.value='';inp.click();}
+}
+async function handleCustomAvatarFile(input){
+  const file=input&&input.files&&input.files[0];if(!file||!me)return;
+  try{
+    const dataUrl=await compressImageFileToDataUrl(file,{maxEdge:256,square:true,quality:0.85});
+    const ws=activeWorkspace();
+    if(ws){
+      ws.space=ws.space||{avatar:'whale',sign:'',avatarImg:null,posts:[]};
+      ws.space.avatarImg=dataUrl;
+    }
+    me.space=me.space||{avatar:'whale',sign:'',avatarImg:null,posts:[]};
+    me.space.avatarImg=dataUrl;
+    persistState();renderLook();renderWorkspaceRail();
+    if($('meAv2'))setAvatar($('meAv2'),me.space);
+    if($('meAv3'))setAvatar($('meAv3'),me.space);
+    if($('chromeAcctAv'))setAvatar($('chromeAcctAv'),me.space,currentDisplayNick());
+    if(current)renderChat();
+    toast('已更新当前工作区自定义头像','ok');
+  }catch(e){toast('上传头像失败：'+(e.message||e),'err');}
+}
+function selectPresetAvatar(avId){
+  if(!me||!DESKTOP_AVATAR_PRESETS.includes(avId))return;
+  const ws=activeWorkspace();
+  if(ws){
+    ws.space=ws.space||{avatar:avId,sign:'',avatarImg:null,posts:[]};
+    ws.space.avatar=avId;ws.space.avatarImg=null;
+  }
+  me.space=me.space||{avatar:avId,sign:'',avatarImg:null,posts:[]};
+  me.space.avatar=avId;me.space.avatarImg=null;
+  persistState();renderLook();renderWorkspaceRail();
+  if($('meAv2'))setAvatar($('meAv2'),me.space);
+  if($('meAv3'))setAvatar($('meAv3'),me.space);
+  if($('chromeAcctAv'))setAvatar($('chromeAcctAv'),me.space,currentDisplayNick());
+  if(current)renderChat();
+  toast('已切换预设头像','ok');
+}
+function clearCustomAvatar(){selectPresetAvatar('whale');}
 function setZoom(z,{silent=false}={}){
   zoom=Number(z)||100;
   document.body.style.zoom=zoom/100;
@@ -3480,13 +3601,24 @@ function setZoom(z,{silent=false}={}){
 }
 try{
   const savedTheme=localStorage.getItem('cfw-theme');
-  if(savedTheme==='deep'||savedTheme==='paper')document.body.dataset.theme=savedTheme;
+  if(savedTheme&&Object.prototype.hasOwnProperty.call(DESKTOP_THEMES,savedTheme))document.body.dataset.theme=savedTheme;
+  applyWallpaperToDom();
   if(zoom&&zoom!==100)document.body.style.zoom=zoom/100;
 }catch(e){}
 function renderLook(){
   const t=document.body.dataset.theme||'paper';
+  const wp=document.body.dataset.wallpaper||'wave';
   document.querySelectorAll('.theme-card').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
+  document.querySelectorAll('.wp-card').forEach(el=>el.classList.toggle('sel',el.dataset.wp===wp));
   document.querySelectorAll('.zoom-btn').forEach(el=>el.classList.toggle('sel',+el.dataset.z===zoom));
+  const sl=$('wpDimSlider');if(sl)sl.value=String(Number(localStorage.getItem('cfw-wallpaper-dim'))||22);
+  const prev=$('settingsAvatarPreview');
+  if(prev&&me){prev.innerHTML=avatarHTML(me.space,currentDisplayNick());}
+  const pg=$('settingsAvatarPresets');
+  if(pg&&me){
+    const curAv=(me.space&&!me.space.avatarImg&&me.space.avatar)||'';
+    pg.innerHTML=DESKTOP_AVATAR_PRESETS.map(id=>`<button type="button" class="av-preset-btn ${curAv===id?'sel':''}" title="${id}" onclick="selectPresetAvatar('${id}')"><svg style="width:26px;height:26px;border-radius:50%" viewBox="0 0 96 96"><use href="#av-${id}"/></svg></button>`).join('');
+  }
 }
 function openCloudJoinModal(prefillUrl='',prefillName='',opts={}){
   // 铁律 3：新增/接入云端服务器表单必须空白独立，绝不预填 localNick！

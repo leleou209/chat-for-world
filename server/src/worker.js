@@ -17,6 +17,7 @@ import {
   maybeForwardClusterDelivery,
   getHealthTopologySummary
 } from './cluster-runtime.js';
+import { handlePlugins, getPublicPluginsManifest } from './plugin-host.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -1323,17 +1324,37 @@ export default {
       }
     });
 
-    // 节点能力自报：声明角色（center/worker）、外挂块及集群可调图拓扑容量摘要（向后兼容老客户端）。
+    // 节点能力自报：声明角色（center/worker）、外挂块、功能插件与集群可调图拓扑容量摘要（向后兼容老客户端）。
     if (path === '/health' && request.method === 'GET') {
       const caps = nodeCapabilities(env);
-      const topoSummary = await getHealthTopologySummary(env).catch(() => null);
+      const [topoSummary, pluginManifest] = await Promise.all([
+        getHealthTopologySummary(env).catch(() => null),
+        getPublicPluginsManifest(env).catch(() => null)
+      ]);
       if (topoSummary) {
         caps.topology = topoSummary;
         if (Number(topoSummary.effectiveCores) > Number(caps.cores || 1)) {
           caps.effectiveCores = topoSummary.effectiveCores;
         }
       }
+      if (pluginManifest && pluginManifest.ok) {
+        caps.platform = pluginManifest.platform;
+        caps.plugins = pluginManifest.enabledIds;
+        caps.yellowPlugins = pluginManifest.yellowPlugins;
+        caps.adapters = pluginManifest.adapters;
+        caps.modules = [...new Set([...(caps.modules || []), ...(pluginManifest.enabledIds || [])])];
+      }
       return json(caps, 200);
+    }
+
+    // 统一双底座功能插件入口（/plugins/* 业务件 + /admin/plugins* 中心热开关）
+    if (path.startsWith('/plugins/') || path === '/admin/plugins' || path.startsWith('/admin/plugins/')) {
+      return await handlePlugins(request, env, {
+        requireSessionAuth,
+        requireExternalAdmin,
+        recordAdminAudit,
+        handleRelayIce
+      });
     }
 
     // 集群内部控制与跨核严格树转发入口（Center 与纯 Worker 运作器均支持，严格 x-cluster-token 鉴权）

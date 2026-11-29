@@ -130,15 +130,90 @@
 
             <!-- 域 3：外观与通用 -->
             <section v-else-if="domain.id === 'appearance'" class="cfw-settings-domain">
-              <div class="cfw-section-title" style="margin:14px 2px 8px">{{ domain.title }}</div>
-              <div class="cfw-segmented" style="margin-bottom:12px">
-                <button class="cfw-seg-btn" :class="{ active: uiStore.theme === 'paper' }" type="button" data-action="set-theme" data-theme="paper" @click="setTheme('paper')">
-                  <Sun :size="15" /> 浅海 · 白昼
+              <div class="cfw-section-title" style="margin:14px 2px 8px">多样界面风格</div>
+              <div class="cfw-style-grid">
+                <button class="cfw-style-card" :class="{ active: uiStore.theme === 'paper' }" type="button" data-action="set-theme" data-theme="paper" @click="setTheme('paper')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#dceaf5,#2481cc)"></span>
+                  <span>浅海 · 白昼</span>
                 </button>
-                <button class="cfw-seg-btn" :class="{ active: uiStore.theme === 'deep' }" type="button" data-action="set-theme" data-theme="deep" @click="setTheme('deep')">
-                  <Moon :size="15" /> 深海 · 夜航
+                <button class="cfw-style-card" :class="{ active: uiStore.theme === 'deep' }" type="button" data-action="set-theme" data-theme="deep" @click="setTheme('deep')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#0e1621,#2b5278)"></span>
+                  <span>深海 · 夜航</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: uiStore.theme === 'forest' }" type="button" data-action="set-theme" data-theme="forest" @click="setTheme('forest')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#d7ede2,#16805a)"></span>
+                  <span>翠林 · 青岚</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: uiStore.theme === 'sunset' }" type="button" data-action="set-theme" data-theme="sunset" @click="setTheme('sunset')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#fce7d6,#d96b27)"></span>
+                  <span>暖阳 · 琥珀</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: uiStore.theme === 'sakura' }" type="button" data-action="set-theme" data-theme="sakura" @click="setTheme('sakura')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#fbe2ee,#c84b82)"></span>
+                  <span>樱落 · 微光</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: uiStore.theme === 'graphite' }" type="button" data-action="set-theme" data-theme="graphite" @click="setTheme('graphite')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#101214,#6373e8)"></span>
+                  <span>极简 · 石墨</span>
                 </button>
               </div>
+
+              <div class="cfw-section-title" style="margin:6px 2px 8px">聊天背景与自定义壁纸（仅存本机）</div>
+              <div class="cfw-style-grid">
+                <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'wave' }" type="button" @click="pickWallpaper('wave')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#dceaf5,#ddf0ec)"></span>
+                  <span>默认波纹</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'minimal' }" type="button" @click="pickWallpaper('minimal')">
+                  <span class="cfw-style-swatch" style="background:#eef2f7"></span>
+                  <span>极简纯色</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'dots' }" type="button" @click="pickWallpaper('dots')">
+                  <span class="cfw-style-swatch" style="background:radial-gradient(#64748b 1.2px,#f1f5f9 1.2px);background-size:6px 6px"></span>
+                  <span>星点网格</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'aurora' }" type="button" @click="pickWallpaper('aurora')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(135deg,#0f2027,#2c5364)"></span>
+                  <span>极光流光</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'dusk' }" type="button" @click="pickWallpaper('dusk')">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#fbd3e9,#f9e2c8,#cfe2f3)"></span>
+                  <span>暮色云霞</span>
+                </button>
+                <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'custom' }" type="button" @click="openMobileWallpaperPicker">
+                  <span class="cfw-style-swatch" style="background:linear-gradient(135deg,#38bdf8,#818cf8)"></span>
+                  <span>自定义图片</span>
+                </button>
+              </div>
+              <input ref="mobileWpInputRef" type="file" accept="image/*" style="display:none" @change="onMobileWallpaperPicked" />
+              <div class="cfw-inset-list" style="margin-bottom:10px">
+                <div class="cfw-setting-row">
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:13.5px">背景柔暗度（{{ mobileWallpaper.dim }}%）</div>
+                    <input type="range" min="0" max="65" :value="mobileWallpaper.dim" style="width:100%" @input="onMobileWpDim($event.target.value)" />
+                  </div>
+                  <button v-if="mobileWallpaper.hasCustom" class="cfw-btn sm" type="button" @click="resetMobileWallpaper">重置</button>
+                </div>
+              </div>
+
+              <div class="cfw-section-title" style="margin:6px 2px 8px">当前工作区自定义头像（与其它账户隔离）</div>
+              <div class="cfw-inset-list" style="margin-bottom:10px">
+                <div class="cfw-setting-row">
+                  <span class="cfw-avatar sm" style="flex:none">
+                    <img v-if="mobileCustomAvatar" :src="mobileCustomAvatar" alt="自定义头像" />
+                    <img v-else src="assets/mascot-whale-hero.jpg" alt="默认头像" />
+                  </span>
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14px">自定义头像</div>
+                    <div class="cfw-row-sub" style="font-size:12px">自动居中裁切为正方形，仅作用于当前工作区</div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex:none">
+                    <button class="cfw-btn primary sm" type="button" @click="openMobileAvatarPicker">选图</button>
+                    <button v-if="mobileCustomAvatar" class="cfw-btn sm" type="button" @click="resetMobileAvatar">恢复</button>
+                  </div>
+                </div>
+              </div>
+              <input ref="mobileAvInputRef" type="file" accept="image/*" style="display:none" @change="onMobileAvatarPicked" />
 
               <!-- 后台保活与消息提醒优化（Android 原生 + 移动通用） -->
               <div class="cfw-section-title" style="margin:6px 2px 8px">后台保活与消息提醒</div>
@@ -1597,7 +1672,94 @@ function maskedCred(code) {
   const s = String(code || '');
   return s.length > 4 ? `${s.slice(0, 4)}-••••-••••` : '••••-••••-••••';
 }
-function setTheme(t) { eng()?.applyMobileTheme(t); }
+function setTheme(t) { eng()?.applyMobileTheme(t); bumpUI(); }
+
+const mobileWpInputRef = ref(null);
+const mobileAvInputRef = ref(null);
+const mobileWallpaper = computed(() => {
+  void uiStore.tick;
+  return eng()?.getMobileWallpaper?.() || { id: 'wave', hasCustom: false, dim: 22 };
+});
+const mobileCustomAvatar = computed(() => {
+  void uiStore.tick;
+  return eng()?.getMobileWorkspaceAvatar?.() || '';
+});
+function pickWallpaper(id) {
+  eng()?.applyMobileWallpaper?.(id);
+  bumpUI();
+}
+function onMobileWpDim(val) {
+  eng()?.setMobileWallpaperDim?.(val);
+  bumpUI();
+}
+function openMobileWallpaperPicker() {
+  if (mobileWpInputRef.value) {
+    mobileWpInputRef.value.value = '';
+    mobileWpInputRef.value.click();
+  }
+}
+function openMobileAvatarPicker() {
+  if (mobileAvInputRef.value) {
+    mobileAvInputRef.value.value = '';
+    mobileAvInputRef.value.click();
+  }
+}
+function compressPickedImg(file, { maxEdge = 1280, square = false, quality = 0.8 } = {}) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('图片格式不支持'));
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        const ctx = c.getContext('2d');
+        if (square) {
+          const side = Math.min(img.width, img.height);
+          const sx = Math.floor((img.width - side) / 2);
+          const sy = Math.floor((img.height - side) / 2);
+          const out = Math.min(maxEdge, side);
+          c.width = out; c.height = out;
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, out, out);
+        } else {
+          const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+          c.width = Math.max(1, Math.round(img.width * scale));
+          c.height = Math.max(1, Math.round(img.height * scale));
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+        }
+        resolve(c.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+async function onMobileWallpaperPicked(ev) {
+  const file = ev?.target?.files?.[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressPickedImg(file, { maxEdge: 1280, square: false, quality: 0.78 });
+    eng()?.setMobileCustomWallpaper?.(dataUrl);
+    bumpUI();
+  } catch (e) { eng()?.showToast?.('设置自定义背景失败', true); }
+}
+function resetMobileWallpaper() {
+  eng()?.clearMobileCustomWallpaper?.();
+  bumpUI();
+}
+async function onMobileAvatarPicked(ev) {
+  const file = ev?.target?.files?.[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressPickedImg(file, { maxEdge: 256, square: true, quality: 0.85 });
+    eng()?.setMobileWorkspaceAvatar?.(dataUrl);
+    bumpUI();
+  } catch (e) { eng()?.showToast?.('上传头像失败', true); }
+}
+function resetMobileAvatar() {
+  eng()?.clearMobileWorkspaceAvatar?.();
+  bumpUI();
+}
 
 const notifyPrefs = computed(() => {
   void uiStore.tick;

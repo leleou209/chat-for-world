@@ -81,6 +81,140 @@ body[data-theme="deep"] {
   --tg-seg-active: #243447;
 }
 
+/* 扩展主题风格：翠林青岚 / 暖阳琥珀 / 樱落微光 / 极简石墨 */
+body[data-theme="forest"] {
+  color-scheme: light;
+  --tg-accent: #16805a;
+  --tg-accent-hover: #116848;
+  --tg-accent-soft: rgba(22, 128, 90, 0.12);
+  --tg-accent-ink: #116848;
+  --tg-bg: #eef5f0;
+  --tg-surface: #ffffff;
+  --tg-surface-soft: #e7f0ea;
+  --tg-pinned-bg: #f3f9f5;
+  --tg-selected-row: #dcf1e7;
+  --tg-chat-canvas: linear-gradient(145deg, #d7ede2 0%, #ecf6f0 48%, #d8eae3 100%);
+  --tg-bubble-sent: #16805a;
+  --tg-bubble-sent-grad: linear-gradient(180deg, #22a073 0%, #16805a 100%);
+}
+body[data-theme="sunset"] {
+  color-scheme: light;
+  --tg-accent: #d96b27;
+  --tg-accent-hover: #ba5518;
+  --tg-accent-soft: rgba(217, 107, 39, 0.13);
+  --tg-accent-ink: #ba5518;
+  --tg-bg: #faf3ec;
+  --tg-surface: #ffffff;
+  --tg-surface-soft: #f5eae0;
+  --tg-pinned-bg: #fdf7f2;
+  --tg-selected-row: #fce9d9;
+  --tg-chat-canvas: linear-gradient(145deg, #fce7d6 0%, #fff5ec 48%, #fbe4d8 100%);
+  --tg-bubble-sent: #d96b27;
+  --tg-bubble-sent-grad: linear-gradient(180deg, #ec823d 0%, #d96b27 100%);
+}
+body[data-theme="sakura"] {
+  color-scheme: light;
+  --tg-accent: #c84b82;
+  --tg-accent-hover: #a9376a;
+  --tg-accent-soft: rgba(200, 75, 130, 0.12);
+  --tg-accent-ink: #a9376a;
+  --tg-bg: #faf1f5;
+  --tg-surface: #ffffff;
+  --tg-surface-soft: #f6e7ee;
+  --tg-pinned-bg: #fdf5f9;
+  --tg-selected-row: #fce4ef;
+  --tg-chat-canvas: linear-gradient(145deg, #fbe2ee 0%, #fff5f9 48%, #f6e3f4 100%);
+  --tg-bubble-sent: #c84b82;
+  --tg-bubble-sent-grad: linear-gradient(180deg, #df6299 0%, #c84b82 100%);
+}
+body[data-theme="graphite"] {
+  color-scheme: dark;
+  --tg-accent: #7c8cf8;
+  --tg-accent-hover: #6373e8;
+  --tg-accent-soft: rgba(124, 140, 248, 0.18);
+  --tg-accent-ink: #a5b4fc;
+  --tg-bg: #101214;
+  --tg-surface: #181b1f;
+  --tg-surface-soft: #23282e;
+  --tg-surface-elevated: #1e2228;
+  --tg-bar-bg: rgba(24, 27, 31, 0.92);
+  --tg-ink: #f1f5f9;
+  --tg-muted: #94a3b8;
+  --tg-sep: rgba(255, 255, 255, 0.08);
+  --tg-pinned-bg: #1c2026;
+  --tg-selected-row: #232836;
+  --tg-chat-canvas: #101214;
+  --tg-pattern-opacity: 0.05;
+  --tg-bubble-sent: #4f5cc7;
+  --tg-bubble-sent-grad: linear-gradient(135deg, #6373e8 0%, #4652b8 100%);
+  --tg-bubble-sent-ink: #ffffff;
+  --tg-bubble-sent-meta: rgba(224, 231, 255, 0.84);
+  --tg-bubble-recv: #1e2228;
+  --tg-bubble-recv-ink: #f1f5f9;
+  --tg-bubble-recv-meta: #94a3b8;
+  --tg-date-pill: rgba(24, 27, 31, 0.85);
+  --tg-seg-track: rgba(0, 0, 0, 0.45);
+  --tg-seg-active: #272c34;
+}
+
+/* 多种聊天背景 + 自定义图片壁纸 */
+body[data-wallpaper="minimal"] .cfw-chat-wrap::before { opacity: 0 !important; }
+body[data-wallpaper="dots"] .cfw-chat-wrap::before {
+  opacity: 0.4 !important;
+  background-image: radial-gradient(rgba(100, 116, 139, 0.28) 1.3px, transparent 1.3px) !important;
+  background-size: 20px 20px !important;
+}
+body[data-wallpaper="aurora"] .cfw-chat-wrap {
+  background: linear-gradient(135deg, #0f2027 0%, #203a43 48%, #2c5364 100%) !important;
+}
+body[data-wallpaper="aurora"] .cfw-chat-wrap::before {
+  opacity: 1 !important;
+  background-image: radial-gradient(circle at 20% 25%, rgba(56, 189, 248, 0.25), transparent 46%), radial-gradient(circle at 80% 78%, rgba(52, 211, 153, 0.22), transparent 50%) !important;
+  background-size: cover !important;
+}
+body[data-wallpaper="dusk"] .cfw-chat-wrap {
+  background: linear-gradient(145deg, #fbd3e9 0%, #f9e2c8 48%, #cfe2f3 100%) !important;
+}
+body[data-wallpaper="dusk"] .cfw-chat-wrap::before { opacity: 0 !important; }
+body[data-wallpaper="custom"] .cfw-chat-wrap {
+  background-image: linear-gradient(rgba(10, 16, 28, var(--tg-chat-bg-dim, 0.22)), rgba(10, 16, 28, var(--tg-chat-bg-dim, 0.22))), var(--tg-chat-custom-bg, var(--tg-chat-canvas)) !important;
+  background-size: cover !important;
+  background-position: center !important;
+}
+body[data-wallpaper="custom"] .cfw-chat-wrap::before { opacity: 0 !important; }
+
+.cfw-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.cfw-style-card {
+  border: 1.5px solid var(--tg-sep);
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  border-radius: 12px;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cfw-style-card.active {
+  border-color: var(--tg-accent);
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent-ink);
+}
+.cfw-style-swatch {
+  width: 34px;
+  height: 20px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 
 html, body, #f7-app-root, #cfw-app {

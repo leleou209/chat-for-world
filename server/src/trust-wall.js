@@ -23,6 +23,8 @@ const MAX_PUBLIC_SUMMARY_HOPS = 2;
 // 降分黄色敏感功能件：含云端记忆/离线暂存/历史留存的服务器不可免审自动绿通，须经稳定性检测与大服管理员审批
 export const YELLOW_PLUGINS = new Set([
   'offline-mailbox',
+  'cloud-drive',
+  'ai-bot',
   'cloud-memory',
   'cloud-storage',
   'history-archive',

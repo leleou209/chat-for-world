@@ -48,6 +48,7 @@ const env = {
   CFW_NODE_ID: process.env.CFW_NODE_ID || 'linux-unit',
   CFW_ROLE: process.env.CFW_ROLE || 'center',
   CFW_MODULES: process.env.CFW_MODULES || (process.env.CFW_ROLE === 'worker' ? '' : 'center,federation'),
+  CFW_PLUGINS: process.env.CFW_PLUGINS || '',
   CFW_UNIT_TYPE: process.env.CFW_UNIT_TYPE || (INIT_CORES > 1 ? `linux-${INIT_CORES}core` : 'linux-solo'),
   CFW_CORES: process.env.CFW_CORES || String(INIT_CORES || os.cpus().length || 1),
   CFW_SELF_RANK: process.env.CFW_SELF_RANK || '1',
@@ -60,7 +61,46 @@ const env = {
   CFW_NODE_NAME: process.env.CFW_NODE_NAME || '',
   TURN_URLS: process.env.TURN_URLS || persistedSecrets.TURN_URLS || '',
   TURN_SECRET: process.env.TURN_SECRET || persistedSecrets.TURN_SECRET || '',
-  TURN_ICE_JSON: process.env.TURN_ICE_JSON || ''
+  TURN_ICE_JSON: process.env.TURN_ICE_JSON || '',
+  CF_CALLS_TURN_TOKEN_ID: process.env.CF_CALLS_TURN_TOKEN_ID || '',
+  CF_CALLS_TURN_API_TOKEN: process.env.CF_CALLS_TURN_API_TOKEN || '',
+  AI_API_URL: process.env.AI_API_URL || '',
+  AI_API_KEY: process.env.AI_API_KEY || '',
+  AI_MODEL: process.env.AI_MODEL || ''
+};
+
+// Linux 底座本地磁盘加密 Blob 适配器（注入给 plugin-host.js，保持 worker.js 零 Node 静态依赖以兼容 Cloudflare）
+const BLOB_DIR = path.join(DATA_DIR, 'plugin-blobs');
+fs.mkdirSync(BLOB_DIR, { recursive: true });
+function safeBlobPaths(key) {
+  const clean = String(key || '').replace(/[^a-zA-Z0-9._/-]/g, '_').replace(/\.\.+/g, '_');
+  const dataPath = path.join(BLOB_DIR, clean + '.blob');
+  const metaPath = path.join(BLOB_DIR, clean + '.meta.json');
+  return { dataPath, metaPath };
+}
+env.__LINUX_BLOB_STORE = {
+  async put(key, dataB64, meta = {}) {
+    const { dataPath, metaPath } = safeBlobPaths(key);
+    fs.mkdirSync(path.dirname(dataPath), { recursive: true });
+    fs.writeFileSync(dataPath, String(dataB64 || ''), { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(metaPath, JSON.stringify(meta || {}), { encoding: 'utf8', mode: 0o600 });
+    return { ok: true, backend: 'linux-disk' };
+  },
+  async get(key) {
+    const { dataPath, metaPath } = safeBlobPaths(key);
+    if (!fs.existsSync(dataPath)) return null;
+    const dataB64 = fs.readFileSync(dataPath, 'utf8');
+    let meta = {};
+    try { if (fs.existsSync(metaPath)) meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch {}
+    return { dataB64, meta };
+  },
+  async delete(key) {
+    const { dataPath, metaPath } = safeBlobPaths(key);
+    let removed = false;
+    try { if (fs.existsSync(dataPath)) { fs.unlinkSync(dataPath); removed = true; } } catch {}
+    try { if (fs.existsSync(metaPath)) { fs.unlinkSync(metaPath); removed = true; } } catch {}
+    return removed;
+  }
 };
 
 const namespaces = [

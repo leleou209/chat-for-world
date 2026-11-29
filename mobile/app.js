@@ -1,21 +1,113 @@
 const API_KEY='cfw-mobile-api';
 const THEME_KEY='cfw-mobile-theme';
-function getMobileTheme(){return localStorage.getItem(THEME_KEY)==='deep'?'deep':'paper'}
+const WALLPAPER_KEY='cfw-mobile-wallpaper';
+const WALLPAPER_CUSTOM_KEY='cfw-mobile-wallpaper-custom';
+const WALLPAPER_DIM_KEY='cfw-mobile-wallpaper-dim';
+const MOBILE_THEMES={
+  paper:{label:'浅海 · 白昼',dark:false,meta:'#f2f5f9',top:'#f4f8fb',nav:'#ffffff'},
+  deep:{label:'深海 · 夜航',dark:true,meta:'#0b1220',top:'#0e1726',nav:'#0b1220'},
+  forest:{label:'翠林 · 青岚',dark:false,meta:'#eef5f0',top:'#eef5f0',nav:'#ffffff'},
+  sunset:{label:'暖阳 · 琥珀',dark:false,meta:'#faf3ec',top:'#faf3ec',nav:'#ffffff'},
+  sakura:{label:'樱落 · 微光',dark:false,meta:'#faf1f5',top:'#faf1f5',nav:'#ffffff'},
+  graphite:{label:'极简 · 石墨',dark:true,meta:'#101214',top:'#181b1f',nav:'#101214'}
+};
+const MOBILE_WALLPAPERS=new Set(['wave','minimal','dots','aurora','dusk','custom']);
+function getMobileTheme(){
+  const raw=localStorage.getItem(THEME_KEY)||'paper';
+  return Object.prototype.hasOwnProperty.call(MOBILE_THEMES,raw)?raw:'paper';
+}
 function notifyF7(reason){if(typeof window.__cfwF7Sync==='function')window.__cfwF7Sync(reason||'sync');}
 function applyMobileTheme(theme,{silent=false}={}){
-  const next=theme==='deep'?'deep':'paper';
+  const next=Object.prototype.hasOwnProperty.call(MOBILE_THEMES,theme)?theme:'paper';
+  const cfg=MOBILE_THEMES[next];
   localStorage.setItem(THEME_KEY,next);
   document.body.dataset.theme=next;
+  document.documentElement.classList.toggle('dark',cfg.dark);
   const meta=document.querySelector('meta[name="theme-color"]');
-  if(meta)meta.setAttribute('content',next==='deep'?'#0b1220':'#f2f5f9');
+  if(meta)meta.setAttribute('content',cfg.meta);
   try{
     if(window.CfwNative&&typeof window.CfwNative.setSystemBars==='function'){
-      window.CfwNative.setSystemBars(next!=='deep',next==='deep'?'#0e1726':'#f4f8fb',next==='deep'?'#0b1220':'#ffffff');
+      window.CfwNative.setSystemBars(!cfg.dark,cfg.top,cfg.nav);
     }
   }catch(e){}
   document.querySelectorAll('[data-action="set-theme"]').forEach(el=>el.classList.toggle('active',el.dataset.theme===next));
   notifyF7('theme');
-  if(!silent)showToast(next==='deep'?'已切换：深海 · 夜航':'已切换：浅海 · 白昼');
+  if(!silent)showToast('已切换风格：'+cfg.label);
+}
+function getMobileWallpaper(){
+  const raw=localStorage.getItem(WALLPAPER_KEY)||'wave';
+  const custom=localStorage.getItem(WALLPAPER_CUSTOM_KEY)||'';
+  const dimRaw=Number(localStorage.getItem(WALLPAPER_DIM_KEY));
+  const dim=Number.isFinite(dimRaw)?Math.max(0,Math.min(65,dimRaw)):22;
+  return {
+    id:MOBILE_WALLPAPERS.has(raw)?((raw==='custom'&&!custom)?'wave':raw):'wave',
+    hasCustom:!!custom,
+    dim
+  };
+}
+function applyMobileWallpaper(wp,{silent=false}={}){
+  const next=MOBILE_WALLPAPERS.has(wp)?wp:getMobileWallpaper().id;
+  const custom=localStorage.getItem(WALLPAPER_CUSTOM_KEY)||'';
+  const finalWp=(next==='custom'&&!custom)?'wave':next;
+  try{localStorage.setItem(WALLPAPER_KEY,finalWp);}catch(e){}
+  const dimRaw=Number(localStorage.getItem(WALLPAPER_DIM_KEY));
+  const dim=Number.isFinite(dimRaw)?Math.max(0,Math.min(65,dimRaw)):22;
+  document.body.dataset.wallpaper=finalWp;
+  document.documentElement.style.setProperty('--tg-chat-bg-dim',(dim/100).toFixed(2));
+  if(custom&&/^data:image\/[a-z0-9.+-]+;base64,/i.test(custom)){
+    document.documentElement.style.setProperty('--tg-chat-custom-bg',`url("${custom.replace(/"/g,'')}")`);
+  }else{
+    document.documentElement.style.removeProperty('--tg-chat-custom-bg');
+  }
+  notifyF7('wallpaper');
+  if(!silent)showToast('聊天背景已更新（仅存本机）');
+}
+function setMobileWallpaperDim(val){
+  const n=Math.max(0,Math.min(65,Number(val)||0));
+  try{localStorage.setItem(WALLPAPER_DIM_KEY,String(n));}catch(e){}
+  applyMobileWallpaper(getMobileWallpaper().id,{silent:true});
+}
+function setMobileCustomWallpaper(dataUrl){
+  if(!dataUrl||!/^data:image\/[a-z0-9.+-]+;base64,/i.test(String(dataUrl)))return showToast('图片格式不支持',true);
+  try{
+    localStorage.setItem(WALLPAPER_CUSTOM_KEY,String(dataUrl));
+    localStorage.setItem(WALLPAPER_KEY,'custom');
+  }catch(e){return showToast('背景图片过大，保存失败',true);}
+  applyMobileWallpaper('custom',{silent:true});
+  showToast('已应用自定义聊天背景（仅存本机）');
+}
+function clearMobileCustomWallpaper(){
+  try{localStorage.removeItem(WALLPAPER_CUSTOM_KEY);localStorage.setItem(WALLPAPER_KEY,'wave');}catch(e){}
+  applyMobileWallpaper('wave',{silent:true});
+  showToast('已恢复默认聊天背景');
+}
+function getMobileWorkspaceAvatar(){
+  try{
+    const wss=ensureMobileWorkspaces();
+    const cur=wss&&wss[state.activeWsId];
+    return (cur&&cur.space&&cur.space.avatarImg)||(state.space&&state.space.avatarImg)||'';
+  }catch(e){return '';}
+}
+function setMobileWorkspaceAvatar(dataUrl){
+  if(!dataUrl||!/^data:image\/[a-z0-9.+-]+;base64,/i.test(String(dataUrl)))return showToast('头像图片格式不支持',true);
+  const wss=ensureMobileWorkspaces();
+  const cur=wss&&wss[state.activeWsId];
+  if(cur){
+    cur.space=cur.space||{sign:'',posts:[]};
+    cur.space.avatarImg=String(dataUrl);
+  }
+  state.space=state.space||{sign:'',posts:[]};
+  state.space.avatarImg=String(dataUrl);
+  persist();notifyF7('avatar');
+  showToast('已更新当前工作区自定义头像');
+}
+function clearMobileWorkspaceAvatar(){
+  const wss=ensureMobileWorkspaces();
+  const cur=wss&&wss[state.activeWsId];
+  if(cur&&cur.space)cur.space.avatarImg='';
+  if(state.space)state.space.avatarImg='';
+  persist();notifyF7('avatar');
+  showToast('已恢复默认头像');
 }
 const NOTIFY_PREFS_KEY='cfw-mobile-notify-prefs-v1';
 const DEFAULT_NOTIFY_PREFS={notifyEnabled:true,notifyPreview:true,notifySound:true,notifyVibrate:true,keepAliveEnabled:true};
@@ -3760,6 +3852,8 @@ window.CFWEngine={
   state,DEFAULT_API,SINGAPORE_API,mascot,activeAccountId,
   getApi:()=>API,
   ensureMobileWorkspaces,friendlyServerLabel,normServerKey,getMobileTheme,applyMobileTheme,
+  getMobileWallpaper,applyMobileWallpaper,setMobileWallpaperDim,setMobileCustomWallpaper,clearMobileCustomWallpaper,
+  getMobileWorkspaceAvatar,setMobileWorkspaceAvatar,clearMobileWorkspaceAvatar,
   getMobileNotifyPrefs,setMobileNotifyPref,getAndroidSystemStatus,syncMobileKeepAliveStatus,mobileHaptic,
   getMobileTrustWall,fetchMobileTrustWall,findMobileBlacklistedEntry,reportMobileTrustSighting,submitMobileTrustWarning,
   formatDateDivider,classifyMobileFile,fileWorkspaceTag,displayRouteId,mobileAttachmentThumbnailData,
@@ -3951,6 +4045,7 @@ window.__cfwNativeLifecycle=function(phase){
 window.__cfwNativeStatusChanged=function(){notifyF7('native-status');};
 setTimeout(()=>{
   applyMobileTheme(getMobileTheme(),{silent:true});
+  applyMobileWallpaper(getMobileWallpaper().id,{silent:true});
   syncMobileKeepAliveStatus();
   if(window.CfwNative&&typeof window.CfwNative.consumePendingChatId==='function'){
     const pending=window.CfwNative.consumePendingChatId();

@@ -432,7 +432,7 @@
       </div>
       <div class="set-body">
         <div class="set-pane" id="sp-look">
-          <label>主题色调</label>
+          <label>多样界面风格</label>
           <div class="theme-row">
             <div class="theme-card" data-t="paper" onclick="setTheme('paper')">
               <span class="sw" style="background:linear-gradient(145deg,#dceaf5,#ddf0ec)"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#2481cc"></span></span>
@@ -442,8 +442,55 @@
               <span class="sw" style="background:#0e1621"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#2b5278"></span></span>
               <span>深海 · 夜航</span>
             </div>
+            <div class="theme-card" data-t="forest" onclick="setTheme('forest')">
+              <span class="sw" style="background:linear-gradient(145deg,#d7ede2,#ecf6f0)"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#16805a"></span></span>
+              <span>翠林 · 青岚</span>
+            </div>
+            <div class="theme-card" data-t="sunset" onclick="setTheme('sunset')">
+              <span class="sw" style="background:linear-gradient(145deg,#fce7d6,#fff5ec)"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#d96b27"></span></span>
+              <span>暖阳 · 琥珀</span>
+            </div>
+            <div class="theme-card" data-t="sakura" onclick="setTheme('sakura')">
+              <span class="sw" style="background:linear-gradient(145deg,#fbe2ee,#fff5f9)"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#c84b82"></span></span>
+              <span>樱落 · 微光</span>
+            </div>
+            <div class="theme-card" data-t="graphite" onclick="setTheme('graphite')">
+              <span class="sw" style="background:#101214"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#6373e8"></span></span>
+              <span>极简 · 石墨</span>
+            </div>
           </div>
-          <label style="margin-top:16px">界面缩放</label>
+
+          <label style="margin-top:14px">聊天背景与自定义壁纸（仅存本机，不上传云端）</label>
+          <div class="wp-row">
+            <button type="button" class="wp-card" data-wp="wave" onclick="setWallpaper('wave')"><span class="wp-sw" style="background:linear-gradient(145deg,#dceaf5,#ddf0ec)"></span>默认波纹</button>
+            <button type="button" class="wp-card" data-wp="minimal" onclick="setWallpaper('minimal')"><span class="wp-sw" style="background:#eef2f7"></span>极简纯色</button>
+            <button type="button" class="wp-card" data-wp="dots" onclick="setWallpaper('dots')"><span class="wp-sw" style="background:radial-gradient(#64748b 1.2px,#f1f5f9 1.2px);background-size:6px 6px"></span>星点网格</button>
+            <button type="button" class="wp-card" data-wp="aurora" onclick="setWallpaper('aurora')"><span class="wp-sw" style="background:linear-gradient(135deg,#0f2027,#2c5364)"></span>极光流光</button>
+            <button type="button" class="wp-card" data-wp="dusk" onclick="setWallpaper('dusk')"><span class="wp-sw" style="background:linear-gradient(145deg,#fbd3e9,#f9e2c8,#cfe2f3)"></span>暮色云霞</button>
+            <button type="button" class="wp-card" data-wp="custom" onclick="triggerCustomWallpaperUpload()"><span class="wp-sw" style="background:linear-gradient(135deg,#38bdf8,#818cf8)"></span>自定义图片</button>
+          </div>
+          <input type="file" id="customWallpaperInput" accept="image/*" class="hidden" onchange="handleCustomWallpaperFile(this)">
+          <div id="customWallpaperCtrl" style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--muted)">
+            <span>背景柔暗度</span>
+            <input type="range" id="wpDimSlider" min="0" max="65" value="22" style="flex:1;padding:0;border:0;background:transparent" oninput="setWallpaperDim(this.value)">
+            <button type="button" class="btn-mini" onclick="triggerCustomWallpaperUpload()">换图</button>
+            <button type="button" class="btn-mini" onclick="clearCustomWallpaper()">重置</button>
+          </div>
+
+          <label style="margin-top:14px">当前工作区自定义头像（与其它账户严格隔离）</label>
+          <div class="av-custom-row">
+            <div class="av-custom-preview" id="settingsAvatarPreview"></div>
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn-mini" onclick="triggerCustomAvatarUpload()">上传自定义头像</button>
+                <button type="button" class="btn-mini" onclick="clearCustomAvatar()">恢复默认</button>
+              </div>
+              <div class="av-preset-grid" id="settingsAvatarPresets"></div>
+            </div>
+          </div>
+          <input type="file" id="customAvatarInput" accept="image/*" class="hidden" onchange="handleCustomAvatarFile(this)">
+
+          <label style="margin-top:14px">界面缩放</label>
           <div class="zoom-row">
             <button class="zoom-btn" data-z="90" onclick="setZoom(90)">90%</button>
             <button class="zoom-btn" data-z="100" onclick="setZoom(100)">100%</button>

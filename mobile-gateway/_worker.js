@@ -14,7 +14,7 @@ export default {
   async fetch(request, env) {
     const origin = String(env.CFW_ORIGIN || DEFAULT_ORIGIN).replace(/\/$/, '');
     const incoming = new URL(request.url);
-    const apiPath = /^\/(health|registry|signal|relay|trust|federation|cluster)(\/|$)/.test(incoming.pathname);
+    const apiPath = /^\/(health|registry|signal|relay|trust|federation|cluster|plugins)(\/|$)/.test(incoming.pathname);
     if (apiPath && request.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,

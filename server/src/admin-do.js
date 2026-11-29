@@ -64,6 +64,21 @@ export class AdminDO {
         await this.state.storage.put('topology:state', body.state);
         return j({ ok: true });
       }
+      if (sub === '/plugin/state' && request.method === 'GET') {
+        const ns = String(url.searchParams.get('ns') || 'registry').trim().replace(/[^a-z0-9._-]/gi, '').slice(0, 48);
+        if (!ns) return j({ ok: false, error: 'ns required' }, 400);
+        const val = await this.state.storage.get('plugin:' + ns);
+        return j({ ok: true, ns, state: val || null });
+      }
+      if (sub === '/plugin/state' && request.method === 'POST') {
+        const body = await request.json().catch(() => null);
+        const ns = String(body && body.ns || '').trim().replace(/[^a-z0-9._-]/gi, '').slice(0, 48);
+        if (!ns || !body || typeof body.state !== 'object' || body.state === null) {
+          return j({ ok: false, error: 'ns and state object required' }, 400);
+        }
+        await this.state.storage.put('plugin:' + ns, body.state);
+        return j({ ok: true, ns });
+      }
       if (sub === '/federation/state' && request.method === 'GET') {
         const fed = await this.state.storage.get('fed:state');
         return j({ ok: true, state: fed || null });
