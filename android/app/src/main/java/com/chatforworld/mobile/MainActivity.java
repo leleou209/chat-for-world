@@ -76,6 +76,8 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
+import org.json.JSONObject;
+
 public final class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final int MEDIA_PERMISSION_REQUEST = 1002;
@@ -95,6 +97,7 @@ public final class MainActivity extends Activity {
     private static final int CALL_NOTIFY_ID = 2999;
     private static final AtomicInteger NOTIFY_ID = new AtomicInteger(2000);
     private static final Set<Integer> ACTIVE_MSG_NOTIFY_IDS = Collections.synchronizedSet(new HashSet<>());
+    private static final NativeTransportManager TRANSPORT_MANAGER = new NativeTransportManager();
     private static volatile WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
     private static volatile boolean currentlyInForeground = false;
 
@@ -112,6 +115,8 @@ public final class MainActivity extends Activity {
     }
 
     public static void onKeepAliveTick() {
+        // Drive native TLS+WebSocket heartbeats directly on background executor before waking WebView
+        TRANSPORT_MANAGER.heartbeatAll();
         MainActivity inst = activeInstance.get();
         if (inst == null || inst.isFinishing() || inst.isDestroyed()) return;
         WebView wv = inst.webView;
@@ -130,9 +135,14 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().setFlags(
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
 
         webView = new WebView(this);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         final boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        NativeWsClient.setAllowEmulatorLoopback(debuggable);
         if (debuggable) {
             WebView.setWebContentsDebuggingEnabled(true);
         }
@@ -208,7 +218,12 @@ public final class MainActivity extends Activity {
 
             @Override
             public boolean onConsoleMessage(ConsoleMessage message) {
-                Log.d("CfwWeb", message.message() + " @" + message.lineNumber());
+                String msg = message == null ? "" : String.valueOf(message.message());
+                if (msg.contains("[CFW-WS]")) {
+                    Log.i("CfwWeb", msg + " @" + message.lineNumber());
+                } else {
+                    Log.d("CfwWeb", msg + " @" + message.lineNumber());
+                }
                 return true;
             }
 
@@ -243,6 +258,8 @@ public final class MainActivity extends Activity {
             }
         });
         // Use a secure virtual origin so the page can call the HTTPS Worker normally.
+        // 清理 WebView HTTP 缓存（不影响 localStorage/IndexedDB/Keystore 保险库），确保每次覆盖安装后立刻加载最新 APK 资产
+        try { webView.clearCache(true); } catch (Exception ignored) {}
         webView.loadUrl("https://" + APP_ASSET_HOST + "/assets/index.html");
         setContentView(webView);
     }
@@ -792,6 +809,8 @@ public final class MainActivity extends Activity {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     if ("msg".equals(kind)) {
                         v.vibrate(VibrationEffect.createWaveform(new long[]{0, 28, 60, 28}, new int[]{0, 120, 0, 150}, -1));
+                    } else if ("send".equals(kind)) {
+                        v.vibrate(VibrationEffect.createOneShot(10, 70));
                     } else if ("longpress".equals(kind)) {
                         v.vibrate(VibrationEffect.createOneShot(22, 140));
                     } else if ("error".equals(kind)) {
@@ -800,7 +819,7 @@ public final class MainActivity extends Activity {
                         v.vibrate(VibrationEffect.createOneShot(12, 85));
                     }
                 } else {
-                    v.vibrate("msg".equals(kind) ? 45 : 15);
+                    v.vibrate("msg".equals(kind) ? 45 : ("send".equals(kind) ? 10 : 15));
                 }
             } catch (Exception ignored) {}
         }
@@ -884,6 +903,59 @@ public final class MainActivity extends Activity {
             }
         }
 
+        @JavascriptInterface
+        public boolean wsSupported() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean wsOpen(String connId, String url) {
+            if (!NativeTransportManager.isValidConnId(connId) || !NativeWsClient.isValidUrl(url)) {
+                Log.i("CfwNative", "wsOpen rejected validId=" + NativeTransportManager.isValidConnId(connId)
+                        + " url=" + NativeWsClient.redactUrl(url));
+                return false;
+            }
+            Log.i("CfwNative", "wsOpen id=" + connId + " url=" + NativeWsClient.redactUrl(url));
+            return TRANSPORT_MANAGER.open(connId, url, new NativeTransportManager.Listener() {
+                @Override
+                public void onOpen(String id) {
+                    Log.i("CfwNative", "ws open id=" + id);
+                    activity.dispatchNativeWsEvent(id, "open", "");
+                }
+
+                @Override
+                public void onMessage(String id, String text) {
+                    activity.dispatchNativeWsEvent(id, "message", text == null ? "" : text);
+                }
+
+                @Override
+                public void onClose(String id, int code, String reason) {
+                    String safeReason = reason == null ? "" : reason;
+                    Log.i("CfwNative", "ws close id=" + id + " code=" + code + " reason=" + NativeWsClient.redactUrl(safeReason));
+                    String closeJson = "{\"code\":" + code + ",\"reason\":" + JSONObject.quote(safeReason) + "}";
+                    activity.dispatchNativeWsEvent(id, "close", closeJson);
+                }
+
+                @Override
+                public void onError(String id, String errorMsg) {
+                    String safeErr = errorMsg == null ? "" : errorMsg;
+                    Log.i("CfwNative", "ws error id=" + id + " err=" + NativeWsClient.redactUrl(safeErr));
+                    activity.dispatchNativeWsEvent(id, "error", safeErr);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean wsSend(String connId, String text) {
+            return TRANSPORT_MANAGER.send(connId, text);
+        }
+
+        @JavascriptInterface
+        public void wsClose(String connId, int code, String reason) {
+            Log.i("CfwNative", "wsClose id=" + connId + " code=" + code);
+            TRANSPORT_MANAGER.close(connId, code, reason);
+        }
+
         private SecretKey getOrCreateKey() throws Exception {
             return getOrCreateKey(KEYSTORE_ALIAS);
         }
@@ -903,6 +975,26 @@ public final class MainActivity extends Activity {
                     .build());
             return generator.generateKey();
         }
+    }
+
+    private void dispatchNativeWsEvent(String connId, String eventType, String payloadUtf8) {
+        if (isFinishing() || isDestroyed()) return;
+        WebView wv = this.webView;
+        if (wv == null) return;
+        if (!NativeTransportManager.isValidConnId(connId)) return;
+        final String payloadB64 = (payloadUtf8 == null || payloadUtf8.isEmpty())
+                ? ""
+                : Base64.encodeToString(payloadUtf8.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        final String script = "window.__cfwNativeWsEvent && window.__cfwNativeWsEvent('"
+                + connId + "', '" + eventType + "', '" + payloadB64 + "')";
+        wv.post(() -> {
+            WebView activeWv = this.webView;
+            if (activeWv != null && !isFinishing() && !isDestroyed()) {
+                try {
+                    activeWv.evaluateJavascript(script, null);
+                } catch (Exception ignored) {}
+            }
+        });
     }
 
     private static int chatNotifyId(String chatId) {
@@ -1062,7 +1154,7 @@ public final class MainActivity extends Activity {
                         null);
             }, 180);
         }
-        notifyNetworkChanged();
+        notifyNetworkChanged(false);
     }
 
     @Override
@@ -1154,6 +1246,7 @@ public final class MainActivity extends Activity {
         }
         lastReportedOnline = online;
         lastReportedTransport = transport;
+        Log.i("CfwNative", "netChanged online=" + online + " transport=" + transport + " force=" + force);
         final String script = "window.MobileNet && window.MobileNet.onNativeNetworkChanged && window.MobileNet.onNativeNetworkChanged({online:"
                 + online + ",transport:'" + transport + "'})";
         webView.post(() -> webView.evaluateJavascript(script, null));
@@ -1242,6 +1335,9 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         currentlyInForeground = false;
         KeepAliveService.stop(this);
+        if (activeInstance.get() == this) {
+            TRANSPORT_MANAGER.closeAll();
+        }
         unregisterNetworkCallback();
         try {
             AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);

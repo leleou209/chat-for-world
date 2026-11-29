@@ -36,9 +36,10 @@
     </div>
   </Transition>
 
-  <!-- 主弹窗 / Bottom Sheet 层 -->
-  <div id="modalRoot" v-show="!!modal" class="cfw-backdrop" :class="{ hidden: !modal }" @click.self="close">
-    <div v-if="modal" class="cfw-sheet cfw-anim-slide" role="dialog" aria-modal="true">
+  <!-- 主弹窗 / Bottom Sheet 层（Telegram 级弹簧滑入 + 背景虚化过渡，保留 #modalRoot.hidden 供 E2E 门禁检测） -->
+  <div id="modalRoot" class="cfw-backdrop cfw-modal-backdrop" :class="{ hidden: !modal, open: !!modal }" @click.self="close">
+    <Transition name="sheet-panel">
+      <div v-if="modal" class="cfw-sheet" role="dialog" aria-modal="true">
       <div class="cfw-sheet-handle"></div>
 
         <!-- 1. 统一设置中枢（严格三大权威域：云端服务器管理 / 本地数据与安全 / 外观与通用） -->
@@ -1273,7 +1274,8 @@
           <div v-else style="text-align:center;padding:12px;color:var(--tg-muted);font-size:12.5px;margin-bottom:12px">还没有建立联系人连接</div>
           <button class="cfw-btn primary full" type="button" @click="resumeNet">重新连接</button>
         </template>
-    </div>
+      </div>
+    </Transition>
   </div>
 
   <!-- 应用内非阻塞 Confirm / Prompt 轻弹窗（叠加在常规弹窗之上，不破坏底层状态） -->

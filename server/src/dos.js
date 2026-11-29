@@ -103,7 +103,7 @@ function registryRateRule(sub) {
 // 才能在换规则当天就发现「现网每个账号都连不上」。
 // nickKey 导出给 NickIndexDO 复用：昵称归一形必须有且只有一份定义，否则「账号侧认为同名的两个昵称」
 // 与「锁侧认为不同的两个昵称」就成了两套真值——建构 104 那类第二接缝的数据层翻版。
-export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey, ONLINE_MS };
+export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey, ONLINE_MS, DEVICE_ID_RE };
 
 // Durable Objects 的 storage.list 默认每页只返回 1000 个键。任何需要遍历全量的路径必须显式带游标翻页，
 // 否则会在第 1000 条之后静默少处理——管理员据此得出“已清理全部”的结论是错的。
@@ -1286,6 +1286,72 @@ class RouterDO {
     }
     return j({ ok: true, dryRun: dryRun !== false, cutoff, matched, deleted });
   }
+  validateWsUpgrade({ code, deviceId = '', clientIp = 'unknown' } = {}) {
+    if (!code) return j({ ok: false, error: 'code required' }, 400);
+    const dev = String(deviceId || '').trim();
+    if (dev && !DEVICE_ID_RE.test(dev)) return j({ ok: false, error: 'invalid device identity' }, 400);
+    const wsLimit = consumeRate(this.rateBuckets, `ip:${clientIp}|code:${code}|ws`, 20);
+    if (!wsLimit.ok) return rateLimited('/ws', wsLimit.retryAfter);
+    return null;
+  }
+  async attachWebSocket(ws, { code, deviceId = '', clientIp = 'unknown', mux = false } = {}) {
+    const dev = String(deviceId || '').trim();
+    const key = this.socketKey(code, dev);
+    const previous = this.sockets.get(key);
+    const wasOnline = this.isCodeOnline(code);
+    // /ws 已由 worker.js 的 requireSessionAuth 完成认证；同 code|deviceId 重连时直接干净顶替旧连接，
+    // 避免半开旧连接造成 90s 409 自锁。
+    const entry = { ws, code: String(code), key, lastSeen: Date.now(), watching: new Set(), clientIp };
+    this.sockets.set(key, entry);
+    if (previous) {
+      this.unwatch(previous);
+      try { previous.ws.close(1000, 'replaced'); } catch (e) { /* 已断开 */ }
+    }
+    ws.accept();
+    ws.addEventListener('close', () => this.cleanup(key, entry));
+    ws.addEventListener('message', ev => {
+      this.touch(entry);
+      const raw = ev && typeof ev.data === 'string' ? ev.data : '';
+      if (!raw) return;
+      let msg = null;
+      try { msg = JSON.parse(raw); } catch { /* non-JSON message */ }
+      if (msg && typeof msg === 'object') {
+        if (msg.t === 'ping' || (msg.data && msg.data.t === 'ping')) {
+          try {
+            const pongData = mux ? { t: 'pong', ts: Date.now(), mux: true } : { t: 'pong', ts: Date.now() };
+            entry.ws.send(JSON.stringify({ from: '__server__', data: pongData }));
+          } catch (e) { /* close event will remove stale socket */ }
+          return;
+        }
+        if (msg.t === 'watch' && Array.isArray(msg.codes)) {
+          this.handleWatch(entry, msg.codes);
+          return;
+        }
+      }
+      if (raw.includes('"ping"') || raw.trim() === 'ping') {
+        try {
+          const pongData = mux ? { t: 'pong', ts: Date.now(), mux: true } : { t: 'pong', ts: Date.now() };
+          entry.ws.send(JSON.stringify({ from: '__server__', data: pongData }));
+        } catch (e) { /* close event will remove stale socket */ }
+      }
+    });
+    ws.addEventListener('pong', () => this.touch(entry));
+    if (!this.isLive(entry)) {
+      this.cleanup(key, entry);
+      return { ok: false, closed: true, entry };
+    }
+    if (!wasOnline) this.notifyPresence(code, true);
+    this.keepSocketsAlive();
+    if (this.keepOffline) {
+      const pend = await this.flushPending(code);
+      for (const env2 of pend) {
+        try { ws.send(JSON.stringify(env2)); } catch (e) { /* ignore */ }
+      }
+    }
+    const helloData = mux ? { t: 'hello', router: this.name, mux: true } : { t: 'hello', router: this.name };
+    try { ws.send(JSON.stringify({ from: '__server__', data: helloData })); } catch (e) { /* ignore */ }
+    return { ok: true, closed: false, entry };
+  }
   async fetch(request) {
     const url = new URL(request.url);
     const sub = url.pathname.replace(/^\/(signal|relay)/, '') || '/';
@@ -1311,63 +1377,13 @@ class RouterDO {
       }
       if (sub === '/ws') {
         const code = this.codeFromUrl(url);
-        if (!code) return j({ ok: false, error: 'code required' }, 400);
         const deviceId = String(url.searchParams.get('deviceId') || '').trim();
-        if (deviceId && !DEVICE_ID_RE.test(deviceId)) return j({ ok: false, error: 'invalid device identity' }, 400);
-        const wsLimit = consumeRate(this.rateBuckets, `ip:${clientAddress(request)}|code:${code}|ws`, 20);
-        if (!wsLimit.ok) return rateLimited('/ws', wsLimit.retryAfter);
+        const clientIp = clientAddress(request);
+        const rejected = this.validateWsUpgrade({ code, deviceId, clientIp });
+        if (rejected) return rejected;
         const pair = new WebSocketPair();
-        const key = this.socketKey(code, deviceId);
-        const previous = this.sockets.get(key);
-        const wasOnline = this.isCodeOnline(code);
-        // /ws 已由 worker.js 的 requireSessionAuth 完成认证；同 code|deviceId 重连时直接干净顶替旧连接，
-        // 避免半开旧连接造成 90s 409 自锁。
-        const entry = { ws: pair[1], code: String(code), key, lastSeen: Date.now(), watching: new Set() };
-        this.sockets.set(key, entry);
-        if (previous) {
-          this.unwatch(previous);
-          try { previous.ws.close(1000, 'replaced'); } catch (e) { /* 已断开 */ }
-        }
-        pair[1].accept();
-        pair[1].addEventListener('close', () => this.cleanup(key, entry));
-        pair[1].addEventListener('message', ev => {
-          this.touch(entry);
-          const raw = ev && typeof ev.data === 'string' ? ev.data : '';
-          if (!raw) return;
-          let msg = null;
-          try { msg = JSON.parse(raw); } catch { /* non-JSON message */ }
-          if (msg && typeof msg === 'object') {
-            if (msg.t === 'ping' || (msg.data && msg.data.t === 'ping')) {
-              try {
-                entry.ws.send(JSON.stringify({ from: '__server__', data: { t: 'pong', ts: Date.now() } }));
-              } catch (e) { /* close event will remove stale socket */ }
-              return;
-            }
-            if (msg.t === 'watch' && Array.isArray(msg.codes)) {
-              this.handleWatch(entry, msg.codes);
-              return;
-            }
-          }
-          if (raw.includes('"ping"') || raw.trim() === 'ping') {
-            try {
-              entry.ws.send(JSON.stringify({ from: '__server__', data: { t: 'pong', ts: Date.now() } }));
-            } catch (e) { /* close event will remove stale socket */ }
-          }
-        });
-        pair[1].addEventListener('pong', () => this.touch(entry));
-        if (!this.isLive(entry)) {
-          this.cleanup(key, entry);
-          return new Response(null, { status: 101, webSocket: pair[0] });
-        }
-        if (!wasOnline) this.notifyPresence(code, true);
-        this.keepSocketsAlive();
-        if (this.keepOffline) {
-          const pend = await this.flushPending(code);
-          for (const env2 of pend) {
-            try { pair[1].send(JSON.stringify(env2)); } catch (e) { /* ignore */ }
-          }
-        }
-        try { pair[1].send(JSON.stringify({ from: '__server__', data: { t: 'hello', router: this.name } })); } catch (e) { /* ignore */ }
+        const mux = request.headers.get('x-cfw-internal-mux') === '1';
+        await this.attachWebSocket(pair[1], { code, deviceId, clientIp, mux });
         return new Response(null, { status: 101, webSocket: pair[0] });
       }
       if (sub === '/send' && request.method === 'POST') {

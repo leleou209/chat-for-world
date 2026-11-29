@@ -48,25 +48,29 @@
       </button>
     </header>
 
-    <!-- 精简一键重连网络条（手机端进入会话详情后仍可见连接状态与一键重连） -->
-    <button
-      v-if="netBanner"
-      class="cfw-net-strip"
-      :class="netBanner.kind"
-      type="button"
-      @click="tapReconnect"
-    >
-      <WifiOff v-if="netBanner.kind !== 'connecting'" :size="14" style="flex:none" />
-      <RefreshCw v-else :size="14" class="cfw-spin" style="flex:none" />
-      <span>{{ netBanner.text }}</span>
-    </button>
+    <!-- 精简一键重连网络条（手机端进入会话详情后仍可见连接状态与一键重连，顺滑进退场） -->
+    <Transition name="net-strip-slide">
+      <button
+        v-if="netBanner"
+        class="cfw-net-strip"
+        :class="netBanner.kind"
+        type="button"
+        @click="tapReconnect"
+      >
+        <WifiOff v-if="netBanner.kind !== 'connecting'" :size="14" style="flex:none" />
+        <RefreshCw v-else :size="14" class="cfw-spin" style="flex:none" />
+        <span>{{ netBanner.text }}</span>
+      </button>
+    </Transition>
 
     <!-- 待发队列提示条（已连网且当前会话有待补发消息时展示） -->
-    <div v-else-if="queuedCount > 0" class="cfw-outbox-strip">
-      <Clock :size="14" style="flex:none" />
-      <span class="cfw-ellipsis" style="flex:1">{{ queuedCount }} 条消息待发出（对方上线后自动补发）</span>
-      <button class="cfw-outbox-retry-btn" type="button" @click="retryOutbox">重试</button>
-    </div>
+    <Transition name="net-strip-slide">
+      <div v-if="!netBanner && queuedCount > 0" class="cfw-outbox-strip">
+        <Clock :size="14" style="flex:none" />
+        <span class="cfw-ellipsis" style="flex:1">{{ queuedCount }} 条消息待发出（对方上线后自动补发）</span>
+        <button class="cfw-outbox-retry-btn" type="button" @click="retryOutbox">重试</button>
+      </div>
+    </Transition>
 
     <!-- TOFU 公钥异常变更安全阻断条（防魔改服 MITM） -->
     <div v-if="activeFriend && activeFriend.pubAlert" class="cfw-inline-action-strip danger">
@@ -110,7 +114,7 @@
             v-else
             class="cfw-msg-row message"
             :class="[
-              { me: item.m.who === 'me', 'group-cont': item.samePrev },
+              { me: item.m.who === 'me', 'group-cont': item.samePrev, 'cfw-msg-new': newMsgKeys.has(item.key) },
               'pos-' + item.pos
             ]"
           >
@@ -514,9 +518,21 @@ const netBanner = computed(() => {
   if (ns.wsId === state.value.activeWsId && ns.phase === 'timeout') {
     return { kind: 'disconnected', text: ns.message || '服务器加载超时 · 点此重试' };
   }
+  // 任一条通道仍在 OPEN 或刚断线 9.5 秒内静默自动重连时不弹刺眼红色断线条，避免 OEM 双 Wi-Fi 切换闪烁
+  const anyAlive = !!(net && (net.signalWs?.readyState === 1 || net.relayWs?.readyState === 1));
+  if (anyAlive) return null;
+  const lastActivity = Math.max(net?._lastActivityAt || 0, net?.signalWs?._cfwLastPongAt || 0, net?.relayWs?._cfwLastPongAt || 0, net?.signalWs?._cfwOpenedAt || 0, net?.relayWs?._cfwOpenedAt || 0);
+  const sinceActivity = lastActivity > 0 ? (Date.now() - lastActivity) : Infinity;
+  const isExplicitSwitch = ns.wsId === state.value.activeWsId && ns.phase === 'switching';
+  if (!isExplicitSwitch && sinceActivity < 2500) {
+    return null;
+  }
   const connecting = !!(net && (net.signalWs?.readyState === 0 || net.relayWs?.readyState === 0));
   if (inGrace || connecting || (ns.wsId === state.value.activeWsId && (ns.phase === 'switching' || ns.phase === 'connecting'))) {
     return { kind: 'connecting', text: (ns.wsId === state.value.activeWsId && ns.message) || '正在连接云端服务器…' };
+  }
+  if (sinceActivity < 9500) {
+    return { kind: 'connecting', text: '正在自动重连云端服务器…' };
   }
   return { kind: 'disconnected', text: (ns.wsId === state.value.activeWsId && ns.message) || '云端连接已断开 · 点此一键重连' };
 });
@@ -575,6 +591,22 @@ watch(
 const isNearBottom = ref(true);
 const showScrollBottom = ref(false);
 const unreadBelow = ref(0);
+const newMsgKeys = ref(new Set());
+const newMsgTimers = new Map();
+
+function markNewMessageKey(key) {
+  if (!key) return;
+  const next = new Set(newMsgKeys.value);
+  next.add(key);
+  newMsgKeys.value = next;
+  if (newMsgTimers.has(key)) clearTimeout(newMsgTimers.get(key));
+  newMsgTimers.set(key, setTimeout(() => {
+    newMsgTimers.delete(key);
+    const cleaned = new Set(newMsgKeys.value);
+    cleaned.delete(key);
+    newMsgKeys.value = cleaned;
+  }, 420));
+}
 
 function onMsgScroll() {
   const el = msgListEl.value;
@@ -609,6 +641,9 @@ watch(
     const prevFid = prev ? prev[0] : null;
     const prevLen = prev ? prev[1] : 0;
     if (fid !== prevFid) {
+      newMsgTimers.forEach(t => clearTimeout(t));
+      newMsgTimers.clear();
+      newMsgKeys.value = new Set();
       unreadBelow.value = 0;
       isNearBottom.value = true;
       showScrollBottom.value = false;
@@ -617,6 +652,10 @@ watch(
       return;
     }
     if (len > prevLen) {
+      const msgs = fid ? (state.value.sessions?.[fid]?.messages || []) : [];
+      for (let i = Math.max(0, prevLen); i < msgs.length; i++) {
+        markNewMessageKey('m:' + (msgs[i]?.mid || i));
+      }
       if (who === 'me' || isNearBottom.value) {
         await nextTick();
         scrollToBottom(false);
@@ -667,6 +706,8 @@ onBeforeUnmount(() => {
     clearInterval(voiceTimer);
     voiceTimer = null;
   }
+  newMsgTimers.forEach(t => clearTimeout(t));
+  newMsgTimers.clear();
 });
 
 function displayName(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }
@@ -761,9 +802,18 @@ function onMsgInput(ev) {
   saveDraft(state.value.activeWsId || 'local', activeFriend.value?.id, draftText.value);
   if (ev.target.value.trim()) eng()?.sendTyping();
 }
+function triggerSendHaptic() {
+  try {
+    const prefs = eng()?.getMobileNotifyPrefs?.();
+    if (prefs && prefs.notifyVibrate === false) return;
+    window.__cfwLastSendHapticAt = Date.now();
+    window.CfwNative?.haptic?.('send');
+  } catch {}
+}
 function onSend(ev) {
   const inp = document.getElementById('messageInput');
   if (inp && !inp.value && draftText.value) inp.value = draftText.value;
+  if ((inp?.value || draftText.value || '').trim()) triggerSendHaptic();
   eng()?.sendMessage(ev);
   draftText.value = '';
   if (activeFriend.value?.id) delete uiStore.drafts[draftKey(state.value.activeWsId || 'local', activeFriend.value.id)];
@@ -784,8 +834,8 @@ function insertEmoji(em) {
   });
   eng()?.sendTyping();
 }
-function sendWhaleSticker(id) { eng()?.sendMobileSticker(id); }
-function sendCustomSticker(id) { eng()?.sendMobileCustomSticker(id); }
+function sendWhaleSticker(id) { triggerSendHaptic(); eng()?.sendMobileSticker(id); }
+function sendCustomSticker(id) { triggerSendHaptic(); eng()?.sendMobileCustomSticker(id); }
 function addCustomSticker() { document.getElementById('mobileStickerInput')?.click(); }
 function delCustomSticker(id) {
   window.CFWStickers?.removeCustom(id);

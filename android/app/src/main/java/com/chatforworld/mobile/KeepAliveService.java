@@ -18,7 +18,9 @@ import android.util.Log;
 /**
  * 轻量前台保活服务：
  * 1. 提升进程优先级，避免退到后台或息屏后被 Android Cached Apps Freezer 瞬间冻结。
- * 2. 通过原生主线程 Handler 每 22 秒唤醒一次 WebView 发送轻量心跳/检测断线，绕过 Chromium 后台定时器节流。
+ * 2. 通过原生主线程 Handler 每 22 秒触发一次 MainActivity.onKeepAliveTick()：
+ *    优先直接驱动原生 Java TLS/WebSocket 通道发送心跳（即使息屏或 WebView 挂起也持续保活），
+ *    随后辅助唤醒 WebView 进行上层状态检查，绕过 Chromium 后台定时器节流。
  * 3. 用户从最近任务主动划掉应用时在 onTaskRemoved 中体面退出，不流氓驻留。
  */
 public final class KeepAliveService extends Service {

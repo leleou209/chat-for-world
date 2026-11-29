@@ -2,7 +2,23 @@
 /* ================= 预填数据（vc=加好友验证码；id 仅服务器内部使用，不出现在 UI） ================= */
 const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev'; // 正式服集群 Worker
 const OFFICIAL={name:'官方服务',url:DEFAULT_API};
-const SINGAPORE_SERVER={name:'新加坡 3 核',url:'https://cfw-sg.47.79.233.21.sslip.io:5076'};
+const LEGACY_SINGAPORE_URL='https://cfw-sg.47.79.233.21.sslip.io:5076';
+const SINGAPORE_SERVER={name:'新加坡 3 核',url:'https://cfw-sg.47.79.233.21.sslip.io'};
+function rewriteLegacySgUrl(u){
+  if(typeof u!=='string'||!u)return u;
+  return u.replace(/https?:\/\/cfw-sg\.47\.79\.233\.21\.sslip\.io:5076(?=\/|$)/ig,SINGAPORE_SERVER.url);
+}
+function rewriteLegacySgWsId(id){
+  if(typeof id!=='string'||!id)return id;
+  return id.replace(/cfw-sg\.47\.79\.233\.21\.sslip\.io:5076/ig,'cfw-sg.47.79.233.21.sslip.io');
+}
+function friendlyServerLabel(url){
+  const u=normalizeApi(url).toLowerCase();
+  if(!u)return '云端服务';
+  if(u===normalizeApi(OFFICIAL.url).toLowerCase())return OFFICIAL.name;
+  if(u.includes('cfw-sg.47.79.233.21.sslip.io'))return SINGAPORE_SERVER.name;
+  return String(url||'').replace(/^https?:\/\//i,'').replace(/\/.*$/,'').slice(0,22)||'云端服务';
+}
 const SAFE_REACTIONS=new Set(['👍','❤️','😂','🎉','😮','🙏','🔥','👏']);
 let API=DEFAULT_API;
 let __promptResolver=null;
@@ -75,7 +91,7 @@ function loadDesktopTrustWall(){
         const now=Date.now();
         return {
           authority:parsed.authority||null,
-          servers:Array.isArray(parsed.servers)&&parsed.servers.length?parsed.servers:DESK_OFFICIAL_SEED_SERVERS.slice(),
+          servers:Array.isArray(parsed.servers)&&parsed.servers.length?parsed.servers.map(s=>s&&s.endpoint?Object.assign({},s,{endpoint:rewriteLegacySgUrl(s.endpoint)}):s):DESK_OFFICIAL_SEED_SERVERS.slice(),
           blacklist:Array.isArray(parsed.blacklist)?parsed.blacklist.filter(b=>b&&Number(b.expiresAt||0)>now):[],
           updatedAt:Number(parsed.updatedAt)||0
         };
@@ -694,6 +710,17 @@ function wireDesktopNetHooks(){
   NET.hooks.onSpace=netOnSpace;
   NET.hooks.onSpaceReq=netOnSpaceReq;
   NET.hooks.onCallSignal=(fp,d)=>{ if(window.CFWCall)window.CFWCall.onSignal(fp,d); };
+  NET.hooks.onReconnect=()=>{
+    flushAllOutbox();
+    refreshPeerPresenceNow().catch(()=>{});
+    try{
+      if(window.MobilePlugins&&typeof window.MobilePlugins.pullOfflineMailbox==='function'){
+        Promise.resolve(window.MobilePlugins.pullOfflineMailbox()).catch(()=>{});
+      }else if(window.CFWPlugins&&typeof window.CFWPlugins.pullOfflineMailbox==='function'){
+        Promise.resolve(window.CFWPlugins.pullOfflineMailbox()).catch(()=>{});
+      }
+    }catch(e){}
+  };
   NET.hooks.onServerState=()=>{
     const wsOpen=!!(NET.signalWs&&NET.signalWs.readyState===WebSocket.OPEN&&NET.relayWs&&NET.relayWs.readyState===WebSocket.OPEN);
     if(wsOpen){
@@ -984,7 +1011,8 @@ function finalizeDesktopLocalPromotion(fp,{peerLocalNick=null,sendReplyExchange=
     promoted.originServerUrl=(cloudWs&&cloudWs.serverUrl)||f.serverUrl||API;
     promoted.originCode=(cloudWs&&cloudWs.code)||me.code||null;
   }
-  if(window.NET&&NET.setPeerP2PAllowed){
+  // 隐私硬边界：仅当当前活跃工作区为 local 时才启用 P2P，云端工作区严禁触发 ICE 暴露本机 IP
+  if(st&&st.activeId==='local'&&window.NET&&NET.setPeerP2PAllowed){
     NET.setPeerP2PAllowed(fp,true);
     NET.connectPeer(fp);
   }
@@ -4128,8 +4156,115 @@ function seed(){
       '<div class="fm">路由号：' + (info.code || '纯本地账户（未连云端）') +
       ' · 加密存储：' + (info.encrypted ? 'safeStorage ✓' : '明文回退（无 DPAPI）') + '</div>';
     // 铁律 5：只要本地存档里有有效身份（含纯本地无 code 账户），直接恢复全部工作区并进入主界面
+    function migrateLegacySgPort(saved){
+      let changed=false;
+      if(!saved||typeof saved!=='object')return false;
+      const fixFriends=(list)=>{
+        if(!Array.isArray(list))return;
+        list.forEach(f=>{
+          if(!f||typeof f!=='object')return;
+          if(f.serverUrl){const n=rewriteLegacySgUrl(f.serverUrl);if(n!==f.serverUrl){f.serverUrl=n;changed=true;}}
+          if(f.originServerUrl){const n=rewriteLegacySgUrl(f.originServerUrl);if(n!==f.originServerUrl){f.originServerUrl=n;changed=true;}}
+        });
+      };
+      const mergeWs=(target,legacy)=>{
+        if(!target||!legacy)return;
+        if(!target.code&&legacy.code)target.code=legacy.code;
+        if(!target.credentialCode&&legacy.credentialCode)target.credentialCode=legacy.credentialCode;
+        if(!target.cloudNick&&legacy.cloudNick)target.cloudNick=legacy.cloudNick;
+        if(!target.vc&&legacy.vc)target.vc=legacy.vc;
+        if(!target.bootstrapped&&legacy.bootstrapped)target.bootstrapped=legacy.bootstrapped;
+        if(!target.avatar&&legacy.avatar)target.avatar=legacy.avatar;
+        if(legacy.space&&typeof legacy.space==='object'){
+          target.space=target.space||{avatar:'whale',sign:'',posts:[]};
+          if(!target.space.sign&&legacy.space.sign)target.space.sign=legacy.space.sign;
+          if(!target.space.avatar&&legacy.space.avatar)target.space.avatar=legacy.space.avatar;
+          if(!target.space.avatarImg&&legacy.space.avatarImg)target.space.avatarImg=legacy.space.avatarImg;
+          if(Array.isArray(legacy.space.posts)&&legacy.space.posts.length){
+            const ids=new Set((target.space.posts||[]).map(p=>p&&p.id).filter(Boolean));
+            target.space.posts=(target.space.posts||[]).concat(legacy.space.posts.filter(p=>p&&(!p.id||!ids.has(p.id))));
+          }
+        }
+        if(Array.isArray(legacy.friends)&&legacy.friends.length){
+          target.friends=Array.isArray(target.friends)?target.friends:[];
+          const byFp=new Map(target.friends.filter(f=>f&&f.fp).map(f=>[f.fp,f]));
+          legacy.friends.forEach(lf=>{
+            if(!lf)return;
+            const hit=lf.fp&&byFp.get(lf.fp);
+            if(!hit)target.friends.push(lf);
+            else if(!hit.pinnedPub&&lf.pinnedPub)hit.pinnedPub=lf.pinnedPub;
+          });
+        }
+        if(legacy.sessions&&typeof legacy.sessions==='object'){
+          target.sessions=target.sessions||{};
+          Object.entries(legacy.sessions).forEach(([sid,ls])=>{
+            if(!ls)return;
+            if(!target.sessions[sid]){target.sessions[sid]=ls;return;}
+            const ts=target.sessions[sid];
+            const msgKey=Array.isArray(ts.msgs)||Array.isArray(ls.msgs)?'msgs':'messages';
+            const existing=Array.isArray(ts[msgKey])?ts[msgKey]:[];
+            const incoming=Array.isArray(ls[msgKey])?ls[msgKey]:[];
+            const mids=new Set(existing.map(m=>m&&m.mid).filter(Boolean));
+            const extra=incoming.filter(m=>m&&(!m.mid||!mids.has(m.mid)));
+            if(extra.length)ts[msgKey]=existing.concat(extra).sort((a,b)=>(Number(a.ts||0)-Number(b.ts||0)));
+          });
+        }
+      };
+      if(saved.me&&Array.isArray(saved.me.servers)){
+        const dedup=[],byUrl=new Map();
+        saved.me.servers.forEach(s=>{
+          if(!s||typeof s!=='object')return;
+          if(s.url){const nu=rewriteLegacySgUrl(s.url);if(nu!==s.url){s.url=nu;changed=true;}}
+          const k=normalizeApi(s.url).toLowerCase();
+          if(k&&byUrl.has(k)){
+            const prev=byUrl.get(k);
+            if(!prev.code&&s.code)prev.code=s.code;
+            if(!prev.credentialCode&&s.credentialCode)prev.credentialCode=s.credentialCode;
+            if(!prev.cloudNick&&s.cloudNick)prev.cloudNick=s.cloudNick;
+            if(!prev.vc&&s.vc)prev.vc=s.vc;
+            if(!prev.bootstrapped&&s.bootstrapped)prev.bootstrapped=s.bootstrapped;
+            changed=true;
+          }else{
+            if(k)byUrl.set(k,s);
+            dedup.push(s);
+          }
+        });
+        saved.me.servers=dedup;
+      }
+      if(saved.wsStore&&typeof saved.wsStore==='object'){
+        if(saved.wsStore.activeId){
+          const na=rewriteLegacySgWsId(saved.wsStore.activeId);
+          if(na!==saved.wsStore.activeId){saved.wsStore.activeId=na;changed=true;}
+        }
+        if(saved.wsStore.workspaces&&typeof saved.wsStore.workspaces==='object'){
+          Object.keys(saved.wsStore.workspaces).forEach(k=>{
+            const w=saved.wsStore.workspaces[k];
+            if(!w||typeof w!=='object')return;
+            if(w.serverUrl){const nu=rewriteLegacySgUrl(w.serverUrl);if(nu!==w.serverUrl){w.serverUrl=nu;changed=true;}}
+            if(w.id){const nid=rewriteLegacySgWsId(w.id);if(nid!==w.id){w.id=nid;changed=true;}}
+            fixFriends(w.friends);
+            const nk=rewriteLegacySgWsId(k);
+            if(nk!==k){
+              w.id=nk;
+              if(!saved.wsStore.workspaces[nk])saved.wsStore.workspaces[nk]=w;
+              else mergeWs(saved.wsStore.workspaces[nk],w);
+              delete saved.wsStore.workspaces[k];
+              changed=true;
+            }
+          });
+        }
+      }
+      fixFriends(saved.friends);
+      if(Array.isArray(saved.outbox)){
+        saved.outbox.forEach(t=>{
+          if(t&&t.wsId){const nw=rewriteLegacySgWsId(t.wsId);if(nw!==t.wsId){t.wsId=nw;changed=true;}}
+        });
+      }
+      return changed;
+    }
     if (window.cfw.appstore) {
       const st = await window.cfw.appstore.load();
+      const sgMigrated = !!(st && st.data && migrateLegacySgPort(st.data));
       const savedMe = st && st.data && st.data.me;
       if (savedMe && (savedMe.fp || savedMe.localNick || savedMe.nick || savedMe.code)) {
         me = Object.assign({
@@ -4184,6 +4319,7 @@ function seed(){
         MIDSEQ = st.data.midSeq || 0;
         window.__restored = true;
         enterApp();
+        if (sgMigrated) { try { saveNow(); } catch (e) {} }
         hydrateAttachmentMessages().then(()=>{renderSessions();renderFilesPage();}).catch(()=>{});
       }
     }
@@ -4408,6 +4544,7 @@ async function healDesktopStalePeerRoutes(targetFps=null,{force=false}={}){
   }
   return routeChanged||anyHealedOnline;
 }
+let __lastPresencePollAt=0;
 async function refreshPeerPresenceNow(){
   if(!me||!window.NET||__presencePollInFlight)return;
   const realFriends=(friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp&&f.code);
@@ -4416,6 +4553,7 @@ async function refreshPeerPresenceNow(){
   const isCloud=!!(ws&&ws.kind==='cloud');
   if(!isCloud&&!(NET.me&&NET.me.code))return;
   const codes=Array.from(new Set(realFriends.map(f=>String(f.code))));
+  __lastPresencePollAt=Date.now();
   __presencePollInFlight=true;
   try{
     if(NET.queryPresence&&__presenceUnsupportedApi!==API){
@@ -4492,7 +4630,11 @@ setInterval(() => {
   }
 }, 45000);
 setInterval(() => {
-  if(document.visibilityState!=='hidden')refreshPeerPresenceNow().catch(()=>{});
+  if(document.visibilityState==='hidden')return;
+  // WS 存活时依赖实时 watch 推送，跳过 6 秒 HTTP 轮询，仅每 45 秒轻量对账
+  const wsOpen=!!(window.NET&&NET.relayWs&&NET.relayWs.readyState===WebSocket.OPEN);
+  if(wsOpen&&(Date.now()-__lastPresencePollAt)<45000)return;
+  refreshPeerPresenceNow().catch(()=>{});
 }, 6000);
 window.addEventListener('focus',()=>{if(me)refreshPeerPresenceNow().catch(()=>{});});
 
@@ -4591,7 +4733,7 @@ async function netOnMessage(fp,obj){
     if(promotedLocally){
       const lf=st.workspaces.local.friends.find(x=>x&&x.fp===fp);
       if(lf&&obj.localNick){lf.localNick=f.localNick;lf.name=f.localNick;lf.localExchanged=true;}
-      if(window.NET&&NET.setPeerP2PAllowed){
+      if(st&&st.activeId==='local'&&window.NET&&NET.setPeerP2PAllowed){
         NET.setPeerP2PAllowed(fp,true);
         const p=NET.peers&&NET.peers[fp];
         const dcOpen=!!(p&&p.dc&&p.dc.readyState==='open');
@@ -5066,6 +5208,10 @@ async function probeDesktopServerCapabilities(){
     const rtt=Date.now()-t0;
     const mods=Array.isArray(info.modules)?info.modules:[];
     const hasOffline=mods.includes('offline-mailbox');
+    if(window.NET&&typeof NET.setServerCapabilities==='function'){
+      const caps=info&&info.capabilities&&typeof info.capabilities==='object'?info.capabilities:{muxWs:false};
+      NET.setServerCapabilities(base,caps);
+    }
     s.capBadge=(info.unitType||'服务')+' · '+rtt+'ms · '+(hasOffline?'含离线托管(降级)':'零留存');
     s.capTrust=hasOffline?'warn':'zero-storage';
     const subEl=$('chromeMeta')||$('meSub2');

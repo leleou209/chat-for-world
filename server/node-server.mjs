@@ -66,7 +66,9 @@ const env = {
   CF_CALLS_TURN_API_TOKEN: process.env.CF_CALLS_TURN_API_TOKEN || '',
   AI_API_URL: process.env.AI_API_URL || '',
   AI_API_KEY: process.env.AI_API_KEY || '',
-  AI_MODEL: process.env.AI_MODEL || ''
+  AI_MODEL: process.env.AI_MODEL || '',
+  NODE_PLATFORM: 'linux-node',
+  NODE_MUX_SUPPORTED: '1'
 };
 
 // Linux 底座本地磁盘加密 Blob 适配器（注入给 plugin-host.js，保持 worker.js 零 Node 静态依赖以兼容 Cloudflare）
@@ -118,6 +120,8 @@ for (const [name, Cls] of namespaces) {
 // 兼容 Cloudflare Workers 全局 WebSocketPair 与 status:101 Response（标准 Node Response 限制 status ∈ [200,599]）
 // 使用 AsyncLocalStorage 隔离每次异步升级上下文，防止并发升级（如同时连 /signal/ws 与 /relay/ws）互相覆盖套接字。
 const upgradeStorage = new AsyncLocalStorage();
+// 供 worker.js /mux/ws 在单物理套接字上分别为 SignalDO / RelayDO 注入独立虚拟 WebSocket 上下文
+env.__runWithWebSocket = (ws, fn) => upgradeStorage.run({ ws, consumed: false }, fn);
 globalThis.WebSocketPair = class NodeWebSocketPair {
   constructor() {
     const store = upgradeStorage.getStore();
@@ -252,21 +256,34 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// 真实 WebSocket 升级（/signal/ws 与 /relay/ws）
+// 真实 WebSocket 升级（/signal/ws、/relay/ws 与 /mux/ws）
 server.on('upgrade', (req, socket) => {
   socket.on('error', () => { /* 隔离对端异常断开，防止未捕获错误崩溃进程 */ });
+  // http.Server 升级套接字默认 allowHalfOpen=true；关闭半开并在对端 FIN 时立刻释放，
+  // 防止客户端无 WS Close 帧断开（移动切网/代理中断/socket.destroy）留下 90s 幽灵连接。
+  socket.allowHalfOpen = false;
   const url = new URL(req.url, `http://${req.headers.host || ('127.0.0.1:' + PORT)}`);
-  if (!url.pathname.startsWith('/signal/ws') && !url.pathname.startsWith('/relay/ws')) {
+  if (
+    !url.pathname.startsWith('/signal/ws')
+    && !url.pathname.startsWith('/relay/ws')
+    && !url.pathname.startsWith('/mux/ws')
+  ) {
     socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;
   }
   const ws = upgradeHttpToWebSocket(req, socket);
   if (!ws) return;
+  socket.on('end', () => {
+    try { if (!socket.destroyed) socket.destroy(); } catch {}
+  });
+  // 暂停可读侧，待异步鉴权与 DO 绑定完成后再恢复，避免回环/极速客户端在 onopen 立刻发帧时丢失首包
+  try { socket.pause(); } catch {}
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
     if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
   }
+  headers.delete('x-cfw-internal-mux');
   headers.set('upgrade', 'websocket');
   headers.set('cf-connecting-ip', clientIp(req));
   const store = { ws, consumed: false };
@@ -281,6 +298,8 @@ server.on('upgrade', (req, socket) => {
           : (resp.status === 403 ? 'forbidden'
           : (resp.status === 429 ? 'rate limited' : 'rejected'));
         ws.close(closeCode, reason);
+      } else {
+        try { socket.resume(); } catch {}
       }
     } catch {
       ws.close(1011, 'internal error');

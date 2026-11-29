@@ -11,18 +11,20 @@
       :status-class="statusClass"
     />
 
-    <!-- 精简一键重连网络条（仅离线 / 连接中 / 断开时显示） -->
-    <button
-      v-if="showGlobalNavbar && netBanner"
-      class="cfw-net-strip"
-      :class="netBanner.kind"
-      type="button"
-      @click="tapReconnect"
-    >
-      <WifiOff v-if="netBanner.kind !== 'connecting'" :size="14" style="flex:none" />
-      <RefreshCw v-else :size="14" class="cfw-spin" style="flex:none" />
-      <span>{{ netBanner.text }}</span>
-    </button>
+    <!-- 精简一键重连网络条（仅离线 / 连接中 / 断开时显示，Telegram 级顺滑进退场） -->
+    <Transition name="net-strip-slide">
+      <button
+        v-if="showGlobalNavbar && netBanner"
+        class="cfw-net-strip"
+        :class="netBanner.kind"
+        type="button"
+        @click="tapReconnect"
+      >
+        <WifiOff v-if="netBanner.kind !== 'connecting'" :size="14" style="flex:none" />
+        <RefreshCw v-else :size="14" class="cfw-spin" style="flex:none" />
+        <span>{{ netBanner.text }}</span>
+      </button>
+    </Transition>
 
     <!-- 主内容区（零延迟瞬时挂载 + 丝滑入场动效） -->
     <main id="main" class="cfw-main" :class="{ 'no-scroll': isChatScrollLocked }">
@@ -195,16 +197,20 @@ const netBanner = computed(() => {
   if (ns.wsId === state.value.activeWsId && ns.phase === 'timeout') {
     return { kind: 'disconnected', text: ns.message || '服务器加载超时 · 点此重试' };
   }
-  if (wsState.value.open) return null;
-  if (inGrace || wsState.value.connecting || (ns.wsId === state.value.activeWsId && (ns.phase === 'switching' || ns.phase === 'connecting'))) {
-    return { kind: 'connecting', text: (ns.wsId === state.value.activeWsId && ns.message) || '正在连接云端服务器…' };
-  }
-  // 任一条通道仍在 OPEN 或刚断线 4 秒内静默自动重连时不弹刺眼红色断线条，避免闪烁
+  // 任一条通道仍在 OPEN 或刚断线 9.5 秒内静默自动重连时不弹刺眼红色断线条，避免 OEM 双 Wi-Fi 切换闪烁
   const net = window.MobileNet;
   const anyAlive = !!(net && (net.signalWs?.readyState === 1 || net.relayWs?.readyState === 1));
   if (anyAlive) return null;
-  const lastActivity = Math.max(net?.signalWs?._cfwLastPongAt || 0, net?.relayWs?._cfwLastPongAt || 0, net?.signalWs?._cfwOpenedAt || 0, net?.relayWs?._cfwOpenedAt || 0);
-  if (lastActivity > 0 && Date.now() - lastActivity < 4500) {
+  const lastActivity = Math.max(net?._lastActivityAt || 0, net?.signalWs?._cfwLastPongAt || 0, net?.relayWs?._cfwLastPongAt || 0, net?.signalWs?._cfwOpenedAt || 0, net?.relayWs?._cfwOpenedAt || 0);
+  const sinceActivity = lastActivity > 0 ? (Date.now() - lastActivity) : Infinity;
+  const isExplicitSwitch = ns.wsId === state.value.activeWsId && ns.phase === 'switching';
+  if (!isExplicitSwitch && sinceActivity < 2500) {
+    return null;
+  }
+  if (inGrace || wsState.value.connecting || (ns.wsId === state.value.activeWsId && (ns.phase === 'switching' || ns.phase === 'connecting'))) {
+    return { kind: 'connecting', text: (ns.wsId === state.value.activeWsId && ns.message) || '正在连接云端服务器…' };
+  }
+  if (sinceActivity < 9500) {
     return { kind: 'connecting', text: '正在自动重连云端服务器…' };
   }
   return { kind: 'disconnected', text: (ns.wsId === state.value.activeWsId && ns.message) || '云端连接已断开 · 点此一键重连' };

@@ -18,6 +18,7 @@
     sessionToken: null,
     sessionExpiresAt: 0,
     signalWs: null, relayWs: null,
+    muxMode: false,
     serverConns: {}, // wsId -> { wsId, api, code, deviceId, sessionToken, sessionExpiresAt, signalWs, relayWs, started }
     peers: {},      // fp -> {pc, dc, status}（本地直连层，独立于任何云端服务器连接）
     peerCodes: {},  // fp -> 对方路由号（路由用）
@@ -167,23 +168,64 @@
     if (!r.ok || !d || d.ok === false) return { ok: false, status: r.status };
     return { ok: true, peers: Array.isArray(d.peers) ? d.peers : [] };
   };
+  const _muxSupport = {}; // normalizeApi(api) -> 'yes' | 'no' | undefined
+  let _hasDisconnectedSinceOpen = false;
+  let _everOpenedAny = false;
+  NET.setServerCapabilities = function (api, caps) {
+    const key = normalizeApi(api);
+    if (!key || !caps || typeof caps !== 'object') return;
+    if (caps.muxWs === true) _muxSupport[key] = 'yes';
+    else if (caps.muxWs === false) _muxSupport[key] = 'no';
+  };
+  function shouldUseMux(api) {
+    const key = normalizeApi(api);
+    return _muxSupport[key] !== 'no';
+  }
+  function uniqueActiveSockets() {
+    return Array.from(new Set([NET.signalWs, NET.relayWs].filter(Boolean)));
+  }
+  function isCurrentSocket(kind, ws) {
+    if (!ws) return false;
+    return kind === 'mux' ? (NET.signalWs === ws || NET.relayWs === ws) : NET[kind === 'signal' ? 'signalWs' : 'relayWs'] === ws;
+  }
+  function assignSlotSocket(kind, ws) {
+    if (kind === 'mux') {
+      NET.muxMode = true;
+      NET.signalWs = ws;
+      NET.relayWs = ws;
+    } else {
+      NET.muxMode = false;
+      NET[kind === 'signal' ? 'signalWs' : 'relayWs'] = ws;
+    }
+  }
   function clearWsTimers(ws) {
     try { ws && ws._cfwRetry && clearTimeout(ws._cfwRetry); } catch (e) { }
     try { ws && ws._cfwPing && clearInterval(ws._cfwPing); } catch (e) { }
     try { ws && ws._cfwResumeWatchdog && clearTimeout(ws._cfwResumeWatchdog); } catch (e) { }
   }
+  function detachWs(ws) {
+    if (!ws) return;
+    clearWsTimers(ws);
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.onclose = null;
+    try { ws.close(); } catch (e) { }
+  }
   function wsConnect(kind, ondata, attempt = 0) {
     let curAttempt = attempt;
+    const reqApiKey = normalizeApi(API);
     const deviceQuery = NET.me.deviceId ? '&deviceId=' + encodeURIComponent(NET.me.deviceId) : '';
     const tokenQuery = NET.sessionToken ? '&token=' + encodeURIComponent(NET.sessionToken) : '';
-    const url = API.replace('http', 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery + tokenQuery;
+    const url = API.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery + tokenQuery;
     const ws = new WebSocket(url);
     ws._lastPongAt = Date.now();
+    ws._everOpened = false;
     ws.onmessage = e => {
       ws._lastPongAt = Date.now();
       try {
         const m = JSON.parse(e.data);
-        if (m && m.t === 'pong') return;
+        if (m && (m.t === 'pong' || m.t === 'hello')) return;
         if (m && m.from === '__server__') {
           const d = m.data || {};
           if (d.t === 'pong' || d.t === 'hello') return;
@@ -203,11 +245,21 @@
       } catch (err) { }
     };
     ws.onopen = () => {
+      if (!isCurrentSocket(kind, ws)) {
+        detachWs(ws);
+        return;
+      }
+      ws._everOpened = true;
+      _everOpenedAny = true;
+      if (kind === 'mux') _muxSupport[reqApiKey] = 'yes';
       curAttempt = 0;
       ws._lastPongAt = Date.now();
       clearInterval(ws._cfwPing);
-      // 每 15s 发一次应用层 ping 并监控 pong 活性；超过 28s 无任何回包立即断开重连，杜绝僵尸连接
       ws._cfwPing = setInterval(() => {
+        if (!isCurrentSocket(kind, ws)) {
+          clearWsTimers(ws);
+          return;
+        }
         if (ws.readyState !== WebSocket.OPEN) return;
         if (Date.now() - (ws._lastPongAt || 0) > 65000) {
           try { ws.close(); } catch (e) { }
@@ -215,10 +267,10 @@
         }
         try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } }
       }, 18000);
-      if (kind === 'relay' && Array.isArray(NET._watchedCodes) && NET._watchedCodes.length) {
+      if ((kind === 'relay' || kind === 'mux') && Array.isArray(NET._watchedCodes) && NET._watchedCodes.length) {
         try { ws.send(JSON.stringify({ t: 'watch', codes: NET._watchedCodes })); } catch (e) { }
       }
-      if (kind === 'signal') {
+      if (kind === 'signal' || kind === 'mux') {
         NET.refreshIceServers().catch(() => {});
         Object.keys(NET.peerCodes).forEach(fp => {
           if (!NET.isP2PAllowed(fp)) return;
@@ -227,21 +279,59 @@
           NET.connectPeer(fp);
         });
       }
+      if ((kind === 'relay' || kind === 'mux') && _hasDisconnectedSinceOpen) {
+        _hasDisconnectedSinceOpen = false;
+        try { NET.hooks.onReconnect && NET.hooks.onReconnect({ mux: kind === 'mux', api: API }); } catch (e) { }
+      }
       notifyServerState();
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       clearWsTimers(ws);
+      const isCurrent = isCurrentSocket(kind, ws);
+      const closeCode = ev && ev.code;
+      const closeReason = String((ev && ev.reason) || '');
+      const isAuthReject = closeCode === 1008 && (closeReason === 'unauthorized' || closeReason === 'forbidden');
+      if (isCurrent && isAuthReject && closeReason === 'unauthorized') {
+        NET.sessionToken = null;
+        NET.sessionExpiresAt = 0;
+      }
+      if (isCurrent && NET.started && kind === 'mux' && !ws._everOpened && !isAuthReject && _muxSupport[reqApiKey] !== 'yes' && (closeCode === 1006 || closeCode === 1008 || closeCode === 1002)) {
+        _muxSupport[reqApiKey] = 'no';
+        NET.muxMode = false;
+        NET.signalWs = NET.relayWs = null;
+        notifyServerState();
+        NET.signalWs = wsConnect('signal', ondata, 0);
+        NET.relayWs = wsConnect('relay', ondata, 0);
+        return;
+      }
       notifyServerState();
-      if (!NET.started) return;
-      const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
-      const hiddenBase = document.visibilityState === 'hidden' ? 4000 : 2000;
-      const rawDelay = Math.min(30000, hiddenBase * (2 ** Math.min(curAttempt, 4)));
-      const delay = Math.round(rawDelay * (0.7 + Math.random() * 0.6));
+      if (!NET.started || !isCurrent) return;
+      if (ws._everOpened && (kind === 'mux' || kind === 'relay')) {
+        _hasDisconnectedSinceOpen = true;
+      }
+      let delay;
+      if (closeReason === 'replaced') {
+        const raw = Math.min(25000, 6000 * (2 ** Math.min(curAttempt, 3)));
+        delay = Math.max(6000, Math.round(raw * (0.85 + Math.random() * 0.3)));
+      } else if (curAttempt === 0) {
+        delay = Math.round(250 + Math.random() * 130);
+      } else {
+        const base = document.visibilityState === 'hidden' ? 4500 : 1500;
+        const raw = Math.min(25000, base * (2 ** Math.min(curAttempt - 1, 4)));
+        delay = Math.round(raw * (0.75 + Math.random() * 0.5));
+      }
       ws._cfwRetry = setTimeout(async () => {
-        if (!NET.started || NET[slot] !== ws) return;
+        if (!NET.started || !isCurrentSocket(kind, ws)) return;
         await ensureValidToken();
-        if (!NET.started || NET[slot] !== ws) return;
-        NET[slot] = wsConnect(kind, ondata, curAttempt + 1);
+        if (!NET.started || !isCurrentSocket(kind, ws)) return;
+        if (kind === 'mux' && !shouldUseMux(API)) {
+          NET.muxMode = false;
+          NET.signalWs = wsConnect('signal', ondata, curAttempt + 1);
+          NET.relayWs = wsConnect('relay', ondata, curAttempt + 1);
+        } else {
+          const nextWs = wsConnect(kind, ondata, curAttempt + 1);
+          assignSlotSocket(kind, nextWs);
+        }
       }, delay);
     };
     ws.onerror = () => { notifyServerState(); try { ws.close(); } catch (e) { } };
@@ -251,25 +341,43 @@
   NET.init = function ({ code, fp, deviceId }) {
     NET.me = Object.assign({}, NET.me, { code, fp, deviceId: deviceId || NET.me.deviceId || null });
     NET.started = true;
-    const previous = [NET.signalWs, NET.relayWs];
+    _hasDisconnectedSinceOpen = false;
+    const previous = uniqueActiveSockets();
     NET.signalWs = NET.relayWs = null;
-    previous.forEach(ws => { clearWsTimers(ws); try { ws && ws.close(); } catch (e) { } });
+    previous.forEach(ws => detachWs(ws));
     ensureValidToken().finally(() => {
       if (!NET.started || NET.me.code !== code) return;
-      NET.signalWs = wsConnect('signal', route);
-      NET.relayWs = wsConnect('relay', route);
+      if (shouldUseMux(API)) {
+        const s = wsConnect('mux', route);
+        assignSlotSocket('mux', s);
+      } else {
+        NET.muxMode = false;
+        NET.signalWs = wsConnect('signal', route);
+        NET.relayWs = wsConnect('relay', route);
+      }
     });
   };
   NET.resume = function () {
     if (!NET.started || !NET.me.code) return;
     const reconnectKind = async (kind, expectedWs) => {
-      const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
       await ensureValidToken();
-      if (!NET.started || NET[slot] !== expectedWs) return;
-      NET[slot] = wsConnect(kind, route);
+      if (!NET.started) return;
+      if (expectedWs ? !isCurrentSocket(kind, expectedWs) : (kind === 'mux' ? (NET.signalWs || NET.relayWs) : NET[kind === 'signal' ? 'signalWs' : 'relayWs'])) return;
+      if (_everOpenedAny) _hasDisconnectedSinceOpen = true;
+      if (kind === 'mux' && !shouldUseMux(API)) {
+        NET.muxMode = false;
+        NET.signalWs = wsConnect('signal', route);
+        NET.relayWs = wsConnect('relay', route);
+      } else {
+        const nextWs = wsConnect(kind, route);
+        assignSlotSocket(kind, nextWs);
+      }
     };
-    ['signal', 'relay'].forEach(kind => {
-      const slot = kind === 'signal' ? 'signalWs' : 'relayWs', ws = NET[slot];
+    const kinds = (NET.signalWs && NET.signalWs === NET.relayWs) || (!NET.signalWs && !NET.relayWs && shouldUseMux(API))
+      ? ['mux']
+      : ['signal', 'relay'];
+    kinds.forEach(kind => {
+      const ws = kind === 'mux' ? (NET.relayWs || NET.signalWs) : NET[kind === 'signal' ? 'signalWs' : 'relayWs'];
       if (!ws || [WebSocket.CLOSED, WebSocket.CLOSING].includes(ws.readyState)) {
         reconnectKind(kind, ws);
       } else if (ws.readyState === WebSocket.OPEN) {
@@ -277,10 +385,10 @@
         try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } reconnectKind(kind, ws); return; }
         clearTimeout(ws._cfwResumeWatchdog);
         ws._cfwResumeWatchdog = setTimeout(() => {
-          if (!NET.started || NET[slot] !== ws) return;
+          if (!NET.started || !isCurrentSocket(kind, ws)) return;
           if ((ws._lastPongAt || 0) <= beforePong) {
             try { ws.close(); } catch (e) { }
-            if (NET[slot] === ws) reconnectKind(kind, ws);
+            if (isCurrentSocket(kind, ws)) reconnectKind(kind, ws);
           }
         }, 8500);
       }
@@ -290,8 +398,9 @@
     });
   };
   NET.stopServerOnly = function () {
-    [NET.signalWs, NET.relayWs].forEach(ws => { clearWsTimers(ws); try { if (ws) ws.close(); } catch (e) { } });
+    uniqueActiveSockets().forEach(ws => detachWs(ws));
     NET.signalWs = NET.relayWs = null;
+    NET.muxMode = false;
     NET.sessionToken = null;
     NET.sessionExpiresAt = 0;
     notifyServerState();
@@ -353,7 +462,7 @@
     const conn = NET.serverConns[wsId];
     if (!conn) return;
     conn.started = false;
-    [conn.signalWs, conn.relayWs].forEach(ws => { try { ws && ws.close(); } catch (e) { } });
+    Array.from(new Set([conn.signalWs, conn.relayWs].filter(Boolean))).forEach(ws => { try { ws.close(); } catch (e) { } });
     delete NET.serverConns[wsId];
   };
   NET.listCloudConnections = function () {

@@ -1,5 +1,5 @@
 // chat for world · Worker 入口（B1 骨架：按首段路径路由到对应 DO）
-import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited, nickKey, ONLINE_MS } from './dos.js';
+import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited, nickKey, ONLINE_MS, DEVICE_ID_RE } from './dos.js';
 import { AdminDO } from './admin-do.js';
 import { NickIndexDO } from './nick-index-do.js';
 import { AliasDO } from './alias-do.js';
@@ -49,10 +49,13 @@ async function routeForRouter(kind, request, env) {
     if (auth.error) return { response: auth.error };
     const id = routingInstanceFor(target.code);
     if (id === null) return { error: 'invalid or unroutable code' };
-    if (target.code === code) return { id };
+    const hasForgedMux = request.headers.has('x-cfw-internal-mux');
+    if (target.code === code && !hasForgedMux) return { id };
     const rewritten = new URL(url.toString());
-    rewritten.searchParams.set('code', target.code);
-    return { id, request: new Request(rewritten.toString(), request) };
+    if (target.code !== code) rewritten.searchParams.set('code', target.code);
+    const cleanHeaders = new Headers(request.headers);
+    cleanHeaders.delete('x-cfw-internal-mux');
+    return { id, request: new Request(rewritten.toString(), { method: request.method, headers: cleanHeaders }) };
   }
   return { needsBody: true, sub };
 }
@@ -1311,6 +1314,256 @@ async function handleResolvePeers(request, env) {
   return json({ ok: true, peers: out }, 200);
 }
 
+/* ── 单连接双通道复用 WebSocket 桥接（/mux/ws，Linux Node 专属；CF Workers 自动回退 501） ── */
+class VirtualMuxWebSocket {
+  constructor(bridge, channel) {
+    this._bridge = bridge;
+    this.channel = channel;
+    this.readyState = bridge.physicalReadyState();
+    this._listeners = new Map();
+  }
+  accept() { /* 底层物理套接字已在升级时 accept */ }
+  addEventListener(type, fn) {
+    if (typeof fn !== 'function') return;
+    let set = this._listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this._listeners.set(type, set);
+    }
+    set.add(fn);
+  }
+  removeEventListener(type, fn) {
+    const set = this._listeners.get(type);
+    if (set) set.delete(fn);
+  }
+  _emit(type, ev) {
+    const set = this._listeners.get(type);
+    if (!set) return;
+    for (const fn of [...set]) {
+      try { fn(ev); } catch { /* 隔离单监听器异常 */ }
+    }
+  }
+  send(data) {
+    if (this.readyState !== 1) return;
+    this._bridge.sendFrom(this.channel, data);
+  }
+  ping(data) {
+    if (this.readyState !== 1) return;
+    this._bridge.pingFrom(this.channel, data);
+  }
+  close(code = 1000, reason = '') {
+    this._bridge.closeFrom(this.channel, code, reason);
+  }
+}
+
+function createMuxVirtualSockets(physicalWs) {
+  let closed = !physicalWs || physicalWs.readyState !== 1;
+  let ready = false;
+  const earlyMessages = [];
+
+  const bridge = {
+    physicalReadyState() {
+      return closed ? 3 : 1;
+    },
+    sendFrom(channel, data) {
+      if (closed || !physicalWs || physicalWs.readyState !== 1) return;
+      if (typeof data === 'string') {
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            physicalWs.send(JSON.stringify({ _ch: channel, ...parsed }));
+            return;
+          }
+        } catch { /* 非 JSON 文本原样透传 */ }
+      }
+      physicalWs.send(data);
+    },
+    pingFrom(channel, data) {
+      // 仅 signal 虚拟通道转发 RFC 6455 Ping，避免双 DO 每 20s 产生重复 Ping；
+      // 收到物理 Pong 后同步广播给双通道以同时刷新 lastSeen。
+      if (channel !== 'signal') return;
+      if (closed || !physicalWs || physicalWs.readyState !== 1) return;
+      if (typeof physicalWs.ping === 'function') physicalWs.ping(data);
+    },
+    closeFrom(_channel, code = 1000, reason = '') {
+      if (closed) return;
+      closed = true;
+      detachPhysicalListeners();
+      signalWs.readyState = 3;
+      relayWs.readyState = 3;
+      try {
+        if (physicalWs && physicalWs.readyState < 2) physicalWs.close(code, reason);
+      } catch { /* 已断开 */ }
+      const ev = { code, reason };
+      signalWs._emit('close', ev);
+      relayWs._emit('close', ev);
+    }
+  };
+
+  const signalWs = new VirtualMuxWebSocket(bridge, 'signal');
+  const relayWs = new VirtualMuxWebSocket(bridge, 'relay');
+
+  function dispatchMessage(ev) {
+    if (closed) return;
+    const raw = ev && typeof ev.data === 'string' ? ev.data : '';
+    let msg = null;
+    if (raw) {
+      try { msg = JSON.parse(raw); } catch { /* non-JSON */ }
+    }
+    const isPing = (msg && typeof msg === 'object' && (msg.t === 'ping' || (msg.data && msg.data.t === 'ping')))
+      || (!msg && (raw.includes('"ping"') || raw.trim() === 'ping'));
+    if (isPing) {
+      // 刷新 SignalDO 活性但不产生重复 pong；由 RelayDO 回复唯一一条 mux pong。
+      signalWs._emit('pong', { data: '' });
+      relayWs._emit('message', ev);
+      return;
+    }
+    if (msg && typeof msg === 'object') {
+      if (msg.t === 'watch' || msg._ch === 'relay') {
+        signalWs._emit('pong', { data: '' });
+        relayWs._emit('message', ev);
+        return;
+      }
+      if (msg._ch === 'signal') {
+        relayWs._emit('pong', { data: '' });
+        signalWs._emit('message', ev);
+        return;
+      }
+    }
+    signalWs._emit('pong', { data: '' });
+    relayWs._emit('message', ev);
+  }
+
+  const onPhysicalMessage = ev => {
+    if (closed) return;
+    if (!ready) {
+      if (earlyMessages.length < 64) earlyMessages.push(ev);
+      return;
+    }
+    dispatchMessage(ev);
+  };
+
+  const onPhysicalPong = ev => {
+    if (closed) return;
+    signalWs._emit('pong', ev);
+    relayWs._emit('pong', ev);
+  };
+
+  const onPhysicalClose = ev => {
+    if (closed) return;
+    closed = true;
+    detachPhysicalListeners();
+    signalWs.readyState = 3;
+    relayWs.readyState = 3;
+    const closeEv = ev || { code: 1000, reason: '' };
+    signalWs._emit('close', closeEv);
+    relayWs._emit('close', closeEv);
+  };
+
+  function detachPhysicalListeners() {
+    if (!physicalWs || typeof physicalWs.removeEventListener !== 'function') return;
+    try {
+      physicalWs.removeEventListener('message', onPhysicalMessage);
+      physicalWs.removeEventListener('pong', onPhysicalPong);
+      physicalWs.removeEventListener('close', onPhysicalClose);
+    } catch { /* ignore */ }
+  }
+
+  if (!closed && physicalWs && typeof physicalWs.addEventListener === 'function') {
+    physicalWs.addEventListener('message', onPhysicalMessage);
+    physicalWs.addEventListener('pong', onPhysicalPong);
+    physicalWs.addEventListener('close', onPhysicalClose);
+  }
+
+  return {
+    signalWs,
+    relayWs,
+    markReady() {
+      ready = true;
+      while (earlyMessages.length && !closed) {
+        dispatchMessage(earlyMessages.shift());
+      }
+    },
+    abort() {
+      if (closed) return;
+      closed = true;
+      detachPhysicalListeners();
+      signalWs.readyState = 3;
+      relayWs.readyState = 3;
+      const ev = { code: 1000, reason: 'mux attach aborted' };
+      signalWs._emit('close', ev);
+      relayWs._emit('close', ev);
+    }
+  };
+}
+
+async function handleMuxWs(request, env) {
+  if (!env || env.NODE_MUX_SUPPORTED !== '1') {
+    return json({ ok: false, error: 'mux_ws_unsupported', fallback: ['/signal/ws', '/relay/ws'] }, 501);
+  }
+  // 严格复用 routeForRouter('mux', ...) 的换号别名解析、requireSessionAuth 鉴权与分片寻址（零第二认证接缝）
+  const route = await routeForRouter('mux', request, env);
+  if (route.response) return route.response;
+  if (route.error) {
+    if (route.reason === 'recipient-renumbered') return expiredAliasResponse(route.previousCode);
+    return json({ ok: false, error: route.error, kind: 'mux' }, route.status || 400);
+  }
+  const routedReq = route.request || request;
+  const routedUrl = new URL(routedReq.url);
+  const code = String(routedUrl.searchParams.get('code') || '').trim();
+  const deviceId = String(routedUrl.searchParams.get('deviceId') || '').trim();
+  if (!code) return json({ ok: false, error: 'code required' }, 400);
+  if (deviceId && !DEVICE_ID_RE.test(deviceId)) return json({ ok: false, error: 'invalid device identity' }, 400);
+
+  if (typeof env.__runWithWebSocket !== 'function') {
+    return json({ ok: false, error: 'mux_ws_unsupported', fallback: ['/signal/ws', '/relay/ws'] }, 501);
+  }
+
+  let physicalPair;
+  try {
+    physicalPair = new WebSocketPair();
+  } catch {
+    return json({ ok: false, error: 'websocket upgrade required' }, 426);
+  }
+  const physicalWs = physicalPair[1];
+  const mux = createMuxVirtualSockets(physicalWs);
+
+  const buildSubReq = kind => {
+    const subUrl = new URL(routedUrl.toString());
+    subUrl.pathname = `/${kind}/ws`;
+    const subHeaders = new Headers(routedReq.headers);
+    subHeaders.set('x-cfw-internal-mux', '1');
+    return new Request(subUrl.toString(), { method: 'GET', headers: subHeaders });
+  };
+
+  const relayStub = env.RELAY.get(env.RELAY.idFromName(route.id));
+  const signalStub = env.SIGNAL.get(env.SIGNAL.idFromName(route.id));
+
+  // 先挂 RelayDO 再挂 SignalDO：同 code|deviceId 顶替旧 mux 连接时，RelayDO 已先切至新 entry，
+  // 防止旧连接级联清理在 RelayDO 上触发瞬时 offline->online 抖动。
+  const relResp = await env.__runWithWebSocket(mux.relayWs, () => relayStub.fetch(buildSubReq('relay')));
+  if (relResp.status !== 101) {
+    mux.abort();
+    return relResp;
+  }
+  const sigResp = await env.__runWithWebSocket(mux.signalWs, () => signalStub.fetch(buildSubReq('signal')));
+  if (sigResp.status !== 101) {
+    mux.abort();
+    return sigResp;
+  }
+
+  try {
+    if (physicalWs.readyState === 1) {
+      physicalWs.send(JSON.stringify({
+        from: '__server__',
+        data: { t: 'hello', router: 'mux', channels: ['signal', 'relay'] }
+      }));
+    }
+  } catch { /* ignore */ }
+  mux.markReady();
+  return new Response(null, { status: 101, webSocket: physicalPair[0] });
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
@@ -1327,6 +1580,10 @@ export default {
     // 节点能力自报：声明角色（center/worker）、外挂块、功能插件与集群可调图拓扑容量摘要（向后兼容老客户端）。
     if (path === '/health' && request.method === 'GET') {
       const caps = nodeCapabilities(env);
+      caps.capabilities = {
+        ...(caps.capabilities && typeof caps.capabilities === 'object' ? caps.capabilities : {}),
+        muxWs: Boolean(env && env.NODE_MUX_SUPPORTED === '1')
+      };
       const [topoSummary, pluginManifest] = await Promise.all([
         getHealthTopologySummary(env).catch(() => null),
         getPublicPluginsManifest(env).catch(() => null)
@@ -1715,6 +1972,11 @@ export default {
     // 鉴权后的动态 ICE / TURN 凭证下发（支持 4G/5G 对称 NAT 穿透）
     if (path === '/relay/ice' && request.method === 'GET') {
       return await handleRelayIce(request, env);
+    }
+
+    // 单连接双通道复用 WebSocket（Linux Node 专属，Cloudflare Workers 自动返回 501 触发客户端回退）
+    if (path === '/mux/ws') {
+      return await handleMuxWs(request, env);
     }
 
     // 信令与中继按台分片（K04a）。注册表仍以昵称/fp 寻址的入口尚未切换，见 plan.md §14.10。

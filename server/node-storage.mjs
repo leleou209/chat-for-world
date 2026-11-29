@@ -322,8 +322,9 @@ export class NodeSocketWebSocket {
         return;
       }
       if (opcode === 0x9) {
-        // Ping -> Pong
+        // Ping -> Pong，同时触发 pong 活性事件刷新 DO lastSeen
         try { this.socket.write(encodeWsFrame(0xA, payload)); } catch { /* ignore */ }
+        this._emit('pong', { data: payload });
         continue;
       }
       if (opcode === 0xA) {
@@ -346,6 +347,11 @@ export function upgradeHttpToWebSocket(req, socket) {
     socket.destroy();
     return null;
   }
+  try {
+    socket.setTimeout(0);
+    socket.setNoDelay(true);
+    socket.setKeepAlive(true, 30000);
+  } catch { /* ignore */ }
   const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
   socket.write(
     'HTTP/1.1 101 Switching Protocols\r\n' +
