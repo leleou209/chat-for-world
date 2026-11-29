@@ -303,7 +303,9 @@ export async function probeTargetServer(endpoint, expectedNodeId = '') {
       return { ok: false, error: `nodeId mismatch (expected ${expectedNodeId}, got ${reportedNodeId})`, securityOk: false };
     }
     const modules = Array.isArray(hData.modules) ? hData.modules.map(m => String(m).trim().toLowerCase()).filter(Boolean) : [];
-    const coresDeclared = Math.max(1, Number(hData.cores) || (String(hData.unitType || '').toLowerCase() === 'cf-cluster' ? MIN_TRUST_WALL_CORES : 1));
+    const baseCores = Math.max(1, Number(hData.cores) || (String(hData.unitType || '').toLowerCase() === 'cf-cluster' ? MIN_TRUST_WALL_CORES : 1));
+    const effectiveCores = Math.max(baseCores, Number(hData.effectiveCores) || Number(hData.topology && hData.topology.effectiveCores) || 0);
+    const coresDeclared = effectiveCores;
     const yellowPlugins = detectYellowPlugins(modules);
 
     // 安全底线探针：绝不允许未鉴权中继发送或未鉴权管理面返回 200

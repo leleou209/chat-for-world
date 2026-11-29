@@ -45,13 +45,25 @@ export class AdminDO {
       if (sub === '/audit/record' && request.method === 'POST') return await this.recordAudit(await request.json());
       if (sub === '/cluster/join' && request.method === 'POST') return await this.join(await request.json());
       if (sub === '/cluster/seal' && request.method === 'POST') return await this.seal(await request.json());
-      if (sub === '/allocate' && request.method === 'POST') return await this.allocate();
+      if (sub === '/allocate' && request.method === 'POST') return await this.allocate(await request.json().catch(() => ({})));
       if (sub === '/report-full' && request.method === 'POST') return await this.reportFull(await request.json());
       if (sub === '/sync-load' && request.method === 'POST') return await this.syncLoad(await request.json());
       if (sub === '/lock' && request.method === 'POST') return await this.setLock(await request.json());
       if (sub === '/quota' && request.method === 'POST') return await this.setQuota(await request.json());
       if (sub === '/consume' && request.method === 'POST') return await this.consumeQuota(await request.json().catch(() => ({})));
       if (sub === '/block' && request.method === 'POST') return await this.setBlock(await request.json());
+      if (sub === '/topology/state' && request.method === 'GET') {
+        const topo = await this.state.storage.get('topology:state');
+        return j({ ok: true, state: topo || null });
+      }
+      if (sub === '/topology/state' && request.method === 'POST') {
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body.state !== 'object' || body.state === null) {
+          return j({ ok: false, error: 'state object required' }, 400);
+        }
+        await this.state.storage.put('topology:state', body.state);
+        return j({ ok: true });
+      }
       if (sub === '/federation/state' && request.method === 'GET') {
         const fed = await this.state.storage.get('fed:state');
         return j({ ok: true, state: fed || null });
@@ -156,15 +168,29 @@ export class AdminDO {
    * 如果候选永远是同一台，那台住满之后每次注册都要先撞一次 507 才换台，等于把 §14.3 设计的
    * 容量分片退化成一台带备用机。游标只在 active 之间回绕，所以封一台/报满一台都会自然收敛。
    */
-  async allocate() {
+  async allocate(opts = {}) {
     if (await this.state.storage.get('cluster:locked') === true) return j({ ok: false, error: 'registration locked' }, 423);
     const quota = await this.quotaView();
     if (quota.remaining !== null && quota.remaining <= 0) return j({ ok: false, error: 'daily registration quota exhausted', ...quota }, 429);
 
     const list = await this.members();
-    const active = list.filter(item => item.status === 'active');
+    let active = list.filter(item => item.status === 'active');
+    const preferredRegion = String(opts && opts.region || '').trim().toLowerCase();
+    let regionMatched = false;
+    if (preferredRegion && active.length > 1) {
+      const topo = await this.state.storage.get('topology:state');
+      const nodes = topo && topo.nodes ? topo.nodes : {};
+      const regional = active.filter(item => {
+        const n = nodes[String(item.rank)];
+        return n && String(n.region || '').toLowerCase() === preferredRegion;
+      });
+      if (regional.length) {
+        active = regional;
+        regionMatched = true;
+      }
+    }
     if (active.length === 1) {
-      return j({ ok: true, rank: active[0].rank, joinedNew: false, activeServers: 1, strategy: 'solo-fastpath' });
+      return j({ ok: true, rank: active[0].rank, joinedNew: false, activeServers: 1, strategy: regionMatched ? 'regional-solo' : 'solo-fastpath', regionMatched });
     }
     if (active.length > 1) {
       // 轻量化池化调度：优先挑 approxUsed 最小的活跃分片；负载相同时按轮转游标打散，0 额外跨节点 RPC。
@@ -178,7 +204,7 @@ export class AdminDO {
       const index = Number.isInteger(cursor) && cursor >= 0 ? cursor % leastLoaded.length : 0;
       const chosen = leastLoaded[index];
       await this.state.storage.put(CURSOR_KEY, (index + 1) % leastLoaded.length);
-      return j({ ok: true, rank: chosen.rank, joinedNew: false, activeServers: active.length, strategy: 'least-loaded' });
+      return j({ ok: true, rank: chosen.rank, joinedNew: false, activeServers: active.length, strategy: regionMatched ? 'regional-least-loaded' : 'least-loaded', regionMatched });
     }
 
     const highest = list.length ? list[list.length - 1].rank : 0;

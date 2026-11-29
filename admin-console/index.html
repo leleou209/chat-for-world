@@ -73,6 +73,27 @@
   .mono { font-family: var(--mono); }
   .toast { position: fixed; bottom: 20px; right: 20px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 13px; display: none; z-index: 50; }
   .toast.show { display: block; }
+  select {
+    border: 1px solid var(--line); background: #f8faf9; color: var(--ink); border-radius: 10px;
+    padding: 7px 10px; font-size: 12.5px; outline: none; font-family: var(--font);
+  }
+  .topo-layout { display: grid; grid-template-columns: 1.45fr .95fr; gap: 14px; align-items: start; }
+  @media (max-width: 960px) { .topo-layout { grid-template-columns: 1fr; } }
+  .topo-stage {
+    border: 1.5px solid var(--line); border-radius: 14px; background: radial-gradient(circle at 20% 20%, #f8fbff, #f3f7f5);
+    position: relative; overflow: hidden; min-height: 360px;
+  }
+  .topo-stage svg { width: 100%; height: 380px; display: block; user-select: none; }
+  .topo-legend { display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); background: #fff; font-size: 11.5px; color: var(--muted); }
+  .topo-form { display: flex; flex-direction: column; gap: 10px; }
+  .topo-box { border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; background: #fafcfb; display: flex; flex-direction: column; gap: 8px; }
+  .topo-box h3 { margin: 0; font-size: 13px; }
+  .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .policy-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 9px 12px; border-radius: 12px; background: #f0f9ff; border: 1px solid #bae6fd; font-size: 12px; margin-bottom: 12px; }
+  .policy-bar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 600; }
+  .route-banner { padding: 8px 12px; border-radius: 10px; font-size: 12.5px; font-family: var(--mono); background: #fffbeb; border: 1px solid #fde68a; color: #92400e; display: none; margin-top: 8px; }
+  .route-banner.show { display: block; }
+  .route-banner.err { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
 </style>
 </head>
 <body>
@@ -111,6 +132,109 @@
       </div>
     </div>
     <div class="shard-grid" id="shardGrid"></div>
+  </section>
+
+  <!-- 1.5 集群服务器可调图拓扑编排器（Build 172 · 严格逻辑分支树优先 + 跨网域双链路骨干） -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>1.5 集群内部网络图拓扑与跨网域骨干调度（逻辑树优先服从）</h2>
+        <div id="topoCapLine" style="font-size:12px;color:var(--muted);margin-top:3px">等待加载拓扑容量...</div>
+      </div>
+      <div class="panel-actions">
+        <button class="primary" onclick="probeAndSyncTopology()">🛰️ 一键探活远程核并下发路由表</button>
+        <button onclick="loadTopology()">刷新图拓扑</button>
+      </div>
+    </div>
+
+    <div class="policy-bar">
+      <label><input type="checkbox" id="polTreeFirst" checked onchange="saveTopologyPolicy()"> 逻辑分支树优先（tree-first）</label>
+      <label><input type="checkbox" id="polStrict" checked onchange="saveTopologyPolicy()"> 严格服从拓扑（禁止私自抄近道）</label>
+      <label><input type="checkbox" id="polNoShortcut" checked onchange="saveTopologyPolicy()"> 禁止叶核↔叶核绕过关键核直连</label>
+      <label><input type="checkbox" id="polInternal" checked onchange="saveTopologyPolicy()"> 跨核优先走内网/BGP高速通道</label>
+    </div>
+
+    <div class="topo-layout">
+      <div>
+        <div class="topo-stage">
+          <svg id="topoSvg" viewBox="0 0 720 380"></svg>
+          <div class="topo-legend">
+            <span>🔵 主控骨干 (root)</span>
+            <span>💠 区域关键核 (hub)</span>
+            <span>🟢 地区子叶 (leaf)</span>
+            <span style="color:#059669">━━ 逻辑树父子边</span>
+            <span style="color:#6366f1">━━ 内网/BGP高速骨干</span>
+            <span style="color:#f59e0b">━━ 模拟算路强制路径</span>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px">
+          <span style="font-size:12.5px;font-weight:600">算路演练：</span>
+          <select id="simFrom"></select>
+          <span>→</span>
+          <select id="simTo"></select>
+          <button class="primary" onclick="previewTopologyRoute()">模拟强制路径</button>
+          <button onclick="clearRouteHighlight()">清除高亮</button>
+        </div>
+        <div class="route-banner" id="routeBanner"></div>
+      </div>
+
+      <div class="topo-form">
+        <div class="topo-box">
+          <h3>纳管 / 编辑核节点（点击左侧节点可自动填入）</h3>
+          <div class="form-row">
+            <input id="tnRank" type="number" min="1" placeholder="排号 rank (如 2)">
+            <input id="tnNodeId" placeholder="节点ID (如 uk-leaf-1)">
+          </div>
+          <div class="form-row">
+            <input id="tnLabel" placeholder="显示名称 (如 英国子叶1)">
+            <input id="tnRegion" placeholder="网域 (如 sg / uk / cn)">
+          </div>
+          <div class="form-row">
+            <select id="tnKind">
+              <option value="remote">remote（独立远程子服/CF）</option>
+              <option value="local">local（本机同进程分片）</option>
+            </select>
+            <select id="tnTier">
+              <option value="leaf">leaf（地区子叶）</option>
+              <option value="hub">hub（区域关键骨干核）</option>
+              <option value="root">root（全局主控骨干）</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <input id="tnParent" type="number" min="0" placeholder="逻辑树父核 rank (留空=无)">
+            <input id="tnSecret" type="password" placeholder="专属密钥 (可选，默认共享)">
+          </div>
+          <input id="tnPub" placeholder="公网入口 publicEndpoint (如 https://cf-leaf.workers.dev)">
+          <input id="tnInt" placeholder="内网/BGP高速通道 internalEndpoint (可选，如 http://10.0.0.2:8787)">
+          <div style="display:flex;gap:8px">
+            <button class="ok" style="flex:1" onclick="saveTopoNode()">保存 / 纳管核节点</button>
+            <button class="danger" onclick="removeTopoNode()">移除节点</button>
+          </div>
+        </div>
+
+        <div class="topo-box">
+          <h3>骨干直连边（root/hub 高速路配置）</h3>
+          <div class="form-row">
+            <input id="teFrom" type="number" min="1" placeholder="起点 rank (如 1)">
+            <input id="teTo" type="number" min="1" placeholder="终点 rank (如 2)">
+          </div>
+          <div class="form-row">
+            <select id="teKind">
+              <option value="vpc-internal">vpc-internal (云内网 w=10)</option>
+              <option value="bgp-express">bgp-express (BGP专线 w=25)</option>
+              <option value="backbone">backbone (骨干直连 w=30)</option>
+              <option value="regional-fast">regional-fast (区域快路 w=15)</option>
+              <option value="fallback">fallback (备选回退 w=200)</option>
+            </select>
+            <input id="teWeight" type="number" min="1" placeholder="权重 (默认按类型)">
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="primary" style="flex:1" onclick="saveTopoEdge()">添加 / 更新骨干边</button>
+            <button onclick="removeTopoEdge()">删除连边</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- 2. 单台脱敏成员 & 审计日志 -->
@@ -155,6 +279,8 @@
 
 <script>
 let LAST_CLUSTER = null;
+let LAST_TOPO = null;
+let HIGHLIGHT_PATH = [];
 let SELECTED_RANK = null;
 
 function toast(msg) {
@@ -197,6 +323,7 @@ async function refreshAll() {
 
     renderShards(cl.servers || []);
     renderAudit(au.items || []);
+    await loadTopology();
     if (SELECTED_RANK) loadRankMembers(SELECTED_RANK).catch(() => {});
   } catch (err) {
     document.getElementById('connBadge').textContent = '连接失败';
@@ -306,6 +433,257 @@ async function seedLabUsers(count) {
     toast(`已通过真实 Worker 模拟注册 ${d.created} 人（分布于分片 ${d.ranks.join(', ')}）`);
     await refreshAll();
   } catch (err) { toast('模拟注册失败（仅本地 lab 支持）：' + err.message); }
+}
+
+/* ── 集群可调图拓扑编排器（Build 172） ─────────────────────────────────────── */
+async function loadTopology() {
+  try {
+    const d = await adminFetch('/admin/topology');
+    LAST_TOPO = d;
+    const pol = (d.topology && d.topology.policy) || {};
+    document.getElementById('polTreeFirst').checked = pol.mode !== 'weighted-graph';
+    document.getElementById('polStrict').checked = pol.strictTopology !== false;
+    document.getElementById('polNoShortcut').checked = pol.allowLeafShortcut !== true;
+    document.getElementById('polInternal').checked = pol.preferInternalLink !== false;
+    const cap = d.capacity || {};
+    const bigTag = cap.bigNodeEligible ? '✅ 满足 ≥10 核大服评分墙资格' : `未达 10 核大服门槛（当前有效 ${cap.effectiveCores || 1} 核）`;
+    document.getElementById('topoCapLine').textContent =
+      `单机声明 ${cap.localDeclaredCores || 1} 核 · 纳管活跃核 ${cap.managedCores || 0}（远程健康 ${cap.remoteHealthy || 0}/${cap.remoteTotal || 0}）· 有效核数 ${cap.effectiveCores || 1} · ${bigTag} · 拓扑版本 v${d.topology?.version || 1}`;
+    renderTopologyGraph(d.topology || { nodes: {}, edges: [] });
+    populateSimSelectors(d.topology?.nodes || {});
+  } catch (err) {
+    document.getElementById('topoCapLine').textContent = '拓扑未加载：' + err.message;
+  }
+}
+
+function populateSimSelectors(nodesMap) {
+  const list = Object.values(nodesMap || {}).sort((a, b) => a.rank - b.rank);
+  const fromEl = document.getElementById('simFrom');
+  const toEl = document.getElementById('simTo');
+  const prevFrom = fromEl.value;
+  const prevTo = toEl.value;
+  const opts = list.map(n => `<option value="${n.rank}">#${n.rank} ${n.label || n.nodeId} [${n.tier}/${n.region}]</option>`).join('');
+  fromEl.innerHTML = opts;
+  toEl.innerHTML = opts;
+  if (prevFrom && nodesMap[prevFrom]) fromEl.value = prevFrom;
+  if (prevTo && nodesMap[prevTo]) toEl.value = prevTo;
+  else if (list.length >= 2) toEl.value = String(list[list.length - 1].rank);
+}
+
+function autoLayoutNodes(nodesList) {
+  const roots = nodesList.filter(n => n.tier === 'root').sort((a, b) => a.rank - b.rank);
+  const hubs = nodesList.filter(n => n.tier === 'hub').sort((a, b) => a.rank - b.rank);
+  const leaves = nodesList.filter(n => n.tier !== 'root' && n.tier !== 'hub').sort((a, b) => a.rank - b.rank);
+  const pos = {};
+  const placeRow = (arr, y) => {
+    const gap = 720 / (arr.length + 1);
+    arr.forEach((n, i) => {
+      pos[n.rank] = { x: Number.isFinite(n.x) ? n.x : Math.round(gap * (i + 1)), y: Number.isFinite(n.y) ? n.y : y };
+    });
+  };
+  placeRow(roots, 75);
+  placeRow(hubs, 190);
+  placeRow(leaves, 310);
+  return pos;
+}
+
+function isHighlightedHop(a, b) {
+  for (let i = 0; i + 1 < HIGHLIGHT_PATH.length; i++) {
+    if ((HIGHLIGHT_PATH[i] === a && HIGHLIGHT_PATH[i + 1] === b) || (HIGHLIGHT_PATH[i] === b && HIGHLIGHT_PATH[i + 1] === a)) return true;
+  }
+  return false;
+}
+
+function renderTopologyGraph(topo) {
+  const svg = document.getElementById('topoSvg');
+  const nodesList = Object.values(topo.nodes || {}).sort((a, b) => a.rank - b.rank);
+  if (!nodesList.length) {
+    svg.innerHTML = '<text x="360" y="190" text-anchor="middle" fill="#64748b" font-size="14">暂无拓扑节点，请先扩容或纳管子核</text>';
+    return;
+  }
+  const pos = autoLayoutNodes(nodesList);
+  const parts = [];
+  parts.push(`<defs>
+    <marker id="arr-tree" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
+    </marker>
+    <marker id="arr-hi" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+    </marker>
+  </defs>`);
+
+  // 1. 逻辑树父子边（parentRank）
+  for (const n of nodesList) {
+    if (!n.parentRank || !pos[n.parentRank]) continue;
+    const p1 = pos[n.rank], p2 = pos[n.parentRank];
+    const hi = isHighlightedHop(n.rank, n.parentRank);
+    parts.push(`<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${hi ? '#f59e0b' : '#10b981'}" stroke-width="${hi ? 4.5 : 2.2}" marker-end="url(#${hi ? 'arr-hi' : 'arr-tree'})" opacity="${hi ? 1 : 0.85}" />`);
+  }
+
+  // 2. 显式骨干/加速连边
+  for (const e of topo.edges || []) {
+    if (!e || e.enabled === false || !pos[e.from] || !pos[e.to]) continue;
+    const p1 = pos[e.from], p2 = pos[e.to];
+    const hi = isHighlightedHop(e.from, e.to);
+    const stroke = hi ? '#f59e0b' : (e.kind === 'fallback' ? '#94a3b8' : '#6366f1');
+    const dash = e.kind === 'fallback' ? 'stroke-dasharray="6 4"' : '';
+    const mx = Math.round((p1.x + p2.x) / 2), my = Math.round((p1.y + p2.y) / 2) - 6;
+    parts.push(`<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${stroke}" stroke-width="${hi ? 5 : 3}" ${dash} opacity="0.92" />`);
+    parts.push(`<text x="${mx}" y="${my}" text-anchor="middle" fill="${hi ? '#b45309' : '#4338ca'}" font-size="10.5" font-weight="700">${e.kind} (w=${e.weight})</text>`);
+  }
+
+  // 3. 节点渲染（可点击填入编辑表单）
+  for (const n of nodesList) {
+    const p = pos[n.rank];
+    const inPath = HIGHLIGHT_PATH.includes(n.rank);
+    const fill = n.tier === 'root' ? '#0284c7' : n.tier === 'hub' ? '#0891b2' : '#10b981';
+    const ring = inPath ? '#f59e0b' : (n.tier === 'root' ? '#0369a1' : '#ffffff');
+    const r = n.tier === 'root' ? 24 : n.tier === 'hub' ? 21 : 18;
+    const healthColor = n.kind === 'local' ? '#94a3b8' : (n.health && n.health.ok ? '#22c55e' : (n.health ? '#ef4444' : '#f59e0b'));
+    parts.push(`<g style="cursor:pointer" onclick="fillNodeForm(${n.rank})">
+      <circle cx="${p.x}" cy="${p.y}" r="${r + (inPath ? 4 : 0)}" fill="${fill}" stroke="${ring}" stroke-width="${inPath ? 4 : 2.5}" />
+      <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">#${n.rank}</text>
+      <circle cx="${p.x + r - 3}" cy="${p.y - r + 3}" r="5" fill="${healthColor}" stroke="#fff" stroke-width="1.5" />
+      <text x="${p.x}" y="${p.y + r + 15}" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="700">${n.label || n.nodeId}</text>
+      <text x="${p.x}" y="${p.y + r + 28}" text-anchor="middle" fill="#64748b" font-size="10">${n.tier} · ${n.region}${n.kind === 'remote' ? ' · 远程' : ''}</text>
+    </g>`);
+  }
+  svg.innerHTML = parts.join('');
+}
+
+function fillNodeForm(rank) {
+  const n = LAST_TOPO?.topology?.nodes?.[String(rank)];
+  if (!n) return;
+  document.getElementById('tnRank').value = n.rank;
+  document.getElementById('tnNodeId').value = n.nodeId || '';
+  document.getElementById('tnLabel').value = n.label || '';
+  document.getElementById('tnRegion').value = n.region || 'default';
+  document.getElementById('tnKind').value = n.kind || 'local';
+  document.getElementById('tnTier').value = n.tier || 'leaf';
+  document.getElementById('tnParent').value = n.parentRank || '';
+  document.getElementById('tnPub').value = n.publicEndpoint || '';
+  document.getElementById('tnInt').value = n.internalEndpoint || '';
+  document.getElementById('tnSecret').value = '';
+  toast(`已载入核 #${rank} (${n.label || n.nodeId}) 配置`);
+}
+
+async function saveTopoNode() {
+  const rank = Number(document.getElementById('tnRank').value);
+  if (!Number.isInteger(rank) || rank < 1) return toast('请填写有效正整数 rank');
+  const parentRaw = document.getElementById('tnParent').value.trim();
+  const body = {
+    rank,
+    nodeId: document.getElementById('tnNodeId').value.trim() || undefined,
+    label: document.getElementById('tnLabel').value.trim() || undefined,
+    region: document.getElementById('tnRegion').value.trim() || 'default',
+    kind: document.getElementById('tnKind').value,
+    tier: document.getElementById('tnTier').value,
+    parentRank: parentRaw === '' || parentRaw === '0' ? null : Number(parentRaw),
+    publicEndpoint: document.getElementById('tnPub').value.trim(),
+    internalEndpoint: document.getElementById('tnInt').value.trim()
+  };
+  const secret = document.getElementById('tnSecret').value.trim();
+  if (secret) body.workerSecret = secret;
+  try {
+    await adminFetch('/admin/topology/node', { method: 'POST', body: JSON.stringify(body) });
+    toast(`核 #${rank} 已保存进集群拓扑`);
+    await refreshAll();
+  } catch (err) { toast('保存核失败：' + err.message); }
+}
+
+async function removeTopoNode() {
+  const rank = Number(document.getElementById('tnRank').value);
+  if (!Number.isInteger(rank) || rank < 1) return toast('请先选择或填写要移除的 rank');
+  try {
+    await adminFetch('/admin/topology/node/remove', { method: 'POST', body: JSON.stringify({ rank }) });
+    toast(`已移除并封存核 #${rank}`);
+    await refreshAll();
+  } catch (err) { toast('移除失败：' + err.message); }
+}
+
+async function saveTopoEdge() {
+  const from = Number(document.getElementById('teFrom').value);
+  const to = Number(document.getElementById('teTo').value);
+  const weightRaw = document.getElementById('teWeight').value.trim();
+  try {
+    await adminFetch('/admin/topology/edge', {
+      method: 'POST',
+      body: JSON.stringify({
+        from, to,
+        kind: document.getElementById('teKind').value,
+        ...(weightRaw ? { weight: Number(weightRaw) } : {})
+      })
+    });
+    toast(`已添加/更新骨干连边 #${from} ↔ #${to}`);
+    await loadTopology();
+  } catch (err) { toast('连边失败：' + err.message); }
+}
+
+async function removeTopoEdge() {
+  const from = Number(document.getElementById('teFrom').value);
+  const to = Number(document.getElementById('teTo').value);
+  try {
+    await adminFetch('/admin/topology/edge/remove', { method: 'POST', body: JSON.stringify({ from, to }) });
+    toast(`已删除连边 #${from} ↔ #${to}`);
+    await loadTopology();
+  } catch (err) { toast('删边失败：' + err.message); }
+}
+
+async function saveTopologyPolicy() {
+  try {
+    await adminFetch('/admin/topology/policy', {
+      method: 'POST',
+      body: JSON.stringify({
+        mode: document.getElementById('polTreeFirst').checked ? 'tree-first' : 'weighted-graph',
+        strictTopology: document.getElementById('polStrict').checked,
+        allowLeafShortcut: !document.getElementById('polNoShortcut').checked,
+        preferInternalLink: document.getElementById('polInternal').checked
+      })
+    });
+    toast('集群路由策略已更新');
+    await loadTopology();
+  } catch (err) { toast('策略更新失败：' + err.message); }
+}
+
+async function previewTopologyRoute() {
+  const fromRank = Number(document.getElementById('simFrom').value);
+  const toRank = Number(document.getElementById('simTo').value);
+  const banner = document.getElementById('routeBanner');
+  try {
+    const res = await fetch(apiBase() + '/admin/topology/route-preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-admin-token': token() },
+      body: JSON.stringify({ fromRank, toRank })
+    });
+    const d = await res.json();
+    if (!d.ok) {
+      HIGHLIGHT_PATH = [];
+      banner.className = 'route-banner show err';
+      banner.textContent = `⛔ 拓扑拦截不可达（#${fromRank} → #${toRank}）：${d.reason || d.error}`;
+    } else {
+      HIGHLIGHT_PATH = d.path || [];
+      const nodes = LAST_TOPO?.topology?.nodes || {};
+      const pretty = HIGHLIGHT_PATH.map(r => `#${r}(${nodes[r]?.label || nodes[r]?.nodeId || r})`).join(' → ');
+      banner.className = 'route-banner show';
+      banner.textContent = `✅ 强制路径：${pretty} ｜ 总代价 ${d.totalWeight} ｜ 裁决依据：${d.enforcedBy}`;
+    }
+    if (LAST_TOPO) renderTopologyGraph(LAST_TOPO.topology);
+  } catch (err) { toast('算路失败：' + err.message); }
+}
+
+function clearRouteHighlight() {
+  HIGHLIGHT_PATH = [];
+  document.getElementById('routeBanner').className = 'route-banner';
+  if (LAST_TOPO) renderTopologyGraph(LAST_TOPO.topology);
+}
+
+async function probeAndSyncTopology() {
+  try {
+    const d = await adminFetch('/admin/topology/probe', { method: 'POST', body: '{}' });
+    const okCount = (d.results || []).filter(r => r.ok && r.synced).length;
+    toast(`探活完成：${okCount}/${d.probed} 个远程核在线并已同步最新路由表`);
+    await loadTopology();
+  } catch (err) { toast('探活同步失败：' + err.message); }
 }
 
 refreshAll();

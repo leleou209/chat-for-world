@@ -4,7 +4,8 @@ function cors(response) {
   const headers = new Headers(response.headers);
   headers.set('access-control-allow-origin', '*');
   headers.set('access-control-allow-methods', 'GET,POST,OPTIONS');
-  headers.set('access-control-allow-headers', 'content-type,authorization');
+  headers.set('access-control-allow-headers', 'content-type,authorization,x-admin-token,x-cluster-token,x-cfw-region');
+  headers.set('access-control-expose-headers', 'retry-after,x-cfw-cluster-path');
   headers.delete('content-encoding');
   return new Response(response.body, { status: response.status, headers });
 }
@@ -13,14 +14,15 @@ export default {
   async fetch(request, env) {
     const origin = String(env.CFW_ORIGIN || DEFAULT_ORIGIN).replace(/\/$/, '');
     const incoming = new URL(request.url);
-    const apiPath = /\/(registry|signal|relay)(\/|$)/.test(incoming.pathname);
+    const apiPath = /^\/(health|registry|signal|relay|trust|federation|cluster)(\/|$)/.test(incoming.pathname);
     if (apiPath && request.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
         headers: {
           'access-control-allow-origin': '*',
           'access-control-allow-methods': 'GET,POST,OPTIONS',
-          'access-control-allow-headers': 'content-type,authorization'
+          'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-cluster-token,x-cfw-region',
+          'access-control-expose-headers': 'retry-after,x-cfw-cluster-path'
         }
       });
     }

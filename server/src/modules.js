@@ -50,11 +50,24 @@ export function parseNodeConfig(env = {}) {
     set.delete('trust-wall');
     trustWallRejected = `requires >= ${MIN_TRUST_WALL_CORES} cores (current: ${cores})`;
   }
+  const rawSelfRank = Number(env.CFW_SELF_RANK);
+  const selfRank = Number.isInteger(rawSelfRank) && rawSelfRank >= 1 ? rawSelfRank : 1;
+  const rawTier = String(env.CFW_TIER || '').trim().toLowerCase();
+  const tier = ['root', 'hub', 'leaf'].includes(rawTier) ? rawTier : (role === 'worker' ? 'leaf' : 'root');
+  const region = String(env.CFW_REGION || 'default').trim().toLowerCase() || 'default';
+  const parentUrl = String(env.CFW_PARENT_URL || '').trim().replace(/\/+$/, '');
+  const rawParentRank = Number(env.CFW_PARENT_RANK);
+  const parentRank = Number.isInteger(rawParentRank) && rawParentRank >= 1 ? rawParentRank : null;
   return {
     nodeId: String(env.CFW_NODE_ID || 'local-unit').trim(),
     role,
     unitType,
     cores,
+    selfRank,
+    tier,
+    region,
+    parentRank,
+    parentUrl,
     modules: [...set],
     trustWallRejected
   };
@@ -73,6 +86,11 @@ export function nodeCapabilities(env) {
     role: cfg.role,
     unitType: cfg.unitType,
     cores: cfg.cores,
+    selfRank: cfg.selfRank,
+    tier: cfg.tier,
+    region: cfg.region,
+    ...(cfg.parentRank ? { parentRank: cfg.parentRank } : {}),
+    ...(cfg.parentUrl ? { parentUrl: cfg.parentUrl } : {}),
     modules: cfg.modules,
     ...(cfg.trustWallRejected ? { trustWallRejected: cfg.trustWallRejected } : {}),
     env: String((env && env.CFW_ENV) || 'dev')

@@ -87,10 +87,17 @@ bindings = [
 ]
 [env.production.vars]
 CFW_ENV = "production"
-CFW_NODE_ID = "cf-official"
-CFW_UNIT_TYPE = "cf-cluster"
-CFW_MODULES = "center,federation,trust-wall"
-CFW_PEERS = "sg-edge=https://cfw-sg.47.79.233.21.sslip.io:5076"
+CFW_NODE_ID = "cf-pages-leaf"
+CFW_ROLE = "worker"
+CFW_UNIT_TYPE = "cf-pages-leaf"
+CFW_CORES = "1"
+CFW_SELF_RANK = "4"
+CFW_TIER = "leaf"
+CFW_REGION = "cf-global"
+CFW_PARENT_RANK = "1"
+CFW_PARENT_URL = "https://cfw-sg.47.79.233.21.sslip.io:5076"
+CFW_PUBLIC_URL = "https://cfw-mobile-gateway.pages.dev"
+CFW_MODULES = ""
 
 [env.production.triggers]
 crons = ["*/15 * * * *"]

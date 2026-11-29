@@ -11,6 +11,12 @@ import {
 import { hasModule, nodeCapabilities } from './modules.js';
 import { handleFederation, listFederationPeers, upsertFederationPeer, expelFederationPeer } from './federation.js';
 import { handleTrustWall, runScheduledTrustProbes } from './trust-wall.js';
+import {
+  handleAdminTopology,
+  handleClusterInternal,
+  maybeForwardClusterDelivery,
+  getHealthTopologySummary
+} from './cluster-runtime.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -84,8 +90,9 @@ async function routeForRouterBody(kind, request, sub, env) {
   const id = routingInstanceFor(target.code);
   if (id === null) return { error: 'invalid or unroutable to' };
   // 只改写 to，其余字段原样保留：投递信封的签名/密文不归 Worker 解读，也不能因一次重排丢字段。
-  const body = target.code === parsed.to ? raw : JSON.stringify({ ...parsed, to: target.code });
-  return { id, request: rebuildRequest(request, body) };
+  const finalPayload = target.code === parsed.to ? parsed : { ...parsed, to: target.code };
+  const body = target.code === parsed.to ? raw : JSON.stringify(finalPayload);
+  return { id, targetCode: target.code, payload: finalPayload, request: rebuildRequest(request, body) };
 }
 
 /**
@@ -684,16 +691,20 @@ function registryInstanceForCode(env, code) {
   return env.REGISTRY.get(env.REGISTRY.idFromName(name));
 }
 
-/** 新注册要落在哪一台：向 AdminDO 取候选台号。它给的是建议，容量由该台自己判。 */
-async function allocateRankInstance(env) {
+/** 新注册要落在哪一台：向 AdminDO 取候选台号（支持按区域 region 就近落位）。它给的是建议，容量由该台自己判。 */
+async function allocateRankInstance(env, region = '') {
   if (!env.ADMIN) return { error: 'cluster admin is not bound', status: 503 };
   const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
-  const response = await admin.fetch(new Request('https://internal/admin/allocate', { method: 'POST', headers: internalHeaders(env) }));
+  const response = await admin.fetch(new Request('https://internal/admin/allocate', {
+    method: 'POST',
+    headers: internalHeaders(env),
+    body: JSON.stringify(region ? { region } : {})
+  }));
   const data = await response.json().catch(() => null);
   if (!data || data.ok !== true) {
     return { error: (data && data.error) || 'allocate failed', status: response.status === 200 ? 502 : response.status };
   }
-  return { instance: env.REGISTRY.get(env.REGISTRY.idFromName('user-' + data.rank)), rank: data.rank };
+  return { instance: env.REGISTRY.get(env.REGISTRY.idFromName('user-' + data.rank)), rank: data.rank, regionMatched: !!data.regionMatched };
 }
 
 /**
@@ -994,10 +1005,17 @@ async function syncLoginToNewCode(env, parsed, loginBody) {
  */
 async function identityNewAccount(request, env, raw) {
   const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+  let preferredRegion = String(request.headers.get('x-cfw-region') || '').trim().toLowerCase();
+  if (!preferredRegion && raw) {
+    try {
+      const b = JSON.parse(raw);
+      if (b && b.region) preferredRegion = String(b.region).trim().toLowerCase();
+    } catch { /* ignore */ }
+  }
   let lastStatus = 503;
   let lastError = 'no server has room for a new registration';
   for (let attempt = 0; attempt < 40; attempt++) {
-    const allocated = await allocateRankInstance(env);
+    const allocated = await allocateRankInstance(env, preferredRegion);
     if (allocated.error) return json({ ok: false, error: allocated.error }, allocated.status);
     const regReq = rebuildRequest(request, raw);
     const regHeaders = new Headers(regReq.headers);
@@ -1300,19 +1318,37 @@ export default {
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from',
-        'access-control-expose-headers': 'retry-after'
+        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from,x-cluster-token,x-cfw-region',
+        'access-control-expose-headers': 'retry-after,x-cfw-cluster-path'
       }
     });
 
-    // 节点能力自报：声明角色（center/worker）与挂载的外挂块，向后兼容老客户端。
+    // 节点能力自报：声明角色（center/worker）、外挂块及集群可调图拓扑容量摘要（向后兼容老客户端）。
     if (path === '/health' && request.method === 'GET') {
-      return json(nodeCapabilities(env), 200);
+      const caps = nodeCapabilities(env);
+      const topoSummary = await getHealthTopologySummary(env).catch(() => null);
+      if (topoSummary) {
+        caps.topology = topoSummary;
+        if (Number(topoSummary.effectiveCores) > Number(caps.cores || 1)) {
+          caps.effectiveCores = topoSummary.effectiveCores;
+        }
+      }
+      return json(caps, 200);
+    }
+
+    // 集群内部控制与跨核严格树转发入口（Center 与纯 Worker 运作器均支持，严格 x-cluster-token 鉴权）
+    if (path.startsWith('/cluster/')) {
+      return await handleClusterInternal(request, env);
     }
 
     // 外挂块隔离守卫：纯运作器（CFW_ROLE=worker，未挂 center 块）彻底关闭 /admin/*，返回 404。
     if (path.startsWith('/admin/') && !hasModule(env, 'center')) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+
+    // 集群服务器可调图拓扑管理面（仅 center 节点开放）
+    if (path === '/admin/topology' || path.startsWith('/admin/topology/')) {
+      return await handleAdminTopology(request, env, { requireExternalAdmin, recordAdminAudit });
     }
 
     // 外挂块：trust-wall（>=10核大服联合制评分墙、普通用户预警降档、高危全网广播与30天黑名单、逐服复核转绿）
@@ -1366,11 +1402,19 @@ export default {
       if (target.error) return json({ ok: false, error: target.error }, 503);
       const targetShard = routingInstanceFor(target.code);
       if (targetShard === null) return json({ ok: false, error: 'verified code is not routable' }, 502);
+      const notifyPayload = { fromFp: body.fromFp, fromCode: body.fromCode, fromNick: body.fromNick, fromPub: body.fromPub, toCode: target.code };
+      const forwardedNotify = await maybeForwardClusterDelivery(env, {
+        kind: 'signal',
+        subPath: '/notify-add',
+        targetCode: target.code,
+        payload: notifyPayload
+      });
+      if (forwardedNotify) return forwardedNotify;
       const sig = env.SIGNAL.get(env.SIGNAL.idFromName(targetShard));
       return sig.fetch(new Request('https://internal/signal/notify-add', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ fromFp: body.fromFp, fromCode: body.fromCode, fromNick: body.fromNick, fromPub: body.fromPub, toCode: target.code })
+        body: JSON.stringify(notifyPayload)
       }));
     }
 
@@ -1668,6 +1712,15 @@ export default {
         if (withBody.error) {
           if (withBody.reason === 'recipient-renumbered') return expiredAliasResponse(withBody.previousCode);
           return json({ ok: false, error: withBody.error, kind }, withBody.status || 400);
+        }
+        if (route.sub === '/send' && withBody.targetCode && withBody.payload) {
+          const forwarded = await maybeForwardClusterDelivery(env, {
+            kind,
+            subPath: route.sub,
+            targetCode: withBody.targetCode,
+            payload: withBody.payload
+          });
+          if (forwarded) return forwarded;
         }
         return ns.get(ns.idFromName(withBody.id)).fetch(withBody.request);
       }
