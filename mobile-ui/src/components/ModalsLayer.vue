@@ -282,6 +282,23 @@
                   ></button>
                 </div>
               </div>
+
+              <!-- 手机视频通话默认清晰度与帧率（支持通话内实时切档 + Opus FEC 弱网防丢包） -->
+              <div class="cfw-section-title" style="margin:10px 2px 8px">视频通话清晰度与抗丢包</div>
+              <div class="cfw-segmented" style="margin-bottom:4px">
+                <button
+                  v-for="p in callQualityPresets"
+                  :key="p.key"
+                  class="cfw-seg-btn"
+                  :class="{ active: callVideoPreset === p.key }"
+                  type="button"
+                  style="font-size:12px;padding:7px 4px"
+                  @click="setCallVideoPreset(p.key)"
+                >{{ p.label }}</button>
+              </div>
+              <p style="margin:4px 4px 2px;font-size:11.5px;color:var(--tg-muted)">
+                默认开启 Opus 带内前向纠错（FEC）、硬件 H264 优先与弱网丢包自适应降档保流畅。
+              </p>
             </section>
           </template>
         </template>
@@ -1550,6 +1567,22 @@ function openBatteryDetails() { window.CfwNative?.openAppBatterySettings?.(); }
 function openOemBgSettings() {
   if (typeof window.CfwNative?.openOemBackgroundSettings === 'function') window.CfwNative.openOemBackgroundSettings();
   else openBatteryDetails();
+}
+const callQualityPresets = [
+  { key: 'sd', label: '省流 480p' },
+  { key: 'hd', label: '高清 720p' },
+  { key: 'fhd', label: '超清 1080p' },
+  { key: 'hfr', label: '高帧 60fps' }
+];
+const callVideoPreset = computed(() => {
+  void uiStore.tick;
+  return window.CFWCall?.getVideoPreset?.() || 'hd';
+});
+function setCallVideoPreset(k) {
+  window.CFWCall?.setVideoPreset?.(k);
+  const hit = callQualityPresets.find(x => x.key === k);
+  eng()?.showToast?.(`默认视频画质已设为：${hit ? hit.label : k}`);
+  bumpUI();
 }
 function switchServerWs(u) { close(); eng()?.switchMobileWorkspace('cloud:' + normKey(u)); }
 function openServerDetail(url, returnTo = 'settings') { eng()?.openServerDetail(url, returnTo); }

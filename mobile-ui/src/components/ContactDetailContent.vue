@@ -58,6 +58,28 @@
         <span>已在本地</span>
       </button>
       <button
+        v-else-if="!contact.group && !isLocal && contact.fp && contact.localInviteState === 'pending_in'"
+        class="cfw-action-tile primary"
+        type="button"
+        data-action="accept-local-promote"
+        :data-fp="contact.fp"
+        @click="acceptPromote"
+      >
+        <ShieldCheck :size="20" :stroke-width="1.9" />
+        <span>同意本地 P2P</span>
+      </button>
+      <button
+        v-else-if="!contact.group && !isLocal && contact.fp && contact.localInviteState === 'pending_out'"
+        class="cfw-action-tile"
+        type="button"
+        data-action="promote-to-local"
+        :data-fp="contact.fp"
+        @click="promote"
+      >
+        <UserPlus :size="20" :stroke-width="1.9" />
+        <span>等待同意</span>
+      </button>
+      <button
         v-else-if="!contact.group && !isLocal && contact.fp"
         class="cfw-action-tile accent"
         type="button"
@@ -154,8 +176,12 @@
               <span>{{ contact.cloudNick || contact.name }}</span>
             </div>
             <div class="cfw-info-row">
-              <span>所属服务器</span>
-              <span>{{ serverLabel }}</span>
+              <span>关系与隐私层</span>
+              <span>{{ relationStatusText }}</span>
+            </div>
+            <div class="cfw-info-row">
+              <span>结识来源服务器</span>
+              <span>{{ originServerLabel }}</span>
             </div>
             <div class="cfw-info-row">
               <span>在线状态</span>
@@ -228,6 +254,18 @@ const serverLabel = computed(() => {
     ? e.friendlyServerLabel(props.contact.serverUrl)
     : (isLocal.value ? '仅本地直连' : e.friendlyServerLabel(e.getApi()));
 });
+const originServerLabel = computed(() => {
+  const e = eng();
+  const raw = props.contact.originServerUrl || props.contact.serverUrl;
+  if (!raw) return isLocal.value ? '本地迁移/离线导入' : serverLabel.value;
+  return e ? `${e.friendlyServerLabel(raw)}${isLocal.value ? '（仅撮合 P2P 握手）' : ''}` : raw;
+});
+const relationStatusText = computed(() => {
+  if (alreadyLocal.value || isLocal.value) return '双向本地 P2P 关系（原云端记录保留）';
+  if (props.contact.localInviteState === 'pending_in') return '对方已邀请升级本地 P2P（待你确认）';
+  if (props.contact.localInviteState === 'pending_out') return '已发出本地邀请（等待对方同意）';
+  return '纯云端加密中继（零 P2P）';
+});
 
 function initialOf(n) { return String(n || '?').trim().slice(0, 1).toUpperCase(); }
 function openChat() {
@@ -245,6 +283,7 @@ function openSpace() {
   e.setPage('space');
 }
 function promote() { eng()?.promoteMobileFriendToLocal(props.contact.fp); }
+function acceptPromote() { eng()?.acceptMobileLocalPromote?.(props.contact.fp); }
 function openInLocal() { closeUiModal(); eng()?.openPromotedFriendInLocal(props.contact.fp); }
 function startVoiceCall() {
   const f = props.contact;

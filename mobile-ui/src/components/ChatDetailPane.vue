@@ -68,6 +68,27 @@
       <button class="cfw-outbox-retry-btn" type="button" @click="retryOutbox">重试</button>
     </div>
 
+    <!-- TOFU 公钥异常变更安全阻断条（防魔改服 MITM） -->
+    <div v-if="activeFriend && activeFriend.pubAlert" class="cfw-inline-action-strip danger">
+      <span class="cfw-inline-strip-text">安全警报：对方加密公钥异常变更，请线下核对指纹后再继续</span>
+      <div class="cfw-inline-strip-acts">
+        <button class="cfw-btn sm primary" type="button" @click="trustChangedKey">已核验·信任</button>
+        <button class="cfw-btn sm" type="button" @click="dismissChangedKey">拒绝</button>
+      </div>
+    </div>
+
+    <!-- 双向同意转本地邀请条 -->
+    <div v-else-if="activeFriend && !activeFriend.group && activeFriend.localInviteState === 'pending_in'" class="cfw-inline-action-strip info">
+      <span class="cfw-inline-strip-text">对方邀请升级为本地 P2P 好友（同意后才互换本地昵称并开启直连）</span>
+      <div class="cfw-inline-strip-acts">
+        <button class="cfw-btn sm primary" type="button" @click="acceptLocalPromote">同意</button>
+        <button class="cfw-btn sm" type="button" @click="rejectLocalPromote">暂不</button>
+      </div>
+    </div>
+    <div v-else-if="activeFriend && !activeFriend.group && activeFriend.localInviteState === 'pending_out'" class="cfw-inline-action-strip subtle">
+      <span class="cfw-inline-strip-text">已发出本地 P2P 好友邀请 · 等待对方同意（同意前不会泄露本地昵称与直连信息）</span>
+    </div>
+
     <!-- 会话内搜索条 -->
     <div v-if="state.chatSearchOpen" class="cfw-chat-search chat-search-bar">
       <Search :size="16" style="color:var(--tg-muted)" />
@@ -770,5 +791,21 @@ function delCustomSticker(id) {
   window.CFWStickers?.removeCustom(id);
   bumpUI();
   eng()?.showToast('已删除表情');
+}
+function acceptLocalPromote() {
+  if (activeFriend.value?.fp) eng()?.acceptMobileLocalPromote?.(activeFriend.value.fp);
+  bumpUI();
+}
+function rejectLocalPromote() {
+  if (activeFriend.value?.fp) eng()?.rejectMobileLocalPromote?.(activeFriend.value.fp);
+  bumpUI();
+}
+function trustChangedKey() {
+  if (activeFriend.value?.fp) eng()?.trustMobileChangedPeerKey?.(activeFriend.value.fp);
+  bumpUI();
+}
+function dismissChangedKey() {
+  if (activeFriend.value?.fp) eng()?.dismissMobileChangedPeerKey?.(activeFriend.value.fp);
+  bumpUI();
 }
 </script>

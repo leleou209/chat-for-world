@@ -44,14 +44,20 @@ for (const [label, src] of [['Desktop net.js', dNet], ['Mobile net.js', mNet]]) 
 }
 console.log('PASS  [通话隐私闸门] 双端 call-* 信令与 sendCallSignal 严格受 peerAllowP2P 约束');
 
-// 3. 双端 QQ/TG 高频消息交互 + 语音消息 + 服务器能力自报 + 移动端原生持久化接入
+// 3. 双端 QQ/TG 高频消息交互 + 语音消息 + 双向同意转本地 + TOFU 公钥钉扎 + 高清高帧抗丢包通话
 const dApp = fs.readFileSync('client/renderer/js/app.js', 'utf8');
 const mApp = fs.readFileSync('mobile/app.js', 'utf8');
-for (const sym of ['startDesktopCall', 'setDesktopReply', 'reactDesktopMsg', 'editDesktopMsg', 'toggleDesktopVoiceRecord', 'toggleDesktopChatSearch', 'probeDesktopServerCapabilities', 'abortDesktopWorkspaceInFlight', 'isDesktopSupersededError', "'WORKSPACE_SWITCHED'", "'msg-recall'", "'msg-edit'", "'msg-react'"]) {
+const dCall = fs.readFileSync('client/renderer/js/call.js', 'utf8');
+const mCall = fs.readFileSync('mobile/call.js', 'utf8');
+for (const sym of ['startDesktopCall', 'setDesktopReply', 'reactDesktopMsg', 'editDesktopMsg', 'toggleDesktopVoiceRecord', 'toggleDesktopChatSearch', 'probeDesktopServerCapabilities', 'abortDesktopWorkspaceInFlight', 'isDesktopSupersededError', "'WORKSPACE_SWITCHED'", "'local-promote-req'", "'local-promote-ack'", 'pubAlert', 'pinnedPub', "'msg-recall'", "'msg-edit'", "'msg-react'"]) {
   assert.ok(dApp.includes(sym), `Desktop app.js 缺少 ${sym}`);
 }
-for (const sym of ['mobileVaultRead', 'mobileVaultWrite', 'CfwNative.vaultGet', 'CfwNative.vaultSet', 'CfwNative.notify', 'toggleMobileVoiceRecord', 'abortWorkspaceInFlight', 'isSupersededError', "'WORKSPACE_SWITCHED'", 'call-voice', 'call-video', "'msg-recall'", "'msg-edit'", "'msg-react'", 'mob-reply']) {
+for (const sym of ['mobileVaultRead', 'mobileVaultWrite', 'CfwNative.vaultGet', 'CfwNative.vaultSet', 'CfwNative.notify', 'toggleMobileVoiceRecord', 'abortWorkspaceInFlight', 'isSupersededError', "'WORKSPACE_SWITCHED'", "'local-promote-req'", "'local-promote-ack'", 'pubAlert', 'pinnedPub', 'call-voice', 'call-video', "'msg-recall'", "'msg-edit'", "'msg-react'", 'mob-reply']) {
   assert.ok(mApp.includes(sym), `Mobile app.js 缺少 ${sym}`);
 }
-console.log('PASS  [双端 IM 交互] 音视频通话、引用回复、撤回/编辑、表情回应、语音消息、原生持久化与能力徽章全部接入');
+for (const [label, src] of [['Mobile call.js', mCall], ['Desktop call.js', dCall]]) {
+  assert.ok(src.includes('useinbandfec') && src.includes('degradationPreference') && src.includes('video/h264'), `${label} 缺少 Opus FEC / H264 / 抗丢包编码参数`);
+}
+assert.ok(mCall.includes('VIDEO_PRESETS') && mCall.includes('getStats') && mCall.includes('cycleVideoQuality'), 'Mobile call.js 缺少清晰度帧率档位与实时丢包自适应');
+console.log('PASS  [双端 IM 交互] 音视频高清抗丢包、双向转本地、TOFU 公钥钉扎、切服防竞态与原生持久化全部接入');
 console.log('ALL_CALL_AND_UX_CHECKS_PASSED');

@@ -14,6 +14,84 @@
     iceCandidatePoolSize: 2
   };
 
+  function enhanceSdpForAntiLoss(desc) {
+    if (!desc || !desc.sdp) return desc;
+    try {
+      const lines = desc.sdp.split('\r\n');
+      let opusPt = null;
+      for (const l of lines) {
+        const m = l.match(/^a=rtpmap:(\d+)\s+opus\/48000/i);
+        if (m) { opusPt = m[1]; break; }
+      }
+      if (!opusPt) return desc;
+      const wanted = [['useinbandfec', '1'], ['usedtx', '1'], ['stereo', '0'], ['maxaveragebitrate', '36000'], ['minptime', '10']];
+      let patched = false;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].startsWith(`a=fmtp:${opusPt} `)) {
+          let line = lines[i];
+          for (const [k, v] of wanted) {
+            if (!new RegExp(`(?:\\s|;)${k}=`).test(line)) line += `;${k}=${v}`;
+          }
+          lines[i] = line;
+          patched = true;
+          break;
+        }
+      }
+      if (!patched) {
+        const idx = lines.findIndex(l => l.startsWith(`a=rtpmap:${opusPt} `));
+        if (idx >= 0) lines.splice(idx + 1, 0, `a=fmtp:${opusPt} ` + wanted.map(([k, v]) => `${k}=${v}`).join(';'));
+      }
+      return { type: desc.type, sdp: lines.join('\r\n') };
+    } catch { return desc; }
+  }
+
+  function applyDesktopMediaQuality(pc, throttled) {
+    if (!pc || typeof pc.getSenders !== 'function') return;
+    try {
+      if (typeof pc.getTransceivers === 'function' && typeof RTCRtpReceiver !== 'undefined' && typeof RTCRtpReceiver.getCapabilities === 'function') {
+        const caps = RTCRtpReceiver.getCapabilities('video');
+        if (caps && Array.isArray(caps.codecs) && caps.codecs.length) {
+          const score = c => {
+            const m = String(c.mimeType || '').toLowerCase();
+            if (m === 'video/h264') return 1;
+            if (m === 'video/vp9') return 2;
+            if (m === 'video/vp8') return 3;
+            if (m === 'video/rtx' || m === 'video/red' || m === 'video/ulpfec') return 4;
+            return 5;
+          };
+          const sorted = caps.codecs.slice().sort((a, b) => score(a) - score(b));
+          pc.getTransceivers().forEach(tr => {
+            const kind = tr.sender?.track?.kind || tr.receiver?.track?.kind;
+            if (kind === 'video' && typeof tr.setCodecPreferences === 'function') {
+              try { tr.setCodecPreferences(sorted); } catch {}
+            }
+          });
+        }
+      }
+    } catch {}
+    pc.getSenders().forEach(sender => {
+      const track = sender && sender.track;
+      if (!track || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+        if (track.kind === 'audio') {
+          try { if ('contentHint' in track) track.contentHint = 'speech'; } catch {}
+          params.encodings[0].maxBitrate = 40000;
+          params.encodings[0].priority = 'high';
+          params.encodings[0].networkPriority = 'high';
+        } else if (track.kind === 'video') {
+          try { if ('contentHint' in track) track.contentHint = 'motion'; } catch {}
+          params.encodings[0].maxBitrate = throttled ? 800000 : 1800000;
+          params.encodings[0].maxFramerate = throttled ? 24 : 30;
+          params.encodings[0].scaleResolutionDownBy = throttled ? 1.5 : 1.0;
+          params.degradationPreference = 'maintain-framerate';
+        }
+        sender.setParameters(params).catch(() => {});
+      } catch {}
+    });
+  }
+
   let state = null; // { callId, fp, peerName, mode: 'audio'|'video', dir: 'out'|'in', phase: 'ringing'|'connecting'|'active', pc, localStream, remoteStream, screenTrack, muted, camOff, startedAt, timer, pendingIce, ringTimer, connectingTimer, disconnectTimer, iceBatchQueue, iceBatchTimer }
   let hooks = {
     sendSignal: null,
@@ -255,10 +333,17 @@
       throw new Error('当前环境不支持音视频采集');
     }
     const constraints = {
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: mode === 'video' ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: facingMode || 'user' } : false
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, sampleRate: 48000, channelCount: 1 },
+      video: mode === 'video' ? { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 60 }, facingMode: facingMode || 'user' } : false
     };
-    return await navigator.mediaDevices.getUserMedia(constraints);
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: mode === 'video' ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: facingMode || 'user' } : false
+      });
+    }
   }
 
   function sendIceRestartOffer(reason) {
@@ -272,7 +357,7 @@
     state.lastIceRestartAt = now;
     (async () => {
       try {
-        const offer = await pc.createOffer({ iceRestart: true });
+        const offer = enhanceSdpForAntiLoss(await pc.createOffer({ iceRestart: true }));
         if (!state || state.callId !== callId || state.pc !== pc) return;
         await pc.setLocalDescription(offer);
         if (!state || state.callId !== callId || state.pc !== pc) return;
@@ -337,6 +422,7 @@
           state.phase = 'active';
           state.startedAt = Date.now();
           state.timer = setInterval(updateCallStatusText, 1000);
+          applyDesktopMediaQuality(pc, false);
           renderUI();
         }
       } else if (cs === 'failed' || cs === 'closed' || ics === 'failed' || ics === 'closed') {
@@ -546,7 +632,8 @@
       try {
         const pc = createCallPC(fp, state.callId);
         state.localStream.getTracks().forEach(t => pc.addTrack(t, state.localStream));
-        const offer = await pc.createOffer();
+        applyDesktopMediaQuality(pc, false);
+        const offer = enhanceSdpForAntiLoss(await pc.createOffer());
         await pc.setLocalDescription(offer);
         await hooks.sendSignal(fp, { t: 'call-offer', callId: state.callId, sdp: pc.localDescription });
       } catch (err) {
@@ -562,7 +649,7 @@
         }
         await state.pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
         await flushPendingIce();
-        const answer = await state.pc.createAnswer();
+        const answer = enhanceSdpForAntiLoss(await state.pc.createAnswer());
         await state.pc.setLocalDescription(answer);
         await hooks.sendSignal(fp, { t: 'call-answer', callId: state.callId, sdp: state.pc.localDescription });
       } catch (err) {

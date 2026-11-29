@@ -7,6 +7,16 @@
 
 ### 2026-11-29
 
+- **建构 169 · 双向同意转本地 P2P 握手 + TOFU 公钥钉扎防魔改服 MITM + 手机视频通话高清高帧率（480p/720p/1080p/60fps）与 Opus FEC 弱网防丢包引擎（`v0.1.169`）**（局部验证）
+  - **双向同意转本地关系协议（`mobile/app.js`、`client/renderer/js/app.js`、`mobile-ui/src/components/{ChatDetailPane,ContactDetailContent}.vue`）**：
+    - 废弃单方面硬转提前泄漏 `localNick` 与 ICE 候选的旧逻辑，升级为两阶段协议 `local-promote-req` → `local-promote-ack` / `local-promote-reject`：发起方仅发出申请且绝不提前发送本地昵称或开启 P2P；对方在聊天顶栏或资料卡明确点击「同意」后，双方才同步建立本地 P2P 关系并互换本地昵称；资料卡清晰展示「关系与隐私层」及「结识来源服务器」。
+  - **TOFU 公钥钉扎防魔改服 MITM**：
+    - 首次添加好友钉扎 `pinnedPub`，后续重加或路由刷新若检测到同 `fp` 公钥异常变更，严禁静默覆盖，立即写入 `pubAlert` 阻断发送并在会话顶栏弹出安全警报，需线下核验指纹后手动信任或拒绝。
+  - **手机与桌面视频通话高清高帧率 + 全链路防丢包抗弱网（`mobile/call.js`、`client/renderer/js/call.js`、`mobile-ui/src/components/ModalsLayer.vue`）**：
+    - 新增 4 档可切换视频预设（`省流 480p@24`、`高清 720p@30` 默认、`超清 1080p@30`、`高帧 720p@60`），支持设置页预选与通话中点击 `🎞` 实时无断流热切（低端镜头自动降级保通）。
+    - 接入 SDP Opus 带内前向纠错（`useinbandfec=1;usedtx=1;maxaveragebitrate=36000`）、优先硬件加速 H264（完整保留 RTX/RED/ULPFEC 重传与纠错载荷）、`degradationPreference: 'maintain-framerate'` 与 `contentHint: 'motion'/'speech'`。
+    - 手机端新增每 2 秒 `pc.getStats()` 实时质量遥测胶囊（分辨率/帧率/RTT/丢包率）与弱网防丢包自适应控制器：连续丢包 >8% 或 RTT >450ms 自动降码率+缩放分辨率并加大 `playoutDelayHint` 保护语音和流畅度，网络恢复后自动回升。
+
 - **建构 168 · 双端快速切服防竞态与页内分层报错规范化 + 全安卓多厂商后台白名单与开机保活 + 开源部署模板与安全策略（`v0.1.168`）**（局部验证）
   - **双端切服防竞态与规范化错误体系（`mobile/app.js`、`mobile-ui/src/{store.js,App.vue,components/ChatDetailPane.vue}`、`client/renderer/js/app.js`）**：
     - 为移动端与桌面端分别建立工作区级 `AbortController` 请求作用域（`abortWorkspaceInFlight` / `abortDesktopWorkspaceInFlight`）与 **160ms 切服防抖**：快速连切多个服务器时立即中止旧服全部在途 HTTP/鉴权/重试定时器，仅真正连接最终目标服；彻底修复旧服 `connectServer` 失败后回滚覆盖新服与旧 `syncOwnDeviceSessions` 跨区弹红条的真实 Bug。

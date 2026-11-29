@@ -1053,30 +1053,123 @@ function switchMobileWorkspace(targetId){
     }
   }
 }
-function promoteMobileFriendToLocal(fp){
+function finalizeMobileLocalPromotion(fp,{peerLocalNick=null,sendReplyExchange=false}={}){
   const wss=ensureMobileWorkspaces();
-  const src=wss[state.activeWsId];if(!src||src.kind!=='cloud')return;
-  const f=state.friends.find(x=>x&&x.fp===fp);if(!f)return;
+  const src=wss[state.activeWsId];
+  const cloudWs=(src&&src.kind==='cloud')?src:Object.values(wss).find(w=>w&&w.kind==='cloud'&&(w.friends||[]).some(x=>x&&x.fp===fp));
+  const f=(state.friends||[]).find(x=>x&&x.fp===fp)||(cloudWs&&cloudWs.friends&&cloudWs.friends.find(x=>x&&x.fp===fp));
+  if(!f)return null;
   const dst=wss.local;
+  const originUrl=(cloudWs&&cloudWs.serverUrl)||f.serverUrl||API;
+  const originCode=(cloudWs&&cloudWs.code)||state.me.code||null;
+  if(peerLocalNick){f.localNick=String(peerLocalNick).slice(0,32);f.localExchanged=true;}
+  f.localInviteState='mutual';
   let copy=dst.friends.find(x=>x&&x.fp===fp);
   if(!copy){
-    // P0-C：未收到对端回传 id-exchange 前绝不假标 localExchanged:true；保存来源信令信息以便本地 P2P 握手
-    copy={...f,name:f.localNick||f.name,localExchanged:!!f.localExchanged,mode:'等待 P2P 握手',originServerUrl:API,originCode:state.me.code||null};
+    copy={...f,name:f.localNick||f.name,localExchanged:!!f.localExchanged,localInviteState:'mutual',mode:'等待 P2P 握手',originServerUrl:originUrl,originCode};
     dst.friends.push(copy);
-    if(!dst.sessions[copy.id])dst.sessions[copy.id]={unread:0,last:'已加入本地账户（正在发起本地 P2P 直连）',time:nowTime(),lastTs:Date.now(),messages:[]};
+    if(!dst.sessions[copy.id])dst.sessions[copy.id]={unread:0,last:'双方已同意建立本地 P2P 关系',time:nowTime(),lastTs:Date.now(),messages:[]};
   }else{
     copy.code=f.code||copy.code;
     copy.pub=f.pub||copy.pub;
-    copy.originServerUrl=API;
-    copy.originCode=state.me.code||copy.originCode;
+    if(f.localNick){copy.localNick=f.localNick;copy.name=f.localNick;}
+    copy.localExchanged=!!f.localExchanged;
+    copy.localInviteState='mutual';
+    copy.originServerUrl=originUrl;
+    copy.originCode=originCode||copy.originCode;
   }
-  // 铁律 4：仅在用户显式放行后，趁信令在线立刻交换本地身份并发起 P2P 握手
   if(window.MobileNet&&MobileNet.setPeerP2PAllowed){
     MobileNet.setPeerP2PAllowed(fp,true);
     resetNonOpenPeerAndSignalReady(fp);
   }
-  sendMobileLocalIdExchange(fp,true);
-  persist();render();showToast(`已将「${f.localNick||f.name}」加入本地账户，正在握手 P2P 直连`);
+  if(sendReplyExchange)sendMobileLocalIdExchange(fp,false);
+  return copy;
+}
+function promoteMobileFriendToLocal(fp){
+  const wss=ensureMobileWorkspaces();
+  const src=wss[state.activeWsId];if(!src||src.kind!=='cloud')return;
+  const f=state.friends.find(x=>x&&x.fp===fp);if(!f)return;
+  if(f.pubAlert){showToast('该联系人的公钥发生异常变更，请先核验安全指纹',true);return;}
+  if(wss.local&&wss.local.friends&&wss.local.friends.some(x=>x&&x.fp===fp)){
+    openPromotedFriendInLocal(fp);return;
+  }
+  // 双向同意：若对方已经发来邀请，点击直接同意并完成双向握手
+  if(f.localInviteState==='pending_in'){
+    acceptMobileLocalPromote(fp);
+    return;
+  }
+  // 单方发起阶段：绝不提前泄露 localNick、绝不提前开启 allowP2P 或发送 ICE
+  f.localInviteState='pending_out';
+  f.localInviteAt=Date.now();
+  const myCloudNick=(src&&src.cloudNick)||state.me.name||'';
+  if(window.MobileNet){
+    MobileNet.sendTo(fp,{t:'local-promote-req',fp:state.me.fp,cloudNick:myCloudNick,serverUrl:src.serverUrl||API}).catch(()=>{});
+  }
+  persist();render();
+  showToast(`已向「${f.cloudNick||f.name}」发出本地 P2P 邀请，待对方同意后互换身份`);
+}
+function acceptMobileLocalPromote(fp){
+  const wss=ensureMobileWorkspaces();
+  const src=wss[state.activeWsId];
+  const f=(state.friends||[]).find(x=>x&&x.fp===fp);if(!f)return;
+  if(f.pubAlert){showToast('该联系人的公钥发生异常变更，请先核验安全指纹',true);return;}
+  finalizeMobileLocalPromotion(fp,{sendReplyExchange:false});
+  const myCloudNick=(src&&src.kind==='cloud'&&src.cloudNick)||state.me.name||'';
+  if(window.MobileNet){
+    MobileNet.sendTo(fp,{t:'local-promote-ack',fp:state.me.fp,localNick:state.me.localNick||'',cloudNick:myCloudNick,serverUrl:(src&&src.serverUrl)||API}).catch(()=>{});
+  }
+  persist();render();
+  showToast(`已同意「${f.localNick||f.cloudNick||f.name}」升级为本地 P2P 好友`);
+}
+function rejectMobileLocalPromote(fp){
+  const f=(state.friends||[]).find(x=>x&&x.fp===fp);if(!f)return;
+  f.localInviteState=null;
+  delete f.localInviteFrom;
+  if(window.MobileNet){
+    MobileNet.sendTo(fp,{t:'local-promote-reject',fp:state.me.fp}).catch(()=>{});
+  }
+  persist();render();
+  showToast('已婉拒升级为本地好友（继续使用云端加密中继）');
+}
+function trustMobileChangedPeerKey(fp){
+  const wss=ensureMobileWorkspaces();
+  let target=null;
+  for(const w of Object.values(wss||{})){
+    const hit=(w&&w.friends||[]).find(x=>x&&x.fp===fp&&x.pubAlert);
+    if(hit){
+      hit.pub=hit.pubAlert.newPub;
+      hit.pinnedPub=hit.pubAlert.newKey;
+      if(hit.pubAlert.newCode)hit.code=hit.pubAlert.newCode;
+      delete hit.pubAlert;
+      target=hit;
+    }
+  }
+  const cur=(state.friends||[]).find(x=>x&&x.fp===fp);
+  if(cur&&cur.pubAlert){
+    cur.pub=cur.pubAlert.newPub;cur.pinnedPub=cur.pubAlert.newKey;
+    if(cur.pubAlert.newCode)cur.code=cur.pubAlert.newCode;
+    delete cur.pubAlert;
+    target=cur;
+  }
+  if(!target)return;
+  if(window.MobileNet){
+    const isLocalWs=state.activeWsId==='local';
+    MobileNet.registerPeer(fp,{code:target.code,pub:target.pub,name:target.name,allowP2P:isLocalWs});
+  }
+  syncMobileWorkspacePeers();
+  persist();render();
+  showToast('已确认并信任对方的新公钥指纹');
+}
+function dismissMobileChangedPeerKey(fp){
+  const wss=ensureMobileWorkspaces();
+  for(const w of Object.values(wss||{})){
+    const hit=(w&&w.friends||[]).find(x=>x&&x.fp===fp&&x.pubAlert);
+    if(hit)delete hit.pubAlert;
+  }
+  const cur=(state.friends||[]).find(x=>x&&x.fp===fp);
+  if(cur&&cur.pubAlert)delete cur.pubAlert;
+  persist();render();
+  showToast('已拒绝未知公钥变更，继续锁定原指纹');
 }
 function openPromotedFriendInLocal(fp){
   const wss=ensureMobileWorkspaces();
@@ -1484,6 +1577,41 @@ function sendMobileLocalIdExchange(fp,reply=true){
 async function onMobileMessage(fp,object){
   const f=mobileFriendByFp(fp);if(!f)return;
   markMobileFriendActiveOnline(fp);
+  if(object.t==='local-promote-req'){
+    if(!object.fp||object.fp!==fp)return;
+    const wss=ensureMobileWorkspaces();
+    const alreadyLocal=!!(wss.local&&wss.local.friends&&wss.local.friends.some(x=>x&&x.fp===fp));
+    // 双向同时点击或对方已在本地：直接完成双向握手
+    if(alreadyLocal||f.localInviteState==='pending_out'){
+      acceptMobileLocalPromote(fp);
+      return;
+    }
+    f.localInviteState='pending_in';
+    f.localInviteFrom={nick:String(object.cloudNick||f.cloudNick||f.name||'好友').slice(0,32),serverUrl:String(object.serverUrl||f.serverUrl||API).slice(0,120),at:Date.now()};
+    persist();render();
+    triggerMobileIncomingAlert({chatId:f.id,title:f.cloudNick||f.name||'好友',preview:'邀请你升级为本地 P2P 好友（需你确认后才互换本地昵称）',kind:'msg',wsId:state.activeWsId});
+    return;
+  }
+  if(object.t==='local-promote-ack'){
+    if(!object.fp||object.fp!==fp)return;
+    const wss=ensureMobileWorkspaces();
+    const alreadyLocal=!!(wss.local&&wss.local.friends&&wss.local.friends.some(x=>x&&x.fp===fp));
+    // 防越权：仅在我方确实发起过邀请（或已在本地）时才接受 ack
+    if(f.localInviteState!=='pending_out'&&!alreadyLocal)return;
+    finalizeMobileLocalPromotion(fp,{peerLocalNick:object.localNick||null,sendReplyExchange:true});
+    persist();render();
+    showToast(`「${f.localNick||f.cloudNick||f.name}」已同意建立本地 P2P 关系`);
+    return;
+  }
+  if(object.t==='local-promote-reject'){
+    if(!object.fp||object.fp!==fp)return;
+    if(f.localInviteState==='pending_out'){
+      f.localInviteState=null;
+      persist();render();
+      showToast(`「${f.cloudNick||f.name}」暂未同意升级本地 P2P（继续使用云端加密中继）`);
+    }
+    return;
+  }
   if(object.t==='id-exchange'){
     if(!object.fp||object.fp!==fp)return;
     const wss=ensureMobileWorkspaces();
@@ -1649,7 +1777,18 @@ function onMobileFriendAdd(fp,from){
   const sessMap=targetWs.id===state.activeWsId?state.sessions:(targetWs.sessions||(targetWs.sessions={}));
   const existing=list.find(x=>x&&x.fp===fp);
   if(existing){
-    // 好友重连/换路由号后重新添加：无损刷新 code/pub/昵称并保留全部历史消息，自动冲刷本地待发队列
+    // TOFU 公钥钉扎防魔改服 MITM：已有好友若收到不同的 X25519 公钥，绝不静默覆盖，标红阻断并交由用户核验指纹
+    const pinnedKey=existing.pinnedPub||(existing.pub&&existing.pub.x25519)||'';
+    const incomingKey=(from.pub&&from.pub.x25519)||'';
+    if(pinnedKey&&incomingKey&&pinnedKey!==incomingKey){
+      existing.pubAlert={oldKey:pinnedKey,newKey:incomingKey,newPub:from.pub,newCode:from.code,detectedAt:Date.now()};
+      persist();render();
+      triggerMobileIncomingAlert({chatId:existing.id,title:'安全警报 · 公钥变更',preview:`「${existing.cloudNick||existing.name}」的加密公钥发生变化，请核对安全指纹`,kind:'msg',wsId:targetWs.id});
+      showToast(`安全警告：「${existing.cloudNick||existing.name}」公钥异常变更，已暂停自动更新`,true);
+      return;
+    }
+    if(incomingKey&&!existing.pinnedPub)existing.pinnedPub=incomingKey;
+    // 好友重连/换路由号后重新添加：无损刷新 code/昵称并保留全部历史消息，自动冲刷本地待发队列
     existing.code=from.code;
     existing.pub=from.pub;
     if(from.nick){existing.cloudNick=from.nick;if(!existing.localNick)existing.name=from.nick;}
@@ -1657,9 +1796,9 @@ function onMobileFriendAdd(fp,from){
     existing.mode='服务器加密中继';
     existing.serverUrl=API;
     const localPeer=wss.local&&wss.local.friends&&wss.local.friends.find(x=>x&&x.fp===fp);
-    if(localPeer){localPeer.code=from.code;localPeer.pub=from.pub;}
+    if(localPeer){localPeer.code=from.code;localPeer.pub=from.pub;if(incomingKey&&!localPeer.pinnedPub)localPeer.pinnedPub=incomingKey;}
     if(!sessMap[existing.id])sessMap[existing.id]={unread:0,last:'已更新对方最新路由',time:nowTime(),lastTs:Date.now(),messages:[]};
-    MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:existing.name,allowP2P:state.activeWsId==='local'||!!localPeer});
+    MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:existing.name,allowP2P:state.activeWsId==='local'&&!!localPeer});
     syncMobileWorkspacePeers();
     persist();render();
     flushMobileOutbox(fp,false,{force:true}).catch(()=>{});
@@ -1667,7 +1806,7 @@ function onMobileFriendAdd(fp,from){
     return;
   }
   const id='remote-'+String(fp).replace(/[^A-Z0-9]/gi,'').slice(0,20);
-  const f={id,name:from.nick||'新联系人',localNick:null,cloudNick:from.nick||'新联系人',serverUrl:API,localExchanged:false,online:true,mode:'服务器加密中继',sign:'已通过验证码建立连接',fp,code:from.code,pub:from.pub,whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
+  const f={id,name:from.nick||'新联系人',localNick:null,cloudNick:from.nick||'新联系人',serverUrl:API,localExchanged:false,online:true,mode:'服务器加密中继',sign:'已通过验证码建立连接',fp,code:from.code,pub:from.pub,pinnedPub:(from.pub&&from.pub.x25519)||'',whale:true,real:true,space:{sign:'（对方未设置）',posts:[]}};
   list.push(f);sessMap[id]=sessMap[id]||{unread:0,last:'已添加好友，等待消息',time:nowTime(),lastTs:Date.now(),messages:[]};
   // 铁律 4：云端联系人严格禁 P2P 且绝不自动发送本地身份（id-exchange）
   MobileNet.registerPeer(fp,{code:from.code,pub:from.pub,name:f.name,allowP2P:false});
@@ -3005,9 +3144,11 @@ function sendMessage(event){
   event.preventDefault();
   const input=document.getElementById('messageInput'),text=(input?.value||'').trim();
   if(!text||!state.chatId)return;
+  const f=friend(state.chatId);
+  if(f&&f.pubAlert){showToast('对方公钥发生异常变更，请先点击顶部安全提示核对指纹后再发送',true);return;}
   if(input)input.value='';
   mobileHaptic('send');
-  const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,now=Date.now(),message={who:'me',text,replyTo,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  const s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,now=Date.now(),message={who:'me',text,replyTo,time:nowTime(),ts:now,mid,receipt:'blocked'};
   window.__mobileReplyTo=null;state.stickerOpen=false;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();s.lastTs=now;
   if(f&&f.group){
     const myNick=currentMobileDisplayNick();
@@ -3454,7 +3595,7 @@ window.CFWEngine={
   getMobileNotifyPrefs,setMobileNotifyPref,getAndroidSystemStatus,syncMobileKeepAliveStatus,mobileHaptic,
   formatDateDivider,classifyMobileFile,fileWorkspaceTag,displayRouteId,mobileAttachmentThumbnailData,
   readAccountRegistry,setPage,switchMobileWorkspace,removeMobileCloudWorkspace,
-  promoteMobileFriendToLocal,openPromotedFriendInLocal,removeMobileContact,refreshMobileContact,
+  promoteMobileFriendToLocal,acceptMobileLocalPromote,rejectMobileLocalPromote,trustMobileChangedPeerKey,dismissMobileChangedPeerKey,openPromotedFriendInLocal,removeMobileContact,refreshMobileContact,
   startMobileNetwork,reconnectMobileNetwork,setupLocalOnlyAccount,joinMobileCloudServer,openFriendRequest,sendFriendRequest,
   saveBootstrap,cancelBootstrap,saveSpace,publishSpacePost,deleteSpacePost,
   sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileVoiceRecord,cancelMobileVoiceRecord,
