@@ -6,6 +6,7 @@
 // - 跨服消息全程保持端到端密文（E2E ciphertext），沿途节点与目标服绝不解密。
 import { parseNodeConfig } from './modules.js';
 import { routingInstanceFor } from './shard.js';
+import { isTargetBlacklisted } from './trust-wall.js';
 
 const MAX_SEEN_IDS = 1000;
 const MAX_INBOX = 100;
@@ -625,6 +626,10 @@ export async function handleFederation(request, env, { requireExternalAdmin, req
     if (!targetNode || !targetCode || !ciphertext) {
       return json({ ok: false, error: 'targetNode, targetCode and ciphertext required' }, 400);
     }
+    const blTarget = await isTargetBlacklisted(env, { nodeId: targetNode });
+    if (blTarget) {
+      return json({ ok: false, error: 'target server expelled: 30-day high-risk blacklist', blacklist: blTarget }, 403);
+    }
     recomputeRoutes(st, cfg.nodeId);
     if (targetNode !== cfg.nodeId && !st.routes.has(targetNode)) {
       return json({ ok: false, error: 'target server unreachable from this node', nodeId: cfg.nodeId, targetNode }, 404);
@@ -677,6 +682,10 @@ export async function handleFederation(request, env, { requireExternalAdmin, req
       return json({ ok: false, error: 'msgId, targetNode and ciphertext required' }, 400);
     }
     const fromPeer = String(request.headers.get('x-peer-from') || body.prevHop || '').trim();
+    const blFwd = await isTargetBlacklisted(env, { nodeId: fromPeer }) || await isTargetBlacklisted(env, { nodeId: targetNode });
+    if (blFwd) {
+      return json({ ok: false, error: 'node expelled: 30-day high-risk blacklist', blacklist: blFwd }, 403);
+    }
     const result = await forwardEnvelope(st, env, cfg, {
       msgId,
       originNode: String(body.originNode || cfg.nodeId).trim(),
@@ -695,4 +704,41 @@ export async function handleFederation(request, env, { requireExternalAdmin, req
   }
 
   return json({ ok: false, error: 'unknown federation endpoint', sub }, 404);
+}
+
+export async function listFederationPeers(env, cfg) {
+  const st = await loadState(env, cfg || parseNodeConfig(env));
+  return [...st.peers.values()];
+}
+
+export async function expelFederationPeer(env, cfg, targetNodeId, endpoint = '') {
+  const nodeCfg = cfg || parseNodeConfig(env);
+  const st = await loadState(env, nodeCfg);
+  const cleanId = String(targetNodeId || '').trim();
+  const normEp = String(endpoint || '').trim().replace(/\/+$/, '');
+  let expelled = false;
+  if (cleanId && st.peers.has(cleanId)) {
+    st.peers.delete(cleanId);
+    st.peerVectors.delete(cleanId);
+    if (st.removedSeedPeers) st.removedSeedPeers.add(cleanId);
+    expelled = true;
+  }
+  if (normEp) {
+    for (const [pid, peer] of [...st.peers.entries()]) {
+      if (peer && String(peer.endpoint || '').replace(/\/+$/, '') === normEp) {
+        st.peers.delete(pid);
+        st.peerVectors.delete(pid);
+        if (st.removedSeedPeers) st.removedSeedPeers.add(pid);
+        expelled = true;
+      }
+    }
+  }
+  if (cleanId) {
+    for (const vec of st.peerVectors.values()) {
+      if (vec && typeof vec.delete === 'function') vec.delete(cleanId);
+    }
+  }
+  recomputeRoutes(st, nodeCfg.nodeId);
+  await saveState(env, st);
+  return expelled;
 }

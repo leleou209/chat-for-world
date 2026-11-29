@@ -928,3 +928,22 @@ body[data-theme="deep"] .space-cover-content .avatar{border-color:rgba(241,245,2
 .contact-space-entry .entry-arrow{font-size:12px;color:var(--muted)}
 .detail-tech-disclosure{margin-top:14px}
 .detail-tech-disclosure .detail-section-title:first-child{margin-top:4px}
+
+/* 大服联合评分墙 · 桌面端搜索器 (Build 170) */
+.desk-tw-box{margin-bottom:10px;border:1px solid var(--border);border-radius:10px;background:var(--bg);overflow:hidden}
+.desk-tw-bar{display:flex;gap:6px;padding:6px 8px;background:var(--surface);border-bottom:1px solid var(--border)}
+.desk-tw-bar input{flex:1;min-width:0;border:0;background:transparent;color:var(--ink);font-size:12px;outline:none}
+.desk-tw-list{max-height:175px;overflow-y:auto;padding:7px;display:flex;flex-direction:column;gap:7px}
+.desk-tw-card{padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
+.desk-tw-card.blocked{border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.06)}
+.desk-tw-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px}
+.desk-tw-badge{padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:700;flex:none}
+.desk-tw-badge.st-verified{background:rgba(34,197,94,.16);color:#16a34a}
+.desk-tw-badge.st-newborn{background:rgba(59,130,246,.16);color:#2563eb}
+.desk-tw-badge.st-unverified{background:rgba(148,163,184,.2);color:var(--muted)}
+.desk-tw-badge.st-warning{background:rgba(245,158,11,.18);color:#d97706}
+.desk-tw-badge.st-high-risk{background:rgba(239,68,68,.18);color:#dc2626}
+.desk-tw-meta{display:flex;flex-wrap:wrap;gap:8px;font-size:11px;color:var(--muted)}
+.desk-tw-tags{display:flex;flex-wrap:wrap;gap:4px}
+.desk-tw-tag{font-size:10px;padding:1px 5px;border-radius:5px;background:var(--accent-soft);color:var(--accent-ink);font-family:var(--mono)}
+.desk-tw-acts{display:flex;gap:6px;margin-top:2px}

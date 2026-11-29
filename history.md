@@ -7,6 +7,15 @@
 
 ### 2026-11-29
 
+- **建构 170 · 大服联合制评分墙插件（`trust-wall`，≥10 核准入）+ 陌生未核验服转发与检索上报 + 高危驱逐与 30 天 IP/分级 DNS 封锁 + 双端服务器搜索器与三禁拦断（`v0.1.170`）**（局部验证）
+  - **服务端大服联合评分墙插件（`server/src/{modules,admin-do,trust-wall,federation,worker}.js`、`server/node-server.mjs`）**：
+    - `modules.js` 硬执行 `MIN_TRUST_WALL_CORES = 10` 准入门禁（仅 `>= 10` 核宿主机或 `cf-cluster` 可激活 `trust-wall`，低于 10 核自动剥离插件并返回 `403`）。
+    - 新增五态评分墙（`verified` 绿 / `newborn` 蓝 / `unverified` 灰陌生 / `warning` 黄预警降档 / `high-risk` 红高危封锁）：已连集群但未申请核验网络结构的小服准确标为 `unverified` 并维持联邦正常转发意愿；支持客户端通过 `POST /trust/sighting` 主动上报检索与加入情况；普通登录用户通过 `POST /trust/report` 仅触发降档预警（`warning`），绝不可直接拉红。
+    - 落地 **不对称传播铁律（「变红全网通报，转绿逐服亲证」）**：大服管理者签发 `POST /admin/trust/high-risk` 立即全网广播 `/federation/trust-sync`，将犯规服**驱逐出联邦集群**（`/federation/send` 与 `/federation/forward` 返回 `403`）并写入 **30 天全网黑名单**（同时封锁 IP 与按二级主域整域 / 三级及以上子域精确防连坐的 DNS 规则）；`POST /admin/trust/verify-green` 仅转绿本大服自身视图并同步队友进度背书，绝不自动把其他大服洗绿。
+  - **双端服务器搜索器与高危三禁强封锁（`mobile/app.js`、`mobile-ui/src/components/ModalsLayer.vue`、`client/renderer/{index.html,js/app.js,css/app.css}`）**：
+    - 双端接入大服评分墙搜索器（展示核数、功能件编排、五态安全级、大服复核进度与普通用户危险预警入口）；加入陌生未核验服弹出单方面风险确认并主动上报检索/加入。
+    - 对命中 30 天全网黑名单的高危服务器严格执行三禁：**禁止新用户加入、禁止老用户打开、禁止建连与信息传递**；新增专项运行时协议验收套件 `scripts/test-trust-wall.mjs`（5/5 PASS）。
+
 - **建构 169 · 双向同意转本地 P2P 握手 + TOFU 公钥钉扎防魔改服 MITM + 手机视频通话高清高帧率（480p/720p/1080p/60fps）与 Opus FEC 弱网防丢包引擎（`v0.1.169`）**（局部验证）
   - **双向同意转本地关系协议（`mobile/app.js`、`client/renderer/js/app.js`、`mobile-ui/src/components/{ChatDetailPane,ContactDetailContent}.vue`）**：
     - 废弃单方面硬转提前泄漏 `localNick` 与 ICE 候选的旧逻辑，升级为两阶段协议 `local-promote-req` → `local-promote-ack` / `local-promote-reject`：发起方仅发出申请且绝不提前发送本地昵称或开启 P2P；对方在聊天顶栏或资料卡明确点击「同意」后，双方才同步建立本地 P2P 关系并互换本地昵称；资料卡清晰展示「关系与隐私层」及「结识来源服务器」。

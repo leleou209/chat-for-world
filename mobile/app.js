@@ -401,6 +401,132 @@ function markMobileAttachmentFailed(fileId){
   persist();render();
 }
 const SINGAPORE_API='https://cfw-sg.47.79.233.21.sslip.io:5076';
+const TRUST_WALL_CACHE_KEY='cfw-trust-wall-cache-v1';
+const OFFICIAL_SEED_SERVERS=[
+  {nodeId:'cf-official',name:'官方核心集群（Cloudflare 全球）',endpoint:DEFAULT_API,cores:10,unitType:'cf-cluster',modules:['center','federation','trust-wall','zero-retention'],status:'verified',safetyGrade:'A+',trustScore:96,verifiedStructure:true,greenBy:['cf-official'],greenCount:1,totalBigNodes:1,warningCount:0,sightingCount:0},
+  {nodeId:'sg-edge',name:'新加坡直连节点（国内友好）',endpoint:SINGAPORE_API,cores:3,unitType:'linux-3core',modules:['center','federation','turn-relay','zero-retention'],status:'verified',safetyGrade:'A',trustScore:90,verifiedStructure:true,greenBy:['cf-official'],greenCount:1,totalBigNodes:1,warningCount:0,sightingCount:0}
+];
+function extractMobileHostInfo(rawUrl){
+  let host='';
+  try{
+    const s=String(rawUrl||'').trim();
+    if(s){
+      const u=/^https?:\/\//i.test(s)?new URL(s):new URL('https://'+s);
+      host=String(u.hostname||'').trim().toLowerCase().replace(/\.$/,'');
+    }
+  }catch(e){}
+  let ip='';
+  if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host))ip=host;
+  else{
+    const m=host.match(/(?:^|\.)(\d{1,3}(?:\.\d{1,3}){3})\.(?:sslip|nip|xip)\.io$/i);
+    if(m)ip=m[1];
+  }
+  return {host,ip};
+}
+function loadMobileTrustWallCache(){
+  try{
+    const raw=localStorage.getItem(TRUST_WALL_CACHE_KEY);
+    if(raw){
+      const parsed=JSON.parse(raw);
+      if(parsed&&typeof parsed==='object'){
+        const now=Date.now();
+        return {
+          authority:parsed.authority||null,
+          servers:Array.isArray(parsed.servers)&&parsed.servers.length?parsed.servers:OFFICIAL_SEED_SERVERS.slice(),
+          blacklist:Array.isArray(parsed.blacklist)?parsed.blacklist.filter(b=>b&&Number(b.expiresAt||0)>now):[],
+          updatedAt:Number(parsed.updatedAt)||0
+        };
+      }
+    }
+  }catch(e){}
+  return {authority:{nodeId:'cf-official',cores:10,unitType:'cf-cluster'},servers:OFFICIAL_SEED_SERVERS.slice(),blacklist:[],updatedAt:0};
+}
+let mobileTrustWallState=loadMobileTrustWallCache();
+function saveMobileTrustWallCache(){
+  try{localStorage.setItem(TRUST_WALL_CACHE_KEY,JSON.stringify(mobileTrustWallState));}catch(e){}
+}
+function findMobileBlacklistedEntry(url,nodeId=''){
+  const now=Date.now();
+  const list=(mobileTrustWallState&&mobileTrustWallState.blacklist)||[];
+  const info=extractMobileHostInfo(url);
+  for(const b of list){
+    if(!b||(b.expiresAt&&now>Number(b.expiresAt)))continue;
+    if(nodeId&&b.nodeId&&String(b.nodeId)===String(nodeId))return b;
+    if(b.ip&&info.ip&&b.ip===info.ip)return b;
+    if(b.host&&info.host){
+      if(b.scope==='domain'&&(info.host===b.host||info.host.endsWith('.'+b.host)))return b;
+      if((b.scope==='subdomain'||b.scope==='ip')&&info.host===b.host)return b;
+    }
+  }
+  return null;
+}
+function formatBlacklistBlockMsg(bl){
+  const days=Math.max(1,Math.ceil((Number(bl.expiresAt||Date.now())-Date.now())/(24*3600*1000)));
+  return `高危封锁（剩余 ${days} 天）：${bl.reason||'已被大服联合网驱逐'}（通报大服：${bl.issuedBy||'联合评议网'}）`;
+}
+function getMobileTrustWall(){return mobileTrustWallState;}
+async function fetchMobileTrustWall(explicitSource=''){
+  const sources=[explicitSource,API,DEFAULT_API].map(s=>String(s||'').trim().replace(/\/+$/,'')).filter((v,i,a)=>v&&/^https?:\/\//i.test(v)&&a.indexOf(v)===i);
+  for(const src of sources){
+    try{
+      const res=await fetchWithTimeout(`${src}/trust/wall`,{scopeSignal:false},5000);
+      const data=await res.json().catch(()=>null);
+      if(res.ok&&data&&data.ok&&Array.isArray(data.servers)){
+        const mergedMap=new Map();
+        OFFICIAL_SEED_SERVERS.forEach(s=>mergedMap.set(normServerKey(s.endpoint),{...s}));
+        data.servers.forEach(s=>{
+          const k=s.endpoint?normServerKey(s.endpoint):('id:'+s.nodeId);
+          mergedMap.set(k,{...(mergedMap.get(k)||{}),...s});
+        });
+        mobileTrustWallState={
+          authority:data.authority||mobileTrustWallState.authority,
+          servers:[...mergedMap.values()],
+          blacklist:Array.isArray(data.blacklist)?data.blacklist:[],
+          updatedAt:Date.now()
+        };
+        saveMobileTrustWallCache();
+        notifyF7('trust-wall');
+        return mobileTrustWallState;
+      }
+    }catch(e){}
+  }
+  return mobileTrustWallState;
+}
+function reportMobileTrustSighting(endpoint,action='search',nodeId=''){
+  const ep=String(endpoint||'').trim().replace(/\/+$/,'');
+  if(!ep)return;
+  const authUrl=String(API||DEFAULT_API).trim().replace(/\/+$/,'');
+  fetchWithTimeout(`${authUrl}/trust/sighting`,{
+    method:'POST',
+    scopeSignal:false,
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify({endpoint:ep,nodeId:nodeId||'',action})
+  },4000).catch(()=>{});
+}
+async function submitMobileTrustWarning(targetNodeId,endpoint,reason=''){
+  if(!state.me||!state.me.code||!window.MobileNet||!MobileNet.sessionToken){
+    showToast('请先登录已接入的云端服务器后再提交预警',true);
+    return {ok:false};
+  }
+  const authUrl=String(API||DEFAULT_API).trim().replace(/\/+$/,'');
+  try{
+    const res=await fetchWithTimeout(`${authUrl}/trust/report`,{
+      method:'POST',
+      scopeSignal:false,
+      headers:{'content-type':'application/json',...MobileNet.authHeaders()},
+      body:JSON.stringify({targetNodeId:targetNodeId||'',endpoint:endpoint||'',reason:String(reason||'用户提交危险预警').slice(0,160)})
+    },6000);
+    const data=await res.json().catch(()=>null);
+    if(!res.ok||!data||!data.ok)throw new Error((data&&data.error)||`HTTP ${res.status}`);
+    showToast(data.downgraded?'已记录预警并触发该服降档复检（黄灯预警）':'已上报危险预警，达到独立用户阈值后将自动降档复检');
+    fetchMobileTrustWall(authUrl).catch(()=>{});
+    return data;
+  }catch(err){
+    showToast(`提交预警失败：${err&&err.message||err}`,true);
+    return {ok:false};
+  }
+}
+
 let mobileWsAbortCtrl=typeof AbortController==='function'?new AbortController():null;
 let mobileSwitchTimer=null;
 let mobileOutboxDelayTimer=null;
@@ -995,6 +1121,16 @@ async function ensureMobileLocalOriginSignaling(){
 function switchMobileWorkspace(targetId){
   const wss=ensureMobileWorkspaces();
   if(!wss[targetId]||state.activeWsId===targetId)return;
+  const targetCandidate=wss[targetId];
+  if(targetCandidate&&targetCandidate.kind==='cloud'){
+    const bl=findMobileBlacklistedEntry(targetCandidate.serverUrl);
+    if(bl){
+      // 高危封锁三禁之二：禁止老用户打开已被 30 天全网黑名单驱逐的高危服务器
+      if(window.MobileNet&&MobileNet.stopServerOnly)MobileNet.stopServerOnly();
+      showToast(`已禁止打开高危服务器 · ${formatBlacklistBlockMsg(bl)}`,true);
+      return;
+    }
+  }
   if(typeof mobileNetEpoch!=='undefined')mobileNetEpoch++;
   abortWorkspaceInFlight();
   window.__mobileNetError=false;
@@ -1898,6 +2034,16 @@ async function startMobileNetwork({registerIfMissing=false}={}){
   const epoch=++mobileNetEpoch;
   const startApi=API;
   const startWsId=state.activeWsId;
+  if(startWsId!=='local'){
+    const bl=findMobileBlacklistedEntry(startApi);
+    if(bl){
+      // 高危封锁三禁之三：禁止向高危服务器建连或传递信息
+      if(MobileNet.stopServerOnly)MobileNet.stopServerOnly();
+      setMobileNetPhase('offline',startWsId,`已封锁高危服务器：${bl.reason||'30天黑名单'}`,0);
+      showToast(`已阻断连接 · ${formatBlacklistBlockMsg(bl)}`,true);
+      return;
+    }
+  }
   wireMobileNetHooks();
   if(!state.me.code&&!registerIfMissing){
     try{
@@ -2591,6 +2737,23 @@ async function joinMobileCloudServer(event){
   if(window.CfwNative&&location.protocol==='https:'&&!/^https:\/\//i.test(url)){
     showToast('安卓正式版仅支持 https:// 安全服务器地址',true);return;
   }
+  // 高危封锁三禁之一：禁止新用户加入 30 天全网黑名单服务器
+  const blHit=findMobileBlacklistedEntry(url);
+  if(blHit){
+    showToast(`禁止加入 · ${formatBlacklistBlockMsg(blHit)}`,true);
+    return;
+  }
+  // 陌生（未向大服申请核验结构）服务器：单方面风险提醒 + 主动上报检索/加入情况
+  const wallList=(mobileTrustWallState&&mobileTrustWallState.servers)||[];
+  const wallRec=wallList.find(s=>s&&s.endpoint&&normServerKey(s.endpoint)===normServerKey(url));
+  if(!wallRec||wallRec.status==='unverified'||!wallRec.verifiedStructure){
+    reportMobileTrustSighting(url,'join',wallRec?wallRec.nodeId:'');
+    const ok=await askMobileConfirm(
+      '该服务器当前属于「陌生（未核验）」节点：虽可维持共网转发，但服务器方面未申请大服核验其网络结构与功能件。端到端加密仍保护聊天正文，确定继续接入吗？',
+      {title:'陌生服务器提醒',confirmText:'知情并继续接入',cancelText:'取消'}
+    );
+    if(!ok)return;
+  }
   if(cloudNick.length<2||cloudNick.length>16){showToast('请为该云服起一个独立云端昵称（2–16 字符）',true);return;}
   const btn=event.target.querySelector('button[type="submit"]');
   if(btn){btn.disabled=true;btn.textContent='正在连接并验证…';}
@@ -3144,6 +3307,10 @@ function sendMessage(event){
   event.preventDefault();
   const input=document.getElementById('messageInput'),text=(input?.value||'').trim();
   if(!text||!state.chatId)return;
+  if(state.activeWsId!=='local'){
+    const bl=findMobileBlacklistedEntry(API);
+    if(bl){showToast(`高危封锁禁止发消息 · ${formatBlacklistBlockMsg(bl)}`,true);return;}
+  }
   const f=friend(state.chatId);
   if(f&&f.pubAlert){showToast('对方公钥发生异常变更，请先点击顶部安全提示核对指纹后再发送',true);return;}
   if(input)input.value='';
@@ -3593,6 +3760,7 @@ window.CFWEngine={
   getApi:()=>API,
   ensureMobileWorkspaces,friendlyServerLabel,normServerKey,getMobileTheme,applyMobileTheme,
   getMobileNotifyPrefs,setMobileNotifyPref,getAndroidSystemStatus,syncMobileKeepAliveStatus,mobileHaptic,
+  getMobileTrustWall,fetchMobileTrustWall,findMobileBlacklistedEntry,reportMobileTrustSighting,submitMobileTrustWarning,
   formatDateDivider,classifyMobileFile,fileWorkspaceTag,displayRouteId,mobileAttachmentThumbnailData,
   readAccountRegistry,setPage,switchMobileWorkspace,removeMobileCloudWorkspace,
   promoteMobileFriendToLocal,acceptMobileLocalPromote,rejectMobileLocalPromote,trustMobileChangedPeerKey,dismissMobileChangedPeerKey,openPromotedFriendInLocal,removeMobileContact,refreshMobileContact,

@@ -412,11 +412,68 @@
             </div>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
           </div>
-          <p style="margin:0 0 12px;font-size:12.5px;color:var(--tg-muted);line-height:1.55">
-            每个云服务器拥有独立的云端马甲、联系人与空间，绝不复用本地昵称。可先点选下方预设节点快速填入地址。
+          <p style="margin:0 0 10px;font-size:12.5px;color:var(--tg-muted);line-height:1.5">
+            每个云服务器拥有独立马甲与联系人。下方展示已共网大服的公开评分墙（含核数、功能件、安全级与 30 天高危黑名单）。
           </p>
 
-          <div style="display:flex;gap:8px;margin-bottom:12px">
+          <!-- 大服联合评分墙 · 服务器搜索器 -->
+          <div class="cfw-trust-wall-box">
+            <div class="cfw-trust-wall-bar">
+              <Search :size="15" style="color:var(--tg-muted);flex:none" />
+              <input v-model="wallQuery" type="text" placeholder="搜索服务器名 / 域名 / 功能件（如 turn-relay）…" @input="onWallQueryInput" />
+              <button class="cfw-icon-btn" style="width:30px;height:30px" type="button" aria-label="刷新评分墙" @click="refreshTrustWall">
+                <RefreshCw :size="14" :class="{ 'cfw-spin': wallLoading }" />
+              </button>
+            </div>
+            <div class="cfw-trust-wall-list">
+              <div
+                v-for="s in filteredWallServers"
+                :key="s.nodeId + ':' + s.endpoint"
+                class="cfw-trust-card"
+                :class="['st-' + (s.status || 'unverified'), { blocked: s.status === 'high-risk' || isServerBlocked(s) }]"
+              >
+                <div class="cfw-trust-card-top">
+                  <strong class="cfw-ellipsis">{{ s.name || s.nodeId }}</strong>
+                  <span class="cfw-trust-badge" :class="'st-' + (s.status || 'unverified')">{{ trustStatusLabel(s) }}</span>
+                </div>
+                <div class="cfw-trust-meta">
+                  <span>{{ s.cores || 1 }}核 · {{ s.unitType || 'cluster' }}</span>
+                  <span v-if="s.status !== 'unverified'">{{ s.safetyGrade || 'A' }} · {{ s.trustScore ?? 80 }}分</span>
+                  <span v-if="s.totalBigNodes > 1">大服复核 {{ s.greenCount || 0 }}/{{ s.totalBigNodes }}</span>
+                </div>
+                <div v-if="(s.modules || []).length" class="cfw-trust-tags">
+                  <span v-for="m in s.modules.slice(0, 5)" :key="m" class="cfw-trust-tag">{{ m }}</span>
+                </div>
+                <div v-if="s.status === 'unverified'" class="cfw-trust-note">
+                  已共网可转发，但未向大服申请核验网络结构（接入时会二次确认并记录检索）。
+                </div>
+                <div v-else-if="s.status === 'high-risk'" class="cfw-trust-note danger">
+                  已被大服驱逐并列入 30 天 IP/域名黑名单：{{ s.highRisk?.reason || '高危违规' }}
+                </div>
+                <div class="cfw-trust-actions">
+                  <button
+                    class="cfw-btn sm primary"
+                    type="button"
+                    :disabled="s.status === 'high-risk' || isServerBlocked(s) || !s.endpoint"
+                    @click="selectWallServer(s)"
+                  >
+                    {{ s.status === 'high-risk' || isServerBlocked(s) ? '已封锁（禁入）' : '选用此服' }}
+                  </button>
+                  <button
+                    v-if="s.status !== 'high-risk' && !isServerBlocked(s)"
+                    class="cfw-btn sm"
+                    type="button"
+                    @click="reportWallServer(s)"
+                  >危险预警</button>
+                </div>
+              </div>
+              <div v-if="!filteredWallServers.length" style="padding:12px;text-align:center;font-size:12px;color:var(--tg-muted)">
+                未在评分墙匹配到节点，可在下方手动输入私有服 HTTPS 地址。
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;margin-bottom:10px">
             <button class="cfw-btn sm" style="flex:1;color:var(--tg-accent-ink);white-space:nowrap" type="button" data-action="preset-server" :data-server-url="singaporeApi" @click="fillPreset(singaporeApi)">
               <Globe :size="14" /> 新加坡（国内直连）
             </button>
@@ -1582,6 +1639,69 @@ function setCallVideoPreset(k) {
   window.CFWCall?.setVideoPreset?.(k);
   const hit = callQualityPresets.find(x => x.key === k);
   eng()?.showToast?.(`默认视频画质已设为：${hit ? hit.label : k}`);
+  bumpUI();
+}
+
+const wallQuery = ref('');
+const wallLoading = ref(false);
+watch(() => modal.value?.type, (t) => {
+  if (t === 'cloud-join') {
+    wallQuery.value = '';
+    refreshTrustWall();
+  }
+});
+const trustWall = computed(() => {
+  void uiStore.tick;
+  return eng()?.getMobileTrustWall?.() || { servers: [], blacklist: [] };
+});
+const filteredWallServers = computed(() => {
+  const q = wallQuery.value.trim().toLowerCase();
+  const list = trustWall.value.servers || [];
+  if (!q) return list;
+  return list.filter(s =>
+    String(s.name || '').toLowerCase().includes(q)
+    || String(s.nodeId || '').toLowerCase().includes(q)
+    || String(s.endpoint || '').toLowerCase().includes(q)
+    || (Array.isArray(s.modules) && s.modules.some(m => String(m).toLowerCase().includes(q)))
+  );
+});
+async function refreshTrustWall() {
+  wallLoading.value = true;
+  try { await eng()?.fetchMobileTrustWall?.(); } finally { wallLoading.value = false; bumpUI(); }
+}
+function isServerBlocked(s) {
+  return !!eng()?.findMobileBlacklistedEntry?.(s?.endpoint || '', s?.nodeId || '');
+}
+function trustStatusLabel(s) {
+  if (!s) return '陌生未核验';
+  if (s.status === 'high-risk' || isServerBlocked(s)) return '高危封锁';
+  if (s.status === 'warning') return '预警降档';
+  if (s.status === 'newborn') return '新生观察';
+  if (s.status === 'verified') return '大服认证';
+  return '陌生未核验';
+}
+function onWallQueryInput() {
+  const q = wallQuery.value.trim();
+  if (/^https?:\/\//i.test(q)) {
+    const hit = (trustWall.value.servers || []).find(s => s && s.endpoint && eng()?.normServerKey(s.endpoint) === eng()?.normServerKey(q));
+    if (!hit || hit.status === 'unverified') eng()?.reportMobileTrustSighting?.(q, 'search', hit?.nodeId || '');
+  }
+}
+function selectWallServer(s) {
+  if (!s || !s.endpoint) return;
+  if (s.status === 'high-risk' || isServerBlocked(s)) {
+    eng()?.showToast?.('该服务器已被大服联合网列入 30 天高危黑名单，禁止加入', true);
+    return;
+  }
+  if (s.status === 'unverified' || !s.verifiedStructure) {
+    eng()?.reportMobileTrustSighting?.(s.endpoint, 'search', s.nodeId || '');
+  }
+  fillPreset(s.endpoint);
+}
+async function reportWallServer(s) {
+  const reason = await eng()?.askMobilePrompt?.('提交危险预警（仅触发降档复检，不会直接拉红）', '', { placeholder: '请简述异常原因（如响应异常、频繁断连）' });
+  if (reason === null) return;
+  await eng()?.submitMobileTrustWarning?.(s.nodeId, s.endpoint, reason || '用户提交危险预警');
   bumpUI();
 }
 function switchServerWs(u) { close(); eng()?.switchMobileWorkspace('cloud:' + normKey(u)); }

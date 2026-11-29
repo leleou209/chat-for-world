@@ -8,6 +8,7 @@
 //   ADMIN_RESET_TOKEN=<secret>  SESSION_SECRET=<secret>
 //   CFW_PEERS=sg-edge=http://1.2.3.4:8787 (可选，启动时自动登记初始直连邻居)
 import http from 'node:http';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -47,6 +48,9 @@ const env = {
   CFW_ROLE: process.env.CFW_ROLE || 'center',
   CFW_MODULES: process.env.CFW_MODULES || (process.env.CFW_ROLE === 'worker' ? '' : 'center,federation'),
   CFW_UNIT_TYPE: process.env.CFW_UNIT_TYPE || (INIT_CORES > 1 ? `linux-${INIT_CORES}core` : 'linux-solo'),
+  CFW_CORES: process.env.CFW_CORES || String(INIT_CORES || os.cpus().length || 1),
+  CFW_PUBLIC_URL: process.env.CFW_PUBLIC_URL || '',
+  CFW_NODE_NAME: process.env.CFW_NODE_NAME || '',
   TURN_URLS: process.env.TURN_URLS || persistedSecrets.TURN_URLS || '',
   TURN_SECRET: process.env.TURN_SECRET || persistedSecrets.TURN_SECRET || '',
   TURN_ICE_JSON: process.env.TURN_ICE_JSON || ''

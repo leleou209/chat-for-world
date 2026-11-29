@@ -57,7 +57,8 @@ bindings = [
 CFW_ENV = "production"
 CFW_NODE_ID = "my-cf-node"
 CFW_UNIT_TYPE = "cf-cluster"
-CFW_MODULES = "center,federation"
+# 提示：trust-wall 评分墙插件仅对 >=10 核服务器或 cf-cluster 多核集群生效
+CFW_MODULES = "center,federation,trust-wall"
 # 可选：填写你的自建边缘联邦节点地址（逗号分隔），无联邦需求可留空
 CFW_PEERS = ""
 # 可选：若启用自建 coturn（RFC HMAC-SHA1 动态凭证），填写你的 TURN 域名或 IP

@@ -64,6 +64,18 @@ export class AdminDO {
         await this.state.storage.put('fed:state', body.state);
         return j({ ok: true });
       }
+      if (sub === '/trust/state' && request.method === 'GET') {
+        const trust = await this.state.storage.get('trust:state');
+        return j({ ok: true, state: trust || null });
+      }
+      if (sub === '/trust/state' && request.method === 'POST') {
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body.state !== 'object' || body.state === null) {
+          return j({ ok: false, error: 'state object required' }, 400);
+        }
+        await this.state.storage.put('trust:state', body.state);
+        return j({ ok: true });
+      }
       return j({ ok: false, error: 'unknown admin endpoint', sub }, 404);
     } catch (error) {
       return j({ ok: false, error: String(error && error.message || error) }, 400);

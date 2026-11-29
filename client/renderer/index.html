@@ -519,7 +519,14 @@
   <div class="dialog anchor" style="width:480px">
     <button class="close" onclick="closeModal('m-cloud-join')"><svg class="ic"><use href="#i-x"/></svg></button>
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>接入云端服务器</h3>
-    <div class="sub">每个云端服务器拥有独立的云端马甲、联系人与空间，绝不复用本地昵称或本地资料。</div>
+    <div class="sub">每个云端服务器拥有独立马甲与联系人。下方展示大服联合评分墙（核数、功能件、安全级与 30 天高危黑名单）。</div>
+    <div class="desk-tw-box" id="deskTrustWallBox">
+      <div class="desk-tw-bar">
+        <input id="deskTrustWallSearch" type="text" placeholder="搜索评分墙服务器名 / 域名 / 功能件…" oninput="renderDesktopTrustWall()">
+        <button class="btn-mini" type="button" onclick="fetchDesktopTrustWall()">刷新评分墙</button>
+      </div>
+      <div class="desk-tw-list" id="deskTrustWallList"></div>
+    </div>
     <div class="row" style="margin-bottom:10px;gap:6px">
       <button class="btn-mini acc" type="button" onclick="fillCloudPreset('singapore')">新加坡 3核（国内直连）</button>
       <button class="btn-mini" type="button" onclick="fillCloudPreset('official')">官方 Cloudflare 服（需海外网）</button>

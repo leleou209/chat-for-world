@@ -89,5 +89,5 @@ bindings = [
 CFW_ENV = "production"
 CFW_NODE_ID = "cf-official"
 CFW_UNIT_TYPE = "cf-cluster"
-CFW_MODULES = "center,federation"
+CFW_MODULES = "center,federation,trust-wall"
 CFW_PEERS = "sg-edge=https://cfw-sg.47.79.233.21.sslip.io:5076"

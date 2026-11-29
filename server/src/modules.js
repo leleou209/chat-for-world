@@ -5,9 +5,27 @@
 // - CFW_ROLE=center   → 集群中心点（默认兼容现网，挂载 center 块）
 // - CFW_MODULES=...   → 显式指定外挂块（如 center,federation 或 federation）
 
+export const MIN_TRUST_WALL_CORES = 10;
+
+function inferNodeCores(env = {}, unitType = '') {
+  const explicit = Number(env.CFW_CORES);
+  if (Number.isInteger(explicit) && explicit > 0) return explicit;
+  const initCores = Number(env.CFW_INIT_CORES);
+  if (Number.isInteger(initCores) && initCores > 0) return initCores;
+  const m = String(unitType || '').match(/(\d+)\s*core/i);
+  if (m) {
+    const n = Number(m[1]);
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  if (String(unitType || '').toLowerCase() === 'cf-cluster') return MIN_TRUST_WALL_CORES;
+  return 1;
+}
+
 export function parseNodeConfig(env = {}) {
   const roleRaw = String(env.CFW_ROLE || 'center').trim().toLowerCase();
   const role = roleRaw === 'worker' ? 'worker' : 'center';
+  const unitType = String(env.CFW_UNIT_TYPE || (role === 'worker' ? 'worker' : 'cluster')).trim();
+  const cores = inferNodeCores(env, unitType);
   const explicit = String(env.CFW_MODULES || '').trim();
   const set = new Set();
   if (explicit) {
@@ -21,15 +39,24 @@ export function parseNodeConfig(env = {}) {
   if (String(env.CFW_FEDERATION || '').trim() === '1') {
     set.add('federation');
   }
-  // worker 角色硬约束：绝不允许挂载 center 管理块，保持纯运作器状态。
+  // worker 角色硬约束：绝不允许挂载 center / trust-wall 管理块，保持纯运作器状态。
   if (role === 'worker') {
     set.delete('center');
+    set.delete('trust-wall');
+  }
+  // 大服评分墙准入铁律：必须 >= 10 核（或官方 cf-cluster 等价多核集群）方可激活 trust-wall 插件
+  let trustWallRejected = null;
+  if (set.has('trust-wall') && cores < MIN_TRUST_WALL_CORES && unitType.toLowerCase() !== 'cf-cluster') {
+    set.delete('trust-wall');
+    trustWallRejected = `requires >= ${MIN_TRUST_WALL_CORES} cores (current: ${cores})`;
   }
   return {
     nodeId: String(env.CFW_NODE_ID || 'local-unit').trim(),
     role,
-    unitType: String(env.CFW_UNIT_TYPE || (role === 'worker' ? 'worker' : 'cluster')).trim(),
-    modules: [...set]
+    unitType,
+    cores,
+    modules: [...set],
+    trustWallRejected
   };
 }
 
@@ -45,7 +72,9 @@ export function nodeCapabilities(env) {
     nodeId: cfg.nodeId,
     role: cfg.role,
     unitType: cfg.unitType,
+    cores: cfg.cores,
     modules: cfg.modules,
+    ...(cfg.trustWallRejected ? { trustWallRejected: cfg.trustWallRejected } : {}),
     env: String((env && env.CFW_ENV) || 'dev')
   };
 }

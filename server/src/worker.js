@@ -9,7 +9,8 @@ import {
   verifySessionToken, extractSessionToken, timingSafeEqualStr
 } from './auth.js';
 import { hasModule, nodeCapabilities } from './modules.js';
-import { handleFederation } from './federation.js';
+import { handleFederation, listFederationPeers, expelFederationPeer } from './federation.js';
+import { handleTrustWall } from './trust-wall.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -1312,6 +1313,16 @@ export default {
     // 外挂块隔离守卫：纯运作器（CFW_ROLE=worker，未挂 center 块）彻底关闭 /admin/*，返回 404。
     if (path.startsWith('/admin/') && !hasModule(env, 'center')) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+
+    // 外挂块：trust-wall（>=10核大服联合制评分墙、普通用户预警降档、高危全网广播与30天黑名单、逐服复核转绿）
+    if (path.startsWith('/trust/') || path.startsWith('/admin/trust/') || path === '/federation/trust-sync') {
+      return await handleTrustWall(request, env, {
+        requireExternalAdmin,
+        requireSessionAuth,
+        listFederationPeers,
+        expelFederationPeer
+      });
     }
 
     // 外挂块：federation（去中心化服务器集群 · 本地邻居交接与多跳转发）
