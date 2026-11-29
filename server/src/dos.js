@@ -1095,8 +1095,8 @@ export class RegistryDO {
    - 离线时由 SignalDO 暂存（RelayDO 直接丢弃——密文中转无暂存意义）    */
 
 const WS_OPEN = 1;
-const WS_PING_MS = 15 * 1000;   // 服务端主动 ping；浏览器 WebSocket 自动回 pong，无需客户端改协议
-const WS_STALE_MS = 45 * 1000;  // 连续三个 ping 周期无任何活动即视为死连接
+const WS_PING_MS = 20 * 1000;   // 服务端主动 ping；浏览器 WebSocket 自动回 pong，无需客户端改协议
+const WS_STALE_MS = 90 * 1000;  // 宽容 90s（4.5 个周期），防止移动端息屏/跨境抖动被误踢 stale
 const EPHEMERAL_SIGNAL_TYPES = new Set(['sdp', 'sdp-a', 'ice', 'ice-batch', 'p2p-ready']);
 function isEphemeralSignal(data) {
   const t = typeof (data && data.t) === 'string' ? data.t : '';

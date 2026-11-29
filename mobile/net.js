@@ -640,12 +640,13 @@
       socket._cfwLastPongAt = Date.now();
       clearInterval(socket._cfwPing);
       socket._cfwPing = setInterval(() => {
-        if (Date.now() - (socket._cfwLastPongAt || 0) > 28000) {
+        // 宽容 65s（>3.5 个心跳周期），彻底避免 Android WebView 定时器抖动或跨境单次丢包引发客户端误杀健康连接
+        if (Date.now() - (socket._cfwLastPongAt || 0) > 65000) {
           try { socket.close(); } catch (e) {}
           return;
         }
         try { if (socket.readyState === WebSocket.OPEN) socket.send('{"t":"ping"}'); } catch (e) {}
-      }, 15000);
+      }, 18000);
       if (kind === 'relay') sendWatchPeers(socket);
       if (kind === 'signal') {
         NET.refreshIceServers().catch(() => {});
@@ -743,6 +744,9 @@
     ['signal', 'relay'].forEach(kind => {
       const slot = socketSlot(kind), current = NET[slot];
       if (current && current.readyState === WebSocket.OPEN) {
+        const recent = Math.max(current._cfwLastPongAt || 0, current._cfwOpenedAt || 0);
+        // 10 秒内刚收到过服务端活动/pong，说明链路完全健康，不必重复探测制造抖动
+        if (Date.now() - recent < 10000) return;
         const before = current._cfwLastPongAt || 0;
         clearTimeout(current._cfwProbeTimer);
         let sendOk = false;
@@ -765,12 +769,12 @@
               connectSocket(kind, 0);
             }
           }
-        }, 3500);
+        }, 8500);
         return;
       }
       if (current && current.readyState === WebSocket.CONNECTING) {
-        // 切网（Wi-Fi <-> 4G/5G）时旧网卡上的 CONNECTING 套接字会卡死很久，超过 6s 强制中止重开
-        if (Date.now() - (current._cfwOpenedAt || 0) < 6000) return;
+        // 跨境 TLS+鉴权在弱网下可能超过 6s，宽容至 12s 再判定卡死重开
+        if (Date.now() - (current._cfwOpenedAt || 0) < 12000) return;
         clearSocketTimers(current);
         try { current.close(); } catch (e) {}
         NET[slot] = null;
@@ -826,7 +830,7 @@
       const slot = socketSlot(kind), cur = NET[slot];
       if (cur && cur.readyState === WebSocket.OPEN) {
         const lastActivity = Math.max(cur._cfwLastPongAt || 0, cur._cfwOpenedAt || 0);
-        if (lastActivity > 0 && now - lastActivity > 52000) {
+        if (lastActivity > 0 && now - lastActivity > 75000) {
           clearSocketTimers(cur);
           try { cur.close(); } catch (e) {}
           if (NET[slot] === cur) {
@@ -873,7 +877,8 @@
           try { NET.hooks.onTransportChanged(next); } catch (e) {}
         }
       } else {
-        NET.resume();
+        const bothAlive = NET.signalWs && NET.signalWs.readyState === WebSocket.OPEN && NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN;
+        if (!bothAlive) NET.resume();
       }
     }
     if (NET.hooks.onNetwork) NET.hooks.onNetwork(NET.network, { transportChanged, recoveredOnline });

@@ -209,12 +209,12 @@
       // 每 15s 发一次应用层 ping 并监控 pong 活性；超过 28s 无任何回包立即断开重连，杜绝僵尸连接
       ws._cfwPing = setInterval(() => {
         if (ws.readyState !== WebSocket.OPEN) return;
-        if (Date.now() - (ws._lastPongAt || 0) > 28000) {
+        if (Date.now() - (ws._lastPongAt || 0) > 65000) {
           try { ws.close(); } catch (e) { }
           return;
         }
         try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } }
-      }, 15000);
+      }, 18000);
       if (kind === 'relay' && Array.isArray(NET._watchedCodes) && NET._watchedCodes.length) {
         try { ws.send(JSON.stringify({ t: 'watch', codes: NET._watchedCodes })); } catch (e) { }
       }
@@ -282,7 +282,7 @@
             try { ws.close(); } catch (e) { }
             if (NET[slot] === ws) reconnectKind(kind, ws);
           }
-        }, 3500);
+        }, 8500);
       }
     });
     Object.keys(NET.peerCodes).forEach(fp => {

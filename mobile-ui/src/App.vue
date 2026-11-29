@@ -195,8 +195,17 @@ const netBanner = computed(() => {
   if (ns.wsId === state.value.activeWsId && ns.phase === 'timeout') {
     return { kind: 'disconnected', text: ns.message || '服务器加载超时 · 点此重试' };
   }
+  if (wsState.value.open) return null;
   if (inGrace || wsState.value.connecting || (ns.wsId === state.value.activeWsId && (ns.phase === 'switching' || ns.phase === 'connecting'))) {
     return { kind: 'connecting', text: (ns.wsId === state.value.activeWsId && ns.message) || '正在连接云端服务器…' };
+  }
+  // 任一条通道仍在 OPEN 或刚断线 4 秒内静默自动重连时不弹刺眼红色断线条，避免闪烁
+  const net = window.MobileNet;
+  const anyAlive = !!(net && (net.signalWs?.readyState === 1 || net.relayWs?.readyState === 1));
+  if (anyAlive) return null;
+  const lastActivity = Math.max(net?.signalWs?._cfwLastPongAt || 0, net?.relayWs?._cfwLastPongAt || 0, net?.signalWs?._cfwOpenedAt || 0, net?.relayWs?._cfwOpenedAt || 0);
+  if (lastActivity > 0 && Date.now() - lastActivity < 4500) {
+    return { kind: 'connecting', text: '正在自动重连云端服务器…' };
   }
   return { kind: 'disconnected', text: (ns.wsId === state.value.activeWsId && ns.message) || '云端连接已断开 · 点此一键重连' };
 });

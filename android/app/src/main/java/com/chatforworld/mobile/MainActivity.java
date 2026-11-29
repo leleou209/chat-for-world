@@ -1087,21 +1087,23 @@ public final class MainActivity extends Activity {
 
     private void registerNetworkCallback() {
         if (connectivityManager == null || networkCallback != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-            notifyNetworkChanged();
+            notifyNetworkChanged(true);
             return;
         }
-        NetworkRequest request = new NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build();
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
-                notifyNetworkChanged();
+                notifyNetworkChanged(false);
             }
 
             @Override
             public void onLost(Network network) {
-                notifyNetworkChanged();
+                // 延迟 800ms 复核系统默认网络，避免双 Wi-Fi / 4G-5G 切换瞬间误报断网触发重连风暴
+                if (webView != null) {
+                    webView.postDelayed(() -> notifyNetworkChanged(false), 800);
+                } else {
+                    notifyNetworkChanged(false);
+                }
             }
 
             @Override
@@ -1110,7 +1112,8 @@ public final class MainActivity extends Activity {
             }
         };
         try {
-            connectivityManager.registerNetworkCallback(request, networkCallback);
+            // 只监听系统「默认活跃网络」，彻底屏蔽 vivo 双 Wi-Fi (EXTWIFI/wlan1) 与副卡蜂窝引发的假切换风暴
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
         } catch (Exception error) {
             networkCallback = null;
         }
