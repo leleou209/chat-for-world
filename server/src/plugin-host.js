@@ -19,6 +19,7 @@ import {
   isSystemModEnabled
 } from './modules.js';
 import { BUILTIN_MODS, BUILTIN_MOD_LIST } from './mods/index.js';
+import { verifyEmailGateTicket, commitEmailGateBinding } from './mods/email-gate.js';
 
 export const CORE_MOD_CATALOG = Object.freeze({
   'core-im': Object.freeze({
@@ -102,10 +103,12 @@ export const PLUGIN_CATALOG = Object.freeze(
         tier: m.tier,
         source: m.source,
         category: m.category,
+        visibility: m.visibility === 'server-only' ? 'server-only' : 'public',
         trustLevel: m.trustLevel,
         yellowReason: m.yellowReason,
         description: m.description,
-        routes: m.routes
+        routes: m.routes,
+        hasAdminActions: typeof m.adminAction === 'function'
       })
     ])
   )
@@ -128,7 +131,7 @@ function json(obj, status = 200) {
       'content-type': 'application/json; charset=utf-8',
       'access-control-allow-origin': '*',
       'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-cluster-token',
+      'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-cluster-token,x-cfw-invite-code,x-cfw-email-ticket',
       'access-control-expose-headers': 'retry-after'
     }
   });
@@ -379,6 +382,7 @@ function sanitizeRemoteModRecord(rec, { enabled, config, stats } = {}) {
     tier: 2,
     source: 'remote-interface',
     category: rec.category || 'remote',
+    visibility: 'public',
     trustLevel: rec.trustLevel === 'green' ? 'green' : 'yellow',
     yellowReason: rec.trustLevel === 'green' ? null : (rec.yellowReason || '远程接口扩展模块（请求转发至外部服务端点）'),
     description: rec.description || '',
@@ -628,10 +632,12 @@ export async function getPublicPluginsManifest(env) {
     getSystemModOverrides(env).catch(() => ({ overrides: {}, updatedAt: 0 }))
   ]);
   const { adapter, enabled, localMods, remoteMods } = st;
-  const enabledSet = new Set(enabled);
+  const isServerOnlyBuiltin = id => Boolean(PLUGIN_CATALOG[id] && PLUGIN_CATALOG[id].visibility === 'server-only');
+  const publicEnabledIds = enabled.filter(id => !isServerOnlyBuiltin(id));
+  const enabledSet = new Set(publicEnabledIds);
 
-  // 内置已启用插件
-  const builtinItems = enabled
+  // 内置已启用插件（严格排除 server-only 服务端治理件，绝不向外部客户端暴露）
+  const builtinItems = publicEnabledIds
     .filter(id => Boolean(PLUGIN_CATALOG[id]))
     .map(id => {
       const meta = PLUGIN_CATALOG[id];
@@ -665,6 +671,7 @@ export async function getPublicPluginsManifest(env) {
       tier: 2,
       source: 'linux-local',
       category: lm.category || 'custom',
+      visibility: 'public',
       trustLevel: lm.trustLevel,
       yellowReason: lm.yellowReason || null,
       description: lm.description || '',
@@ -723,7 +730,7 @@ export async function getPublicPluginsManifest(env) {
       turn: adapter.turnBackend,
       ai: adapter.ai.backend
     },
-    enabledIds: enabled,
+    enabledIds: publicEnabledIds,
     yellowPlugins,
     activeCustomMods,
     disabledSystemMods,
@@ -934,6 +941,7 @@ async function buildAdminModsSnapshot(env) {
       tier: 2,
       source: 'linux-local',
       category: lm.category || 'custom',
+      visibility: 'public',
       trustLevel: lm.trustLevel,
       yellowReason: lm.yellowReason || null,
       description: lm.description || '',
@@ -1175,6 +1183,243 @@ async function invokeRemoteMod(request, env, rec, subPath, url, requireSessionAu
   }
 }
 
+function sampleHostMetrics(env) {
+  if (env && env.__LINUX_HOST_METRICS && typeof env.__LINUX_HOST_METRICS.sample === 'function') {
+    try {
+      return env.__LINUX_HOST_METRICS.sample();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function createEmailSender(env, pluginCfg = {}) {
+  return async ({ to, subject, text, otp }) => {
+    // 1. 测试注入钩子（零外网依赖）
+    if (env && typeof env.__EMAIL_SEND_HOOK === 'function') {
+      return await env.__EMAIL_SEND_HOOK({ to, subject, text, otp });
+    }
+    // 2. 自定义 Webhook（优先模块配置 webhookUrl，回落 env.EMAIL_WEBHOOK_URL）
+    const webhookUrl = String((pluginCfg && pluginCfg.webhookUrl) || (env && env.EMAIL_WEBHOOK_URL) || '').trim();
+    if (webhookUrl) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      try {
+        const headers = { 'content-type': 'application/json; charset=utf-8' };
+        if (env && env.EMAIL_WEBHOOK_TOKEN) {
+          headers.authorization = `Bearer ${String(env.EMAIL_WEBHOOK_TOKEN).trim()}`;
+        }
+        const res = await fetch(webhookUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ to, subject, text, otp }),
+          signal: controller.signal
+        });
+        if (!res.ok) throw new Error(`email webhook HTTP ${res.status}`);
+        return { ok: true, provider: 'webhook' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    // 3. Resend API（标准 HTTPS 邮件通道，兼容 Cloudflare Workers 与 Linux）
+    const resendKey = String((env && env.RESEND_API_KEY) || '').trim();
+    if (resendKey) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      try {
+        const from = String((pluginCfg && pluginCfg.emailFrom) || (env && env.EMAIL_FROM) || 'noreply@chatforworld.local').trim();
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            authorization: `Bearer ${resendKey}`
+          },
+          body: JSON.stringify({ from, to: [to], subject, text }),
+          signal: controller.signal
+        });
+        if (!res.ok) throw new Error(`resend API HTTP ${res.status}`);
+        return { ok: true, provider: 'resend' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw new Error('email delivery provider is not configured (set EMAIL_WEBHOOK_URL, webhookUrl, or RESEND_API_KEY)');
+  };
+}
+
+function resolveBuiltinEnabledSet(env, storedRegistry) {
+  const overrides = (storedRegistry && storedRegistry.overrides && typeof storedRegistry.overrides === 'object')
+    ? storedRegistry.overrides
+    : {};
+  const configs = (storedRegistry && storedRegistry.configs && typeof storedRegistry.configs === 'object')
+    ? storedRegistry.configs
+    : {};
+  const enabled = new Set();
+  const rawEnv = String((env && env.CFW_PLUGINS) || '').trim();
+  const cfg = parseNodeConfig(env);
+  if (rawEnv) {
+    for (const item of rawEnv.split(',')) {
+      const id = item.trim().toLowerCase();
+      if (PLUGIN_CATALOG[id]) enabled.add(id);
+    }
+  } else {
+    enabled.add('quota-guard');
+    enabled.add('media-relay');
+  }
+  for (const mod of cfg.modules || []) {
+    if (PLUGIN_CATALOG[mod]) enabled.add(mod);
+  }
+  for (const [id, on] of Object.entries(overrides)) {
+    if (!PLUGIN_CATALOG[id]) continue;
+    if (on === true) enabled.add(id);
+    else if (on === false) enabled.delete(id);
+  }
+  return { enabled, configs, overrides };
+}
+
+/**
+ * 新账号铸造前的统一准入门控钩子（供 worker.js identityNewAccount 调用）：
+ * 1. quota-guard（若启用且 inviteOnly === true）→ 强制校验 inviteCode / x-cfw-invite-code；
+ * 2. email-gate（若启用）→ 强制校验单次 emailTicket / x-cfw-email-ticket 或纯白名单模式下的 email。
+ */
+export async function evaluateRegistrationGates(env, request, body = {}) {
+  const adapter = createPlatformAdapter(env);
+  const stored = await adapter.kv.get('registry');
+  const { enabled, configs } = resolveBuiltinEnabledSet(env, stored);
+
+  if (enabled.has('quota-guard')) {
+    const qCfg = configs['quota-guard'] || {};
+    if (qCfg.inviteOnly === true) {
+      const validCodes = Array.isArray(qCfg.inviteCodes) ? qCfg.inviteCodes : [];
+      const inviteCode = String(
+        (body && body.inviteCode)
+        || (request && request.headers && request.headers.get('x-cfw-invite-code'))
+        || ''
+      ).trim();
+      if (!inviteCode || !validCodes.includes(inviteCode)) {
+        return {
+          ok: false,
+          status: 403,
+          body: {
+            ok: false,
+            error: 'invite_code_required',
+            inviteOnly: true
+          }
+        };
+      }
+    }
+  }
+
+  let emailGateCommit = null;
+  if (enabled.has('email-gate')) {
+    const eCfg = configs['email-gate'] || {};
+    const emailTicket = String(
+      (body && body.emailTicket)
+      || (request && request.headers && request.headers.get('x-cfw-email-ticket'))
+      || ''
+    ).trim();
+    const email = String((body && body.email) || '').trim();
+    const gateRes = await verifyEmailGateTicket(
+      { kv: adapter.kv, config: eCfg, envMode: String((env && env.CFW_ENV) || 'dev') },
+      { emailTicket, email }
+    );
+    if (!gateRes.ok) {
+      return {
+        ok: false,
+        status: gateRes.status || 403,
+        body: gateRes.body || { ok: false, error: 'email_verification_required' }
+      };
+    }
+    emailGateCommit = {
+      emailHash: gateRes.emailHash,
+      ticketId: gateRes.ticketId || null,
+      preview: gateRes.preview || '',
+      config: eCfg
+    };
+  }
+
+  return { ok: true, emailGateCommit };
+}
+
+/**
+ * 在 RegistryDO 确认新账号创建成功（200 且 !existed）后原子消费单次邮箱票据并登记绑定关系。
+ */
+export async function finalizeRegistrationGates(env, gateContext, createdCode) {
+  if (!gateContext || !gateContext.emailGateCommit || !createdCode) return { ok: true };
+  try {
+    const adapter = createPlatformAdapter(env);
+    const { emailHash, ticketId, preview, config } = gateContext.emailGateCommit;
+    await commitEmailGateBinding(
+      { kv: adapter.kv, config: config || {}, envMode: String((env && env.CFW_ENV) || 'dev') },
+      { emailHash, ticketId, preview, code: String(createdCode) }
+    );
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
+ * 定时自动化治理任务（Cloudflare Cron Trigger 与 Linux Center 5 分钟定时器共用）：
+ * - 若 auto-scaler 已启用，执行一次扩容水位与宿主机墙判定；
+ * - 若 account-reaper 已启用且 config.autoSweep === true，执行一次自动分层死号清理。
+ * 单项异常严格隔离，绝不互相拖垮。
+ */
+export async function runScheduledModJobs(env, deps = {}) {
+  if (!hasModule(env, 'center')) return { ok: true, skipped: true, reason: 'not_center' };
+  const st = await getEnabledPluginsState(env);
+  const hostMetrics = sampleHostMetrics(env);
+  const envMode = String((env && env.CFW_ENV) || 'dev');
+  const results = {};
+
+  if (st.enabled.includes('auto-scaler') && BUILTIN_MODS['auto-scaler']) {
+    try {
+      const cfg = st.configs['auto-scaler'] || {};
+      const resp = await BUILTIN_MODS['auto-scaler'].adminAction('tick', {}, {
+        modId: 'auto-scaler',
+        kv: st.adapter.kv,
+        config: cfg,
+        enabled: true,
+        platform: st.adapter.platform,
+        envMode,
+        hostMetrics,
+        adminOps: deps.adminOps || null,
+        json
+      });
+      results.autoScaler = await resp.json().catch(() => ({ ok: resp.ok }));
+    } catch (err) {
+      results.autoScaler = { ok: false, error: String((err && err.message) || err) };
+    }
+  }
+
+  if (st.enabled.includes('account-reaper') && BUILTIN_MODS['account-reaper']) {
+    const cfg = st.configs['account-reaper'] || {};
+    if (cfg.autoSweep === true) {
+      try {
+        const resp = await BUILTIN_MODS['account-reaper'].adminAction('reap', { confirm: true }, {
+          modId: 'account-reaper',
+          kv: st.adapter.kv,
+          config: cfg,
+          enabled: true,
+          platform: st.adapter.platform,
+          envMode,
+          hostMetrics,
+          adminOps: deps.adminOps || null,
+          json
+        });
+        results.accountReaper = await resp.json().catch(() => ({ ok: resp.ok }));
+      } catch (err) {
+        results.accountReaper = { ok: false, error: String((err && err.message) || err) };
+      }
+    }
+  }
+
+  return { ok: true, results };
+}
+
 /**
  * 统一模块路由处理器（/plugins/*、/admin/plugins* 与 /admin/mods*）。
  */
@@ -1184,7 +1429,8 @@ export async function handlePlugins(request, env, deps = {}) {
     requireExternalAdmin,
     recordAdminAudit,
     handleRelayIce,
-    computeSystemModImpact
+    computeSystemModImpact,
+    adminOps
   } = deps;
   const url = new URL(request.url);
   const path = url.pathname;
@@ -1283,6 +1529,7 @@ export async function handlePlugins(request, env, deps = {}) {
       const st = await getEnabledPluginsState(env);
       const existsL2 = Boolean(PLUGIN_CATALOG[id]) || st.localMods.some(m => m.id === id) || Boolean(st.remoteMods && st.remoteMods[id]);
       if (!existsL2) return json({ ok: false, error: `unknown mod id: ${id}` }, 404);
+      const isServerOnly = Boolean(PLUGIN_CATALOG[id] && PLUGIN_CATALOG[id].visibility === 'server-only');
       return json({
         ok: true,
         id,
@@ -1290,10 +1537,53 @@ export async function handlePlugins(request, env, deps = {}) {
         protected: false,
         canDisable: true,
         severity: 'low',
-        warnings: [`停用 Level 2 扩展模块 ${id} 仅暂停 /plugins/${id}/* 接口，不影响核心 IM 通信与在线 WebSocket。`],
+        warnings: [
+          isServerOnly
+            ? `停用服务端治理模块 ${id} 仅暂停其后台管理动作与定时任务，不影响核心 IM 通信与在线 WebSocket。`
+            : `停用 Level 2 扩展模块 ${id} 仅暂停 /plugins/${id}/* 接口，不影响核心 IM 通信与在线 WebSocket。`
+        ],
         metrics: {},
         preservesSnapshot: true
       }, 200);
+    }
+
+    if (path === '/admin/mods/action' && request.method === 'POST') {
+      let body = null;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+      const id = String((body && body.id) || '').trim().toLowerCase();
+      const action = String((body && body.action) || '').trim().toLowerCase();
+      const payload = (body && body.payload && typeof body.payload === 'object') ? body.payload : {};
+      if (!id || !action) return json({ ok: false, error: 'id and action required' }, 400);
+      const mod = BUILTIN_MODS[id];
+      if (!mod || typeof mod.adminAction !== 'function') {
+        return json({ ok: false, error: `mod '${id}' does not support admin actions` }, 404);
+      }
+      const st = await getEnabledPluginsState(env);
+      const modCfg = st.configs[id] || {};
+      const actionCtx = {
+        modId: id,
+        kv: st.adapter.kv,
+        config: modCfg,
+        enabled: st.enabled.includes(id),
+        platform: st.adapter.platform,
+        envMode: String((env && env.CFW_ENV) || 'dev'),
+        hostMetrics: sampleHostMetrics(env),
+        adminOps: adminOps || null,
+        hasEnvEmailProvider: Boolean(
+          (env && typeof env.__EMAIL_SEND_HOOK === 'function')
+          || (env && env.EMAIL_WEBHOOK_URL)
+          || (env && env.RESEND_API_KEY)
+        ),
+        sendEmail: createEmailSender(env, modCfg),
+        json
+      };
+      const resp = await runModWithIsolation(env, id, mod.timeoutMs || 12000, () => mod.adminAction(action, payload, actionCtx));
+      await safeRecordAudit(recordAdminAudit, env, request, {
+        action: `mod.action.${id}.${action}`.slice(0, 64),
+        status: resp.status,
+        ok: resp.status >= 200 && resp.status < 300
+      });
+      return resp;
     }
 
     if (path === '/admin/mods/toggle' && request.method === 'POST') {
@@ -1518,6 +1808,10 @@ export async function handlePlugins(request, env, deps = {}) {
   // 4a. 官方内置 Level 2 模块
   const builtinMod = BUILTIN_MODS[pluginId];
   if (builtinMod) {
+    // 严格隔离 server-only 服务端治理模块：绝不向公共 /plugins/* 路由暴露存在性
+    if (builtinMod.visibility === 'server-only') {
+      return json({ ok: false, error: 'unknown plugin route' }, 404);
+    }
     if (!st.enabled.includes(pluginId)) {
       return json({ ok: false, error: `plugin ${pluginId} is disabled on this node`, pluginId }, 403);
     }
@@ -1527,11 +1821,13 @@ export async function handlePlugins(request, env, deps = {}) {
       method: request.method,
       url,
       platform: adapter.platform,
+      envMode: String((env && env.CFW_ENV) || 'dev'),
       config: pluginCfg,
       kv: adapter.kv,
       blob: adapter.blob,
       ai: adapter.ai,
       turnBackend: adapter.turnBackend,
+      sendEmail: createEmailSender(env, pluginCfg),
       requireSessionAuth: opts => requireSessionAuth(request, env, opts),
       handleRelayIce: () => handleRelayIce(request, env),
       generateCfCallsTurn: ttlSec => generateCfCallsTurn(env, ttlSec),

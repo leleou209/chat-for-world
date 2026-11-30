@@ -19,14 +19,25 @@ android/keystore.properties
 *.keystore
 .playwright-cli/
 
-# 环境与密钥
+# IDE / 编辑器本地配置
+.vscode/
+*.code-workspace
+
+# 环境与密钥（严禁将真实部署配置或令牌提交到开源仓库）
 .dev.vars
 *.local
-
 .dev.vars*
 !.dev.vars.example
 .env*
 !.env.example
+*.env
+!*.env.example
+server/cfw.env
+server/wrangler.toml
+secrets.json
+*.apk
+*.exe
+*.aab
 
 # 陈旧全量副本（自带 .git）。它曾被 4f0dff9 以 gitlink(mode 160000) 扫进树，
 # 而仓库没有 .gitmodules —— clone 方只会得到一个空目录、git submodule 也无法还原。

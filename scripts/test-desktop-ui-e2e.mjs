@@ -308,13 +308,16 @@ try {
   assert.equal(pageErrors.length, 0, `桌面端存在未捕获 JS 异常: ${JSON.stringify(pageErrors)}`);
   console.log('PASS  [Desktop Step 5 刷新后 3 工作区全量持久化]', JSON.stringify(step5));
 
-  // 6) 清理测试账号，保持公网服务器干净
-  const prodSec = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\prod-secrets.json', 'utf8'));
-  const linuxSec = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\linux-nodes.json', 'utf8'));
-  for (const [base, tok] of [
-    ['https://chat-for-world-server.leleou209.workers.dev', prodSec.ADMIN_RESET_TOKEN],
-    ['https://cfw-sg.47.79.233.21.sslip.io:5076', linuxSec.sg.ADMIN_RESET_TOKEN]
-  ]) {
+  // 6) 清理测试账号，保持公网服务器干净（通过环境变量注入测试服地址与密钥）
+  const prodSecFile = process.env.CFW_PROD_SECRETS_FILE || '';
+  const linuxSecFile = process.env.CFW_LINUX_SECRETS_FILE || '';
+  const prodSec = prodSecFile && fs.existsSync(prodSecFile) ? JSON.parse(fs.readFileSync(prodSecFile, 'utf8')) : { ADMIN_RESET_TOKEN: process.env.CFW_TEST_CF_ADMIN_TOKEN || '' };
+  const linuxSec = linuxSecFile && fs.existsSync(linuxSecFile) ? JSON.parse(fs.readFileSync(linuxSecFile, 'utf8')) : { sg: { ADMIN_RESET_TOKEN: process.env.CFW_TEST_SG_ADMIN_TOKEN || '' } };
+  const cleanupTargets = [
+    [process.env.CFW_TEST_CF_URL || '', prodSec.ADMIN_RESET_TOKEN],
+    [process.env.CFW_TEST_SG_URL || '', linuxSec.sg && linuxSec.sg.ADMIN_RESET_TOKEN]
+  ].filter(([base, tok]) => base && tok);
+  for (const [base, tok] of cleanupTargets) {
     await fetch(base + '/admin/reset', { method: 'POST', headers: { 'x-admin-token': tok, 'x-admin-confirm': 'reset-production' } });
     for (const rank of [1, 2, 3]) {
       await fetch(base + '/admin/cluster', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': tok }, body: JSON.stringify({ action: 'join', rank }) });

@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Server Checks & Automated Test Matrix (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax check server entrypoints & mods
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(
+            server/node-server.mjs
+            server/node-storage.mjs
+            server/node-mod-loader.mjs
+            server/src/*.js
+            server/src/mods/*.js
+            server/mods-example/hello-mod/index.mjs
+          )
+          for f in "${files[@]}"; do
+            echo "node --check $f"
+            node --check "$f"
+          done
+
+      - name: Verify built-in admin console HTML sync
+        run: node scripts/sync-console-html.mjs --check
+
+      - name: Enforce zero node:* imports in Cloudflare-shared server/src/**
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const root = path.resolve("server/src");
+            const forbidden = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["\x27]node:|^\s*import\s+["\x27]node:/m;
+            function walk(dir) {
+              const out = [];
+              for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, ent.name);
+                if (ent.isDirectory()) out.push(...walk(p));
+                else if (ent.name.endsWith(".js")) out.push(p);
+              }
+              return out;
+            }
+            const violations = [];
+            for (const file of walk(root)) {
+              const src = fs.readFileSync(file, "utf8");
+              if (forbidden.test(src)) violations.push(path.relative(process.cwd(), file));
+            }
+            if (violations.length) {
+              console.error("Forbidden node:* imports detected in Cloudflare-shared server/src:", violations);
+              process.exit(1);
+            }
+            console.log("OK: zero node:* imports across server/src/**");
+          '
+
+      - name: Check terminology consistency
+        run: node scripts/check-terminology.mjs
+
+      - name: Check resilience & privacy invariants
+        run: node scripts/check-resilience.mjs
+
+      - name: Test Mod platform, /console, backbone highway & Valley-Free routing
+        run: node scripts/test-mod-platform-and-routing.mjs
+
+      - name: Test built-in plugins E2E
+        run: node scripts/test-plugins-e2e.mjs
+
+      - name: Test multi-core cluster topology
+        run: node scripts/test-cluster-topology.mjs
+
+      - name: Test Trust Wall & blacklist rules
+        run: node scripts/test-trust-wall.mjs
+
+      - name: Test multiplexed WebSocket transport (/mux/ws)
+        run: node scripts/test-mux-transport.mjs
+
+      - name: Test symmetric protocol & cross-client invariants
+        run: node scripts/test-symmetric-protocol.mjs
+
+      - name: Test Phase 1 Mods (if present)
+        shell: bash
+        run: |
+          if [ -f scripts/test-phase1-mods.mjs ]; then
+            node scripts/test-phase1-mods.mjs
+          else
+            echo "scripts/test-phase1-mods.mjs not present; skipping."
+          fi

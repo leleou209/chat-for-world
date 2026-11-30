@@ -1106,31 +1106,87 @@ export class RegistryDO {
   }
 
   // 仅由 Worker 的受保护管理路由调用；按服务端最后上线时间清理过期登记。
+  // 支持两档分层阈值（unbootstrappedBefore 未自举幽灵号 + before 长期沉睡号）与受保护白名单，完全向后兼容旧调用。
   // 本地聊天账本不在 Worker 内，因此不会被该操作触碰。
-  async prune({ before, dryRun = true, namespace = '' } = {}) {
+  async prune({ before, unbootstrappedBefore = null, dryRun = true, namespace = '', protectedCodes = [], protectedFps = [] } = {}) {
     const cutoff = Number(before);
     if (!Number.isFinite(cutoff) || cutoff <= 0) return j({ ok: false, error: 'before must be a unix millisecond timestamp' }, 400);
+    const rawUnboot = unbootstrappedBefore === null || unbootstrappedBefore === undefined ? null : Number(unbootstrappedBefore);
+    const ghostCutoff = (rawUnboot !== null && Number.isFinite(rawUnboot) && rawUnboot > 0) ? rawUnboot : null;
     const scope = String(namespace || '').trim();
+    const protectedCodeSet = new Set((Array.isArray(protectedCodes) ? protectedCodes : []).map(c => String(c || '').trim()).filter(Boolean));
+    const protectedFpSet = new Set((Array.isArray(protectedFps) ? protectedFps : []).map(f => String(f || '').trim()).filter(Boolean));
     const entries = await listAll(this.state.storage, 'user:');
     const targets = [];
+    let ghostMatched = 0;
+    let dormantMatched = 0;
+    let skippedProtected = 0;
+
     for (const [, user] of entries) {
-      if (!user || !Number.isFinite(Number(user.lastSeen)) || Number(user.lastSeen) >= cutoff) continue;
+      if (!user) continue;
       if (scope && !String(user.nick || '').startsWith(scope)) continue;
-      targets.push(user);
+      if (protectedCodeSet.has(String(user.code || '')) || (user.fp && protectedFpSet.has(String(user.fp)))) {
+        skippedProtected++;
+        continue;
+      }
+      const isBootstrapped = Boolean(user.nick && user.listed);
+      if (user.lastSeen === undefined && user.created === undefined && user.createdAt === undefined) continue;
+      const lastSeen = Number(user.lastSeen || user.created || user.createdAt || 0);
+      if (!Number.isFinite(lastSeen)) continue;
+
+      if (!isBootstrapped && ghostCutoff !== null && lastSeen < ghostCutoff) {
+        targets.push({ user, reason: 'ghost_unbootstrapped', effectiveCutoff: Math.max(cutoff, ghostCutoff) });
+        ghostMatched++;
+      } else if (lastSeen < cutoff) {
+        const reason = isBootstrapped ? 'dormant_bootstrapped' : 'ghost_unbootstrapped';
+        targets.push({ user, reason, effectiveCutoff: cutoff });
+        if (reason === 'ghost_unbootstrapped') ghostMatched++;
+        else dormantMatched++;
+      }
     }
-    if (dryRun !== false) return j({ ok: true, dryRun: true, cutoff, namespace: scope || null, matched: targets.length, deleted: 0 });
+
+    if (dryRun !== false) {
+      return j({
+        ok: true,
+        dryRun: true,
+        cutoff,
+        unbootstrappedBefore: ghostCutoff,
+        namespace: scope || null,
+        matched: targets.length,
+        ghostMatched,
+        dormantMatched,
+        skippedProtected,
+        deleted: 0
+      });
+    }
 
     let deleted = 0;
-    for (const user of targets) {
+    let ghostDeleted = 0;
+    let dormantDeleted = 0;
+    const deletedAccounts = [];
+    for (const { user, reason, effectiveCutoff } of targets) {
       const userKey = 'user:' + user.code;
       const current = await this.state.storage.get(userKey);
-      // 账号可能在清理期间被重新自举；只删除仍然指向同一条记录的索引。
-      if (!current || current.fp !== user.fp || Number(current.lastSeen) >= cutoff) continue;
+      // 账号可能在清理期间被重新自举或上线；只删除仍然符合条件且指纹一致的记录。
+      if (!current || current.fp !== user.fp) continue;
+      if (protectedCodeSet.has(String(current.code || '')) || (current.fp && protectedFpSet.has(String(current.fp)))) continue;
+      const curLastSeen = Number(current.lastSeen || current.created || current.createdAt || 0);
+      const curBootstrapped = Boolean(current.nick && current.listed);
+      if (reason === 'ghost_unbootstrapped' && curBootstrapped && curLastSeen >= cutoff) continue;
+      if (!Number.isFinite(curLastSeen) || curLastSeen >= effectiveCutoff) continue;
       await this.state.storage.delete(userKey);
-      await this.state.storage.delete('fp:' + user.fp);
+      if (current.fp) await this.state.storage.delete('fp:' + current.fp);
       // 索引可能同时登记着同名的其他账号，只能摘掉自己这一条，不能整键删除。
-      if (user.nick) await this.removeNickCode(user.nick, user.code);
+      if (current.nick) await this.removeNickCode(current.nick, current.code);
       deleted++;
+      if (reason === 'ghost_unbootstrapped') ghostDeleted++;
+      else dormantDeleted++;
+      deletedAccounts.push({
+        code: current.code,
+        nick: current.nick || null,
+        fp: current.fp || null,
+        reason
+      });
     }
     // 清退真的删了账号就把计数**重算**，而不是 `count -= deleted`：这一步本来就扫过全量，
     // 重算是免费的，而增量法一旦因为别的原因漂了（写失败、迁移、人工改动）就会永久偏差，
@@ -1139,7 +1195,22 @@ export class RegistryDO {
       ? (await listAll(this.state.storage, 'user:')).length
       : await this.accountCount();
     if (deleted && this.serverRank() !== null) await this.state.storage.put(COUNT_KEY, remaining);
-    return j({ ok: true, dryRun: false, cutoff, namespace: scope || null, matched: targets.length, deleted, accounts: remaining });
+    return j({
+      ok: true,
+      dryRun: false,
+      cutoff,
+      unbootstrappedBefore: ghostCutoff,
+      namespace: scope || null,
+      matched: targets.length,
+      ghostMatched,
+      dormantMatched,
+      skippedProtected,
+      deleted,
+      ghostDeleted,
+      dormantDeleted,
+      accounts: remaining,
+      deletedAccounts
+    });
   }
 
   // 仅由 Worker 的受保护管理路由调用；清理注册表中的所有演示身份。

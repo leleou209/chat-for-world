@@ -11,11 +11,14 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { deriveSharedKeyBytes, computeAuthProof } from '../server/src/auth.js';
 
-const linuxSecrets = JSON.parse(fs.readFileSync('C:\\Users\\zongy\\.cfw-keys\\linux-nodes.json', 'utf8'));
+const secretsFile = process.env.CFW_LINUX_SECRETS_FILE || '';
+const linuxSecrets = secretsFile && fs.existsSync(secretsFile)
+  ? JSON.parse(fs.readFileSync(secretsFile, 'utf8'))
+  : { bj: { ADMIN_RESET_TOKEN: process.env.CFW_TEST_BJ_ADMIN_TOKEN || '' }, sg: { ADMIN_RESET_TOKEN: process.env.CFW_TEST_SG_ADMIN_TOKEN || '' } };
 const NODES = {
-  cf: { name: 'Cloudflare', url: 'https://chat-for-world-server.leleou209.workers.dev' },
-  bj: { name: '北京 Linux (bj-hub)', url: 'https://dsh.2390901.xyz:5076', token: linuxSecrets.bj.ADMIN_RESET_TOKEN },
-  sg: { name: '新加坡 Linux (sg-edge)', url: 'https://cfw-sg.47.79.233.21.sslip.io:5076', token: linuxSecrets.sg.ADMIN_RESET_TOKEN }
+  cf: { name: 'Cloudflare', url: process.env.CFW_TEST_CF_URL || 'https://cf-worker.example.workers.dev' },
+  bj: { name: '北京 Linux (bj-hub)', url: process.env.CFW_TEST_BJ_URL || 'https://bj.example.com', token: linuxSecrets.bj.ADMIN_RESET_TOKEN },
+  sg: { name: '新加坡 Linux (sg-edge)', url: process.env.CFW_TEST_SG_URL || 'https://sg.example.com', token: linuxSecrets.sg.ADMIN_RESET_TOKEN }
 };
 
 function stats(arr) {

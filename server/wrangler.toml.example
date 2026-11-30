@@ -1,0 +1,208 @@
+# =============================================================================
+# chat for world · Cloudflare Workers Deployment Template (server/wrangler.toml.example)
+# =============================================================================
+# Usage:
+#   1. cp server/wrangler.toml.example server/wrangler.toml
+#   2. Replace placeholder Worker names and URLs with your own domain / workers.dev subdomain.
+#   3. Inject secrets via Wrangler CLI (NEVER hardcode secrets or account_id in this file!):
+#
+#      # Required for production Center:
+#      npx wrangler secret put SESSION_SECRET    --config server/wrangler.toml --env production
+#      npx wrangler secret put ADMIN_RESET_TOKEN --config server/wrangler.toml --env production
+#
+#      # Optional (enable as needed):
+#      npx wrangler secret put CLUSTER_INTERNAL_TOKEN --config server/wrangler.toml --env production
+#      npx wrangler secret put FEDERATION_SECRET      --config server/wrangler.toml --env production
+#      npx wrangler secret put FEDERATION_TOKEN       --config server/wrangler.toml --env production
+#      npx wrangler secret put TURN_SECRET            --config server/wrangler.toml --env production
+#      npx wrangler secret put CF_CALLS_TURN_TOKEN_ID  --config server/wrangler.toml --env production
+#      npx wrangler secret put CF_CALLS_TURN_API_TOKEN --config server/wrangler.toml --env production
+#      npx wrangler secret put AI_API_KEY             --config server/wrangler.toml --env production
+#      npx wrangler secret put EMAIL_WEBHOOK_TOKEN    --config server/wrangler.toml --env production
+#      npx wrangler secret put RESEND_API_KEY         --config server/wrangler.toml --env production
+#
+#   4. Deploy Standalone Center (also applies v1-v4 SQLite Durable Object migrations on first deploy):
+#      npx wrangler deploy --config server/wrangler.toml --env production
+#
+#   5. Or deploy as a Multi-Core Leaf Sub-Core attached to an existing Center:
+#      npx wrangler secret put SESSION_SECRET         --config server/wrangler.toml --env leaf
+#      npx wrangler secret put CLUSTER_INTERNAL_TOKEN --config server/wrangler.toml --env leaf
+#      npx wrangler deploy --config server/wrangler.toml --env leaf
+# =============================================================================
+
+name = "chat-for-world-server"
+main = "src/worker.js"
+compatibility_date = "2025-01-01"
+
+# Do NOT commit your personal Cloudflare account_id.
+# Wrangler resolves your account automatically via `wrangler login` or CLOUDFLARE_ACCOUNT_ID env var.
+
+# Six SQLite-backed Durable Objects (shared schema across all environments)
+[durable_objects]
+bindings = [
+  { name = "REGISTRY",  class_name = "RegistryDO" },
+  { name = "SIGNAL",    class_name = "SignalDO" },
+  { name = "RELAY",     class_name = "RelayDO" },
+  { name = "ADMIN",     class_name = "AdminDO" },
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS",     class_name = "AliasDO" }
+]
+
+# Durable Object SQLite migrations — NEVER fold v2/v3/v4 back into v1!
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RegistryDO", "SignalDO", "RelayDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["AdminDO"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["NickIndexDO"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["AliasDO"]
+
+[dev]
+port = 8787
+
+[vars]
+CFW_ENV = "base"
+
+# =============================================================================
+# Environment 1: Isolated Development (`--env dev`)
+# =============================================================================
+[env.dev]
+name = "chat-for-world-server-dev"
+[env.dev.durable_objects]
+bindings = [
+  { name = "REGISTRY",  class_name = "RegistryDO" },
+  { name = "SIGNAL",    class_name = "SignalDO" },
+  { name = "RELAY",     class_name = "RelayDO" },
+  { name = "ADMIN",     class_name = "AdminDO" },
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS",     class_name = "AliasDO" }
+]
+[env.dev.vars]
+CFW_ENV = "dev"
+CFW_NODE_ID = "cf-dev"
+CFW_ROLE = "center"
+CFW_MODULES = "center,federation"
+
+# =============================================================================
+# Environment 2: Isolated Staging (`--env staging`)
+# =============================================================================
+[env.staging]
+name = "chat-for-world-server-staging"
+[env.staging.durable_objects]
+bindings = [
+  { name = "REGISTRY",  class_name = "RegistryDO" },
+  { name = "SIGNAL",    class_name = "SignalDO" },
+  { name = "RELAY",     class_name = "RelayDO" },
+  { name = "ADMIN",     class_name = "AdminDO" },
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS",     class_name = "AliasDO" }
+]
+[env.staging.vars]
+CFW_ENV = "staging"
+CFW_NODE_ID = "cf-staging"
+CFW_ROLE = "center"
+CFW_MODULES = "center,federation"
+
+# =============================================================================
+# Environment 3: Production — Standalone Center Mode (`--env production`)
+# =============================================================================
+# Runs a complete self-hosted server with built-in Web Console (/console),
+# E2EE messaging core, Server Cluster (/federation/*), and zero-redeploy Remote
+# Interface Mods.
+[env.production]
+name = "chat-for-world-server"
+[env.production.durable_objects]
+bindings = [
+  { name = "REGISTRY",  class_name = "RegistryDO" },
+  { name = "SIGNAL",    class_name = "SignalDO" },
+  { name = "RELAY",     class_name = "RelayDO" },
+  { name = "ADMIN",     class_name = "AdminDO" },
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS",     class_name = "AliasDO" }
+]
+
+# Optional: Bind a Cloudflare R2 bucket for the `cloud-drive` & `media-relay` encrypted blob backend
+# [[env.production.r2_buckets]]
+# binding = "CLOUD_DRIVE_R2"
+# bucket_name = "cfw-encrypted-blobs"
+
+# Optional: Bind Cloudflare Workers AI for the `ai-bot` plugin (explicit @Bot trigger only)
+# [env.production.ai]
+# binding = "AI"
+
+[env.production.vars]
+CFW_ENV = "production"
+CFW_NODE_ID = "cf-center-1"
+CFW_NODE_NAME = "My Cloudflare Chat Server"
+CFW_ROLE = "center"
+# Use "cf-solo" for a regular standalone instance, or "cf-cluster" when running a >=10-core authority with trust-wall
+CFW_UNIT_TYPE = "cf-solo"
+CFW_CORES = "1"
+CFW_SELF_RANK = "1"
+CFW_TIER = "root"
+CFW_REGION = "cf-global"
+CFW_PUBLIC_URL = "https://chat-for-world-server.your-subdomain.workers.dev"
+
+# System modules: add `trust-wall` ONLY if CFW_CORES >= 10 or CFW_UNIT_TYPE = "cf-cluster"
+CFW_MODULES = "center,federation"
+
+# Default Level 2 plugins (green only by default; toggle yellow plugins live in /console)
+CFW_PLUGINS = "quota-guard,media-relay"
+
+# Optional Server Cluster seed peers (leave empty for silent zero-overhead Island Mode)
+# Format: peerId=https://peer.example.org#peer,big-hub=https://hub.example.net#upstream
+CFW_PEERS = ""
+
+# Set to "0" to require manual approval for incoming 1v1 peer handshakes
+CFW_AUTO_ACCEPT_HANDSHAKE = "1"
+
+# Optional: TURN URLs when pairing with self-hosted coturn (inject TURN_SECRET via `wrangler secret put`)
+# TURN_URLS = "turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp"
+
+# Optional: 15-minute cron trigger (used for scheduled Trust Wall probes when trust-wall is enabled)
+[env.production.triggers]
+crons = ["*/15 * * * *"]
+
+# =============================================================================
+# Environment 4: Multi-Core Server — Leaf Worker Mode (`--env leaf`)
+# =============================================================================
+# Attaches this Cloudflare Worker as an edge sub-core (CFW_ROLE = "worker") inside
+# a Multi-Core Server managed by a primary Center node.
+#
+# Hard invariants enforced automatically when CFW_ROLE = "worker":
+#   - /console, /admin/*, /admin/mods/*, /admin/topology/*, and /federation/* ALL return 404
+#   - Cross-core traffic is authenticated via CLUSTER_INTERNAL_TOKEN on /cluster/*
+#   - No direct leaf-to-leaf shortcuts; traffic routes through the Center/Hub Backbone Highway
+[env.leaf]
+name = "chat-for-world-leaf-2"
+[env.leaf.durable_objects]
+bindings = [
+  { name = "REGISTRY",  class_name = "RegistryDO" },
+  { name = "SIGNAL",    class_name = "SignalDO" },
+  { name = "RELAY",     class_name = "RelayDO" },
+  { name = "ADMIN",     class_name = "AdminDO" },
+  { name = "NICKINDEX", class_name = "NickIndexDO" },
+  { name = "ALIAS",     class_name = "AliasDO" }
+]
+[env.leaf.vars]
+CFW_ENV = "production"
+CFW_NODE_ID = "cf-leaf-2"
+CFW_ROLE = "worker"
+CFW_UNIT_TYPE = "cf-leaf"
+CFW_CORES = "1"
+CFW_SELF_RANK = "2"
+CFW_TIER = "leaf"
+CFW_REGION = "cf-global"
+CFW_PARENT_RANK = "1"
+CFW_PARENT_URL = "https://center.example.com"
+CFW_PUBLIC_URL = "https://chat-for-world-leaf-2.your-subdomain.workers.dev"
+CFW_MODULES = ""
+CFW_PLUGINS = "quota-guard,media-relay"

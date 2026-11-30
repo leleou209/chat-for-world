@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import worker from './src/worker.js';
 import { RegistryDO, SignalDO, RelayDO } from './src/dos.js';
 import { AdminDO } from './src/admin-do.js';
@@ -70,6 +71,10 @@ const env = {
   AI_API_URL: process.env.AI_API_URL || '',
   AI_API_KEY: process.env.AI_API_KEY || '',
   AI_MODEL: process.env.AI_MODEL || '',
+  EMAIL_WEBHOOK_URL: process.env.EMAIL_WEBHOOK_URL || '',
+  EMAIL_WEBHOOK_TOKEN: process.env.EMAIL_WEBHOOK_TOKEN || '',
+  RESEND_API_KEY: process.env.RESEND_API_KEY || '',
+  EMAIL_FROM: process.env.EMAIL_FROM || '',
   NODE_PLATFORM: 'linux-node',
   NODE_MUX_SUPPORTED: '1'
 };
@@ -111,6 +116,139 @@ env.__LINUX_BLOB_STORE = {
 // Linux 底座本地 mods/ 高速热刷新加载器（注入给 plugin-host.js，保持 server/src/** 零 Node 依赖）
 const modLoader = createLinuxModLoader(MODS_DIR);
 env.__LINUX_MOD_LOADER = modLoader;
+
+// Linux 宿主机真实硬件墙遥测（仅存于 node-server.mjs，保持 server/src/** 零 node: 静态依赖以兼容 Wrangler）
+let elMonitor = null;
+try {
+  elMonitor = monitorEventLoopDelay({ resolution: 20 });
+  elMonitor.enable();
+} catch {
+  elMonitor = null;
+}
+
+function readTrimmedSysFile(filePath) {
+  try {
+    return fs.readFileSync(filePath, 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+function sampleHostMemory() {
+  const osTotal = os.totalmem();
+  const osFree = os.freemem();
+  const processRssMb = Math.round(process.memoryUsage().rss / 1048576);
+  if (process.platform === 'linux') {
+    const maxV2 = readTrimmedSysFile('/sys/fs/cgroup/memory.max');
+    const curV2 = readTrimmedSysFile('/sys/fs/cgroup/memory.current');
+    if (maxV2 && maxV2 !== 'max' && curV2) {
+      const limit = Number(maxV2);
+      const used = Number(curV2);
+      if (Number.isFinite(limit) && limit > 0 && limit < osTotal && Number.isFinite(used) && used >= 0) {
+        const free = Math.max(0, limit - used);
+        return {
+          source: 'cgroup',
+          totalMb: Math.round(limit / 1048576),
+          usedMb: Math.round(used / 1048576),
+          freeMb: Math.round(free / 1048576),
+          processRssMb,
+          ratio: Number((used / limit).toFixed(4))
+        };
+      }
+    }
+    const maxV1 = readTrimmedSysFile('/sys/fs/cgroup/memory/memory.limit_in_bytes');
+    const curV1 = readTrimmedSysFile('/sys/fs/cgroup/memory/memory.usage_in_bytes');
+    if (maxV1 && curV1) {
+      const limit = Number(maxV1);
+      const used = Number(curV1);
+      if (Number.isFinite(limit) && limit > 0 && limit < osTotal && Number.isFinite(used) && used >= 0) {
+        const free = Math.max(0, limit - used);
+        return {
+          source: 'cgroup',
+          totalMb: Math.round(limit / 1048576),
+          usedMb: Math.round(used / 1048576),
+          freeMb: Math.round(free / 1048576),
+          processRssMb,
+          ratio: Number((used / limit).toFixed(4))
+        };
+      }
+    }
+  }
+  const usedBytes = Math.max(0, osTotal - osFree);
+  return {
+    source: 'os',
+    totalMb: Math.round(osTotal / 1048576),
+    usedMb: Math.round(usedBytes / 1048576),
+    freeMb: Math.round(osFree / 1048576),
+    processRssMb,
+    ratio: osTotal > 0 ? Number((usedBytes / osTotal).toFixed(4)) : 0
+  };
+}
+
+function sampleLinuxThermalAndPower() {
+  if (process.platform !== 'linux') return { tempC: null, energyUj: null };
+  let maxTempC = null;
+  try {
+    const thermalRoot = '/sys/class/thermal';
+    if (fs.existsSync(thermalRoot)) {
+      for (const name of fs.readdirSync(thermalRoot)) {
+        if (!name.startsWith('thermal_zone')) continue;
+        const raw = readTrimmedSysFile(path.join(thermalRoot, name, 'temp'));
+        if (!raw) continue;
+        const val = Number(raw);
+        if (!Number.isFinite(val) || val <= 0) continue;
+        const c = val > 1000 ? val / 1000 : val;
+        if (c > 0 && c < 150 && (maxTempC === null || c > maxTempC)) {
+          maxTempC = Number(c.toFixed(1));
+        }
+      }
+    }
+  } catch { /* unavailable on VPS/containers */ }
+  let energyUj = null;
+  try {
+    const rawEnergy = readTrimmedSysFile('/sys/class/powercap/intel-rapl:0/energy_uj');
+    if (rawEnergy) {
+      const n = Number(rawEnergy);
+      if (Number.isFinite(n) && n >= 0) energyUj = n;
+    }
+  } catch { /* unavailable */ }
+  return { tempC: maxTempC, energyUj };
+}
+
+env.__LINUX_HOST_METRICS = {
+  sample() {
+    const memory = sampleHostMemory();
+    const cpus = Math.max(1, (os.cpus() || []).length);
+    const load1m = Number((os.loadavg()[0] || 0).toFixed(2));
+    const loadPerCore = Number((load1m / cpus).toFixed(3));
+    let eventLoopLagMs = 0;
+    if (elMonitor) {
+      try {
+        const p95 = elMonitor.percentile(95);
+        if (Number.isFinite(p95) && p95 >= 0) {
+          eventLoopLagMs = Number((p95 / 1e6).toFixed(2));
+        }
+        elMonitor.reset();
+      } catch {
+        eventLoopLagMs = 0;
+      }
+    }
+    const { tempC, energyUj } = sampleLinuxThermalAndPower();
+    return {
+      platform: 'linux-node',
+      memory,
+      load: {
+        cpus,
+        load1m,
+        loadPerCore,
+        eventLoopLagMs,
+        tempC,
+        energyUj
+      },
+      sampledAt: Date.now()
+    };
+  }
+};
 
 const namespaces = [
   ['REGISTRY', RegistryDO],
@@ -470,6 +608,7 @@ server.requestTimeout = 15000;
 server.headersTimeout = 10000;
 
 function shutdown(exitCode = 0) {
+  try { if (elMonitor) elMonitor.disable(); } catch { /* ignore */ }
   for (const [name] of namespaces) {
     try { env[name].flushAll(); } catch { /* ignore */ }
   }
@@ -491,7 +630,12 @@ server.listen(PORT, HOST, () => {
     loadedLocalMods: initialModReport.loadedCount,
     ...nodeCapabilities(env)
   }));
-  if (hasModule(env, 'trust-wall')) {
+  if (hasModule(env, 'center')) {
+    const scheduledTimer = setInterval(() => {
+      worker.scheduled({ cron: '*/5 * * * *' }, env, null).catch(() => {});
+    }, 5 * 60 * 1000);
+    scheduledTimer.unref();
+  } else if (hasModule(env, 'trust-wall')) {
     const probeTimer = setInterval(() => {
       runScheduledTrustProbes(env).catch(() => {});
     }, 5 * 60 * 1000);

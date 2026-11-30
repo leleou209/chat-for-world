@@ -25,6 +25,7 @@ export const YELLOW_PLUGINS = new Set([
   'offline-mailbox',
   'cloud-drive',
   'ai-bot',
+  'email-gate',
   'cloud-memory',
   'cloud-storage',
   'history-archive',
@@ -79,7 +80,7 @@ export function isIpAddress(host) {
 
 export function extractEmbeddedIp(host) {
   const h = String(host || '').trim().toLowerCase();
-  // 识别 sslip.io / nip.io 中的内嵌 IPv4，如 cfw-sg.47.79.233.21.sslip.io
+  // 识别 sslip.io / nip.io 中的内嵌 IPv4，如 node.203.0.113.10.sslip.io
   const m = h.match(/(?:^|\.)(\d{1,3}(?:\.\d{1,3}){3})\.(?:sslip|nip|xip)\.io$/i);
   if (m && isIpAddress(m[1])) return m[1];
   const dash = h.match(/(?:^|\.)(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})\.(?:sslip|nip|xip)\.io$/i);

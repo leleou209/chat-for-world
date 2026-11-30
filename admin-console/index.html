@@ -113,6 +113,7 @@
   .pill.high_75 { background: #ffedd5; color: #c2410c; border: 1px solid #fed7aa; }
   .pill.full, .pill.critical_90, .pill.exhausted, .pill.danger, .pill.err { background: var(--danger-soft); color: var(--danger); border: 1px solid #fecaca; }
   .pill.muted, .pill.slate { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+  .pill.server-only { background: #1e293b; color: #f8fafc; border: 1px solid #0f172a; letter-spacing: .01em; }
 
   /* ── Main Wrap & Tabs ─────────────────────────────────── */
   .wrap { max-width: 1260px; margin: 16px auto 48px; padding: 0 20px; display: flex; flex-direction: column; gap: 15px; }
@@ -343,6 +344,130 @@
   }
   .warn-list.high { background: var(--danger-soft); border-color: #fecaca; color: #991b1b; }
 
+  /* ── Governance Tab (Auto-Scaler / Reaper / Email-Gate) ─ */
+  .gov-switch {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 4px 10px 4px 6px; border-radius: 999px;
+    background: var(--subtle); border: 1px solid var(--line-strong);
+    font-size: 12px; font-weight: 700; color: var(--ink-2);
+    cursor: pointer; user-select: none;
+  }
+  .gov-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .gov-slider {
+    width: 32px; height: 18px; border-radius: 999px; background: #cbd5e1;
+    position: relative; transition: background .16s; flex-shrink: 0;
+  }
+  .gov-slider::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 14px; height: 14px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .25); transition: transform .16s;
+  }
+  .gov-switch input:checked + .gov-slider { background: var(--ok); }
+  .gov-switch input:checked + .gov-slider::after { transform: translateX(14px); }
+  .gov-switch.warn-sw input:checked + .gov-slider { background: var(--warn); }
+  .gov-switch input:disabled + .gov-slider { opacity: .5; }
+
+  .gov-gauge-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+    gap: 12px; margin-bottom: 14px;
+  }
+  .gauge-card {
+    border: 1px solid var(--line); border-radius: 13px; padding: 12px 14px;
+    background: var(--subtle); display: flex; flex-direction: column; gap: 8px;
+  }
+  .gauge-card.tripped { border-color: #fca5a5; background: #fff7f7; }
+  .gauge-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .gauge-title { font-size: 12.5px; font-weight: 700; color: var(--ink); display: inline-flex; align-items: center; gap: 5px; }
+  .gauge-val { font-family: var(--mono); font-size: 15px; font-weight: 800; color: var(--ink); }
+  .gauge-bar-wrap { position: relative; height: 10px; border-radius: 999px; background: #e2e8f0; overflow: visible; }
+  .gauge-fill {
+    height: 100%; border-radius: 999px; background: var(--ok);
+    transition: width .28s ease, background .2s;
+  }
+  .gauge-fill.warn { background: var(--warn); }
+  .gauge-fill.danger { background: var(--danger); }
+  .gauge-fill.sky { background: var(--accent); }
+  .gauge-marker {
+    position: absolute; top: -3px; bottom: -3px; width: 2px;
+    background: #0f172a; border-radius: 2px; opacity: .7; pointer-events: none;
+  }
+  .gauge-meta {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 4px 10px; font-size: 11.5px; color: var(--muted);
+  }
+  .gauge-meta strong { color: var(--ink-2); font-weight: 700; }
+
+  .gov-form-box {
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+    background: #fafcfb; display: flex; flex-direction: column; gap: 10px;
+    margin-bottom: 14px;
+  }
+  .gov-form-box h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .gov-fields {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 9px 10px;
+    align-items: end;
+  }
+  .gov-field { display: flex; flex-direction: column; gap: 4px; }
+  .gov-field label { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+  .gov-field input, .gov-field select { width: 100%; }
+  .gov-chk {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12.5px; font-weight: 600; color: var(--ink-2);
+    cursor: pointer; user-select: none; padding: 6px 10px;
+    border-radius: 9px; background: #fff; border: 1px solid var(--line-strong);
+  }
+  .gov-chk input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
+
+  .gov-result-box {
+    border: 1px solid var(--line); border-radius: 12px; padding: 11px 14px;
+    background: var(--subtle); font-size: 12.5px; margin-bottom: 14px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .gov-result-box.ok { background: var(--ok-soft); border-color: #a7f3d0; color: #065f46; }
+  .gov-result-box.warn { background: var(--warn-soft); border-color: #fde68a; color: #92400e; }
+  .gov-result-box.info { background: var(--accent-soft); border-color: #bae6fd; color: #0c4a6e; }
+  .gov-result-box.danger { background: var(--danger-soft); border-color: #fecaca; color: #991b1b; }
+  .gov-kv-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  .gov-kv-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 8px; background: rgba(255, 255, 255, .82);
+    border: 1px solid rgba(15, 23, 42, .08); font-size: 12px; color: var(--ink);
+  }
+
+  .chip-list { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; align-items: center; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 8px 3px 10px; border-radius: 999px;
+    background: #f1f5f9; border: 1px solid var(--line-strong);
+    font-size: 12px; font-family: var(--mono); color: var(--ink);
+  }
+  .chip-kind { font-family: var(--font); font-size: 10.5px; font-weight: 700; color: var(--muted); }
+  .chip-rm {
+    border: none; background: transparent; color: var(--muted);
+    padding: 0 3px; font-size: 13px; line-height: 1; border-radius: 50%;
+    cursor: pointer;
+  }
+  .chip-rm:hover { background: var(--danger-soft); color: var(--danger); }
+
+  .gov-stat-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .reassurance-pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 12px; border-radius: 10px; font-size: 12px; font-weight: 600;
+    background: var(--ok-soft); border: 1px solid #a7f3d0; color: #065f46;
+    margin-bottom: 12px; line-height: 1.5;
+  }
+  .privacy-pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 12px; border-radius: 10px; font-size: 12px; font-weight: 600;
+    background: var(--warn-soft); border: 1px solid #fde68a; color: #92400e;
+    margin-bottom: 12px; line-height: 1.5;
+  }
+  .gov-subhead {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin: 4px 0 8px; flex-wrap: wrap;
+  }
+  .gov-subhead h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--ink); }
+
   /* ── Toast ────────────────────────────────────────────── */
   .toast {
     position: fixed; bottom: 22px; right: 22px; max-width: 420px;
@@ -405,6 +530,9 @@
     </button>
     <button class="tab-btn" data-tab="cluster" role="tab" aria-selected="false">
       🌐 服务器集群 · 1v1 友邻与多大核上联 <span class="tab-count" id="tcCluster">孤岛</span>
+    </button>
+    <button class="tab-btn" data-tab="governance" role="tab" aria-selected="false">
+      🧭 自治治理 · 扩容 / 清理 / 邮箱准入 <span class="tab-count" id="tcGov">—</span>
     </button>
   </nav>
 
@@ -682,6 +810,7 @@
               <button class="filter-pill" data-filter="remote-interface">远程接口</button>
               <button class="filter-pill" data-filter="green">🟢 绿件</button>
               <button class="filter-pill" data-filter="yellow">🟡 黄件</button>
+              <button class="filter-pill" data-filter="server-only">🔒 仅服务端</button>
             </div>
           </div>
           <div class="mod-grid" id="modsLevel2">
@@ -820,6 +949,331 @@
       </div>
     </section>
   </section>
+
+  <!-- ═══════════════════════════════════════════════════════
+       TAB 5 · 自治治理 · 扩容 / 清理 / 邮箱准入 (governance)
+       ═══════════════════════════════════════════════════════ -->
+  <section class="tab-pane" id="pane-governance">
+    <div class="banner info">
+      <span>🧭 <strong>自治治理面板</strong>：统一管控服务端内部自治件（<code>auto-scaler</code> / <code>account-reaper</code> · 对客户端完全透明不可见）与可选准入门控（<code>email-gate</code> · 黄色隐私件默认关闭）。</span>
+      <button class="sm primary" id="btnRefreshGov">刷新治理状态</button>
+    </div>
+
+    <div class="banner warn" id="govUnsupportedBanner" style="display:none">
+      <span id="govUnsupportedText">⚠️ 当前中心服务器尚未提供 <code>POST /admin/mods/action</code> 治理动作接口（可能是旧版本节点）；其余管理台功能不受影响。</span>
+    </div>
+
+    <!-- ── Section A · 自动扩容与自设内核 (auto-scaler) ─────── -->
+    <section class="panel" id="gov-sec-auto-scaler">
+      <div class="panel-head">
+        <div>
+          <h2>
+            ⚡ 自动扩容与自设内核
+            <span class="pill server-only">🔒 仅服务端 (server-only)</span>
+            <span class="pill green">🟢 绿件</span>
+            <span class="pill muted" id="asEnabledPill">未加载</span>
+          </h2>
+          <div class="panel-sub">实时观测分片总占用率、内存/预算墙与热负载墙，基于自设安全核上限自动按比例扩增分片小台。</div>
+        </div>
+        <div class="panel-actions">
+          <label class="gov-switch" title="启停 auto-scaler 自动扩容">
+            <input type="checkbox" id="asToggleChk">
+            <span class="gov-slider"></span>
+            <span>自动扩容</span>
+          </label>
+          <button id="btnAsEvaluate">🔍 干跑评估</button>
+          <label class="gov-chk" style="padding:5px 9px;font-size:11.5px" title="勾选后本次巡检跳过冷却期限制">
+            <input type="checkbox" id="asIgnoreCooldown">
+            <span>忽略冷却</span>
+          </label>
+          <button class="primary" id="btnAsTick">⚡ 立即执行扩容巡检</button>
+        </div>
+      </div>
+
+      <div class="gov-result-box info" id="asEvalBanner" style="display:none"></div>
+
+      <!-- 3 Live Horizontal Gauges -->
+      <div class="gov-gauge-grid" id="asGauges">
+        <div class="gauge-card">
+          <div class="gauge-head">
+            <span class="gauge-title">📊 分片总占用率</span>
+            <span class="gauge-val">—</span>
+          </div>
+          <div class="gauge-bar-wrap"><div class="gauge-fill" style="width:0%"></div></div>
+          <div class="gauge-meta"><span>等待连接中心服务器加载水位...</span></div>
+        </div>
+        <div class="gauge-card">
+          <div class="gauge-head">
+            <span class="gauge-title">🧠 内存墙 / 预算墙</span>
+            <span class="gauge-val">—</span>
+          </div>
+          <div class="gauge-bar-wrap"><div class="gauge-fill" style="width:0%"></div></div>
+          <div class="gauge-meta"><span>等待加载物理内存或预算墙状态...</span></div>
+        </div>
+        <div class="gauge-card">
+          <div class="gauge-head">
+            <span class="gauge-title">🔥 功耗 / 热负载墙</span>
+            <span class="gauge-val">—</span>
+          </div>
+          <div class="gauge-bar-wrap"><div class="gauge-fill" style="width:0%"></div></div>
+          <div class="gauge-meta"><span>等待加载 CPU 负载与自设核上限...</span></div>
+        </div>
+      </div>
+
+      <!-- Inline Quick Config Form -->
+      <div class="gov-form-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <h3>⚙️ 扩容策略快速配置</h3>
+          <button class="ok sm" id="btnAsSaveConfig">保存扩容策略</button>
+        </div>
+        <div class="gov-fields">
+          <div class="gov-field">
+            <label for="asCfgThreshold">扩容触发水位 (scaleUpThreshold %)</label>
+            <input id="asCfgThreshold" type="number" min="1" max="100" step="1" placeholder="50">
+          </div>
+          <div class="gov-field">
+            <label for="asCfgRatio">单次扩容比例 (scaleUpRatio %)</label>
+            <input id="asCfgRatio" type="number" min="1" max="500" step="1" placeholder="50">
+          </div>
+          <div class="gov-field">
+            <label for="asCfgMaxStep">单次最大新增分片 (maxStep)</label>
+            <input id="asCfgMaxStep" type="number" min="1" step="1" placeholder="4">
+          </div>
+          <div class="gov-field">
+            <label for="asCfgCooldown">冷却时间秒数 (cooldownSec)</label>
+            <input id="asCfgCooldown" type="number" min="0" step="1" placeholder="60">
+          </div>
+          <div class="gov-field">
+            <label for="asCfgMaxMem">内存墙上限 (maxMemoryRatio %)</label>
+            <input id="asCfgMaxMem" type="number" min="10" max="99" step="1" placeholder="80">
+          </div>
+          <div class="gov-field">
+            <label for="asCfgMaxLoad">单核负载墙 (maxLoadPerCore)</label>
+            <input id="asCfgMaxLoad" type="number" min="0.1" step="0.05" placeholder="0.85">
+          </div>
+          <div class="gov-field">
+            <label for="asCfgMaxTemp">温度墙上限 (maxTempC °C)</label>
+            <input id="asCfgMaxTemp" type="number" min="30" max="115" step="1" placeholder="80">
+          </div>
+          <div class="gov-field">
+            <label for="asCfgMaxShards">分片总上限 (maxShards)</label>
+            <input id="asCfgMaxShards" type="number" min="1" step="1" placeholder="64">
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Scaling History -->
+      <div class="gov-subhead">
+        <h3>📜 最近扩容历史记录</h3>
+        <span class="pill muted" id="asHistoryCount">0 条记录</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>时间 (ts)</th>
+              <th>新增分片 (addedRanks)</th>
+              <th>触发占用率 (utilizationRatio)</th>
+              <th>原因 / 裁决说明 (reason)</th>
+            </tr>
+          </thead>
+          <tbody id="asHistoryBody">
+            <tr><td colspan="4" class="muted">暂无扩容历史记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ── Section B · 死亡账户分层清理 (account-reaper) ─────── -->
+    <section class="panel" id="gov-sec-account-reaper">
+      <div class="panel-head">
+        <div>
+          <h2>
+            🧹 死亡账户分层清理
+            <span class="pill server-only">🔒 仅服务端 (server-only)</span>
+            <span class="pill green">🟢 绿件</span>
+            <span class="pill muted" id="arEnabledPill">未加载</span>
+          </h2>
+          <div class="panel-sub">按「未自举幽灵号」与「已自举休眠号」分层识别长期失活登记记录，支持先干跑预览再执行清退。</div>
+        </div>
+        <div class="panel-actions">
+          <label class="gov-switch" title="启停 account-reaper">
+            <input type="checkbox" id="arToggleChk">
+            <span class="gov-slider"></span>
+            <span>清理服务</span>
+          </label>
+          <button id="btnArDryRun">🧪 干跑预览 (Dry-Run)</button>
+          <button class="danger" id="btnArReap">🧹 确认清理并回池</button>
+        </div>
+      </div>
+
+      <div class="reassurance-pill">
+        <span>🛡️ 严守本地账本底线：仅清退服务端登记，绝不触碰用户本地聊天记录；清理后自动释放昵称锁并触发满载分片回池</span>
+      </div>
+
+      <!-- Policy Inputs -->
+      <div class="gov-form-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <h3>⚙️ 分层清理阈值与巡检策略</h3>
+          <button class="ok sm" id="btnArSaveConfig">保存清理策略</button>
+        </div>
+        <div class="gov-fields">
+          <div class="gov-field">
+            <label for="arGhostDays">未自举幽灵号阈值 (天 · ghostDays)</label>
+            <input id="arGhostDays" type="number" min="1" step="1" value="30" placeholder="30">
+          </div>
+          <div class="gov-field">
+            <label for="arDormantDays">已自举休眠号阈值 (天 · dormantDays)</label>
+            <input id="arDormantDays" type="number" min="1" step="1" value="180" placeholder="180">
+          </div>
+          <div class="gov-field" style="justify-content:flex-end">
+            <label class="gov-chk">
+              <input type="checkbox" id="arAutoSweep">
+              <span>启用定时自动巡检清理 (autoSweep)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dry-Run / Last-Run Result Banner -->
+      <div class="gov-result-box info" id="arResultBanner">
+        <div>尚未执行干跑或清理；点击「🧪 干跑预览 (Dry-Run)」评估当前可清退账号与豁免数。</div>
+      </div>
+
+      <!-- Protected Whitelist Manager -->
+      <div class="gov-form-box" style="margin-bottom:0">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <h3>🛡️ 白名单豁免保护（永不清理指定路由号或设备指纹）</h3>
+          <span class="pill muted" id="arProtectCount">0 项豁免</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <input id="arProtectCode" class="mono-in" style="flex:1 1 180px" placeholder="豁免路由号 code (如 10001)">
+          <input id="arProtectFp" class="mono-in" style="flex:1 1 220px" placeholder="豁免指纹 fp (可选)">
+          <button class="primary" id="btnArProtectAdd">＋ 加入白名单</button>
+        </div>
+        <div class="chip-list" id="arProtectChips">
+          <span class="muted" style="font-size:12px">暂无受保护白名单条目</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Section C · 注册邮箱表与验证门控 (email-gate) ─────── -->
+    <section class="panel" id="gov-sec-email-gate">
+      <div class="panel-head">
+        <div>
+          <h2>
+            📧 注册邮箱表与验证门控
+            <span class="pill yellow">🟡 黄色隐私件 · 默认关闭</span>
+            <span class="pill muted" id="egEnabledPill">未加载</span>
+          </h2>
+          <div class="panel-sub">面向企业/内测/封闭社区场景提供可选的邮箱白名单与 OTP 验证门控；默认关闭以保持零邮箱注册体验。</div>
+        </div>
+        <div class="panel-actions">
+          <label class="gov-switch warn-sw" title="启停 email-gate 注册邮箱门控">
+            <input type="checkbox" id="egToggleChk">
+            <span class="gov-slider"></span>
+            <span>启用门控</span>
+          </label>
+          <button class="ok" id="btnEgSaveConfig">保存邮箱门控策略</button>
+        </div>
+      </div>
+
+      <div class="privacy-pill">
+        <span>🟡 启用后 /health 将自动向评分墙与客户端披露，默认关闭以恪守零邮箱核心原则</span>
+      </div>
+
+      <!-- Compact Stat Pills -->
+      <div class="gov-stat-pills">
+        <span class="pill sky">📋 白名单条目数: <strong class="mono" id="egStatAllowlist">0</strong></span>
+        <span class="pill indigo">🔗 已绑定邮箱数: <strong class="mono" id="egStatBound">0</strong></span>
+        <span class="pill active" id="egStatHashMode">🔒 存储模式: 纯哈希零明文</span>
+      </div>
+
+      <!-- Policy Form -->
+      <div class="gov-form-box">
+        <h3>⚙️ 验证模式与防滥用配额</h3>
+        <div class="gov-fields">
+          <div class="gov-field">
+            <label for="egMode">验证门控模式 (mode)</label>
+            <select id="egMode">
+              <option value="allowlist">allowlist · 仅邮箱/域白名单</option>
+              <option value="otp">otp · 仅邮箱 OTP 验证码</option>
+              <option value="allowlist+otp">allowlist+otp · 白名单 + OTP 双重验证</option>
+            </select>
+          </div>
+          <div class="gov-field">
+            <label for="egAllowedDomains">允许域名 (allowedDomains · 逗号分隔)</label>
+            <input id="egAllowedDomains" class="mono-in" placeholder="example.com, corp.org">
+          </div>
+          <div class="gov-field">
+            <label for="egMaxAccounts">单邮箱最大绑定账号数 (maxAccountsPerEmail)</label>
+            <input id="egMaxAccounts" type="number" min="1" step="1" value="1" placeholder="1">
+          </div>
+          <div class="gov-field">
+            <label for="egWebhookUrl">OTP 投递 Webhook URL (可选)</label>
+            <input id="egWebhookUrl" class="mono-in" type="url" placeholder="https://mailer.example.com/send-otp">
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">
+          <label class="gov-chk">
+            <input type="checkbox" id="egHashOnly" checked>
+            <span>🔒 纯哈希零明文存储 (hashOnly · 服务端仅保存不可逆哈希指纹与脱敏预览)</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Email Allowlist Table Management -->
+      <div class="gov-form-box" style="margin-bottom:12px">
+        <h3>➕ 邮箱白名单批量导入</h3>
+        <textarea id="egBulkEmails" class="mono-in" rows="3" style="width:100%;resize:vertical" placeholder="粘贴一个或多个邮箱（支持换行、逗号或分号分隔），例如：&#10;alice@example.com&#10;bob@corp.org, carol@team.io"></textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="muted" style="font-size:11.5px">导入时将自动去重并按当前存储模式生成哈希指纹与脱敏预览。</span>
+          <button class="primary" id="btnEgAllowlistAdd">＋ 批量导入白名单</button>
+        </div>
+      </div>
+
+      <div class="gov-subhead">
+        <h3>📋 已登记邮箱白名单表</h3>
+        <span class="pill muted" id="egAllowlistCount">0 条</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>脱敏预览 (preview)</th>
+              <th>哈希指纹 (hash 前 12 位)</th>
+              <th>已绑名额</th>
+              <th>添加时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="egAllowlistBody">
+            <tr><td colspan="5" class="muted">暂无邮箱白名单条目</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Optional extra bindings not in allowlist (e.g. from OTP / allowedDomains) -->
+      <div id="egExtraBindingsWrap" style="display:none;margin-top:14px">
+        <div class="gov-subhead">
+          <h3>🔗 其他已绑定邮箱名额（来自域名放行 / OTP）</h3>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>哈希指纹 (hash 前 12 位)</th>
+                <th>脱敏预览</th>
+                <th>已绑账号数</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="egExtraBindingsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </section>
 </main>
 
 <!-- ── Modal 1: Level 1 Dry-Run Impact Verification ──────── -->
@@ -865,6 +1319,28 @@
   </div>
 </div>
 
+<!-- ── Modal 3: Account Reaper Confirm Dialog ────────────── -->
+<div class="modal-backdrop" id="reapConfirmModal" role="dialog" aria-modal="true" aria-labelledby="reapModalTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="reapModalTitle">🧹 确认执行死亡账户清退并回池</h3>
+      <span class="pill danger" id="reapModalBadge">待确认</span>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:13px;color:var(--ink-2)" id="reapConfirmThresholds">—</div>
+      <div class="impact-metrics" id="reapConfirmMetrics"></div>
+      <div id="reapConfirmSample" style="display:none"></div>
+      <div class="banner ok" style="margin:0">
+        <span>🛡️ 严守本地账本底线：仅清退服务端登记，绝不触碰用户本地聊天记录；清理后自动释放昵称锁并触发满载分片回池</span>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button id="btnCancelReap">取消</button>
+      <button class="danger" id="btnConfirmReap">🧹 确认清理并回池</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -886,6 +1362,11 @@
   let L2_FILTER = 'all';
   let PENDING_IMPACT_MOD = null;
   let PENDING_CONFIG_MOD_ID = null;
+  const GOV_MOD_IDS = new Set(['auto-scaler', 'account-reaper', 'email-gate']);
+  let LAST_GOV = { autoScaler: null, accountReaper: null, emailGate: null, unsupported: false };
+  let LAST_REAPER_DRY_RUN = null;
+  let PENDING_REAP_PAYLOAD = null;
+  let AS_RATIO_IS_FRACTION = { scaleUpThreshold: true, scaleUpRatio: true, maxMemoryRatio: true };
 
   /* ── XSS-Safe HTML Escape ───────────────────────────── */
   function esc(v) {
@@ -941,7 +1422,7 @@
     let hasSavedToken = false;
     try {
       const savedTab = sessionStorage.getItem(SESSION_TAB_KEY);
-      if (savedTab && ['shards', 'topology', 'mods', 'cluster'].includes(savedTab)) {
+      if (savedTab && ['shards', 'topology', 'mods', 'cluster', 'governance'].includes(savedTab)) {
         ACTIVE_TAB = savedTab;
       }
       const savedToken = sessionStorage.getItem(SESSION_TOKEN_KEY);
@@ -1033,6 +1514,11 @@
     try { return new Date(ts).toLocaleTimeString(); } catch { return '—'; }
   }
 
+  function fmtDateTime(ts) {
+    if (!ts) return '—';
+    try { return new Date(ts).toLocaleString(); } catch { return '—'; }
+  }
+
   /* ── Public GET /health (No Token Required) ─────────── */
   async function loadHealth() {
     try {
@@ -1111,6 +1597,7 @@
       if (tabId === 'topology') loadTopology();
       else if (tabId === 'mods') loadMods();
       else if (tabId === 'cluster') loadClusterTab();
+      else if (tabId === 'governance') loadGovernanceTab();
     }
   }
 
@@ -1138,7 +1625,8 @@
       await Promise.all([
         loadMods().catch(() => {}),
         loadTopology().catch(() => {}),
-        loadClusterTab().catch(() => {})
+        loadClusterTab().catch(() => {}),
+        loadGovernanceTab().catch(() => {})
       ]);
       if (SELECTED_RANK) loadRankMembers(SELECTED_RANK).catch(() => {});
     } catch (err) {
@@ -1621,12 +2109,18 @@
       const source = normalizeSource(m.source || (m.endpoint ? 'remote-interface' : 'builtin'));
       const errCount = Array.isArray(m.errors) ? m.errors.length : Number(m.errors ?? m.errorCount ?? (m.lastError || m.error ? 1 : 0)) || 0;
       const lastError = m.lastError || m.loadError || (typeof m.error === 'string' ? m.error : '') || (Array.isArray(m.errors) && m.errors.length ? String(m.errors[m.errors.length - 1]) : '');
+      const modId = String(m.id || '');
+      const rawVis = m.visibility !== undefined && m.visibility !== null ? String(m.visibility).toLowerCase() : '';
+      const visibility = rawVis === 'server-only'
+        ? 'server-only'
+        : (rawVis === 'public' ? 'public' : (['auto-scaler', 'account-reaper'].includes(modId.toLowerCase()) ? 'server-only' : 'public'));
       return {
         ...m,
-        id: String(m.id || ''),
-        name: String(m.name || m.id || '未命名 Mod'),
+        id: modId,
+        name: String(m.name || modId || '未命名 Mod'),
         level,
         source,
+        visibility,
         version: String(m.version || '1.0.0'),
         trustLevel: String(m.trustLevel || 'green').toLowerCase() === 'yellow' ? 'yellow' : 'green',
         enabled: level === 0 ? true : m.enabled !== false,
@@ -1689,6 +2183,13 @@
     return '<span class="pill green">🟢 绿件</span>';
   }
 
+  function visibilityPillHtml(visibility) {
+    if (visibility === 'server-only') {
+      return '<span class="pill server-only" title="仅服务端运行，对客户端完全不可见">🔒 仅服务端 (server-only)</span>';
+    }
+    return '';
+  }
+
   function renderModsWorkbench(norm) {
     const isLinux = norm.supportsLocalReload || String(norm.platform || '').includes('linux') || norm.loaderMode === 'linux-local' || !!norm.modsDir;
     $('modsPlatformBadge').textContent = isLinux
@@ -1741,6 +2242,7 @@
         <div class="mod-pills">
           ${sourcePillHtml(m.source)}
           ${trustPillHtml(m.trustLevel)}
+          ${visibilityPillHtml(m.visibility)}
         </div>
       </div>
     `).join('') : '<div class="muted" style="font-size:12.5px">核心底座 core-im 已锁定运行</div>';
@@ -1760,12 +2262,14 @@
         <div class="mod-pills">
           ${sourcePillHtml(m.source)}
           ${trustPillHtml(m.trustLevel)}
+          ${visibilityPillHtml(m.visibility)}
           ${m.errorCount > 0 ? `<span class="pill danger" title="${esc(m.lastError)}">⚠️ 异常 ${m.errorCount}</span>` : ''}
         </div>
         ${m.lastError ? `<div class="mod-err-note">${esc(m.lastError)}</div>` : ''}
         <div class="mod-foot">
           <span class="muted" style="font-size:11.5px">${m.enabled ? '停用前将执行 Dry-Run 影响核验' : '重新启用即恢复原快照'}</span>
           <div class="mod-actions">
+            ${GOV_MOD_IDS.has(m.id) ? `<button class="sm primary" data-action="open-governance" data-mod-id="${esc(m.id)}">打开治理面板 →</button>` : ''}
             ${m.enabled
               ? `<button class="sm danger-outline" data-action="l1-disable" data-mod-id="${esc(m.id)}">⚠️ 停用</button>`
               : `<button class="sm ok" data-action="l1-enable" data-mod-id="${esc(m.id)}">▶ 重新启用</button>`
@@ -1778,6 +2282,7 @@
     // Level 2 (with filter)
     const l2 = l2All.filter(m => {
       if (L2_FILTER === 'all') return true;
+      if (L2_FILTER === 'server-only') return m.visibility === 'server-only';
       if (L2_FILTER === 'green' || L2_FILTER === 'yellow') return m.trustLevel === L2_FILTER;
       return m.source === L2_FILTER;
     });
@@ -1786,6 +2291,7 @@
       const shortSha = m.sha256 ? m.sha256.slice(0, 12) + '…' : '';
       const adapterInfo = m.backend || (m.endpoint ? m.endpoint : '');
       const isRemote = m.source === 'remote-interface';
+      const hasGov = GOV_MOD_IDS.has(m.id);
       return `<div class="mod-card${m.enabled ? '' : ' disabled-card'}">
         <div class="mod-top">
           <div>
@@ -1797,6 +2303,7 @@
         <div class="mod-pills">
           ${sourcePillHtml(m.source)}
           ${trustPillHtml(m.trustLevel)}
+          ${visibilityPillHtml(m.visibility)}
         </div>
         <div class="mod-desc">${esc(m.description || '扩展功能件')}</div>
         ${m.trustLevel === 'yellow' && m.yellowReason ? `<div class="mod-warn-note">🟡 评分墙披露：${esc(m.yellowReason)}</div>` : ''}
@@ -1809,6 +2316,7 @@
           <div class="mod-actions">
             <button class="sm ${m.enabled ? 'danger-outline' : 'ok'}" data-action="l2-toggle" data-mod-id="${esc(m.id)}" data-next="${m.enabled ? '0' : '1'}">${m.enabled ? '停用' : '启用'}</button>
             <button class="sm" data-action="mod-config" data-mod-id="${esc(m.id)}">配置 JSON</button>
+            ${hasGov ? `<button class="sm primary" data-action="open-governance" data-mod-id="${esc(m.id)}">打开治理面板 →</button>` : ''}
           </div>
           ${isRemote ? `<button class="sm danger-outline" data-action="remote-remove" data-mod-id="${esc(m.id)}">删除</button>` : ''}
         </div>
@@ -2008,7 +2516,9 @@
         body: JSON.stringify({ id: modId, enabled: !!enabled })
       });
       toast(`已${enabled ? '启用' : '停用'} Mod：${modId}`, 'ok');
-      await Promise.all([loadMods(), loadHealth(), loadTopology().catch(() => {}), loadClusterTab().catch(() => {})]);
+      const tasks = [loadMods(), loadHealth(), loadTopology().catch(() => {}), loadClusterTab().catch(() => {})];
+      if (GOV_MOD_IDS.has(modId)) tasks.push(loadGovernanceTab().catch(() => {}));
+      await Promise.all(tasks);
     } catch (err) {
       toast(`操作 ${modId} 失败：` + err.message, 'err');
     }
@@ -2052,6 +2562,7 @@
       closeConfigModal();
       toast(`已保存 ${modId} 配置`, 'ok');
       await loadMods();
+      if (GOV_MOD_IDS.has(modId)) loadGovernanceTab().catch(() => {});
     } catch (err) {
       $('configJsonErr').textContent = '保存失败：' + err.message;
       $('configJsonErr').style.display = '';
@@ -2346,6 +2857,991 @@
     }
   }
 
+  /* ── TAB 5: Autonomous Governance (Auto-Scaler / Reaper / Email-Gate) ─ */
+  function unwrapActionData(raw) {
+    if (!raw || typeof raw !== 'object') return {};
+    if (raw.result && typeof raw.result === 'object' && !Array.isArray(raw.result)) {
+      return { ...raw, ...raw.result };
+    }
+    if (raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)) {
+      return { ...raw, ...raw.data };
+    }
+    return raw;
+  }
+
+  function getModFromList(modId) {
+    if (!LAST_MODS || !Array.isArray(LAST_MODS.list)) return null;
+    return LAST_MODS.list.find(m => m && m.id === modId) || null;
+  }
+
+  async function callModAction(id, action, payload = {}) {
+    return adminFetch('/admin/mods/action', {
+      method: 'POST',
+      body: JSON.stringify({ id, action, payload })
+    });
+  }
+
+  function openGovernanceSection(modId) {
+    switchTab('governance', true);
+    const sec = $('gov-sec-' + modId);
+    if (sec) {
+      requestAnimationFrame(() => {
+        sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }
+
+  function clampPct(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(100, n));
+  }
+
+  function toPctDisplay(val, fallbackPct, fractionMax = 1) {
+    if (val === null || val === undefined || val === '' || !Number.isFinite(Number(val))) {
+      return fallbackPct;
+    }
+    const n = Number(val);
+    const pct = n <= fractionMax ? n * 100 : n;
+    return Math.round(pct * 10) / 10;
+  }
+
+  function updateGovTabBadge() {
+    if (LAST_GOV.unsupported) {
+      $('tcGov').textContent = '旧版';
+      return;
+    }
+    const items = [
+      { id: 'auto-scaler', data: LAST_GOV.autoScaler },
+      { id: 'account-reaper', data: LAST_GOV.accountReaper },
+      { id: 'email-gate', data: LAST_GOV.emailGate }
+    ];
+    let known = 0;
+    let enabled = 0;
+    for (const it of items) {
+      const m = getModFromList(it.id);
+      if (it.data && typeof it.data.enabled === 'boolean') {
+        known++;
+        if (it.data.enabled) enabled++;
+      } else if (m) {
+        known++;
+        if (m.enabled) enabled++;
+      }
+    }
+    $('tcGov').textContent = known > 0 ? `${enabled}/${known} 开启` : '—';
+  }
+
+  async function loadGovernanceTab() {
+    if (!token()) return;
+    const [asRes, arRes, egRes] = await Promise.allSettled([
+      callModAction('auto-scaler', 'status', {}),
+      callModAction('account-reaper', 'status', {}),
+      callModAction('email-gate', 'status', {})
+    ]);
+
+    const all404 = [asRes, arRes, egRes].every(
+      r => r.status === 'rejected' && r.reason && r.reason.status === 404
+    );
+    LAST_GOV.unsupported = all404;
+    $('govUnsupportedBanner').style.display = all404 ? '' : 'none';
+    if (all404) {
+      updateGovTabBadge();
+      return;
+    }
+
+    if (asRes.status === 'fulfilled') {
+      if ($('asEvalBanner').dataset.err === '1') {
+        $('asEvalBanner').style.display = 'none';
+        delete $('asEvalBanner').dataset.err;
+      }
+      LAST_GOV.autoScaler = unwrapActionData(asRes.value);
+      renderAutoScaler(LAST_GOV.autoScaler);
+    } else {
+      const msg = (asRes.reason && asRes.reason.message) || '未加载';
+      $('asEnabledPill').textContent = '不可用';
+      $('asEnabledPill').className = 'pill muted';
+      $('asEvalBanner').style.display = '';
+      $('asEvalBanner').dataset.err = '1';
+      $('asEvalBanner').className = 'gov-result-box warn';
+      $('asEvalBanner').textContent = `auto-scaler 状态未加载：${msg}`;
+    }
+
+    if (arRes.status === 'fulfilled') {
+      LAST_GOV.accountReaper = unwrapActionData(arRes.value);
+      renderAccountReaper(LAST_GOV.accountReaper);
+    } else {
+      const msg = (arRes.reason && arRes.reason.message) || '未加载';
+      $('arEnabledPill').textContent = '不可用';
+      $('arEnabledPill').className = 'pill muted';
+      $('arResultBanner').className = 'gov-result-box warn';
+      $('arResultBanner').textContent = `account-reaper 状态未加载：${msg}`;
+    }
+
+    if (egRes.status === 'fulfilled') {
+      LAST_GOV.emailGate = unwrapActionData(egRes.value);
+      renderEmailGate(LAST_GOV.emailGate);
+    } else {
+      const msg = (egRes.reason && egRes.reason.message) || '未加载';
+      $('egEnabledPill').textContent = '不可用';
+      $('egEnabledPill').className = 'pill muted';
+      $('egAllowlistBody').innerHTML = `<tr><td colspan="5" class="muted">email-gate 状态未加载：${esc(msg)}</td></tr>`;
+    }
+
+    updateGovTabBadge();
+  }
+
+  async function toggleGovMod(modId, enabled, chkEl) {
+    if (chkEl) chkEl.disabled = true;
+    try {
+      await adminFetch('/admin/mods/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ id: modId, enabled: !!enabled })
+      });
+      toast(`已${enabled ? '启用' : '停用'} ${modId}`, 'ok');
+      await Promise.all([
+        loadMods().catch(() => {}),
+        loadHealth().catch(() => {}),
+        loadGovernanceTab().catch(() => {})
+      ]);
+    } catch (err) {
+      if (chkEl) chkEl.checked = !enabled;
+      toast(`切换 ${modId} 失败：${err.message}`, 'err');
+    } finally {
+      if (chkEl) chkEl.disabled = false;
+    }
+  }
+
+  /* ── Section A: auto-scaler ───────────────────────────── */
+  function renderAutoScaler(d) {
+    const mod = getModFromList('auto-scaler');
+    const enabled = typeof d.enabled === 'boolean' ? d.enabled : Boolean(mod && mod.enabled);
+    $('asEnabledPill').textContent = enabled ? '运行中' : '已停用';
+    $('asEnabledPill').className = enabled ? 'pill active' : 'pill muted';
+    $('asToggleChk').checked = enabled;
+
+    const cfg = (d.config && typeof d.config === 'object') ? d.config : ((mod && mod.config) || {});
+    if (cfg.scaleUpThreshold !== undefined && Number.isFinite(Number(cfg.scaleUpThreshold))) {
+      AS_RATIO_IS_FRACTION.scaleUpThreshold = Number(cfg.scaleUpThreshold) <= 1;
+    }
+    if (cfg.scaleUpRatio !== undefined && Number.isFinite(Number(cfg.scaleUpRatio))) {
+      AS_RATIO_IS_FRACTION.scaleUpRatio = Number(cfg.scaleUpRatio) <= 2;
+    }
+    if (cfg.maxMemoryRatio !== undefined && Number.isFinite(Number(cfg.maxMemoryRatio))) {
+      AS_RATIO_IS_FRACTION.maxMemoryRatio = Number(cfg.maxMemoryRatio) <= 1;
+    }
+
+    const triggerPct = toPctDisplay(cfg.scaleUpThreshold, 50, 1);
+    const scaleRatioPct = toPctDisplay(cfg.scaleUpRatio, 50, 2);
+    const maxMemPct = toPctDisplay(cfg.maxMemoryRatio, 80, 1);
+    const maxStep = cfg.maxStep ?? 4;
+    const cooldownSec = cfg.cooldownSec ?? 60;
+    const maxLoadPerCore = cfg.maxLoadPerCore ?? 0.85;
+    const maxTempC = cfg.maxTempC ?? 80;
+    const maxShards = cfg.maxShards ?? 64;
+
+    $('asCfgThreshold').value = String(triggerPct);
+    $('asCfgRatio').value = String(scaleRatioPct);
+    $('asCfgMaxStep').value = String(maxStep);
+    $('asCfgCooldown').value = String(cooldownSec);
+    $('asCfgMaxMem').value = String(maxMemPct);
+    $('asCfgMaxLoad').value = String(maxLoadPerCore);
+    $('asCfgMaxTemp').value = String(maxTempC);
+    $('asCfgMaxShards').value = String(maxShards);
+
+    const ev = (d.evaluation && typeof d.evaluation === 'object')
+      ? d.evaluation
+      : ((d.lastEvaluation && typeof d.lastEvaluation === 'object') ? d.lastEvaluation : d);
+    const util = d.utilization || ev.utilization || {};
+    const walls = d.walls || ev.walls || {};
+
+    // 1. 分片总占用率
+    const totalUsed = Number(util.totalUsed ?? util.used ?? 0) || 0;
+    const totalCap = Number(util.totalCapacity ?? util.capacity ?? 0) || 0;
+    const activeShards = Number(util.activeShards ?? util.active ?? 0) || 0;
+    const rawUtilRatio = util.ratio ?? util.utilizationRatio ?? (totalCap > 0 ? totalUsed / totalCap : 0);
+    const utilPct = toPctDisplay(rawUtilRatio, 0, 1);
+    const utilFillCls = utilPct >= Math.max(triggerPct, 85)
+      ? 'danger'
+      : (utilPct >= triggerPct ? 'warn' : 'ok');
+    const utilBadge = utilPct >= triggerPct
+      ? `<span class="pill warn">已达扩容线 (${esc(triggerPct)}%)</span>`
+      : `<span class="pill active">水位健康</span>`;
+
+    // 2. 内存墙水位 (Linux) / 预算与分片墙 (Cloudflare)
+    const platform = String(d.platform || walls.platform || (LAST_HEALTH && LAST_HEALTH.platform) || '').toLowerCase();
+    const hostMetrics = walls.hostMetrics || d.hostMetrics || null;
+    const memWall = walls.memory || (hostMetrics && hostMetrics.memory) || null;
+    const budgetWallObj = (walls.budget && typeof walls.budget === 'object') ? walls.budget : null;
+    const isCf = platform.includes('cloudflare') || platform.includes('cf');
+    const hasMemNumbers = Boolean(memWall && memWall.available !== false && (Number(memWall.totalMb) > 0 || memWall.usedMb !== undefined));
+    const useBudgetGauge = isCf || (!hasMemNumbers && (Boolean(budgetWallObj) || walls.budgetWall !== undefined));
+    const effMaxShards = Number((budgetWallObj && budgetWallObj.maxShards) ?? walls.effectiveMaxShards ?? maxShards) || 0;
+
+    let gauge2Html = '';
+    if (useBudgetGauge) {
+      const bActive = Number((budgetWallObj && budgetWallObj.activeShards) ?? activeShards) || 0;
+      const bMax = effMaxShards;
+      const bRawRatio = (budgetWallObj && budgetWallObj.ratio !== undefined)
+        ? budgetWallObj.ratio
+        : (bMax > 0 ? bActive / bMax : 0);
+      const bPct = toPctDisplay(bRawRatio, 0, 1);
+      const bTripped = Boolean(walls.budgetWall || (budgetWallObj && budgetWallObj.tripped));
+      const bFillCls = bTripped || bPct >= 90 ? 'danger' : (bPct >= 75 ? 'warn' : 'sky');
+      gauge2Html = `<div class="gauge-card${bTripped ? ' tripped' : ''}">
+        <div class="gauge-head">
+          <span class="gauge-title">💰 预算 / 分片墙</span>
+          ${bTripped ? '<span class="pill danger">🧱 已触预算/分片墙</span>' : '<span class="pill sky">☁️ CF 预算墙</span>'}
+        </div>
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px">
+          <span class="gauge-val">${esc(bActive)} / ${esc(bMax || '∞')} 台</span>
+          <span class="mono muted" style="font-size:12px">${esc(bPct)}%</span>
+        </div>
+        <div class="gauge-bar-wrap">
+          <div class="gauge-fill ${bFillCls}" style="width:${clampPct(bPct)}%"></div>
+        </div>
+        <div class="gauge-meta">
+          <span>活跃分片 <strong>${esc(bActive)}</strong> / 上限 <strong>${esc(bMax || '∞')}</strong></span>
+          <span>平台: <strong>Cloudflare</strong></span>
+        </div>
+      </div>`;
+    } else {
+      const mw = memWall || {};
+      const usedMb = Number(mw.usedMb ?? 0);
+      const totalMb = Number(mw.totalMb ?? 0);
+      const freeMb = mw.freeMb !== undefined && mw.freeMb !== null
+        ? Number(mw.freeMb)
+        : (totalMb > 0 ? Math.max(0, totalMb - usedMb) : null);
+      const memRawRatio = mw.ratio ?? (totalMb > 0 ? usedMb / totalMb : 0);
+      const memPct = totalMb > 0 || mw.ratio !== undefined ? toPctDisplay(memRawRatio, 0, 1) : null;
+      const memTripped = Boolean(walls.memoryWall || mw.tripped);
+      const kernelTripped = Boolean(walls.kernelCapWall || (budgetWallObj && budgetWallObj.tripped));
+      const memFillCls = memTripped || (memPct !== null && memPct >= maxMemPct)
+        ? 'danger'
+        : (memPct !== null && memPct >= Math.max(50, maxMemPct - 12) ? 'warn' : 'ok');
+      const memSource = mw.source || 'os';
+      const extraBudget = effMaxShards > 0
+        ? ` · 有效上限 ${esc(activeShards)}/${esc(effMaxShards)} 台`
+        : '';
+      gauge2Html = `<div class="gauge-card${(memTripped || kernelTripped) ? ' tripped' : ''}">
+        <div class="gauge-head">
+          <span class="gauge-title">🧠 内存墙水位</span>
+          ${memTripped ? '<span class="pill danger">🧱 已触内存墙</span>' : (kernelTripped ? '<span class="pill danger">🧱 已触核上限墙</span>' : '<span class="pill active">内存安全</span>')}
+        </div>
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px">
+          <span class="gauge-val">${memPct !== null ? esc(memPct) + '%' : '—'}</span>
+          <span class="mono muted" style="font-size:11.5px">${totalMb > 0 ? `${esc(Math.round(usedMb))} / ${esc(Math.round(totalMb))} MB` : '暂无内存采样'}</span>
+        </div>
+        <div class="gauge-bar-wrap" title="内存墙红线 ${esc(maxMemPct)}%">
+          <div class="gauge-fill ${memFillCls}" style="width:${clampPct(memPct || 0)}%"></div>
+          <div class="gauge-marker" style="left:${clampPct(maxMemPct)}%"></div>
+        </div>
+        <div class="gauge-meta">
+          <span>空闲 <strong>${freeMb !== null ? esc(Math.round(freeMb)) + ' MB' : '—'}</strong>${extraBudget}</span>
+          <span>来源: <strong class="mono">${esc(memSource)}</strong> · 红线 ${esc(maxMemPct)}%</span>
+        </div>
+      </div>`;
+    }
+
+    // 3. 功耗 / 热负载墙 + selfKernelCap
+    const loadWall = walls.load || (hostMetrics && hostMetrics.load) || {};
+    const thermalWall = walls.thermal || {};
+    const loadPerCore = loadWall.loadPerCore ?? loadWall.loadAvgPerCore ?? null;
+    const lagMs = loadWall.eventLoopLagMs ?? loadWall.lagMs ?? null;
+    const tempC = loadWall.tempC ?? thermalWall.tempC ?? null;
+    const loadTripped = Boolean(walls.powerThermalWall || loadWall.tripped || thermalWall.tripped);
+    const selfKernelCap = d.selfKernelCap ?? walls.selfKernelCap ?? ev.selfKernelCap ?? loadWall.selfKernelCap
+      ?? (walls.kernel && walls.kernel.selfKernelCap)
+      ?? (d.kernel && d.kernel.cap)
+      ?? (isCf ? effMaxShards : null);
+
+    const loadRatioPct = loadPerCore !== null && Number(maxLoadPerCore) > 0
+      ? Math.round((Number(loadPerCore) / Number(maxLoadPerCore)) * 1000) / 10
+      : 0;
+    const tempRatioPct = tempC !== null && Number(maxTempC) > 0
+      ? Math.round((Number(tempC) / Number(maxTempC)) * 1000) / 10
+      : 0;
+    const thermalBarPct = Math.max(loadRatioPct, tempRatioPct);
+    const loadFillCls = loadTripped || thermalBarPct >= 100
+      ? 'danger'
+      : (thermalBarPct >= 75 ? 'warn' : 'ok');
+    const noOsSensor = loadWall.available === false || (isCf && loadPerCore === null && lagMs === null);
+    const loadBadge = loadTripped
+      ? '<span class="pill danger">🔥 已触负载/温度墙</span>'
+      : (noOsSensor
+        ? '<span class="pill muted">☁️ 无 OS 传感器</span>'
+        : '<span class="pill active">功耗负载正常</span>');
+
+    const loadPrimaryTxt = loadPerCore !== null && Number.isFinite(Number(loadPerCore))
+      ? `${Number(loadPerCore).toFixed(2)} /核`
+      : (tempC !== null && Number.isFinite(Number(tempC)) ? `${Number(tempC).toFixed(1)} °C` : '—');
+
+    const gauge1Html = `<div class="gauge-card">
+      <div class="gauge-head">
+        <span class="gauge-title">📊 分片总占用率</span>
+        ${utilBadge}
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px">
+        <span class="gauge-val">${esc(utilPct)}%</span>
+        <span class="mono muted" style="font-size:11.5px">${esc(totalUsed)} / ${esc(totalCap)} 人</span>
+      </div>
+      <div class="gauge-bar-wrap" title="自动扩容触发线 ${esc(triggerPct)}%">
+        <div class="gauge-fill ${utilFillCls}" style="width:${clampPct(utilPct)}%"></div>
+        <div class="gauge-marker" style="left:${clampPct(triggerPct)}%"></div>
+      </div>
+      <div class="gauge-meta">
+        <span>活跃分片 <strong>${esc(activeShards)}</strong> 台</span>
+        <span>触发线 <strong>${esc(triggerPct)}%</strong></span>
+      </div>
+    </div>`;
+
+    const gauge3Html = `<div class="gauge-card${loadTripped ? ' tripped' : ''}">
+      <div class="gauge-head">
+        <span class="gauge-title">🔥 功耗 / 热负载墙</span>
+        ${loadBadge}
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px">
+        <span class="gauge-val">${esc(loadPrimaryTxt)}</span>
+        <span class="mono muted" style="font-size:11.5px">自设核上限: <strong>${selfKernelCap !== null && selfKernelCap !== undefined ? esc(selfKernelCap) + ' 核' : '—'}</strong></span>
+      </div>
+      <div class="gauge-bar-wrap" title="负载阈值 ${esc(maxLoadPerCore)} / 温度阈值 ${esc(maxTempC)}°C">
+        <div class="gauge-fill ${loadFillCls}" style="width:${clampPct(thermalBarPct)}%"></div>
+      </div>
+      <div class="gauge-meta">
+        <span>延迟 <strong>${lagMs !== null && Number.isFinite(Number(lagMs)) ? esc(Math.round(Number(lagMs))) + ' ms' : '—'}</strong>${tempC !== null && Number.isFinite(Number(tempC)) ? ` · 温度 <strong>${esc(Number(tempC).toFixed(1))} °C</strong>` : ''}</span>
+        <span>阈值 ${esc(maxLoadPerCore)}/核 · ${esc(maxTempC)}°C</span>
+      </div>
+    </div>`;
+
+    $('asGauges').innerHTML = gauge1Html + gauge2Html + gauge3Html;
+
+    // 4. Recent scaling history
+    const rawHist = Array.isArray(d.history)
+      ? d.history
+      : (Array.isArray(d.scalingHistory) ? d.scalingHistory : (Array.isArray(d.events) ? d.events : []));
+    const hist = rawHist.slice();
+    if (hist.length >= 2 && Number(hist[0].ts || 0) < Number(hist[hist.length - 1].ts || 0)) {
+      hist.reverse();
+    }
+    $('asHistoryCount').textContent = `${hist.length} 条记录`;
+    $('asHistoryBody').innerHTML = hist.length ? hist.map(item => {
+      const ranks = Array.isArray(item.addedRanks) ? item.addedRanks : [];
+      const ranksHtml = ranks.length
+        ? ranks.map(r => `<span class="pill active mono">#${esc(r)}</span>`).join(' ')
+        : (item.addedCount ? `<span class="pill sky mono">+${esc(item.addedCount)} 台</span>` : '<span class="muted">—</span>');
+      const uRatio = item.utilizationRatio ?? item.ratio ?? null;
+      const uPctTxt = uRatio !== null && uRatio !== undefined ? `${toPctDisplay(uRatio, 0, 1)}%` : '—';
+      const capNote = item.walls && item.walls.effectiveMaxShards ? `（上限 ${item.walls.effectiveMaxShards} 台）` : '';
+      const fallbackReason = (item.beforeActive !== undefined && item.afterActive !== undefined)
+        ? `活跃分片 ${item.beforeActive} → ${item.afterActive} 台${capNote}`
+        : '—';
+      return `<tr>
+        <td class="mono" style="font-size:11.5px">${esc(fmtDateTime(item.ts))}</td>
+        <td>${ranksHtml}</td>
+        <td class="mono">${esc(uPctTxt)}</td>
+        <td>${esc(item.reason || item.action || fallbackReason)}</td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="4" class="muted">暂无扩容历史记录</td></tr>';
+  }
+
+  function formatScalerReason(raw) {
+    if (!raw) return '—';
+    const labels = {
+      below_threshold: '未达扩容触发水位 (below_threshold)',
+      cooldown_active: '冷却期内防抖拦截 (cooldown_active)',
+      memory_wall: '已触内存墙 (memory_wall)',
+      power_thermal_wall: '已触功耗/温度墙 (power_thermal_wall)',
+      kernel_cap_wall: '已触自设内核上限 (kernel_cap_wall)',
+      budget_wall: '已触分片预算上限 (budget_wall)',
+      scale_up_recommended: '满足条件，建议扩容 (scale_up_recommended)',
+      scaled_up: '已完成自动扩容 (scaled_up)',
+      mod_disabled: '模块未启用，请先打开「自动扩容」开关 (mod_disabled)',
+      join_failed: '分片扩容接口返回失败 (join_failed)'
+    };
+    return String(raw).split(',').map(part => {
+      const k = part.trim();
+      return labels[k] || k;
+    }).join('；');
+  }
+
+  function renderAutoScalerEvalBanner(d, modeLabel) {
+    const box = $('asEvalBanner');
+    const ev = (d.evaluation && typeof d.evaluation === 'object') ? d.evaluation : d;
+    const addedRanks = Array.isArray(d.addedRanks) ? d.addedRanks : (Array.isArray(ev.addedRanks) ? ev.addedRanks : []);
+    const shouldScale = Boolean(d.scaled || d.shouldScale || ev.shouldScale || addedRanks.length > 0);
+    const addCount = d.delta ?? d.addCount ?? ev.delta ?? ev.addCount ?? ev.plannedAdd ?? addedRanks.length ?? 0;
+    const rawReason = d.reason || ev.reason || d.blockedBy || ev.blockedBy || (shouldScale ? 'scale_up_recommended' : 'below_threshold');
+    const reason = formatScalerReason(rawReason);
+    const cooldownRem = d.cooldownRemainingSec ?? ev.cooldownRemainingSec ?? null;
+
+    box.style.display = '';
+    delete box.dataset.err;
+    box.className = 'gov-result-box ' + (addedRanks.length > 0 ? 'ok' : (shouldScale ? 'warn' : 'info'));
+    box.innerHTML = `<div class="gov-kv-row">
+      <strong>${esc(modeLabel)}</strong>
+      <span class="gov-kv-chip">结论: <strong>${addedRanks.length > 0 ? '已扩容' : (shouldScale ? '建议扩容' : '保持现状')}</strong></span>
+      ${addedRanks.length > 0 ? `<span class="gov-kv-chip">新增分片: <strong class="mono">${esc(addedRanks.map(r => '#' + r).join(', '))}</strong></span>` : (addCount > 0 ? `<span class="gov-kv-chip">计划新增: <strong class="mono">+${esc(addCount)} 台</strong></span>` : '')}
+      ${cooldownRem !== null && Number(cooldownRem) > 0 ? `<span class="gov-kv-chip">冷却剩余: <strong class="mono">${esc(Math.ceil(Number(cooldownRem)))}s</strong></span>` : ''}
+      <span class="gov-kv-chip">说明: ${esc(reason)}</span>
+    </div>`;
+  }
+
+  async function evaluateAutoScaler() {
+    const btn = $('btnAsEvaluate');
+    btn.disabled = true;
+    const ignoreCooldown = $('asIgnoreCooldown').checked;
+    try {
+      const raw = await callModAction('auto-scaler', 'evaluate', { ignoreCooldown });
+      const d = unwrapActionData(raw);
+      LAST_GOV.autoScaler = { ...(LAST_GOV.autoScaler || {}), ...d };
+      renderAutoScaler(LAST_GOV.autoScaler);
+      renderAutoScalerEvalBanner(d, '🔍 干跑评估结果');
+      toast('已完成扩容干跑评估', 'ok');
+    } catch (err) {
+      toast('干跑评估失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function tickAutoScaler() {
+    const btn = $('btnAsTick');
+    btn.disabled = true;
+    const ignoreCooldown = $('asIgnoreCooldown').checked;
+    try {
+      const raw = await callModAction('auto-scaler', 'tick', { ignoreCooldown });
+      const d = unwrapActionData(raw);
+      renderAutoScalerEvalBanner(d, ignoreCooldown ? '⚡ 巡检执行结果（已忽略冷却）' : '⚡ 扩容巡检执行结果');
+      const added = Array.isArray(d.addedRanks) ? d.addedRanks : [];
+      toast(added.length ? `已自动扩容新分片：${added.map(r => '#' + r).join(', ')}` : `巡检完成：${formatScalerReason(d.reason || 'below_threshold')}`, 'ok');
+      await refreshAll();
+    } catch (err) {
+      toast('执行扩容巡检失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function saveAutoScalerConfig() {
+    const thresholdPct = Number($('asCfgThreshold').value);
+    const ratioPct = Number($('asCfgRatio').value);
+    const maxStep = Number($('asCfgMaxStep').value);
+    const cooldownSec = Number($('asCfgCooldown').value);
+    const maxMemPct = Number($('asCfgMaxMem').value);
+    const maxLoadPerCore = Number($('asCfgMaxLoad').value);
+    const maxTempC = Number($('asCfgMaxTemp').value);
+    const maxShards = Number($('asCfgMaxShards').value);
+
+    const config = {};
+    if (Number.isFinite(thresholdPct) && thresholdPct > 0) {
+      config.scaleUpThreshold = AS_RATIO_IS_FRACTION.scaleUpThreshold ? Math.round(thresholdPct * 100) / 10000 : thresholdPct;
+    }
+    if (Number.isFinite(ratioPct) && ratioPct > 0) {
+      config.scaleUpRatio = AS_RATIO_IS_FRACTION.scaleUpRatio ? Math.round(ratioPct * 100) / 10000 : ratioPct;
+    }
+    if (Number.isFinite(maxStep) && maxStep >= 1) config.maxStep = Math.round(maxStep);
+    if (Number.isFinite(cooldownSec) && cooldownSec >= 0) config.cooldownSec = Math.round(cooldownSec);
+    if (Number.isFinite(maxMemPct) && maxMemPct > 0) {
+      config.maxMemoryRatio = AS_RATIO_IS_FRACTION.maxMemoryRatio ? Math.round(maxMemPct * 100) / 10000 : maxMemPct;
+    }
+    if (Number.isFinite(maxLoadPerCore) && maxLoadPerCore > 0) config.maxLoadPerCore = maxLoadPerCore;
+    if (Number.isFinite(maxTempC) && maxTempC > 0) config.maxTempC = maxTempC;
+    if (Number.isFinite(maxShards) && maxShards >= 1) config.maxShards = Math.round(maxShards);
+
+    const btn = $('btnAsSaveConfig');
+    btn.disabled = true;
+    try {
+      await adminFetch('/admin/mods/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ id: 'auto-scaler', config })
+      });
+      toast('扩容策略已保存并热生效', 'ok');
+      await Promise.all([loadMods().catch(() => {}), loadGovernanceTab().catch(() => {})]);
+    } catch (err) {
+      toast('保存扩容策略失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /* ── Section B: account-reaper ────────────────────────── */
+  function normalizeProtectedEntries(d) {
+    const out = [];
+    const seen = new Set();
+    const pushItem = (kind, val) => {
+      const s = String(val || '').trim();
+      if (!s) return;
+      const key = `${kind}:${s}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ kind, value: s });
+    };
+    const cfg = (d.config && typeof d.config === 'object') ? d.config : {};
+    const prot = d.protected;
+    if (prot && typeof prot === 'object' && !Array.isArray(prot)) {
+      if (Array.isArray(prot.codes)) prot.codes.forEach(c => pushItem('code', c));
+      if (Array.isArray(prot.fps)) prot.fps.forEach(f => pushItem('fp', f));
+      if (Array.isArray(prot.items)) {
+        prot.items.forEach(it => {
+          if (typeof it === 'string') pushItem('code', it);
+          else if (it && typeof it === 'object') {
+            if (it.code) pushItem('code', it.code);
+            if (it.fp) pushItem('fp', it.fp);
+          }
+        });
+      }
+    } else if (Array.isArray(prot)) {
+      prot.forEach(it => {
+        if (typeof it === 'string') pushItem('code', it);
+        else if (it && typeof it === 'object') {
+          if (it.code) pushItem('code', it.code);
+          if (it.fp) pushItem('fp', it.fp);
+        }
+      });
+    }
+    if (Array.isArray(d.protectedCodes)) d.protectedCodes.forEach(c => pushItem('code', c));
+    if (Array.isArray(d.protectedFps)) d.protectedFps.forEach(f => pushItem('fp', f));
+    if (Array.isArray(cfg.protectedCodes)) cfg.protectedCodes.forEach(c => pushItem('code', c));
+    if (Array.isArray(cfg.protectedFps)) cfg.protectedFps.forEach(f => pushItem('fp', f));
+    if (Array.isArray(d.whitelist)) {
+      d.whitelist.forEach(it => {
+        if (typeof it === 'string') pushItem('code', it);
+        else if (it && typeof it === 'object') {
+          if (it.code) pushItem('code', it.code);
+          if (it.fp) pushItem('fp', it.fp);
+        }
+      });
+    }
+    return out;
+  }
+
+  function renderAccountReaper(d) {
+    const mod = getModFromList('account-reaper');
+    const enabled = typeof d.enabled === 'boolean' ? d.enabled : Boolean(mod && mod.enabled);
+    $('arEnabledPill').textContent = enabled ? '运行中' : '已停用';
+    $('arEnabledPill').className = enabled ? 'pill active' : 'pill muted';
+    $('arToggleChk').checked = enabled;
+
+    const cfg = (d.config && typeof d.config === 'object') ? d.config : ((mod && mod.config) || {});
+    $('arGhostDays').value = String(cfg.ghostDays ?? d.ghostDays ?? 30);
+    $('arDormantDays').value = String(cfg.dormantDays ?? d.dormantDays ?? 180);
+    $('arAutoSweep').checked = Boolean(cfg.autoSweep ?? d.autoSweep ?? false);
+
+    // Protected whitelist chips
+    const entries = normalizeProtectedEntries(d);
+    $('arProtectCount').textContent = `${entries.length} 项豁免`;
+    $('arProtectChips').innerHTML = entries.length ? entries.map(it => `
+      <span class="chip">
+        <span class="chip-kind">${it.kind === 'fp' ? '指纹' : '路由号'}</span>
+        <span>${esc(it.value)}</span>
+        <button class="chip-rm" type="button" title="移出白名单" data-action="ar-protect-remove" data-kind="${esc(it.kind)}" data-value="${esc(it.value)}">×</button>
+      </span>
+    `).join('') : '<span class="muted" style="font-size:12px">暂无受保护白名单条目</span>';
+
+    // Show last reap/dry-run result if we don't have a fresher interactive dry-run banner
+    const lastRun = d.lastRun || d.lastReap || d.lastDryRun || null;
+    if (!LAST_REAPER_DRY_RUN && lastRun && typeof lastRun === 'object') {
+      const isReal = lastRun.totalDeleted !== undefined || lastRun.deleted !== undefined || lastRun.dryRun === false;
+      renderReaperResultBanner(lastRun, isReal);
+    }
+  }
+
+  function extractReaperCounts(res) {
+    const ghostMatched = Number(res.ghostMatched ?? res.ghostDeleted ?? res.ghostCount ?? (res.breakdown && res.breakdown.ghost) ?? 0) || 0;
+    const dormantMatched = Number(res.dormantMatched ?? res.dormantDeleted ?? res.dormantCount ?? (res.breakdown && res.breakdown.dormant) ?? 0) || 0;
+    const totalMatched = Number(res.totalMatched ?? res.totalDeleted ?? res.matched ?? (ghostMatched + dormantMatched)) || 0;
+    const skippedProtected = Number(res.skippedProtected ?? res.protectedSkipped ?? 0) || 0;
+    const totalDeleted = res.totalDeleted ?? res.deleted ?? null;
+    const nicksReleased = res.nicksReleased ?? res.releasedNicks ?? null;
+    const reopenedRanks = Array.isArray(res.reopenedRanks)
+      ? res.reopenedRanks
+      : (Array.isArray(res.repooledRanks) ? res.repooledRanks : []);
+    const candidates = Array.isArray(res.candidates)
+      ? res.candidates
+      : (Array.isArray(res.sample) ? res.sample : (Array.isArray(res.preview) ? res.preview : []));
+    return { ghostMatched, dormantMatched, totalMatched, skippedProtected, totalDeleted, nicksReleased, reopenedRanks, candidates };
+  }
+
+  function renderReaperResultBanner(res, isRealReap) {
+    const box = $('arResultBanner');
+    const c = extractReaperCounts(res || {});
+    const tsTxt = res && (res.ts || res.ranAt) ? ` · ${fmtDateTime(res.ts || res.ranAt)}` : '';
+    const reopenedTxt = c.reopenedRanks.length ? c.reopenedRanks.map(r => '#' + r).join(', ') : '无';
+
+    if (isRealReap) {
+      box.className = 'gov-result-box ok';
+      box.innerHTML = `<div class="gov-kv-row">
+        <strong>✅ 最近清理结果${esc(tsTxt)}</strong>
+        <span class="gov-kv-chip">命中总计: <strong class="mono">${esc(c.totalMatched)}</strong> (幽灵 ${esc(c.ghostMatched)} + 休眠 ${esc(c.dormantMatched)})</span>
+        <span class="gov-kv-chip">白名单豁免: <strong class="mono">${esc(c.skippedProtected)}</strong></span>
+        <span class="gov-kv-chip">已清退登记: <strong class="mono">${esc(c.totalDeleted ?? 0)}</strong></span>
+        <span class="gov-kv-chip">释放昵称锁: <strong class="mono">${esc(c.nicksReleased ?? 0)}</strong></span>
+        <span class="gov-kv-chip">回池分片: <strong class="mono">${esc(reopenedTxt)}</strong></span>
+      </div>`;
+    } else {
+      box.className = c.totalMatched > 0 ? 'gov-result-box warn' : 'gov-result-box info';
+      const sampleHtml = c.candidates.length
+        ? `<div style="font-size:11.5px;color:var(--ink-2)">样例命中（前 ${Math.min(8, c.candidates.length)} 条）：<span class="mono">${esc(c.candidates.slice(0, 8).map(x => typeof x === 'string' ? x : (x.code || x.fp || '?')).join(', '))}</span>${c.candidates.length > 8 ? '…' : ''}</div>`
+        : '';
+      box.innerHTML = `<div class="gov-kv-row">
+        <strong>🧪 Dry-Run 干跑预览（未执行删除）${esc(tsTxt)}</strong>
+        <span class="gov-kv-chip">命中总计: <strong class="mono">${esc(c.totalMatched)}</strong></span>
+        <span class="gov-kv-chip">未自举幽灵号: <strong class="mono">${esc(c.ghostMatched)}</strong></span>
+        <span class="gov-kv-chip">已自举休眠号: <strong class="mono">${esc(c.dormantMatched)}</strong></span>
+        <span class="gov-kv-chip">白名单豁免: <strong class="mono">${esc(c.skippedProtected)}</strong></span>
+      </div>${sampleHtml}`;
+    }
+  }
+
+  function readReaperPolicyInputs() {
+    const ghostDays = Math.max(1, Math.round(Number($('arGhostDays').value) || 30));
+    const dormantDays = Math.max(1, Math.round(Number($('arDormantDays').value) || 180));
+    const autoSweep = $('arAutoSweep').checked;
+    return { ghostDays, dormantDays, autoSweep };
+  }
+
+  async function runReaperDryRun(silent = false) {
+    const btn = $('btnArDryRun');
+    btn.disabled = true;
+    const { ghostDays, dormantDays } = readReaperPolicyInputs();
+    try {
+      const raw = await callModAction('account-reaper', 'dry-run', { ghostDays, dormantDays });
+      const d = unwrapActionData(raw);
+      LAST_REAPER_DRY_RUN = { ghostDays, dormantDays, data: d, ts: Date.now() };
+      renderReaperResultBanner(d, false);
+      const c = extractReaperCounts(d);
+      if (!silent) {
+        toast(`干跑预览完成：命中 ${c.totalMatched} 个（幽灵 ${c.ghostMatched} + 休眠 ${c.dormantMatched}，豁免 ${c.skippedProtected}）`, 'ok');
+      }
+      return d;
+    } catch (err) {
+      if (!silent) toast('干跑预览失败：' + err.message, 'err');
+      throw err;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function openReapConfirmFlow() {
+    const { ghostDays, dormantDays } = readReaperPolicyInputs();
+    const btn = $('btnArReap');
+    btn.disabled = true;
+    try {
+      const freshMatch = LAST_REAPER_DRY_RUN
+        && LAST_REAPER_DRY_RUN.ghostDays === ghostDays
+        && LAST_REAPER_DRY_RUN.dormantDays === dormantDays
+        && (Date.now() - LAST_REAPER_DRY_RUN.ts) < 60000;
+      const preview = freshMatch ? LAST_REAPER_DRY_RUN.data : await runReaperDryRun(true);
+      const c = extractReaperCounts(preview);
+      PENDING_REAP_PAYLOAD = { ghostDays, dormantDays };
+
+      $('reapModalBadge').textContent = c.totalMatched > 0 ? `将清退 ${c.totalMatched} 个` : '0 个命中';
+      $('reapModalBadge').className = c.totalMatched > 0 ? 'pill danger' : 'pill muted';
+      $('reapConfirmThresholds').innerHTML =
+        `即将按策略执行服务端登记清退：未自举幽灵号 <strong>≥ ${esc(ghostDays)} 天</strong> · 已自举休眠号 <strong>≥ ${esc(dormantDays)} 天</strong>`;
+      $('reapConfirmMetrics').innerHTML = `
+        <div class="impact-kv"><small>命中总计 (totalMatched)</small><b>${esc(c.totalMatched)}</b></div>
+        <div class="impact-kv"><small>未自举幽灵号 (ghostMatched)</small><b>${esc(c.ghostMatched)}</b></div>
+        <div class="impact-kv"><small>已自举休眠号 (dormantMatched)</small><b>${esc(c.dormantMatched)}</b></div>
+        <div class="impact-kv"><small>白名单豁免 (skippedProtected)</small><b>${esc(c.skippedProtected)}</b></div>
+      `;
+      const sampleEl = $('reapConfirmSample');
+      if (c.candidates.length) {
+        sampleEl.style.display = '';
+        sampleEl.className = 'mod-meta';
+        sampleEl.textContent = '命中样例：' + c.candidates.slice(0, 10).map(x => typeof x === 'string' ? x : (x.code || x.fp || '?')).join(', ') + (c.candidates.length > 10 ? '…' : '');
+      } else {
+        sampleEl.style.display = 'none';
+      }
+      $('reapConfirmModal').classList.add('open');
+    } catch (err) {
+      toast('无法获取干跑摘要：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function closeReapConfirmModal() {
+    PENDING_REAP_PAYLOAD = null;
+    $('reapConfirmModal').classList.remove('open');
+  }
+
+  async function confirmReapExecution() {
+    if (!PENDING_REAP_PAYLOAD) return;
+    const { ghostDays, dormantDays } = PENDING_REAP_PAYLOAD;
+    const btn = $('btnConfirmReap');
+    btn.disabled = true;
+    btn.textContent = '清理执行中...';
+    try {
+      const raw = await callModAction('account-reaper', 'reap', { ghostDays, dormantDays, confirm: true });
+      const d = unwrapActionData(raw);
+      LAST_REAPER_DRY_RUN = null;
+      closeReapConfirmModal();
+      renderReaperResultBanner(d, true);
+      const c = extractReaperCounts(d);
+      const reopenedStr = c.reopenedRanks.length ? `，回池分片 ${c.reopenedRanks.map(r => '#' + r).join(', ')}` : '';
+      toast(`清理完成：清退 ${c.totalDeleted ?? 0} 个登记，释放 ${c.nicksReleased ?? 0} 个昵称锁${reopenedStr}`, 'ok');
+      await refreshAll();
+    } catch (err) {
+      toast('执行清理失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🧹 确认清理并回池';
+    }
+  }
+
+  async function saveAccountReaperConfig() {
+    const { ghostDays, dormantDays, autoSweep } = readReaperPolicyInputs();
+    const btn = $('btnArSaveConfig');
+    btn.disabled = true;
+    try {
+      await adminFetch('/admin/mods/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ id: 'account-reaper', config: { ghostDays, dormantDays, autoSweep } })
+      });
+      LAST_REAPER_DRY_RUN = null;
+      toast('清理策略已保存并热生效', 'ok');
+      await Promise.all([loadMods().catch(() => {}), loadGovernanceTab().catch(() => {})]);
+    } catch (err) {
+      toast('保存清理策略失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function addReaperProtect() {
+    const code = $('arProtectCode').value.trim();
+    const fp = $('arProtectFp').value.trim();
+    if (!code && !fp) {
+      return toast('请输入要豁免保护的路由号 code 或指纹 fp', 'err');
+    }
+    const payload = { op: 'add' };
+    if (code) payload.code = code;
+    if (fp) payload.fp = fp;
+    try {
+      await callModAction('account-reaper', 'protect', payload);
+      $('arProtectCode').value = '';
+      $('arProtectFp').value = '';
+      toast('已加入清理豁免白名单', 'ok');
+      const raw = await callModAction('account-reaper', 'status', {});
+      LAST_GOV.accountReaper = unwrapActionData(raw);
+      renderAccountReaper(LAST_GOV.accountReaper);
+    } catch (err) {
+      toast('加入白名单失败：' + err.message, 'err');
+    }
+  }
+
+  async function removeReaperProtect(kind, value) {
+    if (!value) return;
+    const payload = { op: 'remove' };
+    if (kind === 'fp') payload.fp = value;
+    else payload.code = value;
+    try {
+      await callModAction('account-reaper', 'protect', payload);
+      toast(`已移出豁免白名单：${value}`, 'ok');
+      const raw = await callModAction('account-reaper', 'status', {});
+      LAST_GOV.accountReaper = unwrapActionData(raw);
+      renderAccountReaper(LAST_GOV.accountReaper);
+    } catch (err) {
+      toast('移出白名单失败：' + err.message, 'err');
+    }
+  }
+
+  /* ── Section C: email-gate ────────────────────────────── */
+  function normalizeBindingsMap(rawBindings) {
+    const map = {};
+    if (Array.isArray(rawBindings)) {
+      for (const b of rawBindings) {
+        if (!b || typeof b !== 'object') continue;
+        const h = String(b.hash || b.emailHash || b.id || '');
+        if (!h) continue;
+        const cnt = Number(b.count ?? b.boundCount ?? (Array.isArray(b.codes) ? b.codes.length : 1)) || 0;
+        map[h] = { hash: h, count: cnt, preview: b.preview || b.masked || '', codes: Array.isArray(b.codes) ? b.codes : [] };
+      }
+    } else if (rawBindings && typeof rawBindings === 'object') {
+      for (const [h, v] of Object.entries(rawBindings)) {
+        if (typeof v === 'number') {
+          map[h] = { hash: h, count: v, preview: '', codes: [] };
+        } else if (Array.isArray(v)) {
+          map[h] = { hash: h, count: v.length, preview: '', codes: v };
+        } else if (v && typeof v === 'object') {
+          const cnt = Number(v.count ?? v.boundCount ?? (Array.isArray(v.codes) ? v.codes.length : 0)) || 0;
+          map[h] = { hash: h, count: cnt, preview: v.preview || v.masked || '', codes: Array.isArray(v.codes) ? v.codes : [] };
+        }
+      }
+    }
+    return map;
+  }
+
+  function renderEmailGate(d) {
+    const mod = getModFromList('email-gate');
+    const enabled = typeof d.enabled === 'boolean' ? d.enabled : Boolean(mod && mod.enabled);
+    $('egEnabledPill').textContent = enabled ? '已启用 · /health 已披露' : '已关闭 · 零邮箱默认态';
+    $('egEnabledPill').className = enabled ? 'pill yellow' : 'pill muted';
+    $('egToggleChk').checked = enabled;
+
+    const cfg = (d.config && typeof d.config === 'object') ? d.config : ((mod && mod.config) || {});
+    const mode = String(cfg.mode || d.mode || 'allowlist');
+    const hashOnly = (cfg.hashOnly !== undefined ? cfg.hashOnly : (d.hashOnly !== undefined ? d.hashOnly : true)) !== false;
+    const rawDomains = cfg.allowedDomains ?? d.allowedDomains ?? [];
+    const domainsStr = Array.isArray(rawDomains) ? rawDomains.join(', ') : String(rawDomains || '');
+    const maxAcc = cfg.maxAccountsPerEmail ?? d.maxAccountsPerEmail ?? 1;
+    const webhookUrl = cfg.webhookUrl ?? d.webhookUrl ?? '';
+
+    $('egMode').value = ['allowlist', 'otp', 'allowlist+otp'].includes(mode) ? mode : 'allowlist';
+    $('egHashOnly').checked = hashOnly;
+    $('egAllowedDomains').value = domainsStr;
+    $('egMaxAccounts').value = String(maxAcc);
+    $('egWebhookUrl').value = String(webhookUrl);
+    $('egWebhookUrl').placeholder = (!webhookUrl && cfg.hasWebhook)
+      ? '已配置邮件 Webhook / 环境变量（留空则保持当前配置）'
+      : 'https://mailer.example.com/send-otp';
+
+    const allowlist = Array.isArray(d.allowlist)
+      ? d.allowlist
+      : (Array.isArray(d.entries) ? d.entries : (Array.isArray(d.items) ? d.items : []));
+    const bindingsMap = normalizeBindingsMap(d.bindingsSummary || d.bindings);
+    const stats = (d.stats && typeof d.stats === 'object') ? d.stats : {};
+
+    const activeBindingsCount = Object.values(bindingsMap).filter(b => b.count > 0).length;
+    const allowCount = Number(stats.allowlistCount ?? d.allowlistCount ?? allowlist.length) || 0;
+    const boundCount = Number(d.boundEmailCount ?? stats.boundEmails ?? stats.boundCount ?? d.boundCount ?? activeBindingsCount) || 0;
+
+    $('egStatAllowlist').textContent = String(allowCount);
+    $('egStatBound').textContent = String(boundCount);
+    $('egStatHashMode').textContent = hashOnly ? '🔒 存储模式: 纯哈希零明文' : '⚠️ 存储模式: 明文可见';
+    $('egStatHashMode').className = hashOnly ? 'pill active' : 'pill warn';
+    $('egAllowlistCount').textContent = `${allowlist.length} 条`;
+
+    const seenHashes = new Set();
+    $('egAllowlistBody').innerHTML = allowlist.length ? allowlist.map(entry => {
+      const hash = String(entry.hash || entry.emailHash || entry.id || '');
+      if (hash) seenHashes.add(hash);
+      const shortHash = hash ? hash.slice(0, 12) + '…' : '—';
+      const preview = entry.preview || entry.masked || entry.email || shortHash;
+      const addedAt = entry.addedAt || entry.createdAt || entry.ts || null;
+      const bInfo = hash ? bindingsMap[hash] : null;
+      const boundNum = entry.boundCount ?? (bInfo ? bInfo.count : (Array.isArray(entry.bindings) ? entry.bindings.length : (Array.isArray(entry.codes) ? entry.codes.length : 0)));
+      const rawEmail = entry.email ? String(entry.email) : '';
+      return `<tr>
+        <td class="mono">${esc(preview)}</td>
+        <td class="mono" style="font-size:11.5px" title="${esc(hash)}">${esc(shortHash)}</td>
+        <td class="mono">${esc(boundNum)}</td>
+        <td class="mono" style="font-size:11.5px">${esc(fmtDateTime(addedAt))}</td>
+        <td>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <button class="sm" data-action="eg-unbind" data-hash="${esc(hash)}" data-email="${esc(rawEmail)}">解绑名额</button>
+            <button class="sm danger-outline" data-action="eg-allowlist-remove" data-hash="${esc(hash)}" data-email="${esc(rawEmail)}">移除</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="5" class="muted">暂无邮箱白名单条目；可在上方文本框批量粘贴导入。</td></tr>';
+
+    const extraBindings = Object.values(bindingsMap).filter(b => b.hash && !seenHashes.has(b.hash) && b.count > 0);
+    if (extraBindings.length) {
+      $('egExtraBindingsWrap').style.display = '';
+      $('egExtraBindingsBody').innerHTML = extraBindings.map(b => `<tr>
+        <td class="mono" style="font-size:11.5px" title="${esc(b.hash)}">${esc(b.hash.slice(0, 12))}…</td>
+        <td class="mono">${esc(b.preview || '—')}</td>
+        <td class="mono">${esc(b.count)}</td>
+        <td><button class="sm" data-action="eg-unbind" data-hash="${esc(b.hash)}" data-email="">解绑名额</button></td>
+      </tr>`).join('');
+    } else {
+      $('egExtraBindingsWrap').style.display = 'none';
+      $('egExtraBindingsBody').innerHTML = '';
+    }
+  }
+
+  async function saveEmailGateConfig() {
+    const mode = $('egMode').value;
+    const hashOnly = $('egHashOnly').checked;
+    const allowedDomains = $('egAllowedDomains').value
+      .split(/[,;\s]+/)
+      .map(s => s.trim().toLowerCase().replace(/^@+/, ''))
+      .filter(Boolean);
+    const maxAccountsPerEmail = Math.max(1, Math.round(Number($('egMaxAccounts').value) || 1));
+    const webhookUrl = $('egWebhookUrl').value.trim();
+
+    const configPayload = { mode, hashOnly, allowedDomains, maxAccountsPerEmail };
+    if (webhookUrl) configPayload.webhookUrl = webhookUrl;
+
+    const btn = $('btnEgSaveConfig');
+    btn.disabled = true;
+    try {
+      await adminFetch('/admin/mods/toggle', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: 'email-gate',
+          config: configPayload
+        })
+      });
+      toast('邮箱门控策略已保存并热生效', 'ok');
+      await Promise.all([
+        loadMods().catch(() => {}),
+        loadHealth().catch(() => {}),
+        loadGovernanceTab().catch(() => {})
+      ]);
+    } catch (err) {
+      toast('保存邮箱门控策略失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function addEmailAllowlist() {
+    const text = $('egBulkEmails').value.trim();
+    if (!text) return toast('请先粘贴至少一个邮箱地址', 'err');
+    const btn = $('btnEgAllowlistAdd');
+    btn.disabled = true;
+    try {
+      const raw = await callModAction('email-gate', 'allowlist-add', { text });
+      const d = unwrapActionData(raw);
+      const added = d.added ?? d.addedCount ?? 0;
+      const skipped = d.duplicates ?? d.skipped ?? d.duplicateCount ?? 0;
+      const invalid = Array.isArray(d.invalid) ? d.invalid.length : (Number(d.invalidCount ?? 0) || 0);
+      $('egBulkEmails').value = '';
+      toast(`白名单导入完成：新增 ${added} 条${skipped ? ` · 跳过重复 ${skipped}` : ''}${invalid ? ` · 无效 ${invalid}` : ''}`, 'ok');
+      const stRaw = await callModAction('email-gate', 'status', {});
+      LAST_GOV.emailGate = unwrapActionData(stRaw);
+      renderEmailGate(LAST_GOV.emailGate);
+    } catch (err) {
+      toast('导入白名单失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function removeEmailAllowlist(hash, email) {
+    if (!hash && !email) return;
+    const payload = {};
+    if (hash) payload.hash = hash;
+    if (email) payload.email = email;
+    try {
+      await callModAction('email-gate', 'allowlist-remove', payload);
+      toast('已从邮箱白名单移除', 'ok');
+      const stRaw = await callModAction('email-gate', 'status', {});
+      LAST_GOV.emailGate = unwrapActionData(stRaw);
+      renderEmailGate(LAST_GOV.emailGate);
+    } catch (err) {
+      toast('移除白名单失败：' + err.message, 'err');
+    }
+  }
+
+  async function unbindEmailQuota(hash, email) {
+    if (!hash && !email) return;
+    const payload = {};
+    if (hash) payload.hash = hash;
+    if (email) payload.email = email;
+    try {
+      await callModAction('email-gate', 'unbind', payload);
+      toast('已解绑该邮箱已占用名额', 'ok');
+      const stRaw = await callModAction('email-gate', 'status', {});
+      LAST_GOV.emailGate = unwrapActionData(stRaw);
+      renderEmailGate(LAST_GOV.emailGate);
+    } catch (err) {
+      toast('解绑名额失败：' + err.message, 'err');
+    }
+  }
+
   /* ── Event Wiring (Zero Inline Untrusted Handlers) ──── */
   function bindEvents() {
     // Top bar
@@ -2433,6 +3929,7 @@
       else if (action === 'l2-toggle') toggleModDirect(modId, btn.dataset.next === '1');
       else if (action === 'mod-config') openConfigModal(modId);
       else if (action === 'remote-remove') removeRemoteMod(modId);
+      else if (action === 'open-governance') openGovernanceSection(modId);
     });
 
     // Tab 4: Cluster
@@ -2459,6 +3956,38 @@
       else if (btn.dataset.action === 'peer-remove') removePeer(peerId);
     });
 
+    // Tab 5: Governance (Auto-Scaler / Account-Reaper / Email-Gate)
+    $('btnRefreshGov').addEventListener('click', loadGovernanceTab);
+    $('asToggleChk').addEventListener('change', e => toggleGovMod('auto-scaler', e.target.checked, e.target));
+    $('btnAsEvaluate').addEventListener('click', evaluateAutoScaler);
+    $('btnAsTick').addEventListener('click', tickAutoScaler);
+    $('btnAsSaveConfig').addEventListener('click', saveAutoScalerConfig);
+
+    $('arToggleChk').addEventListener('change', e => toggleGovMod('account-reaper', e.target.checked, e.target));
+    $('btnArDryRun').addEventListener('click', () => runReaperDryRun(false).catch(() => {}));
+    $('btnArReap').addEventListener('click', openReapConfirmFlow);
+    $('btnArSaveConfig').addEventListener('click', saveAccountReaperConfig);
+    $('btnArProtectAdd').addEventListener('click', addReaperProtect);
+    $('arProtectCode').addEventListener('keydown', e => { if (e.key === 'Enter') addReaperProtect(); });
+    $('arProtectFp').addEventListener('keydown', e => { if (e.key === 'Enter') addReaperProtect(); });
+
+    $('egToggleChk').addEventListener('change', e => toggleGovMod('email-gate', e.target.checked, e.target));
+    $('btnEgSaveConfig').addEventListener('click', saveEmailGateConfig);
+    $('btnEgAllowlistAdd').addEventListener('click', addEmailAllowlist);
+
+    $('pane-governance').addEventListener('click', e => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const act = btn.dataset.action;
+      if (act === 'ar-protect-remove') {
+        removeReaperProtect(btn.dataset.kind || 'code', btn.dataset.value || '');
+      } else if (act === 'eg-allowlist-remove') {
+        removeEmailAllowlist(btn.dataset.hash || '', btn.dataset.email || '');
+      } else if (act === 'eg-unbind') {
+        unbindEmailQuota(btn.dataset.hash || '', btn.dataset.email || '');
+      }
+    });
+
     // Modals
     $('btnCancelImpact').addEventListener('click', closeImpactModal);
     $('btnConfirmDisable').addEventListener('click', confirmLevel1Disable);
@@ -2468,10 +3997,15 @@
     $('btnSaveConfig').addEventListener('click', saveModConfigJson);
     $('configModal').addEventListener('click', e => { if (e.target === $('configModal')) closeConfigModal(); });
 
+    $('btnCancelReap').addEventListener('click', closeReapConfirmModal);
+    $('btnConfirmReap').addEventListener('click', confirmReapExecution);
+    $('reapConfirmModal').addEventListener('click', e => { if (e.target === $('reapConfirmModal')) closeReapConfirmModal(); });
+
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         closeImpactModal();
         closeConfigModal();
+        closeReapConfirmModal();
       }
     });
   }

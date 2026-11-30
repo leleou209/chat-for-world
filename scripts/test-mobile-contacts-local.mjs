@@ -358,7 +358,9 @@ try {
 
   // 截取手机端美化后的联系人详情页截图
   const shot = await alice.send('Page.captureScreenshot', { format: 'png' });
-  fs.writeFileSync('C:/Users/zongy/.gemini/antigravity/brain/c42878f6-67cc-44ad-b20c-9f2969bc8e4d/scratch/local_b152_contacts.png', Buffer.from(shot.data, 'base64'));
+  const shotDir = process.env.CFW_SHOT_DIR || os.tmpdir();
+  fs.mkdirSync(shotDir, { recursive: true });
+  fs.writeFileSync(path.join(shotDir, 'local_b152_contacts.png'), Buffer.from(shot.data, 'base64'));
 
   const localAndRemove = await alice.evalJs(`(async () => {
     // 测试「已在本地」一键跳转本地工作区聊天，以及聊天列表本地筛选 + quick-compose 本地搜索弹窗点人关闭弹窗

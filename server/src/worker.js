@@ -25,7 +25,13 @@ import {
   getHealthTopologySummary,
   getTopologyDisableImpact
 } from './cluster-runtime.js';
-import { handlePlugins, getPublicPluginsManifest } from './plugin-host.js';
+import {
+  handlePlugins,
+  getPublicPluginsManifest,
+  evaluateRegistrationGates,
+  finalizeRegistrationGates,
+  runScheduledModJobs
+} from './plugin-host.js';
 import { CONSOLE_HTML } from './console-html.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
@@ -1093,13 +1099,20 @@ async function syncLoginToNewCode(env, parsed, loginBody) {
  * （§14.7 的正常路径），多给的两次就是留给那一次追加的。
  */
 async function identityNewAccount(request, env, raw) {
-  const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
-  let preferredRegion = String(request.headers.get('x-cfw-region') || '').trim().toLowerCase();
-  if (!preferredRegion && raw) {
+  let parsedBody = {};
+  if (raw) {
     try {
       const b = JSON.parse(raw);
-      if (b && b.region) preferredRegion = String(b.region).trim().toLowerCase();
+      if (b && typeof b === 'object') parsedBody = b;
     } catch { /* ignore */ }
+  }
+  const gate = await evaluateRegistrationGates(env, request, parsedBody);
+  if (!gate.ok) return json(gate.body || { ok: false, error: 'registration gate rejected' }, gate.status || 403);
+
+  const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+  let preferredRegion = String(request.headers.get('x-cfw-region') || '').trim().toLowerCase();
+  if (!preferredRegion && parsedBody && parsedBody.region) {
+    preferredRegion = String(parsedBody.region).trim().toLowerCase();
   }
   let lastStatus = 503;
   let lastError = 'no server has room for a new registration';
@@ -1120,6 +1133,7 @@ async function identityNewAccount(request, env, raw) {
           headers: internalHeaders(env),
           body: JSON.stringify({ rank: allocated.rank })
         }));
+        await finalizeRegistrationGates(env, gate, parsed.code);
       }
       return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
     }
@@ -1130,6 +1144,153 @@ async function identityNewAccount(request, env, raw) {
     }));
   }
   return json({ ok: false, error: lastError, detail: 'candidate rotation exhausted' }, lastStatus === 507 ? 507 : 503);
+}
+
+/**
+ * 面向内置治理模块（auto-scaler / account-reaper）的受控运维原语，
+ * 仅在 Center 内部通过 /admin/mods/action 或 scheduled() 注入，绝不暴露给外部模块。
+ */
+function createAdminOps(env) {
+  return {
+    async getClusterSummary() {
+      if (!env || !env.ADMIN) {
+        return { ok: false, servers: [], counts: { total: 0, active: 0, sealed: 0, full: 0 }, totalUsers: 0 };
+      }
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const res = await admin.fetch(new Request('https://internal/admin/cluster', {
+        method: 'GET',
+        headers: internalHeaders(env)
+      }));
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.ok !== true) {
+        return { ok: false, servers: [], counts: { total: 0, active: 0, sealed: 0, full: 0 }, totalUsers: 0 };
+      }
+      let totalUsers = 0;
+      const enriched = await Promise.all((data.servers || []).map(async server => {
+        try {
+          if (env.REGISTRY) {
+            const reg = env.REGISTRY.get(env.REGISTRY.idFromName('user-' + server.rank));
+            const reply = await reg.fetch(new Request('https://internal/registry/admin-accounts?summary=1', {
+              method: 'GET',
+              headers: internalHeaders(env)
+            }));
+            const summary = await reply.json().catch(() => null);
+            if (reply.status === 200 && summary && summary.ok === true && Number.isInteger(summary.used)) {
+              totalUsers += summary.used;
+              return { ...server, used: summary.used, remaining: summary.remaining, limit: summary.limit };
+            }
+          }
+        } catch { /* single shard unavailable */ }
+        const fallbackUsed = Number.isInteger(server.approxUsed) ? server.approxUsed : 0;
+        totalUsers += fallbackUsed;
+        return { ...server, used: fallbackUsed, remaining: Math.max(0, 100 - fallbackUsed) };
+      }));
+      return {
+        ok: true,
+        servers: enriched,
+        counts: data.counts || { total: enriched.length, active: 0, sealed: 0, full: 0 },
+        totalUsers
+      };
+    },
+
+    async joinShard(rank) {
+      if (!env || !env.ADMIN) return { ok: false, error: 'AdminDO is not bound' };
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const res = await admin.fetch(new Request('https://internal/admin/cluster/join', {
+        method: 'POST',
+        headers: internalHeaders(env),
+        body: JSON.stringify(rank === undefined ? {} : { rank })
+      }));
+      return await res.json().catch(() => ({ ok: false, error: 'join failed' }));
+    },
+
+    async syncShardLoad(updates) {
+      if (!env || !env.ADMIN || !Array.isArray(updates) || !updates.length) {
+        return { ok: true, synced: 0, reopened: [] };
+      }
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const res = await admin.fetch(new Request('https://internal/admin/sync-load', {
+        method: 'POST',
+        headers: internalHeaders(env),
+        body: JSON.stringify({ updates })
+      }));
+      return await res.json().catch(() => ({ ok: false, synced: 0, reopened: [] }));
+    },
+
+    async pruneAllShards({ before, unbootstrappedBefore = null, dryRun = true, namespace = '', protectedCodes = [], protectedFps = [] } = {}) {
+      const router = await routerTargets(env);
+      const headers = internalHeaders(env);
+      const regBody = JSON.stringify({
+        before,
+        unbootstrappedBefore,
+        dryRun: dryRun !== false,
+        namespace,
+        protectedCodes,
+        protectedFps
+      });
+      const routerBody = JSON.stringify({ before, dryRun: dryRun !== false });
+
+      const perShard = await Promise.all(router.names.map(async name => {
+        const rankMatch = /^user-(\d+)$/.exec(name);
+        const rank = rankMatch ? Number(rankMatch[1]) : null;
+        let regData = null;
+        let sigData = null;
+        let relData = null;
+        try {
+          if (env.REGISTRY) {
+            const r = await env.REGISTRY.get(env.REGISTRY.idFromName(name)).fetch(
+              new Request('https://internal/registry/prune', { method: 'POST', headers, body: regBody })
+            );
+            regData = await r.json().catch(() => null);
+          }
+        } catch { /* isolated */ }
+        try {
+          if (env.SIGNAL) {
+            const s = await env.SIGNAL.get(env.SIGNAL.idFromName(name)).fetch(
+              new Request('https://internal/signal/prune', { method: 'POST', headers, body: routerBody })
+            );
+            sigData = await s.json().catch(() => null);
+          }
+        } catch { /* isolated */ }
+        try {
+          if (env.RELAY) {
+            const rl = await env.RELAY.get(env.RELAY.idFromName(name)).fetch(
+              new Request('https://internal/relay/prune', { method: 'POST', headers, body: routerBody })
+            );
+            relData = await rl.json().catch(() => null);
+          }
+        } catch { /* isolated */ }
+        return {
+          instance: name,
+          rank,
+          ok: Boolean(regData && regData.ok),
+          matched: Number((regData && regData.matched) || 0),
+          ghostMatched: Number((regData && regData.ghostMatched) || 0),
+          dormantMatched: Number((regData && regData.dormantMatched) || 0),
+          skippedProtected: Number((regData && regData.skippedProtected) || 0),
+          deleted: Number((regData && regData.deleted) || 0),
+          ghostDeleted: Number((regData && regData.ghostDeleted) || 0),
+          dormantDeleted: Number((regData && regData.dormantDeleted) || 0),
+          accounts: regData && Number.isInteger(regData.accounts) ? regData.accounts : null,
+          deletedAccounts: Array.isArray(regData && regData.deletedAccounts) ? regData.deletedAccounts : [],
+          signalDeleted: Number((sigData && sigData.deleted) || 0),
+          relayDeleted: Number((relData && relData.deleted) || 0)
+        };
+      }));
+
+      return {
+        ok: perShard.every(item => item.ok),
+        instances: router.names,
+        ranksSource: router.source,
+        perShard
+      };
+    },
+
+    async releaseNickLock(nick, code) {
+      if (!env || !env.NICKINDEX || !nick || !code) return { ok: true, skipped: true };
+      return await releaseNickLock(env, nick, code);
+    }
+  };
 }
 
 function requireExternalAdmin(request, env) {
@@ -1657,7 +1818,7 @@ export default {
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from,x-cluster-token,x-federation-token,x-cfw-region',
+        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from,x-cluster-token,x-federation-token,x-cfw-region,x-cfw-invite-code,x-cfw-email-ticket',
         'access-control-expose-headers': 'retry-after,x-cfw-cluster-path'
       }
     });
@@ -1727,6 +1888,7 @@ export default {
         requireExternalAdmin,
         recordAdminAudit,
         handleRelayIce,
+        adminOps: createAdminOps(env),
         computeSystemModImpact: async (modId, envRef) => {
           if (modId === 'cluster-topology') return await getTopologyDisableImpact(envRef);
           if (modId === 'server-cluster') return await getServerClusterDisableImpact(envRef);
@@ -2175,8 +2337,16 @@ export default {
 
   async scheduled(event, env, ctx) {
     const task = (async () => {
-      if (hasModule(env, 'trust-wall') && !(await isSystemModEnabled(env, 'trust-wall'))) return null;
-      return await runScheduledTrustProbes(env);
+      const out = { trustProbes: null, modJobs: null };
+      try {
+        if (!(hasModule(env, 'trust-wall') && !(await isSystemModEnabled(env, 'trust-wall')))) {
+          out.trustProbes = await runScheduledTrustProbes(env);
+        }
+      } catch { /* isolated */ }
+      try {
+        out.modJobs = await runScheduledModJobs(env, { adminOps: createAdminOps(env) });
+      } catch { /* isolated */ }
+      return out;
     })().catch(() => null);
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
     else await task;

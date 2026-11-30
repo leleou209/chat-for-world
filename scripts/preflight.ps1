@@ -202,7 +202,7 @@ Add-Check 'verify-release' ($verify.code -eq 0) ($verify.text | Select-Object -L
 $deviceDetail = '未执行'
 if (-not $SkipDevice) {
   $adbCommand = Get-Command adb.exe -ErrorAction SilentlyContinue
-  $adb = if ($adbCommand) { $adbCommand.Source } else { 'C:\Users\zongy\AppData\Local\Android\Sdk\platform-tools\adb.exe' }
+  $adb = if ($adbCommand) { $adbCommand.Source } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe' }
   if (-not (Test-Path -LiteralPath $adb)) {
     $deviceDetail = '找不到 adb'
     Add-Check 'ADB device' (-not $RequireAdb) $deviceDetail

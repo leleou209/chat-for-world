@@ -65,9 +65,9 @@ function makeNodeEnv({ nodeId, cores, unitType = `linux-${cores}core`, modules =
   assert.equal(matchBlacklistEntry(blSub, 'https://rogue-node.workers.dev'), true);
   assert.equal(matchBlacklistEntry(blSub, 'https://innocent-node.workers.dev'), false, '绝不可连坐误伤同二级平台下的无辜邻居');
 
-  const sslip = classifyBlacklistTarget('https://bad.47.79.233.99.sslip.io:5076');
+  const sslip = classifyBlacklistTarget('https://bad.203.0.113.99.sslip.io:5076');
   assert.equal(sslip.scope, 'subdomain');
-  assert.equal(sslip.ip, '47.79.233.99', '应从 sslip.io 自动提取内嵌 IP');
+  assert.equal(sslip.ip, '203.0.113.99', '应从 sslip.io 自动提取内嵌 IP');
 }
 console.log('PASS  [1/5] 二级主域整域封锁 / 三级子域防连坐 / IP 自动提取判定准确');
 

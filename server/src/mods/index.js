@@ -4,13 +4,19 @@ import offlineMailbox from './offline-mailbox.js';
 import cloudDrive from './cloud-drive.js';
 import mediaRelay from './media-relay.js';
 import aiBot from './ai-bot.js';
+import autoScaler from './auto-scaler.js';
+import accountReaper from './account-reaper.js';
+import emailGate from './email-gate.js';
 
 export const BUILTIN_MOD_LIST = Object.freeze([
   quotaGuard,
   offlineMailbox,
   cloudDrive,
   mediaRelay,
-  aiBot
+  aiBot,
+  autoScaler,
+  accountReaper,
+  emailGate
 ]);
 
 export const BUILTIN_MODS = Object.freeze(

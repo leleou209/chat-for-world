@@ -1,0 +1,155 @@
+# chat for world · Turnkey Self-Hosting Docker Compose Stack
+#
+# Quick Start (Single-Core Linux Server):
+#   1. cp server/cfw.env.example server/cfw.env
+#   2. Edit server/cfw.env (set CFW_NODE_ID, CFW_PUBLIC_URL, and strong random secrets)
+#   3. docker compose up -d
+#
+# Optional Profiles:
+#   - Automatic HTTPS via Caddy:
+#       CFW_DOMAIN=chat.example.com docker compose --profile https up -d
+#   - Self-hosted WebRTC TURN relay via coturn (RFC HMAC-SHA1):
+#       TURN_SECRET=<random-secret> TURN_REALM=turn.example.com docker compose --profile turn up -d
+#   - Both HTTPS + TURN together:
+#       CFW_DOMAIN=chat.example.com TURN_SECRET=<random-secret> TURN_REALM=turn.example.com \
+#         docker compose --profile https --profile turn up -d
+
+services:
+  cfw-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: chat-for-world-server:latest
+    container_name: cfw-server
+    restart: unless-stopped
+    env_file:
+      - ./server/cfw.env
+    environment:
+      PORT: "8787"
+      HOST: "0.0.0.0"
+      DATA_DIR: "/data"
+      CFW_MODS_DIR: "/data/mods"
+    ports:
+      # Default binds to localhost so a reverse proxy (Caddy/Nginx) terminates TLS.
+      # To expose directly without a reverse proxy, set CFW_BIND_HOST=0.0.0.0 in your shell/.env.
+      - "${CFW_BIND_HOST:-127.0.0.1}:${CFW_PORT:-8787}:8787"
+    volumes:
+      - cfw_data:/data
+      # Optional: bind-mount a host directory for hot-reloadable Linux Mods:
+      # - ./mods:/data/mods
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - cfw-net
+
+  # ---------------------------------------------------------------------------
+  # Optional Profile: Automatic HTTPS Reverse Proxy (Caddy 2)
+  # ---------------------------------------------------------------------------
+  # Caddy automatically provisions Let's Encrypt TLS certificates and natively
+  # proxies HTTP/1.1 WebSocket upgrades (/signal/ws, /relay/ws, /mux/ws).
+  #
+  # Inline Caddyfile.example (if you prefer mounting a custom ./Caddyfile at /etc/caddy/Caddyfile):
+  #
+  #   chat.example.com {
+  #     encode zstd gzip
+  #     reverse_proxy cfw-server:8787 {
+  #       header_up X-Real-IP {remote_host}
+  #       flush_interval -1
+  #     }
+  #   }
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: caddy:2-alpine
+    container_name: cfw-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      cfw-server:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    command:
+      - caddy
+      - reverse-proxy
+      - --from
+      - "${CFW_DOMAIN:?Set CFW_DOMAIN (e.g. chat.example.com) before starting the https profile}"
+      - --to
+      - "cfw-server:8787"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      # To use a custom Caddyfile instead of the inline CLI command above,
+      # remove `command:` and uncomment:
+      # - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - cfw-net
+
+  # ---------------------------------------------------------------------------
+  # Optional Profile: Self-Hosted WebRTC TURN Server (coturn, RFC HMAC-SHA1)
+  # ---------------------------------------------------------------------------
+  # Required only when clients behind symmetric NAT / 4G CGNAT need P2P voice/video
+  # or DataChannel relay fallback. Remember to set matching TURN_URLS and TURN_SECRET
+  # in server/cfw.env.
+  #
+  # For high-concurrency production deployments behind NAT, consider setting
+  # `--external-ip=<PUBLIC_IP>/<PRIVATE_IP>` or switching coturn to `network_mode: host`.
+  # ---------------------------------------------------------------------------
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    container_name: cfw-coturn
+    profiles: ["turn"]
+    restart: unless-stopped
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "5349:5349/tcp"
+      - "49152-49200:49152-49200/udp"
+    command:
+      - -n
+      - --log-file=stdout
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?Set TURN_SECRET before starting the turn profile}
+      - --realm=${TURN_REALM:-turn.example.com}
+      - --min-port=49152
+      - --max-port=49200
+      - --fingerprint
+      - --no-cli
+      - --no-multicast-peers
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - cfw-net
+
+volumes:
+  cfw_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  cfw-net:
+    driver: bridge
