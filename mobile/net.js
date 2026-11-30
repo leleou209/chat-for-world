@@ -12,6 +12,7 @@
     peerCodes: {},
     peerDeviceIds: {},
     peerPubs: {},
+    cloudPeerPubs: {},
     peerAllowP2P: {},
     keys: {},
     chunks: {},
@@ -117,6 +118,10 @@
     const digest = await crypto.subtle.digest('SHA-256', b64ToBuf(x));
     return [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
   }
+  NET.fingerprintFromPub = async function (x) {
+    if (!x || typeof x !== 'string') throw new Error('缺少有效的 X25519 公钥');
+    return fingerprint(x);
+  };
   function newDeviceId() {
     const bytes = crypto.getRandomValues(new Uint8Array(12));
     return 'android:' + [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -192,7 +197,7 @@
     const dev = conn.deviceId ? '&deviceId=' + encodeURIComponent(conn.deviceId) : '';
     const openWs = (kind) => {
       const ws = createTransportSocket('cw-' + kind, conn.api.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(conn.code) + dev);
-      ws.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.from !== '__server__') { m._wsId = wsId; route(m); } } catch (e) {} };
+      ws.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.from !== '__server__') { m._wsId = wsId; m._api = conn.api; route(m); } } catch (e) {} };
       return ws;
     };
     conn.signalWs = openWs('signal');
@@ -437,9 +442,16 @@
   };
   NET.clearPeers = function () {
     Object.values(NET.peers).forEach(p => {
-      try { p && p.connectTimer && clearTimeout(p.connectTimer); p && p.offerRetry && clearTimeout(p.offerRetry); p && p.iceTimer && clearTimeout(p.iceTimer); p && p.pc && p.pc.close(); } catch (e) {}
+      try {
+        p && p.connectTimer && clearTimeout(p.connectTimer);
+        p && p.disconnectTimer && clearTimeout(p.disconnectTimer);
+        p && p.offerRetry && clearTimeout(p.offerRetry);
+        p && p.iceTimer && clearTimeout(p.iceTimer);
+        p && p.dcPingTimer && typeof clearInterval === 'function' && clearInterval(p.dcPingTimer);
+        p && p.pc && p.pc.close();
+      } catch (e) {}
     });
-    NET.peers = {}; NET.peerCodes = {}; NET.peerDeviceIds = {}; NET.peerPubs = {}; NET.peerAllowP2P = {}; NET.keys = {};
+    NET.peers = {}; NET.peerCodes = {}; NET.peerDeviceIds = {}; NET.peerPubs = {}; NET.cloudPeerPubs = {}; NET.peerAllowP2P = {}; NET.keys = {};
     NET.knownOwnDevices.clear();
   };
   NET.registerPeer = function (fp, data) {
@@ -454,11 +466,25 @@
     if (data && typeof data.allowP2P === 'boolean') NET.peerAllowP2P[fp] = data.allowP2P;
     delete NET.keys[fp];
   };
+  // 只读云端好友公钥注册表（仅供 E2E 控制帧加解密，严禁开启 allowP2P 或触发 ICE）
+  NET.registerCloudPeerPub = function (fp, data) {
+    if (!fp || !data) return;
+    const prev = (NET.cloudPeerPubs[fp] && typeof NET.cloudPeerPubs[fp] === 'object') ? NET.cloudPeerPubs[fp] : {};
+    const nextPub = data.pub || (data.x25519 ? { x25519: data.x25519 } : prev.pub || null);
+    const prevX = typeof prev.pub === 'string' ? prev.pub : (prev.pub && prev.pub.x25519);
+    const nextX = typeof nextPub === 'string' ? nextPub : (nextPub && nextPub.x25519);
+    NET.cloudPeerPubs[fp] = {
+      code: data.code || prev.code || null,
+      pub: nextPub,
+      name: data.name || prev.name || null,
+      api: data.api ? normalizeApi(data.api) : (prev.api || null)
+    };
+    if (prevX !== nextX) delete NET.keys[fp];
+  };
   NET.setPeerP2PAllowed = function (fp, allowed) {
     NET.peerAllowP2P[fp] = !!allowed;
     if (!allowed && NET.peers[fp]) {
-      try { NET.peers[fp].pc && NET.peers[fp].pc.close(); } catch (e) {}
-      delete NET.peers[fp];
+      teardownMobilePeerPC(fp);
       NET.hooks.onStatus && NET.hooks.onStatus(fp, 'relay');
     }
   };
@@ -923,6 +949,29 @@
     NET._watchedCodes = list;
     sendWatchPeers(NET.relayWs);
   };
+  NET.ackSignal = function (sigIdOrIds, wsOrWsId = null) {
+    const ids = (Array.isArray(sigIdOrIds) ? sigIdOrIds : [sigIdOrIds])
+      .map(id => String(id || '').trim())
+      .filter(Boolean);
+    if (!ids.length) return false;
+    let sock = null;
+    if (wsOrWsId && typeof wsOrWsId === 'object' && typeof wsOrWsId.send === 'function') {
+      sock = wsOrWsId;
+    } else if (typeof wsOrWsId === 'string' && NET.serverConns[wsOrWsId]) {
+      sock = NET.serverConns[wsOrWsId].signalWs;
+    } else {
+      sock = NET.signalWs;
+    }
+    if (!sock || sock.readyState !== 1) return false;
+    const isMux = sock === NET.signalWs && (NET.muxMode || (NET.signalWs && NET.signalWs === NET.relayWs));
+    const frame = isMux ? { _ch: 'signal', t: 'signal-ack', ids } : { t: 'signal-ack', ids };
+    try {
+      sock.send(JSON.stringify(frame));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
   NET.queryPresence = async function (codes) {
     const list = Array.from(new Set((Array.isArray(codes) ? codes : []).map(c => String(c || '').trim()).filter(Boolean)));
     if (!list.length || !NET.api || !NET.me.code) return { ok: true, online: {} };
@@ -1041,6 +1090,7 @@
           handleServerControlMessage(message);
           return;
         }
+        message._api = NET.api;
         route(message);
       } catch (e) {}
     };
@@ -1101,6 +1151,20 @@
       const closeCode = ev && ev.code;
       const closeReason = String((ev && ev.reason) || '');
       console.log('[CFW-WS] close', kind, 'code=' + closeCode, 'reason=' + closeReason, 'current=' + isCurrent, 'native=' + !!socket._isNative);
+      // 设备被服务端显式撤销（1008 device-revoked）：立刻停止自动重连并通知上层处理
+      if (isCurrent && closeCode === 1008 && closeReason === 'device-revoked') {
+        NET.started = false;
+        _socketEpoch++;
+        clearAuthRetryTimers();
+        NET.sessionToken = null;
+        NET.sessionExpiresAt = 0;
+        uniqueActiveSockets().forEach(s => { if (s !== socket) detachSocket(s, 'device-revoked'); });
+        clearSlotSocket(kind, socket);
+        NET.signalWs = NET.relayWs = null;
+        notifyServerState();
+        try { NET.hooks.onDeviceRevoked && NET.hooks.onDeviceRevoked({ api: NET.api, code: NET.me.code, deviceId: NET.me.deviceId }); } catch (e) {}
+        return;
+      }
       // 若 token 过期被拒（1008 unauthorized 或 HTTP 401/403），立刻清 token 重鉴权，绝不误判为不支持 mux
       const isAuthReject = (closeCode === 1008 && (closeReason === 'unauthorized' || closeReason === 'forbidden'))
         || /\b401\b|\b403\b|unauthorized|forbidden/i.test(closeReason);
@@ -1389,7 +1453,14 @@
     uniqueActiveSockets().forEach(socket => detachSocket(socket, 'pause'));
     NET.signalWs = NET.relayWs = null;
     Object.values(NET.peers).forEach(peer => {
-      try { peer.connectTimer && clearTimeout(peer.connectTimer); peer.disconnectTimer && clearTimeout(peer.disconnectTimer); peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
+      try {
+        peer.connectTimer && clearTimeout(peer.connectTimer);
+        peer.disconnectTimer && clearTimeout(peer.disconnectTimer);
+        peer.offerRetry && clearTimeout(peer.offerRetry);
+        peer.iceTimer && clearTimeout(peer.iceTimer);
+        peer.dcPingTimer && typeof clearInterval === 'function' && clearInterval(peer.dcPingTimer);
+        peer.pc && peer.pc.close();
+      } catch (e) {}
     });
     NET.peers = {};
   };
@@ -1402,13 +1473,20 @@
     NET.signalWs = NET.relayWs = null;
     NET.muxMode = false;
     Object.values(NET.peers).forEach(peer => {
-      try { peer.connectTimer && clearTimeout(peer.connectTimer); peer.disconnectTimer && clearTimeout(peer.disconnectTimer); peer.offerRetry && clearTimeout(peer.offerRetry); peer.iceTimer && clearTimeout(peer.iceTimer); peer.pc && peer.pc.close(); } catch (e) {}
+      try {
+        peer.connectTimer && clearTimeout(peer.connectTimer);
+        peer.disconnectTimer && clearTimeout(peer.disconnectTimer);
+        peer.offerRetry && clearTimeout(peer.offerRetry);
+        peer.iceTimer && clearTimeout(peer.iceTimer);
+        peer.dcPingTimer && typeof clearInterval === 'function' && clearInterval(peer.dcPingTimer);
+        peer.pc && peer.pc.close();
+      } catch (e) {}
     });
     NET.peers = {};
     try { NET.hooks.onServerState && NET.hooks.onServerState(); } catch (e) {}
   };
-  async function signalSend(fp, data) {
-    const to = NET.peerCodes[fp];
+  async function signalSend(fp, data, opts = {}) {
+    const to = (opts && opts.code) || NET.peerCodes[fp] || (opts && opts.allowCloudLookup && NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].code) || null;
     if (!to) throw new Error('缺少对方路由号');
     await ensureAuthReady();
     const doPost = () => timedFetch(NET.api + '/signal/send', {
@@ -1423,13 +1501,24 @@
     }
     if (!response.ok) throw new Error('信令发送失败（HTTP ' + response.status + '）');
     const result = await response.json().catch(() => null);
+    if (result && result.ok === false) throw new Error(result.error || '信令发送被拒绝');
     return {
       ok: result ? result.ok !== false : true,
       delivered: !!(result && result.delivered === true),
+      queued: !!(result && result.queued === true),
       status: response.status
     };
   }
   NET.signalSend = signalSend;
+  // 可靠 E2E 加密控制通道：经 SignalDO（keepOffline=true + per-device ACK 队列）发送，服务端零明文可见
+  NET.sendControl = async function (fp, payload, opts = {}) {
+    if (!fp || !payload || typeof payload !== 'object') throw new Error('控制帧参数无效');
+    if (!NET.me.code) throw new Error('当前未连接信令通道');
+    const targetCode = (opts && opts.code) || NET.peerCodes[fp] || (NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].code) || null;
+    if (!targetCode) throw new Error('缺少对方路由号');
+    const env = await encryptFor(fp, payload, opts && opts.pub ? opts.pub : null);
+    return signalSend(fp, { t: 'ctl', env }, { code: targetCode });
+  };
   // ICE 候选通常会在一次握手中产生多条；合并成一个信令请求，避免候选风暴占用 Worker 配额。
   function queueIceCandidate(fp, candidate) {
     const peer = NET.peers[fp] || (NET.peers[fp] = {});
@@ -1445,13 +1534,16 @@
   function route(message) {
     const fp = message.from === NET.me.fp && message.fromDeviceId && message.fromDeviceId !== NET.me.deviceId ? 'self:' + message.fromDeviceId : message.from;
     const data = message.data || {};
-    if (data.t === 'friend-add') return NET.hooks.onFriendAdd && NET.hooks.onFriendAdd(fp, data.from);
+    const sigId = message._sigId || (data && data._sigId) || null;
+    const meta = { sigId, api: message._api || NET.api, wsId: message._wsId || null, ch: message._ch || null };
+    if (data.t === 'friend-add') return NET.hooks.onFriendAdd && NET.hooks.onFriendAdd(fp, data.from, meta);
+    if (data.t === 'ctl') return handleSignal(fp, data, meta);
     if (data.t === 'relay') return handleEnvelope(fp, data.env, 'relay');
     if (data.t && String(data.t).startsWith('call-')) {
       if (!NET.isP2PAllowed(fp)) return;
       return NET.hooks.onCallSignal && NET.hooks.onCallSignal(fp, data);
     }
-    if (data.t === 'sdp' || data.t === 'sdp-a' || data.t === 'ice' || data.t === 'ice-batch' || data.t === 'p2p-ready') return handleSignal(fp, data);
+    if (data.t === 'sdp' || data.t === 'sdp-a' || data.t === 'ice' || data.t === 'ice-batch' || data.t === 'p2p-ready') return handleSignal(fp, data, meta);
   }
   NET.canP2PCall = function (fp) {
     return NET.isP2PAllowed(fp);
@@ -1460,10 +1552,13 @@
     if (!NET.canP2PCall(fp)) return Promise.reject(new Error('仅本地信任好友与自有设备支持 P2P 音视频通话'));
     return signalSend(fp, data);
   };
-  async function keyFor(fp) {
-    if (NET.keys[fp]) return NET.keys[fp];
-    const peer = NET.peerPubs[fp];
-    const x = typeof peer === 'string' ? peer : peer && peer.x25519;
+  async function keyFor(fp, explicitPub = null) {
+    if (!explicitPub && NET.keys[fp]) return NET.keys[fp];
+    if (!NET.identity) await NET.ensureIdentity().catch(() => null);
+    const peer = explicitPub || NET.peerPubs[fp] || NET.cloudPeerPubs[fp];
+    const x = typeof peer === 'string'
+      ? peer
+      : (peer && (peer.x25519 || (peer.pub && (typeof peer.pub === 'string' ? peer.pub : peer.pub.x25519))));
     if (!x || !NET.identity) throw new Error('缺少对方 X25519 公钥');
     let shared;
     if (await detectX25519Subtle()) {
@@ -1481,11 +1576,11 @@
     if (nonZero === 0) throw new Error('拒绝不安全的全零 X25519 共享密钥');
     const raw = await crypto.subtle.digest('SHA-256', shared);
     const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
-    NET.keys[fp] = key;
+    if (!explicitPub) NET.keys[fp] = key;
     return key;
   }
-  async function encryptFor(fp, object) {
-    const key = await keyFor(fp), iv = crypto.getRandomValues(new Uint8Array(12));
+  async function encryptFor(fp, object, explicitPub = null) {
+    const key = await keyFor(fp, explicitPub), iv = crypto.getRandomValues(new Uint8Array(12));
     const data = new TextEncoder().encode(JSON.stringify(object));
     const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
     return { iv: bufToB64(iv), ct: bufToB64(cipher) };
@@ -1505,6 +1600,23 @@
   }
   function handleDecodedObject(fp, object, via) {
     if (!object || typeof object !== 'object') return;
+    if (via === 'direct' && NET.peers[fp]) {
+      NET.peers[fp].lastDcActivityAt = Date.now();
+    }
+    if (object.t === 'dc-ping') {
+      const p = NET.peers[fp];
+      if (via === 'direct' && p && p.dc && p.dc.readyState === 'open') {
+        encryptFor(fp, { t: 'dc-pong', ts: object.ts || Date.now() })
+          .then(env => {
+            if (NET.peers[fp] === p && p.dc && p.dc.readyState === 'open') {
+              p.dc.send(JSON.stringify(env));
+            }
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+    if (object.t === 'dc-pong') return;
     object._via = via;
     if (object.big && object.big.id) {
       gcChunks();
@@ -1747,23 +1859,67 @@
     finishAttachment(fp,state,via);
   }
   function dispatch(fp, object) {
-    if (object.t === 'space') return NET.hooks.onSpace && NET.hooks.onSpace(fp, object.space);
-    if (object.t === 'space-req') return NET.hooks.onSpaceReq && NET.hooks.onSpaceReq(fp);
+    if (object.t === 'space') return NET.hooks.onSpace && NET.hooks.onSpace(fp, object.space, object);
+    if (object.t === 'space-req') return NET.hooks.onSpaceReq && NET.hooks.onSpaceReq(fp, object);
     if (NET.hooks.onMessage) NET.hooks.onMessage(fp, object);
   }
   function wireDataChannel(fp, channel) {
     const peer = NET.peers[fp] = NET.peers[fp] || {};
+    if (peer.dcPingTimer && typeof clearInterval === 'function') {
+      clearInterval(peer.dcPingTimer);
+      peer.dcPingTimer = null;
+    }
     peer.dc = channel;
     channel.onopen = () => {
       clearTimeout(peer.connectTimer);
       peer.connectTimer = null;
       clearTimeout(peer.disconnectTimer);
       peer.disconnectTimer = null;
+      const now = Date.now();
+      peer.lastDcActivityAt = now;
+      peer.lastDcPingSentAt = now;
       peer.status = 'direct';
       NET.hooks.onStatus && NET.hooks.onStatus(fp, 'direct');
+      if (typeof setInterval === 'function') {
+        if (peer.dcPingTimer && typeof clearInterval === 'function') clearInterval(peer.dcPingTimer);
+        // 10s 轻量 E2E DC 保活 + 15s 无活动/无 pong 自动摘除假开半连接通道，立刻回落加密中继
+        peer.dcPingTimer = setInterval(() => {
+          if (NET.peers[fp] !== peer || peer.dc !== channel || channel.readyState !== 'open') {
+            if (peer.dcPingTimer && typeof clearInterval === 'function') clearInterval(peer.dcPingTimer);
+            peer.dcPingTimer = null;
+            return;
+          }
+          const tNow = Date.now();
+          if (tNow - (peer.lastDcActivityAt || 0) > 15000) {
+            teardownMobilePeerPC(fp);
+            const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+            NET.hooks.onStatus && NET.hooks.onStatus(fp, relayOpen ? 'relay' : 'offline');
+            return;
+          }
+          if (tNow - (peer.lastDcPingSentAt || 0) >= 10000) {
+            peer.lastDcPingSentAt = tNow;
+            encryptFor(fp, { t: 'dc-ping', ts: tNow })
+              .then(env => {
+                if (NET.peers[fp] !== peer || peer.dc !== channel || channel.readyState !== 'open') return;
+                try {
+                  channel.send(JSON.stringify(env));
+                } catch (err) {
+                  teardownMobilePeerPC(fp);
+                  const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+                  NET.hooks.onStatus && NET.hooks.onStatus(fp, relayOpen ? 'relay' : 'offline');
+                }
+              })
+              .catch(() => {});
+          }
+        }, 5000);
+      }
     };
     channel.onmessage = event => { try { handleEnvelope(fp, JSON.parse(event.data), 'direct'); } catch (e) {} };
     channel.onclose = () => {
+      if (peer.dcPingTimer && typeof clearInterval === 'function') {
+        clearInterval(peer.dcPingTimer);
+        peer.dcPingTimer = null;
+      }
       if (NET.peers[fp] === peer) {
         const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
         peer.status = relayOpen ? 'relay' : 'offline';
@@ -1788,9 +1944,12 @@
   }
   function ensurePeerConnection(fp) {
     const old = NET.peers[fp];
-    if (old && old.pc && !['closed', 'failed'].includes(old.pc.connectionState)) return old;
+    if (old && old.pc && !['closed', 'failed'].includes(old.pc.connectionState)) {
+      if (_sigChains[fp]) old._sigChain = _sigChains[fp];
+      return old;
+    }
     const pc = new RTCPeerConnection(NET.getRtcConfig());
-    const peer = NET.peers[fp] = Object.assign(old || {}, { pc, pendingIce: [], status: 'connecting', createdAt: Date.now() });
+    const peer = NET.peers[fp] = Object.assign(old || {}, { pc, pendingIce: [], status: 'connecting', createdAt: Date.now(), _sigChain: _sigChains[fp] || null });
     clearTimeout(peer.connectTimer);
     peer.connectTimer = setTimeout(() => {
       if (NET.peers[fp] !== peer || peer.pc !== pc) return;
@@ -1858,9 +2017,18 @@
   function teardownMobilePeerPC(fp) {
     const cur = NET.peers[fp];
     if (!cur) return;
-    try { clearTimeout(cur.connectTimer); clearTimeout(cur.disconnectTimer); clearTimeout(cur.offerRetry); clearTimeout(cur.iceTimer); cur.dc && cur.dc.close(); cur.pc && cur.pc.close(); } catch (e) {}
+    try {
+      clearTimeout(cur.connectTimer);
+      clearTimeout(cur.disconnectTimer);
+      clearTimeout(cur.offerRetry);
+      clearTimeout(cur.iceTimer);
+      if (cur.dcPingTimer && typeof clearInterval === 'function') clearInterval(cur.dcPingTimer);
+      cur.dc && cur.dc.close();
+      cur.pc && cur.pc.close();
+    } catch (e) {}
     delete NET.peers[fp];
   }
+  NET.teardownPeerPC = teardownMobilePeerPC;
   function connectPeer(fp, options = {}) {
     if (!NET.isP2PAllowed(fp)) return;
     if (!NET.started || NET.paused || !NET.peerCodes[fp] || typeof RTCPeerConnection === 'undefined') return;
@@ -1891,7 +2059,8 @@
     }).catch(() => {});
   }
   NET.connectPeer = connectPeer;
-  function handleSignal(fp, data) {
+  const _sigChains = {};
+  async function processPeerSignal(fp, data) {
     if (!NET.isP2PAllowed(fp)) return;
     if (data.t === 'p2p-ready') {
       const cur = NET.peers[fp];
@@ -1908,36 +2077,108 @@
     let peer = ensurePeerConnection(fp), pc = peer.pc;
     if (data.t === 'ice' || data.t === 'ice-batch') {
       const candidates = data.t === 'ice-batch' && Array.isArray(data.c) ? data.c : [data.c];
-      candidates.filter(Boolean).forEach(candidate => {
-        if (pc.remoteDescription) pc.addIceCandidate(candidate).catch(() => {}); else peer.pendingIce.push(candidate);
-      });
+      for (const candidate of candidates) {
+        if (!candidate) continue;
+        if (pc.remoteDescription) await pc.addIceCandidate(candidate).catch(() => {});
+        else peer.pendingIce.push(candidate);
+      }
       return;
     }
     if (data.t === 'sdp') {
-      const polite = !isP2POfferer(fp);
+      // 幂等去重：重发的同 SDP offer 严禁拆毁正在建立的 PC 或清空 pendingIce，直接重发既有 answer
+      if (data.s && data.s.type === 'offer'
+        && pc.remoteDescription && pc.remoteDescription.sdp === data.s.sdp
+        && pc.localDescription && pc.localDescription.type === 'answer') {
+        await signalSend(fp, { t: 'sdp-a', s: pc.localDescription }).catch(() => {});
+        return;
+      }
+      const impolite = isP2POfferer(fp);
       const isIceRestart = !!data.iceRestart && pc.signalingState === 'stable';
-      if (!isIceRestart && (pc.remoteDescription || (pc.signalingState && pc.signalingState !== 'stable'))) {
-        if (pc.signalingState === 'have-local-offer' && !polite) return;
+      if (pc.signalingState === 'have-local-offer') {
+        // 确定性 glare 仲裁：impolite（NET.me.fp < from）忽略对端 offer；polite 就地 rollback 保留 PC 与 pendingIce
+        if (impolite) return;
+        clearTimeout(peer.offerRetry);
+        await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+      } else if (!isIceRestart && pc.signalingState && pc.signalingState !== 'stable') {
+        const savedIce = (peer.pendingIce || []).slice();
         teardownMobilePeerPC(fp);
         peer = ensurePeerConnection(fp);
         pc = peer.pc;
+        if (savedIce.length) peer.pendingIce.push(...savedIce);
       }
-      pc.setRemoteDescription(data.s)
-        .then(() => Promise.all(peer.pendingIce.splice(0).map(c => pc.addIceCandidate(c).catch(() => {}))))
-        .then(() => pc.createAnswer())
-        .then(answer => pc.setLocalDescription(answer))
-        .then(() => signalSend(fp, { t: 'sdp-a', s: pc.localDescription }))
-        .catch(() => {});
+      try {
+        await pc.setRemoteDescription(data.s);
+      } catch (err) {
+        // 对端重建了新 RTCPeerConnection（DTLS 指纹变更等）：仅此时重建 PC 并保留已缓冲的候选
+        if (!isIceRestart && pc.remoteDescription) {
+          const savedIce = (peer.pendingIce || []).slice();
+          teardownMobilePeerPC(fp);
+          peer = ensurePeerConnection(fp);
+          pc = peer.pc;
+          if (savedIce.length) peer.pendingIce.push(...savedIce);
+          await pc.setRemoteDescription(data.s);
+        } else {
+          throw err;
+        }
+      }
+      await Promise.all(peer.pendingIce.splice(0).map(c => pc.addIceCandidate(c).catch(() => {})));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await signalSend(fp, { t: 'sdp-a', s: pc.localDescription });
     } else if (data.t === 'sdp-a') {
       clearTimeout(peer.offerRetry);
       if (pc.signalingState !== 'have-local-offer') return;
-      pc.setRemoteDescription(data.s).then(() => Promise.all(peer.pendingIce.splice(0).map(c => pc.addIceCandidate(c).catch(() => {})))).catch(() => {});
+      await pc.setRemoteDescription(data.s);
+      await Promise.all(peer.pendingIce.splice(0).map(c => pc.addIceCandidate(c).catch(() => {})));
     }
   }
+  function handleSignal(fp, data, meta = null) {
+    if (!data || typeof data !== 'object') return;
+    // E2E 加密控制帧（SignalDO 离线可靠队列）：云端与本地联系人均可收发，严禁借此开启 allowP2P
+    if (data.t === 'ctl') {
+      const env = data.env;
+      if (!env || typeof env.iv !== 'string' || typeof env.ct !== 'string' || env.iv.length > 256 || env.ct.length > MAX_ENVELOPE_CHARS) return;
+      const sigId = (meta && meta.sigId) || data._sigId || null;
+      const currentApi = (meta && meta.api) || NET.api;
+      const wsId = (meta && meta.wsId) || null;
+      return decryptFrom(fp, env).then(async obj => {
+        if (!obj || typeof obj !== 'object') return;
+        obj._via = 'control';
+        const ctrlMeta = { viaControl: true, sigId, api: currentApi, wsId };
+        if (NET.hooks.onMessage) {
+          await Promise.resolve(NET.hooks.onMessage(fp, obj, ctrlMeta));
+        }
+        if (sigId && !ctrlMeta._acked) {
+          ctrlMeta._acked = true;
+          NET.ackSignal(sigId, wsId);
+        }
+      }).catch(() => {});
+    }
+    if (!NET.isP2PAllowed(fp)) return;
+    const prev = _sigChains[fp] || Promise.resolve();
+    const next = prev.then(() => processPeerSignal(fp, data)).catch(() => {});
+    _sigChains[fp] = next;
+    if (NET.peers[fp]) NET.peers[fp]._sigChain = next;
+    return next;
+  }
+  NET.handleSignal = handleSignal;
   async function sendEnvelope(fp, envelope) {
     const peer = NET.peers[fp];
     const pcHealthy = !peer || !peer.pc || (!['disconnected', 'failed', 'closed'].includes(peer.pc.iceConnectionState) && !['disconnected', 'failed', 'closed'].includes(peer.pc.connectionState));
-    if (peer && peer.dc && peer.dc.readyState === 'open' && pcHealthy) { await waitForDataChannelDrain(peer.dc); peer.dc.send(JSON.stringify(envelope)); return 'direct'; }
+    if (peer && peer.dc && peer.dc.readyState === 'open' && pcHealthy) {
+      try {
+        await waitForDataChannelDrain(peer.dc);
+        if (NET.peers[fp] === peer && peer.dc && peer.dc.readyState === 'open') {
+          peer.dc.send(JSON.stringify(envelope));
+          return 'direct';
+        }
+      } catch (err) {
+        // 半开 DataChannel 抛错：立刻拆毁异常 PC 并于同一次调用内无缝回退至加密中继
+        teardownMobilePeerPC(fp);
+        const relayOpen = !!(NET.relayWs && NET.relayWs.readyState === WebSocket.OPEN);
+        NET.hooks.onStatus && NET.hooks.onStatus(fp, relayOpen ? 'relay' : 'offline');
+      }
+    }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
     await ensureAuthReady();

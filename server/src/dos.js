@@ -187,6 +187,7 @@ function nickKey(nick) {
 const DEVICE_ID_RE = /^(win|android):[A-Za-z0-9][A-Za-z0-9._~-]{7,79}$/;
 const DEVICE_PLATFORMS = new Set(['windows', 'android']);
 const DEVICE_LIMITS = { windows: 2, android: 2 };
+const REVOKED_DEVICE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 天内禁止被踢设备静默回流
 
 function normalizeDeviceInput(deviceId, platform, deviceLabel) {
   const id = String(deviceId || '').trim();
@@ -281,7 +282,7 @@ export class RegistryDO {
       if (sub === '/account' && request.method === 'GET') {
         const internal = requireInternalAdmin(request, this.env, sub, '/registry');
         if (internal) return internal;
-        return await this.account(url.searchParams.get('code'));
+        return await this.account(url.searchParams.get('code'), url.searchParams.getAll('deviceId'));
       }
       if (sub === '/nick-owner' && request.method === 'GET') {
         const internal = requireInternalAdmin(request, this.env, sub, '/registry');
@@ -361,21 +362,54 @@ export class RegistryDO {
     return user.devices;
   }
 
-  registerDevice(user, deviceId, platform, deviceLabel) {
+  pruneRevokedDevices(user, now = Date.now()) {
+    if (!user || !user.revokedDevices || typeof user.revokedDevices !== 'object' || Array.isArray(user.revokedDevices)) {
+      return {};
+    }
+    const cleaned = {};
+    for (const [id, ts] of Object.entries(user.revokedDevices)) {
+      const revokedAt = Number(ts);
+      if (DEVICE_ID_RE.test(id) && Number.isFinite(revokedAt) && now - revokedAt < REVOKED_DEVICE_TTL_MS) {
+        cleaned[id] = revokedAt;
+      }
+    }
+    user.revokedDevices = cleaned;
+    return cleaned;
+  }
+
+  isDeviceRevoked(user, deviceId, now = Date.now()) {
+    const id = String(deviceId || '').trim();
+    if (!id || !user || !user.revokedDevices || typeof user.revokedDevices !== 'object') return false;
+    const revokedAt = Number(user.revokedDevices[id]);
+    return Number.isFinite(revokedAt) && now - revokedAt < REVOKED_DEVICE_TTL_MS;
+  }
+
+  registerDevice(user, deviceId, platform, deviceLabel, { fromHeartbeat = false } = {}) {
+    const rawId = String(deviceId || '').trim();
+    const now = Date.now();
+    this.pruneRevokedDevices(user, now);
+    if (fromHeartbeat && rawId && this.isDeviceRevoked(user, rawId, now)) {
+      return { ok: false, error: 'device_revoked', status: 403 };
+    }
     const device = normalizeDeviceInput(deviceId, platform, deviceLabel);
     if (!device) return { ok: true, device: null };
     const devices = this.normalizeDevices(user);
-    const now = Date.now();
     const existing = devices.find(item => item.id === device.id);
     if (existing) {
       existing.platform = device.platform;
       existing.label = device.label;
       existing.lastSeen = now;
+      if (!fromHeartbeat && user.revokedDevices && Object.prototype.hasOwnProperty.call(user.revokedDevices, device.id)) {
+        delete user.revokedDevices[device.id];
+      }
       return { ok: true, device: existing };
     }
     const used = devices.filter(item => item.platform === device.platform).length;
     if (used >= DEVICE_LIMITS[device.platform]) {
       return { ok: false, error: `${device.platform} device limit reached`, limit: DEVICE_LIMITS[device.platform] };
+    }
+    if (!fromHeartbeat && user.revokedDevices && Object.prototype.hasOwnProperty.call(user.revokedDevices, device.id)) {
+      delete user.revokedDevices[device.id];
     }
     const created = { ...device, createdAt: now, lastSeen: now };
     devices.push(created);
@@ -440,11 +474,27 @@ export class RegistryDO {
    * 内部回查：这个路由号在**这一台**上是否真实存在。NickIndex 自己答不了这个问题
    * （跨 DO 没有查询接缝），而「条目在、人没了」正是租约协议要自愈的那种失败（plan.md §14.4）。
    */
-  async account(code) {
+  async account(code, deviceIds = []) {
     const wanted = String(code || '').trim();
     const u = wanted ? await this.userByCode(wanted) : null;
     if (!u) return j({ ok: true, exists: false, code: wanted });
-    return j({ ok: true, exists: true, code: u.code, fp: u.fp, nick: u.nick || null, listed: !!u.listed, lastSeen: Number(u.lastSeen) || 0, renumberedTo: u.renumberedTo || null });
+    const checkedDevices = (Array.isArray(deviceIds) ? deviceIds : [deviceIds])
+      .map(d => String(d || '').trim())
+      .filter(Boolean);
+    const now = Date.now();
+    const deviceRevoked = checkedDevices.some(dev => this.isDeviceRevoked(u, dev, now));
+    return j({
+      ok: true,
+      exists: true,
+      code: u.code,
+      fp: u.fp,
+      pub: u.pub || null,
+      nick: u.nick || null,
+      listed: !!u.listed,
+      lastSeen: Number(u.lastSeen) || 0,
+      renumberedTo: u.renumberedTo || null,
+      ...(checkedDevices.length ? { deviceRevoked } : {})
+    });
   }
 
   /**
@@ -819,12 +869,16 @@ export class RegistryDO {
     return j({ ok: true, code: u.code, listed: false });
   }
 
-  async heartbeat({ code, deviceId, platform, deviceLabel }) {
+  async heartbeat({ code, deviceId, platform, deviceLabel, _sessionDeviceId }) {
     const u = await this.userByCode(code);
     if (!u) return j({ ok: false, error: 'unknown code' }, 404);
     if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
-    const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel);
-    if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, limit: deviceResult.limit }, 409);
+    const checkDev = String(deviceId || _sessionDeviceId || '').trim();
+    if (checkDev && this.isDeviceRevoked(u, checkDev)) {
+      return j({ ok: false, error: 'device_revoked' }, 403);
+    }
+    const deviceResult = this.registerDevice(u, deviceId, platform, deviceLabel, { fromHeartbeat: true });
+    if (!deviceResult.ok) return j({ ok: false, error: deviceResult.error, ...(deviceResult.limit ? { limit: deviceResult.limit } : {}) }, deviceResult.status || 409);
     u.lastSeen = Date.now();
     await this.saveUser(u);
     return j({ ok: true, code: u.code, listed: u.listed, nick: u.nick, hasVc: !!u.vcHash, device: deviceResult.device, devices: this.safeDevices(u) });
@@ -861,8 +915,12 @@ export class RegistryDO {
     const index = devices.findIndex(item => item.id === id);
     if (index < 0) return j({ ok: false, error: 'device not found' }, 404);
     devices.splice(index, 1);
+    const now = Date.now();
+    this.pruneRevokedDevices(u, now);
+    u.revokedDevices = u.revokedDevices || {};
+    u.revokedDevices[id] = now;
     await this.saveUser(u);
-    return j({ ok: true, revoked: id, devices: this.safeDevices(u) });
+    return j({ ok: true, code: u.code, revoked: id, devices: this.safeDevices(u) });
   }
 
   /**
@@ -876,6 +934,10 @@ export class RegistryDO {
     if (!u) return j({ ok: false, error: 'unknown code' }, 404);
     if (u.renumberedTo) return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
     if (!u.pub || !u.pub.x25519) return j({ ok: false, error: 'account has no x25519 public key' }, 409);
+    const dev = deviceId ? String(deviceId).trim() : '';
+    if (dev && this.isDeviceRevoked(u, dev)) {
+      return j({ ok: false, error: 'device_revoked' }, 403);
+    }
 
     const now = Date.now();
     if (this.authChallenges.size >= 512) {
@@ -896,7 +958,7 @@ export class RegistryDO {
       challengeId,
       code: u.code,
       fp: u.fp,
-      deviceId: deviceId ? String(deviceId).trim() : '',
+      deviceId: dev,
       serverPrivJwk: privJwk,
       nonce,
       expiresAt: now + AUTH_CHALLENGE_TTL_MS
@@ -928,6 +990,9 @@ export class RegistryDO {
     }
     const u = await this.userByCode(targetCode);
     if (!u || !u.pub || !u.pub.x25519) return j({ ok: false, error: 'unknown code' }, 404);
+    if (dev && this.isDeviceRevoked(u, dev)) {
+      return j({ ok: false, error: 'device_revoked' }, 403);
+    }
     const shared = await deriveSharedKeyBytes(challenge.serverPrivJwk, u.pub.x25519);
     const expected = await computeAuthProof(shared, {
       challengeId: cid, code: u.code, deviceId: dev, nonce: challenge.nonce
@@ -1097,21 +1162,64 @@ export class RegistryDO {
 const WS_OPEN = 1;
 const WS_PING_MS = 20 * 1000;   // 服务端主动 ping；浏览器 WebSocket 自动回 pong，无需客户端改协议
 const WS_STALE_MS = 90 * 1000;  // 宽容 90s（4.5 个周期），防止移动端息屏/跨境抖动被误踢 stale
-const EPHEMERAL_SIGNAL_TYPES = new Set(['sdp', 'sdp-a', 'ice', 'ice-batch', 'p2p-ready']);
+const PEND_MAX_ITEMS = 120;
+const PEND_TTL_MS = 14 * 24 * 60 * 60 * 1000;        // 14 天未确认可靠控制信令过期
+const PEND_ACKED_TTL_MS = 7 * 24 * 60 * 60 * 1000;   // 至少 1 台设备 ACK 后保留 7 天以照顾离线兄弟设备
+const CTL_MAX_BYTES = 64 * 1024;
+const EPHEMERAL_SIGNAL_TYPES = new Set(['sdp', 'sdp-a', 'ice', 'ice-batch', 'p2p-ready', 'typing']);
 function isEphemeralSignal(data) {
   const t = typeof (data && data.t) === 'string' ? data.t : '';
   return t.startsWith('call-') || EPHEMERAL_SIGNAL_TYPES.has(t);
+}
+function generateSigId() {
+  return 'sig:' + Date.now().toString(36) + ':' + randomHex(4);
 }
 
 class RouterDO {
   constructor(state, env, name, keepOffline) {
     this.state = state; this.env = env; this.name = name; this.keepOffline = keepOffline;
-    // code|deviceId -> { ws, code, key, lastSeen, watching }（内存态；重启后由客户端重连重建）
+    // code|deviceId -> { ws, code, deviceId, key, lastSeen, watching, sentSigIds }（内存态；重启后由客户端重连重建）
     this.sockets = new Map();
     // targetCode -> Set<entry>（同分片实时在线态订阅表）
     this.watchers = new Map();
     this.rateBuckets = new Map();
+    this.pendingChains = new Map();
     this.wsPingTimer = null;
+  }
+  withPendingLock(code, fn) {
+    const key = String(code || '');
+    const prev = this.pendingChains.get(key) || Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(() => undefined, () => undefined);
+    this.pendingChains.set(key, tail);
+    tail.then(() => {
+      if (this.pendingChains.get(key) === tail) this.pendingChains.delete(key);
+    });
+    return run;
+  }
+  prunePendingList(arr, now = Date.now()) {
+    if (!Array.isArray(arr) || !arr.length) return [];
+    const kept = [];
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const ts = Number(item.ts || item.queuedAt) || 0;
+      if (ts > 0 && now - ts > PEND_TTL_MS) continue;
+      const ackedBy = Array.isArray(item.ackedBy) ? item.ackedBy : [];
+      if (ackedBy.length >= 1) {
+        const ackTs = Number(item.firstAckedAt || ts) || now;
+        if (now - ackTs > PEND_ACKED_TTL_MS) continue;
+      }
+      kept.push(item);
+    }
+    return kept.slice(-PEND_MAX_ITEMS);
+  }
+  wireEnvelope(item) {
+    const out = { from: item.from, data: item.data };
+    if (item._sigId) out._sigId = item._sigId;
+    if (item.fromDeviceId !== undefined) out.fromDeviceId = item.fromDeviceId;
+    const ts = Number(item.ts || item.queuedAt);
+    if (ts > 0) out.ts = ts;
+    return out;
   }
   isLive(entry) { return !!entry && !!entry.ws && entry.ws.readyState === WS_OPEN; }
   touch(entry) { if (entry) entry.lastSeen = Date.now(); }
@@ -1238,25 +1346,144 @@ class RouterDO {
     const targets = targetDeviceId
       ? [[this.socketKey(to, targetDeviceId), this.sockets.get(this.socketKey(to, targetDeviceId))]]
       : this.socketEntries(to).filter(([key]) => !sourceDeviceId || key !== this.socketKey(to, sourceDeviceId));
+    const sigId = envelope && typeof envelope._sigId === 'string' ? envelope._sigId : null;
+    const raw = JSON.stringify(envelope);
     let delivered = 0;
     for (const [, entry] of targets) {
       if (!this.isLive(entry)) continue;
-      try { entry.ws.send(JSON.stringify(envelope)); delivered++; } catch (e) { /* close event will remove stale socket */ }
+      const sentSet = entry.sentSigIds || (entry.ws && entry.ws._sentSigIds);
+      if (sigId && sentSet && sentSet.has(sigId)) continue;
+      try {
+        entry.ws.send(raw);
+        if (sigId) {
+          if (entry.sentSigIds) entry.sentSigIds.add(sigId);
+          else if (entry.ws) {
+            if (!entry.ws._sentSigIds) entry.ws._sentSigIds = new Set();
+            entry.ws._sentSigIds.add(sigId);
+          }
+        }
+        delivered++;
+      } catch (e) { /* close event will remove stale socket */ }
     }
     return { ok: true, delivered: delivered > 0, deliveredCount: delivered };
   }
   async stash(code, envelope) {
-    const key = 'pend:' + code;
-    const arr = (await this.state.storage.get(key)) || [];
-    // 仅给服务端路由元数据加排队时间，不改变客户端看到的 from/data 结构。
-    arr.push(Object.assign({}, envelope, { queuedAt: Date.now() }));
-    await this.state.storage.put(key, arr.slice(-200)); // 上限防滥用
+    return this.withPendingLock(code, async () => {
+      const key = 'pend:' + code;
+      const now = Date.now();
+      const raw = (await this.state.storage.get(key)) || [];
+      const arr = this.prunePendingList(raw, now);
+      const sigId = (envelope && typeof envelope._sigId === 'string' && envelope._sigId) ? envelope._sigId : generateSigId();
+      const ts = Number(envelope && (envelope.ts || envelope.queuedAt)) || now;
+      const record = {
+        _sigId: sigId,
+        from: envelope.from,
+        ...(envelope.fromDeviceId !== undefined ? { fromDeviceId: envelope.fromDeviceId } : {}),
+        ...(envelope.toDeviceId ? { toDeviceId: envelope.toDeviceId } : {}),
+        data: envelope.data,
+        ts,
+        queuedAt: Number(envelope && envelope.queuedAt) || ts,
+        ackedBy: Array.isArray(envelope && envelope.ackedBy) ? [...envelope.ackedBy] : []
+      };
+      arr.push(record);
+      await this.state.storage.put(key, arr.slice(-PEND_MAX_ITEMS));
+      return record;
+    });
   }
-  async flushPending(code) {
-    const key = 'pend:' + code;
-    const arr = (await this.state.storage.get(key)) || [];
-    if (arr.length) await this.state.storage.delete(key);
-    return arr;
+  async flushPending(code, targetSocket = null, deviceId = 'default') {
+    const devId = String(deviceId || '').trim() || 'default';
+    return this.withPendingLock(code, async () => {
+      const key = 'pend:' + code;
+      const raw = (await this.state.storage.get(key)) || [];
+      if (!Array.isArray(raw) || !raw.length) return [];
+      const now = Date.now();
+      const kept = this.prunePendingList(raw, now);
+      let mutated = kept.length !== raw.length;
+      const delivered = [];
+      const sentSet = targetSocket ? (targetSocket._sentSigIds || (targetSocket._sentSigIds = new Set())) : null;
+      for (const item of kept) {
+        if (!item || typeof item !== 'object') continue;
+        if (item.toDeviceId && item.toDeviceId !== devId) continue;
+        if (item.fromDeviceId && item.fromDeviceId === devId) continue;
+        const ackedBy = Array.isArray(item.ackedBy) ? item.ackedBy : [];
+        if (ackedBy.includes(devId)) continue;
+        if (sentSet && item._sigId && sentSet.has(item._sigId)) continue;
+        const wire = this.wireEnvelope(item);
+        if (targetSocket) {
+          if (targetSocket.readyState !== WS_OPEN) break;
+          try {
+            targetSocket.send(JSON.stringify(wire));
+            if (sentSet && item._sigId) sentSet.add(item._sigId);
+            item.sentAt = now;
+            mutated = true;
+            delivered.push(wire);
+          } catch (e) { /* close event will remove stale socket */ }
+        } else {
+          delivered.push(wire);
+        }
+      }
+      // 严禁在发送前/发送后立即销毁 pend:<code>；仅落盘过期裁剪与 sentAt，等待客户端显式 signal-ack。
+      if (mutated) {
+        if (kept.length) await this.state.storage.put(key, kept);
+        else await this.state.storage.delete(key);
+      }
+      return delivered;
+    });
+  }
+  async ackPending(code, deviceId, ids, { singleDevice = false } = {}) {
+    const devId = String(deviceId || '').trim() || 'default';
+    const idSet = new Set(
+      (Array.isArray(ids) ? ids : [])
+        .map(v => (typeof v === 'string' ? v.trim() : ''))
+        .filter(Boolean)
+        .slice(0, 200)
+    );
+    if (!idSet.size) return { ok: true, acked: 0 };
+    return this.withPendingLock(code, async () => {
+      const key = 'pend:' + code;
+      const raw = (await this.state.storage.get(key)) || [];
+      if (!Array.isArray(raw) || !raw.length) return { ok: true, acked: 0 };
+      const now = Date.now();
+      const pruned = this.prunePendingList(raw, now);
+      let acked = 0;
+      let mutated = pruned.length !== raw.length;
+      const remaining = [];
+      for (const item of pruned) {
+        if (!item || typeof item !== 'object') continue;
+        if (item._sigId && idSet.has(item._sigId)) {
+          const ackedBy = Array.isArray(item.ackedBy) ? item.ackedBy : [];
+          if (!ackedBy.includes(devId)) {
+            ackedBy.push(devId);
+            item.ackedBy = ackedBy;
+            if (!item.firstAckedAt) item.firstAckedAt = now;
+            acked++;
+            mutated = true;
+          }
+          const targetedToMe = item.toDeviceId && item.toDeviceId === devId;
+          if (singleDevice || targetedToMe) {
+            mutated = true;
+            continue;
+          }
+        }
+        remaining.push(item);
+      }
+      if (mutated) {
+        if (remaining.length) await this.state.storage.put(key, remaining);
+        else await this.state.storage.delete(key);
+      }
+      return { ok: true, acked, remaining: remaining.length };
+    });
+  }
+  kickDevice(code, deviceId, reason = 'device-revoked') {
+    const c = String(code || '').trim();
+    const dev = String(deviceId || '').trim();
+    if (!c || !dev) return { ok: false, kicked: 0 };
+    const key = this.socketKey(c, dev);
+    const entry = this.sockets.get(key);
+    if (!entry) return { ok: true, kicked: 0 };
+    this.cleanup(key, entry);
+    try { entry.ws.close(1008, reason); } catch (e) { /* 已断开 */ }
+    return { ok: true, kicked: 1 };
   }
   async resetAll() {
     const entries = await listAll(this.state.storage, '');
@@ -1275,11 +1502,12 @@ class RouterDO {
     let matched = 0, deleted = 0;
     for (const [key, value] of entries) {
       if (!Array.isArray(value)) continue;
-      const stale = value.filter(item => Number(item && item.queuedAt) > 0 && Number(item.queuedAt) < cutoff);
+      const itemTs = item => Number(item && (item.queuedAt || item.ts)) || 0;
+      const stale = value.filter(item => itemTs(item) > 0 && itemTs(item) < cutoff);
       if (!stale.length) continue;
       matched += stale.length;
       if (dryRun !== false) continue;
-      const keep = value.filter(item => !(Number(item && item.queuedAt) > 0 && Number(item.queuedAt) < cutoff));
+      const keep = value.filter(item => !(itemTs(item) > 0 && itemTs(item) < cutoff));
       if (keep.length) await this.state.storage.put(key, keep);
       else await this.state.storage.delete(key);
       deleted += stale.length;
@@ -1296,12 +1524,24 @@ class RouterDO {
   }
   async attachWebSocket(ws, { code, deviceId = '', clientIp = 'unknown', mux = false } = {}) {
     const dev = String(deviceId || '').trim();
+    const devId = dev || 'default';
     const key = this.socketKey(code, dev);
     const previous = this.sockets.get(key);
     const wasOnline = this.isCodeOnline(code);
     // /ws 已由 worker.js 的 requireSessionAuth 完成认证；同 code|deviceId 重连时直接干净顶替旧连接，
     // 避免半开旧连接造成 90s 409 自锁。
-    const entry = { ws, code: String(code), key, lastSeen: Date.now(), watching: new Set(), clientIp };
+    const sentSigIds = new Set();
+    ws._sentSigIds = sentSigIds;
+    const entry = {
+      ws,
+      code: String(code),
+      deviceId: devId,
+      key,
+      lastSeen: Date.now(),
+      watching: new Set(),
+      clientIp,
+      sentSigIds
+    };
     this.sockets.set(key, entry);
     if (previous) {
       this.unwatch(previous);
@@ -1327,6 +1567,17 @@ class RouterDO {
           this.handleWatch(entry, msg.codes);
           return;
         }
+        const isSignalAck = msg.t === 'signal-ack' || (msg.data && msg.data.t === 'signal-ack');
+        if (isSignalAck && this.keepOffline) {
+          const ackPayload = msg.t === 'signal-ack' ? msg : msg.data;
+          const ids = Array.isArray(ackPayload.ids)
+            ? ackPayload.ids
+            : (typeof ackPayload.id === 'string' ? [ackPayload.id] : []);
+          if (ids.length) {
+            this.ackPending(entry.code, entry.deviceId, ids, { singleDevice: !!ackPayload.singleDevice }).catch(() => {});
+          }
+          return;
+        }
       }
       if (raw.includes('"ping"') || raw.trim() === 'ping') {
         try {
@@ -1343,10 +1594,7 @@ class RouterDO {
     if (!wasOnline) this.notifyPresence(code, true);
     this.keepSocketsAlive();
     if (this.keepOffline) {
-      const pend = await this.flushPending(code);
-      for (const env2 of pend) {
-        try { ws.send(JSON.stringify(env2)); } catch (e) { /* ignore */ }
-      }
+      await this.flushPending(code, ws, devId);
     }
     const helloData = mux ? { t: 'hello', router: this.name, mux: true } : { t: 'hello', router: this.name };
     try { ws.send(JSON.stringify({ from: '__server__', data: helloData })); } catch (e) { /* ignore */ }
@@ -1360,6 +1608,16 @@ class RouterDO {
     try {
       if (sub === '/reset' && request.method === 'POST') return await this.resetAll();
       if (sub === '/prune' && request.method === 'POST') return await this.prune(await request.json());
+      if (sub === '/kick' && request.method === 'POST') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/' + this.name);
+        if (internal) return internal;
+        const body = await request.json();
+        const c = String(body && body.code || '').trim();
+        const dev = String(body && body.deviceId || '').trim();
+        const reason = String(body && body.reason || 'device-revoked').slice(0, 64);
+        if (!c || !DEVICE_ID_RE.test(dev)) return j({ ok: false, error: 'code and valid deviceId required' }, 400);
+        return j(this.kickDevice(c, dev, reason));
+      }
       if (sub === '/presence' && request.method === 'POST') {
         const body = await request.json();
         const rawCodes = Array.isArray(body && body.codes) ? body.codes : [];
@@ -1392,7 +1650,11 @@ class RouterDO {
         if (typeof to !== 'string' || to.length < 1 || to.length > 200 || typeof from !== 'string' || from.length > 200 || !data || typeof data !== 'object') return j({ ok: false, error: 'invalid to/from/data' }, 400);
         if (toDeviceId !== undefined && toDeviceId !== null && (typeof toDeviceId !== 'string' || !DEVICE_ID_RE.test(toDeviceId))) return j({ ok: false, error: 'invalid toDeviceId' }, 400);
         if (fromDeviceId !== undefined && fromDeviceId !== null && (typeof fromDeviceId !== 'string' || !DEVICE_ID_RE.test(fromDeviceId))) return j({ ok: false, error: 'invalid fromDeviceId' }, 400);
-        if (JSON.stringify(data).length > 128000) return j({ ok: false, error: 'signal envelope too large' }, 413);
+        const rawDataLen = JSON.stringify(data).length;
+        if (this.keepOffline && data.t === 'ctl' && rawDataLen > CTL_MAX_BYTES) {
+          return j({ ok: false, error: 'control signal envelope too large' }, 413);
+        }
+        if (rawDataLen > 128000) return j({ ok: false, error: 'signal envelope too large' }, 413);
         const sendRules = [
           [`ip:${clientAddress(request)}|send`, 600],
           [`from:${from}|send`, 360],
@@ -1402,10 +1664,24 @@ class RouterDO {
           const sendLimit = consumeRate(this.rateBuckets, key, limit);
           if (!sendLimit.ok) return rateLimited('/send', sendLimit.retryAfter);
         }
-        const r = await this.deliver(to, { from, fromDeviceId: fromDeviceId || null, data }, toDeviceId || null, fromDeviceId || null);
-        if (!r.delivered && this.keepOffline && !isEphemeralSignal(data)) {
-          await this.stash(to, { from, fromDeviceId: fromDeviceId || null, data });
+        if (this.keepOffline && !isEphemeralSignal(data)) {
+          const sigId = generateSigId();
+          const now = Date.now();
+          const record = await this.stash(to, {
+            _sigId: sigId,
+            from,
+            fromDeviceId: fromDeviceId || null,
+            ...(toDeviceId ? { toDeviceId } : {}),
+            data,
+            ts: now,
+            queuedAt: now,
+            ackedBy: []
+          });
+          const wire = this.wireEnvelope(record);
+          const r = await this.deliver(to, wire, toDeviceId || null, fromDeviceId || null);
+          return j({ ...r, stashed: true, sigId });
         }
+        const r = await this.deliver(to, { from, fromDeviceId: fromDeviceId || null, data }, toDeviceId || null, fromDeviceId || null);
         return j(r);
       }
       return j({ ok: false, error: 'unknown ' + this.name + ' endpoint', sub }, 404);
@@ -1431,10 +1707,19 @@ export class SignalDO extends RouterDO {
         const notifyLimit = consumeRate(this.rateBuckets, key, 30);
         if (!notifyLimit.ok) return rateLimited('/notify-add', notifyLimit.retryAfter);
       }
-      const envelope = { from: fromFp, data: { t: 'friend-add', from: { fp: fromFp, code: fromCode, nick: fromNick, pub: fromPub } } };
-      const r = await this.deliver(toCode, envelope);
-      if (!r.delivered) await this.stash(toCode, envelope);
-      return j({ ok: true, delivered: r.delivered });
+      const sigId = generateSigId();
+      const now = Date.now();
+      const record = await this.stash(toCode, {
+        _sigId: sigId,
+        from: fromFp,
+        data: { t: 'friend-add', from: { fp: fromFp, code: fromCode, nick: fromNick, pub: fromPub } },
+        ts: now,
+        queuedAt: now,
+        ackedBy: []
+      });
+      const wire = this.wireEnvelope(record);
+      const r = await this.deliver(toCode, wire);
+      return j({ ok: true, delivered: r.delivered, stashed: true, sigId });
     }
     return super.fetch(request);
   }

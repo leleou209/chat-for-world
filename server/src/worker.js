@@ -49,6 +49,20 @@ async function routeForRouter(kind, request, env) {
     if (auth.error) return { response: auth.error };
     const id = routingInstanceFor(target.code);
     if (id === null) return { error: 'invalid or unroutable code' };
+    if (!auth.skipped && env.REGISTRY) {
+      const checkDeviceIds = [...new Set([
+        String(url.searchParams.get('deviceId') || '').trim(),
+        String((auth.session && auth.session.deviceId) || '').trim()
+      ].filter(d => d && DEVICE_ID_RE.test(d)))];
+      if (checkDeviceIds.length) {
+        const qs = 'code=' + encodeURIComponent(target.code)
+          + checkDeviceIds.map(d => '&deviceId=' + encodeURIComponent(d)).join('');
+        const acc = await registryAsk(env, '/account?' + qs, target.code);
+        if (acc && acc.body && acc.body.ok && acc.body.exists && acc.body.deviceRevoked) {
+          return { response: json({ ok: false, error: 'device_revoked' }, 403) };
+        }
+      }
+    }
     const hasForgedMux = request.headers.has('x-cfw-internal-mux');
     if (target.code === code && !hasForgedMux) return { id };
     const rewritten = new URL(url.toString());
@@ -761,11 +775,13 @@ async function routeRegistryRequest(request, env) {
   if (target.expired) return expiredAliasResponse(code);
   if (target.error) return json({ ok: false, error: target.error }, 503);
   const isAuthHandshake = sub === '/auth/challenge' || sub === '/auth/verify';
+  let auth = null;
   if (!isAuthHandshake) {
-    const auth = await requireSessionAuth(request, env, { expectCode: target.code });
+    auth = await requireSessionAuth(request, env, { expectCode: target.code });
     if (auth.error) return auth.error;
   }
   let outgoing = request;
+  let parsedBody = null;
   if (request.method === 'GET') {
     if (target.code !== code) {
       code = target.code;
@@ -775,17 +791,77 @@ async function routeRegistryRequest(request, env) {
     }
   } else {
     // raw 已经被读走，即使不需要改写 code 也必须用原文重建，否则 DO 收到的是空请求。
-    const body = JSON.parse(raw);
+    parsedBody = JSON.parse(raw);
     if (target.code !== code) {
       code = target.code;
-      body.code = code;
-      raw = JSON.stringify(body);
+      parsedBody.code = code;
+      raw = JSON.stringify(parsedBody);
+    }
+    if (sub === '/heartbeat' && auth && !auth.skipped && auth.session && auth.session.deviceId && !parsedBody._sessionDeviceId) {
+      parsedBody._sessionDeviceId = auth.session.deviceId;
+      raw = JSON.stringify(parsedBody);
     }
     outgoing = rebuildRequest(request, raw);
   }
   const upstream = await forwardRegistry(env, code, outgoing, raw, request.method);
+  if (sub === '/devices/revoke' && request.method === 'POST' && upstream.status === 200) {
+    const text = await upstream.text();
+    let revokeData = null;
+    try { revokeData = JSON.parse(text); } catch { /* 非 JSON 原样回传 */ }
+    if (revokeData && revokeData.ok === true) {
+      const kickCode = String(revokeData.code || code || '').trim();
+      const kickDeviceId = String(revokeData.revoked || (parsedBody && parsedBody.deviceId) || '').trim();
+      if (kickCode && kickDeviceId) {
+        await kickDeviceOnRouters(env, kickCode, kickDeviceId, 'device-revoked');
+      }
+    }
+    const rebuilt = new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
+    if (target.renumbered) return annotateChanged(rebuilt, target.previousCode);
+    return rebuilt;
+  }
   if (target.renumbered) return annotateChanged(upstream, target.previousCode);
   return upstream;
+}
+
+async function kickDeviceOnRouters(env, code, deviceId, reason = 'device-revoked') {
+  const shardId = routingInstanceFor(code);
+  if (!shardId) return;
+  const payload = { code, deviceId, reason };
+  const kickOne = async (kind, ns) => {
+    if (!ns) return;
+    try {
+      const forwarded = await maybeForwardClusterDelivery(env, {
+        kind,
+        subPath: '/kick',
+        targetCode: code,
+        payload
+      });
+      if (forwarded) return;
+      await ns.get(ns.idFromName(shardId)).fetch(new Request(`https://internal/${kind}/kick`, {
+        method: 'POST',
+        headers: internalHeaders(env),
+        body: JSON.stringify(payload)
+      }));
+    } catch { /* best-effort kick */ }
+  };
+  await Promise.all([kickOne('signal', env.SIGNAL), kickOne('relay', env.RELAY)]);
+}
+
+async function pubMatchesFingerprint(pub, expectedFp) {
+  const x = typeof (pub && pub.x25519) === 'string' ? pub.x25519.trim() : '';
+  const target = String(expectedFp || '').trim().toUpperCase();
+  if (!x || !target) return false;
+  const formatFp = buf => [...new Uint8Array(buf)].slice(0, 8).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
+  try {
+    const norm = x.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = norm + '='.repeat((4 - (norm.length % 4)) % 4);
+    const bin = atob(padded);
+    const rawBytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) rawBytes[i] = bin.charCodeAt(i);
+    if (formatFp(await crypto.subtle.digest('SHA-256', rawBytes)) === target) return true;
+  } catch { /* ignore non-base64url */ }
+  if (formatFp(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(x))) === target) return true;
+  return false;
 }
 
 async function forwardRegistry(env, code, request, raw, method) {
@@ -1419,14 +1495,14 @@ function createMuxVirtualSockets(physicalWs) {
       return;
     }
     if (msg && typeof msg === 'object') {
+      if (msg.t === 'signal-ack' || (msg.data && msg.data.t === 'signal-ack') || msg._ch === 'signal') {
+        relayWs._emit('pong', { data: '' });
+        signalWs._emit('message', ev);
+        return;
+      }
       if (msg.t === 'watch' || msg._ch === 'relay') {
         signalWs._emit('pong', { data: '' });
         relayWs._emit('message', ev);
-        return;
-      }
-      if (msg._ch === 'signal') {
-        relayWs._emit('pong', { data: '' });
-        signalWs._emit('message', ev);
         return;
       }
     }
@@ -1680,7 +1756,28 @@ export default {
       if (target.error) return json({ ok: false, error: target.error }, 503);
       const targetShard = routingInstanceFor(target.code);
       if (targetShard === null) return json({ ok: false, error: 'verified code is not routable' }, 502);
-      const notifyPayload = { fromFp: body.fromFp, fromCode: body.fromCode, fromNick: body.fromNick, fromPub: body.fromPub, toCode: target.code };
+      let fromFp = body.fromFp;
+      let fromCode = body.fromCode;
+      let fromNick = body.fromNick;
+      let fromPub = body.fromPub;
+      if (notifyAuth.session && notifyAuth.session.code) {
+        fromCode = notifyAuth.session.code;
+        fromFp = notifyAuth.session.fp || body.fromFp;
+        if (vj.fp && vj.fp === fromFp) return json({ ok: false, error: 'cannot add self' }, 400);
+        const caller = await registryAsk(env, '/account?code=' + encodeURIComponent(fromCode), fromCode);
+        const callerRecord = caller && caller.body && caller.body.ok && caller.body.exists ? caller.body : null;
+        if (callerRecord && callerRecord.pub && callerRecord.pub.x25519) {
+          fromPub = callerRecord.pub;
+        } else if (body.fromPub && await pubMatchesFingerprint(body.fromPub, fromFp)) {
+          fromPub = body.fromPub;
+        } else {
+          fromPub = null;
+        }
+        if (!fromNick && callerRecord && callerRecord.nick) {
+          fromNick = callerRecord.nick;
+        }
+      }
+      const notifyPayload = { fromFp, fromCode, fromNick, fromPub, toCode: target.code };
       const forwardedNotify = await maybeForwardClusterDelivery(env, {
         kind: 'signal',
         subPath: '/notify-add',
@@ -1961,6 +2058,9 @@ export default {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
     if (/\/admin-accounts$/.test(path)) {
+      return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+    if (/\/kick$/.test(path)) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
 

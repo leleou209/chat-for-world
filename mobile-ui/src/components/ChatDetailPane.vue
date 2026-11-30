@@ -82,6 +82,22 @@
       </div>
     </div>
 
+    <!-- 对方已解除好友关系提示条 -->
+    <div v-else-if="activeFriend && !activeFriend.group && activeFriend.removedByPeer" class="cfw-inline-action-strip muted-warn" data-testid="peer-removed-strip">
+      <span class="cfw-inline-strip-text">对方已解除好友关系 · 消息可能无法送达</span>
+      <div class="cfw-inline-strip-acts">
+        <button class="cfw-btn sm danger" type="button" data-action="remove-contact" :data-contact-id="activeFriend.id" @click="removePeerContact">移除联系人</button>
+      </div>
+    </div>
+
+    <!-- 双向好友握手等待对方确认提示条 -->
+    <div v-else-if="activeFriend && !activeFriend.group && activeFriend.friendState === 'pending_ack'" class="cfw-inline-action-strip warn" data-testid="friend-pending-ack-strip">
+      <span class="cfw-inline-strip-text">已向对方发送好友验证 · 对方上线后将自动完成双向同步</span>
+      <div class="cfw-inline-strip-acts">
+        <button class="cfw-btn sm primary" type="button" data-action="resend-friend-add" :data-contact-id="activeFriend.id" @click="resendFriendAdd">重新提醒</button>
+      </div>
+    </div>
+
     <!-- 双向同意转本地邀请条 -->
     <div v-else-if="activeFriend && !activeFriend.group && activeFriend.localInviteState === 'pending_in'" class="cfw-inline-action-strip info">
       <span class="cfw-inline-strip-text">对方邀请升级为本地 P2P 好友（同意后才互换本地昵称并开启直连）</span>
@@ -92,6 +108,10 @@
     </div>
     <div v-else-if="activeFriend && !activeFriend.group && activeFriend.localInviteState === 'pending_out'" class="cfw-inline-action-strip subtle">
       <span class="cfw-inline-strip-text">已发出本地 P2P 好友邀请 · 等待对方同意（同意前不会泄露本地昵称与直连信息）</span>
+      <div class="cfw-inline-strip-acts">
+        <button class="cfw-btn sm" type="button" data-action="cancel-local-promote" :data-contact-id="activeFriend.id" @click="cancelLocalPromote">撤回邀请</button>
+        <button class="cfw-btn sm primary" type="button" data-action="promote-to-local" :data-fp="activeFriend.fp" @click="resendLocalPromote">重发</button>
+      </div>
     </div>
 
     <!-- 会话内搜索条 -->
@@ -857,6 +877,23 @@ function acceptLocalPromote() {
 }
 function rejectLocalPromote() {
   if (activeFriend.value?.fp) eng()?.rejectMobileLocalPromote?.(activeFriend.value.fp);
+  bumpUI();
+}
+function cancelLocalPromote() {
+  if (activeFriend.value?.id) eng()?.cancelMobileLocalPromote?.(activeFriend.value.id);
+  bumpUI();
+}
+function resendLocalPromote() {
+  const f = activeFriend.value;
+  if (f) eng()?.promoteMobileFriendToLocal?.(f.fp || f.id);
+  bumpUI();
+}
+function resendFriendAdd() {
+  if (activeFriend.value?.id) eng()?.resendMobileFriendAdd?.(activeFriend.value.id);
+  bumpUI();
+}
+async function removePeerContact() {
+  if (activeFriend.value?.id) await eng()?.removeMobileContact?.(activeFriend.value.id);
   bumpUI();
 }
 function trustChangedKey() {

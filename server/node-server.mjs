@@ -445,10 +445,14 @@ server.on('upgrade', (req, socket, head) => {
       // 400/401/403 鉴权与身份参数拒收：保持协议 1008 close 语义以便浏览器/WebView 客户端精确识别 unauthorized/forbidden 并立刻清 token 重鉴权（且不发送 hello，避免触发退避清零）；
       // 429/501/503/5xx 等限流与服务不可用拒收：严禁写入 HTTP 101，直接回真实 HTTP 错误码，彻底阻断 101 -> onopen -> 250ms 重连风暴。
       if (status === 400 || status === 401 || status === 403) {
+        let reason = status === 401 ? 'unauthorized'
+          : (status === 403 ? 'forbidden' : 'rejected');
+        if (status === 403 && resp) {
+          const parsedErr = await resp.json().catch(() => null);
+          if (parsedErr && parsedErr.error === 'device_revoked') reason = 'device-revoked';
+        }
         const realWs = upgradeHttpToWebSocket(req, socket);
         if (realWs) {
-          const reason = status === 401 ? 'unauthorized'
-            : (status === 403 ? 'forbidden' : 'rejected');
           realWs.close(1008, reason);
         }
         return;

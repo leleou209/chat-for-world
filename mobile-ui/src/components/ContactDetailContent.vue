@@ -127,6 +127,31 @@
 
     <!-- 联系人人类可读摘要 + 折叠协议细节 -->
     <template v-else>
+      <!-- 对方已解除好友关系警示条 -->
+      <div v-if="contact.removedByPeer" class="cfw-inline-action-strip card-inline muted-warn" data-testid="peer-removed-strip">
+        <span class="cfw-inline-strip-text">对方已解除好友关系 · 消息可能无法送达</span>
+        <div class="cfw-inline-strip-acts">
+          <button class="cfw-btn sm danger" type="button" data-action="remove-contact" :data-contact-id="contact.id" @click="removeContact">移除联系人</button>
+        </div>
+      </div>
+
+      <!-- 双向好友握手等待对方确认状态条 -->
+      <div v-else-if="contact.friendState === 'pending_ack'" class="cfw-inline-action-strip card-inline warn" data-testid="friend-pending-ack-strip">
+        <span class="cfw-inline-strip-text">已向对方发送好友验证 · 对方上线后将自动完成双向同步</span>
+        <div class="cfw-inline-strip-acts">
+          <button class="cfw-btn sm primary" type="button" data-action="resend-friend-add" :data-contact-id="contact.id" @click="resendFriendAdd">重新提醒</button>
+        </div>
+      </div>
+
+      <!-- 本地 P2P 升级邀请等待对方同意状态条（随时可撤回或重发，绝不卡死） -->
+      <div v-if="!isLocal && !alreadyLocal && contact.localInviteState === 'pending_out'" class="cfw-inline-action-strip card-inline subtle" data-testid="local-promote-pending-strip">
+        <span class="cfw-inline-strip-text">等待对方同意转本地 · 同意前不会泄露本地昵称与直连信息</span>
+        <div class="cfw-inline-strip-acts">
+          <button class="cfw-btn sm" type="button" data-action="cancel-local-promote" :data-contact-id="contact.id" @click="cancelPromote">撤回邀请</button>
+          <button class="cfw-btn sm primary" type="button" data-action="promote-to-local" :data-fp="contact.fp" @click="promote">重发</button>
+        </div>
+      </div>
+
       <div class="cfw-info-list" style="margin-bottom:12px">
         <div class="cfw-info-row">
           <span>签名</span>
@@ -199,7 +224,7 @@
 import { computed } from 'vue';
 import { ChevronRight, MessageCircle, MoreHorizontal, Phone, ShieldCheck, Sparkles, UserPlus } from 'lucide-vue-next';
 import { CONTACT_ACTION_TIERS, CONTACT_DETAIL_TIERS } from '../config/uiSchema';
-import { avatarGradient, closeUiModal, eng, openUiModal, uiStore } from '../store';
+import { avatarGradient, bumpUI, closeUiModal, eng, openUiModal, uiStore } from '../store';
 
 const props = defineProps({
   contact: { type: Object, required: true },
@@ -262,6 +287,8 @@ const originServerLabel = computed(() => {
   return e ? `${e.friendlyServerLabel(raw)}${isLocal.value ? '（仅撮合 P2P 握手）' : ''}` : raw;
 });
 const relationStatusText = computed(() => {
+  if (props.contact.removedByPeer) return '对方已解除好友关系';
+  if (props.contact.friendState === 'pending_ack') return '等待对方确认好友验证';
   if (alreadyLocal.value || isLocal.value) return '双向本地 P2P 关系（原云端记录保留）';
   if (props.contact.localInviteState === 'pending_in') return '对方已邀请升级本地 P2P（待你确认）';
   if (props.contact.localInviteState === 'pending_out') return '已发出本地邀请（等待对方同意）';
@@ -283,8 +310,17 @@ function openSpace() {
   }
   e.setPage('space');
 }
-function promote() { eng()?.promoteMobileFriendToLocal(props.contact.fp); }
-function acceptPromote() { eng()?.acceptMobileLocalPromote?.(props.contact.fp); }
+function promote() { eng()?.promoteMobileFriendToLocal?.(props.contact.fp || props.contact.id); bumpUI(); }
+function cancelPromote() { eng()?.cancelMobileLocalPromote?.(props.contact.id); bumpUI(); }
+function acceptPromote() { eng()?.acceptMobileLocalPromote?.(props.contact.fp); bumpUI(); }
+function resendFriendAdd() { eng()?.resendMobileFriendAdd?.(props.contact.id); bumpUI(); }
+async function removeContact() {
+  const id = props.contact.id;
+  await eng()?.removeMobileContact?.(id);
+  const stillThere = (eng()?.state?.friends || []).some(x => x && x.id === id);
+  if (!stillThere) closeUiModal();
+  bumpUI();
+}
 function openInLocal() { closeUiModal(); eng()?.openPromotedFriendInLocal(props.contact.fp); }
 function startVoiceCall() {
   const f = props.contact;

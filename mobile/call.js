@@ -143,12 +143,50 @@
     sendSignal: null,
     canCall: null,
     getIceConfig: null,
+    getMeFp: null,
     peerName: fp => fp,
     onToast: msg => console.log('[CFWCall]', msg),
     onCallLog: null,
     isMobile: true
   };
   let overlayEl = null;
+
+  function getLocalFp() {
+    try {
+      if (typeof hooks.getMeFp === 'function') {
+        const v = hooks.getMeFp();
+        if (v) return String(v);
+      }
+    } catch {}
+    try {
+      if (window.MobileNet && window.MobileNet.me && window.MobileNet.me.fp) {
+        return String(window.MobileNet.me.fp);
+      }
+    } catch {}
+    return '';
+  }
+
+  function sendReliableCallControl(fp, payload) {
+    if (!hooks.sendSignal || !fp || !payload) return;
+    // 最多发送 3 次（0ms、800ms、2000ms），避免瞬时丢包导致对方持续响铃 45s
+    const retryDelays = [800, 2000];
+    const trySend = attempt => {
+      if (!hooks.sendSignal) return;
+      Promise.resolve()
+        .then(() => hooks.sendSignal(fp, payload))
+        .then(res => {
+          if (res && res.delivered === false && attempt < retryDelays.length) {
+            setTimeout(() => trySend(attempt + 1), retryDelays[attempt]);
+          }
+        })
+        .catch(() => {
+          if (attempt < retryDelays.length) {
+            setTimeout(() => trySend(attempt + 1), retryDelays[attempt]);
+          }
+        });
+    };
+    trySend(0);
+  }
 
   function fmtDur(sec) {
     return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
@@ -363,7 +401,7 @@
     try { window.CfwNative && window.CfwNative.setCallActive && window.CfwNative.setCallActive(false); } catch {}
     try { window.CfwNative && window.CfwNative.cancelNotification && window.CfwNative.cancelNotification('call'); } catch {}
     if (notifyPeer && hooks.sendSignal) {
-      hooks.sendSignal(finished.fp, { t: 'call-hangup', callId: finished.callId, reason: outcome || 'ended' }).catch(() => {});
+      sendReliableCallControl(finished.fp, { t: 'call-hangup', callId: finished.callId, reason: outcome || 'ended' });
     }
     try { if (finished.localStream) finished.localStream.getTracks().forEach(t => t.stop()); } catch {}
     try { if (finished.pc) finished.pc.close(); } catch {}
@@ -539,12 +577,12 @@
             const curCs = pc.connectionState, curIcs = pc.iceConnectionState;
             if (curCs !== 'connected' && curIcs !== 'connected' && curIcs !== 'completed') {
               hooks.onToast('通话连接已中断');
-              cleanup('disconnected', false);
+              cleanup('disconnected', true);
             }
           }, 15000);
         }
       } else if (cs === 'failed' || cs === 'closed' || ics === 'failed' || ics === 'closed') {
-        cleanup('disconnected', false);
+        cleanup('disconnected', true);
       }
     };
     pc.onconnectionstatechange = handleConnChange;
@@ -606,12 +644,25 @@
     armConnectingTimer(state.callId);
     renderUI();
     try {
-      state.localStream = await acquireMedia(state.mode, state.facingMode, state.presetKey);
+      const hasLiveReusable = state.localStream
+        && state.localStream.getAudioTracks().some(t => t.readyState === 'live')
+        && (state.mode !== 'video' || state.localStream.getVideoTracks().some(t => t.readyState === 'live'));
+      if (!hasLiveReusable) {
+        if (state.localStream) {
+          try { state.localStream.getTracks().forEach(t => t.stop()); } catch {}
+        }
+        state.localStream = await acquireMedia(state.mode, state.facingMode, state.presetKey);
+      }
       const pc = createCallPC(state.fp, state.callId);
       state.localStream.getTracks().forEach(t => pc.addTrack(t, state.localStream));
       applyCodecPreferences(pc);
       await applySenderQuality(pc, state.presetKey || 'hd', false);
-      await hooks.sendSignal(state.fp, { t: 'call-accept', callId: state.callId, mode: state.mode });
+      const acceptRes = await hooks.sendSignal(state.fp, { t: 'call-accept', callId: state.callId, mode: state.mode });
+      if (acceptRes && acceptRes.delivered === false) {
+        hooks.onToast('对方已离线，无法建立通话');
+        cleanup('offline', false);
+        return;
+      }
       renderUI();
     } catch (err) {
       hooks.onToast('接听失败：' + (err && err.message || err));
@@ -676,7 +727,7 @@
     if (!state) return;
     if (act === 'accept-video') return acceptIncoming(state.mode);
     if (act === 'accept-audio') return acceptIncoming('audio');
-    if (act === 'reject') { hooks.sendSignal(state.fp, { t: 'call-reject', callId: state.callId }).catch(() => {}); return cleanup('rejected', false); }
+    if (act === 'reject') { sendReliableCallControl(state.fp, { t: 'call-reject', callId: state.callId }); return cleanup('rejected', false); }
     if (act === 'hangup') return cleanup(state.phase === 'active' ? 'completed' : 'cancelled', true);
     if (act === 'mute') {
       state.muted = !state.muted;
@@ -704,9 +755,44 @@
   async function onSignal(fp, d) {
     if (!d || !d.t) return;
     if (d.t === 'call-invite') {
-      if (d.ts && Number.isFinite(Number(d.ts)) && Date.now() - Number(d.ts) > 30000) return;
-      if (state) { hooks.sendSignal(fp, { t: 'call-reject', callId: d.callId, reason: 'busy' }).catch(() => {}); return; }
       const mode = d.mode === 'video' ? 'video' : 'audio';
+      if (state) {
+        if (state.fp === fp && state.callId === d.callId) return;
+        // 双向同时呼叫 glare 确定性仲裁：me.fp < peerFp 保留呼出，另一方自动切换接听来电
+        if (state.fp === fp && state.dir === 'out' && state.phase === 'ringing') {
+          const meFp = getLocalFp();
+          if (meFp && meFp < String(fp)) return;
+          const prev = state;
+          stopRing(prev);
+          if (prev.timer) clearInterval(prev.timer);
+          if (prev.statsTimer) clearInterval(prev.statsTimer);
+          if (prev.connectingTimer) clearTimeout(prev.connectingTimer);
+          if (prev.disconnectTimer) clearTimeout(prev.disconnectTimer);
+          if (prev.iceBatchTimer) clearTimeout(prev.iceBatchTimer);
+          try { if (prev.pc) prev.pc.close(); } catch {}
+          let reusableStream = null;
+          if (prev.localStream && (mode === 'audio' || prev.mode === 'video')) {
+            if (mode === 'audio' && prev.mode === 'video') {
+              prev.localStream.getVideoTracks().forEach(t => { try { t.stop(); } catch {} prev.localStream.removeTrack(t); });
+            }
+            reusableStream = prev.localStream;
+          } else if (prev.localStream) {
+            try { prev.localStream.getTracks().forEach(t => t.stop()); } catch {}
+          }
+          const peerName = hooks.peerName(fp);
+          state = {
+            callId: d.callId, fp, peerName, mode, dir: 'in', phase: 'ringing',
+            pc: null, localStream: reusableStream, remoteStream: null, muted: false, camOff: false, speakerOn: mode === 'video', facingMode: prev.facingMode || 'user',
+            presetKey: prev.presetKey || getSavedPresetKey(), throttled: false,
+            startedAt: null, timer: null, statsTimer: null, connectingTimer: null, disconnectTimer: null, iceBatchTimer: null, outIceQueue: [],
+            pendingIce: [], stopRing: null, ringTimer: null
+          };
+          acceptIncoming(mode);
+          return;
+        }
+        sendReliableCallControl(fp, { t: 'call-reject', callId: d.callId, reason: 'busy' });
+        return;
+      }
       const peerName = hooks.peerName(fp);
       state = {
         callId: d.callId, fp, peerName, mode, dir: 'in', phase: 'ringing',
@@ -757,24 +843,39 @@
         await applySenderQuality(pc, state.presetKey || 'hd', false);
         const offer = enhanceSdpForAntiLoss(await pc.createOffer());
         await pc.setLocalDescription(offer);
-        await hooks.sendSignal(fp, { t: 'call-offer', callId: state.callId, sdp: pc.localDescription });
+        const offerRes = await hooks.sendSignal(fp, { t: 'call-offer', callId: state.callId, sdp: pc.localDescription });
+        if (offerRes && offerRes.delivered === false) {
+          hooks.onToast('对方已离线，媒体连接失败');
+          cleanup('offline', false);
+          return;
+        }
       } catch { hooks.onToast('建立媒体连接失败'); cleanup('failed', true); }
       return;
     }
     if (d.t === 'call-offer' && state.pc) {
       try {
         if (state.pc.signalingState === 'have-local-offer') {
+          // 确定性 polite/impolite 仲裁（me.fp < peerFp 为 impolite），杜绝双向 iceRestart 双重 rollback
+          const meFp = getLocalFp();
+          const impolite = !!meFp && meFp < String(fp);
+          if (impolite) return;
           await state.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
         }
         await state.pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
         await flushPendingIce();
         const answer = enhanceSdpForAntiLoss(await state.pc.createAnswer());
         await state.pc.setLocalDescription(answer);
-        await hooks.sendSignal(fp, { t: 'call-answer', callId: state.callId, sdp: state.pc.localDescription });
+        const ansRes = await hooks.sendSignal(fp, { t: 'call-answer', callId: state.callId, sdp: state.pc.localDescription });
+        if (ansRes && ansRes.delivered === false && !d.iceRestart) {
+          hooks.onToast('对方已离线，媒体应答失败');
+          cleanup('offline', false);
+          return;
+        }
       } catch { if (!d.iceRestart) { hooks.onToast('媒体应答失败'); cleanup('failed', true); } }
       return;
     }
     if (d.t === 'call-answer' && state.pc) {
+      if (state.pc.signalingState !== 'have-local-offer') return;
       try { await state.pc.setRemoteDescription(new RTCSessionDescription(d.sdp)); await flushPendingIce(); } catch {}
       return;
     }

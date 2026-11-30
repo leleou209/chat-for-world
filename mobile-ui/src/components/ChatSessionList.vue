@@ -79,6 +79,8 @@
               <span class="cfw-row-title-wrap">
                 <span class="cfw-row-title cfw-ellipsis">{{ displayName(f) }}</span>
                 <span v-if="f.group" class="cfw-pill-tag neutral">群</span>
+                <span v-else-if="f.friendState === 'pending_ack'" class="cfw-pill-tag pending">待对方确认</span>
+                <span v-else-if="f.removedByPeer" class="cfw-pill-tag removed">已解除</span>
               </span>
               <span class="cfw-row-time">{{ sessionOf(f.id).time || '' }}</span>
             </div>

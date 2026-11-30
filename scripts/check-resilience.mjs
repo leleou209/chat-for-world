@@ -194,7 +194,7 @@ await check('static:cloud-workspace-zero-p2p-and-friend-add-isolation', () => {
   const mobApp = read('mobile/app.js');
   assert.ok(!deskApp.includes('const allow=isLocal||!!f.selfDevice||inLocal'), 'desktop cloud workspace must NOT enable P2P via inLocal');
   assert.ok(!mobApp.includes('const allow=isLocal||!!f.selfDevice||inLocal'), 'mobile cloud workspace must NOT enable P2P via inLocal');
-  const fnMatch = deskApp.match(/function netOnFriendAdd\(fp,from\)\{[\s\S]*?\n\}/);
+  const fnMatch = deskApp.match(/function netOnFriendAdd\([^)]*\)\{[\s\S]*?\n\}/);
   assert.ok(fnMatch && fnMatch[0].includes("targetWs.kind!=='cloud'"), 'desktop netOnFriendAdd must strictly target a cloud workspace');
 });
 

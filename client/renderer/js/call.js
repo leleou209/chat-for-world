@@ -97,11 +97,49 @@
     sendSignal: null,
     canCall: null,
     getIceConfig: null,
+    getMyFp: null,
     peerName: fp => fp,
     onToast: msg => console.log('[CFWCall]', msg),
     onCallLog: null,
     isMobile: false
   };
+
+  function myFp() {
+    try {
+      if (typeof hooks.getMyFp === 'function') return String(hooks.getMyFp() || '');
+      if (window.NET && window.NET.me && window.NET.me.fp) return String(window.NET.me.fp);
+    } catch {}
+    return '';
+  }
+
+  // 确定性冲突仲裁（me.fp < peerFp 为胜出/impolite 方；自有设备按 deviceId 字典序）
+  function isTieBreakerWinner(peerFp) {
+    const meId = myFp();
+    const peerId = String(peerFp || '');
+    if (peerId.startsWith('self:')) {
+      const myDev = (window.NET && window.NET.me && window.NET.me.deviceId) ? String(window.NET.me.deviceId) : '';
+      if (myDev) return myDev < peerId.slice(5);
+    }
+    if (meId && peerId && meId !== peerId) return meId < peerId;
+    return false;
+  }
+
+  function sendSignalWithRetries(fp, payload, delays = [0, 800, 2000]) {
+    if (!hooks.sendSignal || !fp || !payload) return;
+    let delivered = false;
+    delays.forEach(delay => {
+      const attempt = () => {
+        if (delivered || !hooks.sendSignal) return;
+        Promise.resolve(hooks.sendSignal(fp, payload))
+          .then(res => {
+            if (res && res.delivered === true) delivered = true;
+          })
+          .catch(() => {});
+      };
+      if (delay <= 0) attempt();
+      else setTimeout(attempt, delay);
+    });
+  }
 
   let overlayEl = null;
   let lastBarSig = '';
@@ -310,7 +348,7 @@
     state = null;
     if (finished.timer) clearInterval(finished.timer);
     if (notifyPeer && hooks.sendSignal) {
-      hooks.sendSignal(finished.fp, { t: 'call-hangup', callId: finished.callId, reason: outcome || 'ended' }).catch(() => {});
+      sendSignalWithRetries(finished.fp, { t: 'call-hangup', callId: finished.callId, reason: outcome || 'ended' }, [0, 800, 2000]);
     }
     try { if (finished.screenTrack) finished.screenTrack.stop(); } catch {}
     try { if (finished.localStream) finished.localStream.getTracks().forEach(t => t.stop()); } catch {}
@@ -426,10 +464,10 @@
           renderUI();
         }
       } else if (cs === 'failed' || cs === 'closed' || ics === 'failed' || ics === 'closed') {
-        cleanup('disconnected', false);
+        cleanup('disconnected', true);
       } else if (cs === 'disconnected' || ics === 'disconnected') {
         if (!state.disconnectTimer) {
-          if (state.dir === 'out') sendIceRestartOffer('disconnected');
+          if (isTieBreakerWinner(fp)) sendIceRestartOffer('disconnected');
           else setTimeout(() => {
             if (state && state.callId === callId && (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')) {
               sendIceRestartOffer('disconnected-callee');
@@ -438,7 +476,7 @@
           state.disconnectTimer = setTimeout(() => {
             if (!state || state.callId !== callId) return;
             if (['disconnected', 'failed', 'closed'].includes(pc.connectionState) || ['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
-              cleanup('disconnected', false);
+              cleanup('disconnected', true);
             }
           }, 15000);
         }
@@ -508,7 +546,12 @@
       state.localStream = await acquireMedia(useMode, state.facingMode);
       const pc = createCallPC(state.fp, state.callId);
       state.localStream.getTracks().forEach(t => pc.addTrack(t, state.localStream));
-      await hooks.sendSignal(state.fp, { t: 'call-accept', callId: state.callId, mode: useMode });
+      const res = await hooks.sendSignal(state.fp, { t: 'call-accept', callId: state.callId, mode: useMode });
+      if (res && res.delivered === false) {
+        hooks.onToast('对方已离线，无法接听通话');
+        cleanup('offline', false);
+        return;
+      }
       renderUI();
     } catch (err) {
       hooks.onToast('接听失败：' + (err && err.message || err));
@@ -521,7 +564,7 @@
     if (act === 'accept-video') return acceptIncoming(state.mode);
     if (act === 'accept-audio') return acceptIncoming('audio');
     if (act === 'reject') {
-      hooks.sendSignal(state.fp, { t: 'call-reject', callId: state.callId }).catch(() => {});
+      sendSignalWithRetries(state.fp, { t: 'call-reject', callId: state.callId }, [0, 800, 2000]);
       return cleanup('rejected', false);
     }
     if (act === 'hangup') return cleanup(state.phase === 'active' ? 'completed' : 'cancelled', true);
@@ -580,11 +623,31 @@
   async function onSignal(fp, d) {
     if (!d || !d.t) return;
     if (d.t === 'call-invite') {
-      if (d.ts && Number.isFinite(Number(d.ts)) && Date.now() - Number(d.ts) > 30000) {
-        return;
-      }
       if (state) {
-        hooks.sendSignal(fp, { t: 'call-reject', callId: d.callId, reason: 'busy' }).catch(() => {});
+        // 双方同时呼叫同一对端（call glare）：确定性仲裁 me.fp < peerFp 胜出；败方自动让出并无缝接听胜方来电
+        if (state.fp === fp && state.dir === 'out' && state.phase === 'ringing') {
+          if (isTieBreakerWinner(fp)) {
+            return;
+          }
+          const prevMode = state.mode;
+          const prevStream = state.localStream;
+          stopRing(state);
+          clearCallTimers(state);
+          try { if (prevStream) prevStream.getTracks().forEach(t => t.stop()); } catch {}
+          const inMode = d.mode === 'video' ? 'video' : 'audio';
+          const useMode = (prevMode === 'video' && inMode === 'video') ? 'video' : 'audio';
+          state = {
+            callId: d.callId, fp, peerName: hooks.peerName(fp), mode: inMode, dir: 'in', phase: 'ringing',
+            pc: null, localStream: null, remoteStream: null, screenTrack: null,
+            muted: false, camOff: false, facingMode: 'user', startedAt: null, timer: null, pendingIce: [],
+            connectingTimer: null, disconnectTimer: null, iceBatchQueue: [], iceBatchTimer: null,
+            stopRing: null, ringTimer: null
+          };
+          renderUI();
+          acceptIncoming(useMode);
+          return;
+        }
+        sendSignalWithRetries(fp, { t: 'call-reject', callId: d.callId, reason: 'busy' }, [0, 800, 2000]);
         return;
       }
       const mode = d.mode === 'video' ? 'video' : 'audio';
@@ -635,7 +698,12 @@
         applyDesktopMediaQuality(pc, false);
         const offer = enhanceSdpForAntiLoss(await pc.createOffer());
         await pc.setLocalDescription(offer);
-        await hooks.sendSignal(fp, { t: 'call-offer', callId: state.callId, sdp: pc.localDescription });
+        const res = await hooks.sendSignal(fp, { t: 'call-offer', callId: state.callId, sdp: pc.localDescription });
+        if (res && res.delivered === false) {
+          hooks.onToast('对方已离线，建立媒体连接失败');
+          cleanup('offline', false);
+          return;
+        }
       } catch (err) {
         hooks.onToast('建立媒体连接失败');
         cleanup('failed', true);
@@ -645,13 +713,23 @@
     if (d.t === 'call-offer' && state.pc) {
       try {
         if (state.pc.signalingState === 'have-local-offer') {
+          if (isTieBreakerWinner(fp)) {
+            return; // 确定性 iceRestart/offer glare 仲裁：impolite 方保留己方 offer
+          }
           await state.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
         }
         await state.pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
         await flushPendingIce();
         const answer = enhanceSdpForAntiLoss(await state.pc.createAnswer());
         await state.pc.setLocalDescription(answer);
-        await hooks.sendSignal(fp, { t: 'call-answer', callId: state.callId, sdp: state.pc.localDescription });
+        const res = await hooks.sendSignal(fp, { t: 'call-answer', callId: state.callId, sdp: state.pc.localDescription });
+        if (res && res.delivered === false) {
+          if (!d.iceRestart) {
+            hooks.onToast('对方已离线，媒体应答未送达');
+            cleanup('offline', false);
+          }
+          return;
+        }
       } catch (err) {
         if (!d.iceRestart) {
           hooks.onToast('媒体应答失败');
@@ -662,6 +740,7 @@
     }
     if (d.t === 'call-answer' && state.pc) {
       try {
+        if (state.pc.signalingState !== 'have-local-offer') return;
         await state.pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
         await flushPendingIce();
       } catch {}
