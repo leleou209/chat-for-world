@@ -256,8 +256,130 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// 延迟提交 WebSocket 桥接：先完成 worker.fetch 鉴权/限流/DO 绑定，再决定发送 HTTP 101 或真实 HTTP 错误码。
+// 期间缓存 RouterDO/mux 在 accept 阶段写入的早期帧（hello、离线暂存信令等），在 101 握手后按原序立刻刷出，零丢帧。
+class DeferredUpgradeWebSocket {
+  constructor() {
+    this._real = null;
+    this._readyState = 1;
+    this._closed = false;
+    this._listeners = new Map();
+    this._pendingOps = [];
+  }
+  get readyState() {
+    return this._real ? this._real.readyState : this._readyState;
+  }
+  set readyState(v) {
+    this._readyState = v;
+    if (this._real) this._real.readyState = v;
+  }
+  accept() {
+    if (this._real && typeof this._real.accept === 'function') this._real.accept();
+  }
+  addEventListener(type, fn) {
+    if (this._real) {
+      this._real.addEventListener(type, fn);
+      return;
+    }
+    if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+    this._listeners.get(type).add(fn);
+  }
+  removeEventListener(type, fn) {
+    if (this._real) {
+      this._real.removeEventListener(type, fn);
+      return;
+    }
+    if (this._listeners.has(type)) this._listeners.get(type).delete(fn);
+  }
+  _emitLocal(type, ev) {
+    const set = this._listeners.get(type);
+    if (!set) return;
+    for (const fn of [...set]) {
+      try { fn(ev); } catch {}
+    }
+  }
+  send(data) {
+    if (this._real) {
+      this._real.send(data);
+      return;
+    }
+    if (this._readyState !== 1 || this._closed) return;
+    this._pendingOps.push({ op: 'send', data });
+  }
+  ping(data = '') {
+    if (this._real) {
+      this._real.ping(data);
+      return;
+    }
+    if (this._readyState !== 1 || this._closed) return;
+    this._pendingOps.push({ op: 'ping', data });
+  }
+  close(code = 1000, reason = '') {
+    if (this._real) {
+      this._real.close(code, reason);
+      return;
+    }
+    if (this._closed || this._readyState >= 2) return;
+    this._readyState = 3;
+    this._closed = true;
+    this._pendingOps.push({ op: 'close', code, reason });
+    this._emitLocal('close', { code, reason });
+  }
+  attachReal(realWs) {
+    this._real = realWs;
+    for (const [type, set] of this._listeners.entries()) {
+      for (const fn of set) realWs.addEventListener(type, fn);
+    }
+    this._listeners.clear();
+    const ops = this._pendingOps.splice(0);
+    for (const item of ops) {
+      if (item.op === 'send') realWs.send(item.data);
+      else if (item.op === 'ping') realWs.ping(item.data);
+      else if (item.op === 'close') realWs.close(item.code, item.reason);
+    }
+  }
+  abortLocally(code = 1006, reason = 'upgrade aborted') {
+    if (this._real) {
+      this._real.close(code, reason);
+      return;
+    }
+    this._pendingOps.length = 0;
+    this._readyState = 3;
+    if (this._closed) return;
+    this._closed = true;
+    this._emitLocal('close', { code, reason });
+  }
+}
+
+function writeHttpUpgradeError(socket, status, headersObj = {}, bodyText = '') {
+  if (!socket || socket.destroyed) return;
+  const code = Number(status) || 500;
+  const reason = http.STATUS_CODES[code] || 'Error';
+  const bodyBuf = Buffer.from(String(bodyText || ''), 'utf8');
+  const lines = [`HTTP/1.1 ${code} ${reason}`];
+  const hasContentType = Object.keys(headersObj).some(k => k.toLowerCase() === 'content-type');
+  if (!hasContentType) lines.push('Content-Type: application/json; charset=utf-8');
+  for (const [k, v] of Object.entries(headersObj)) {
+    if (v === undefined || v === null) continue;
+    const lk = k.toLowerCase();
+    if (lk === 'connection' || lk === 'content-length' || lk === 'transfer-encoding') continue;
+    lines.push(`${k}: ${String(v).replace(/[\r\n]+/g, ' ')}`);
+  }
+  lines.push(`Content-Length: ${bodyBuf.length}`);
+  lines.push('Connection: close');
+  lines.push('', '');
+  try {
+    socket.write(Buffer.concat([Buffer.from(lines.join('\r\n'), 'utf8'), bodyBuf]));
+    socket.end();
+  } catch { /* ignore */ }
+  const t = setTimeout(() => {
+    try { if (!socket.destroyed) socket.destroy(); } catch {}
+  }, 500);
+  if (t.unref) t.unref();
+}
+
 // 真实 WebSocket 升级（/signal/ws、/relay/ws 与 /mux/ws）
-server.on('upgrade', (req, socket) => {
+server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => { /* 隔离对端异常断开，防止未捕获错误崩溃进程 */ });
   // http.Server 升级套接字默认 allowHalfOpen=true；关闭半开并在对端 FIN 时立刻释放，
   // 防止客户端无 WS Close 帧断开（移动切网/代理中断/socket.destroy）留下 90s 幽灵连接。
@@ -268,16 +390,14 @@ server.on('upgrade', (req, socket) => {
     && !url.pathname.startsWith('/relay/ws')
     && !url.pathname.startsWith('/mux/ws')
   ) {
-    socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-    socket.destroy();
+    writeHttpUpgradeError(socket, 404, {}, JSON.stringify({ ok: false, error: 'not found' }));
     return;
   }
-  const ws = upgradeHttpToWebSocket(req, socket);
-  if (!ws) return;
-  socket.on('end', () => {
-    try { if (!socket.destroyed) socket.destroy(); } catch {}
-  });
-  // 暂停可读侧，待异步鉴权与 DO 绑定完成后再恢复，避免回环/极速客户端在 onopen 立刻发帧时丢失首包
+  if (!req.headers['sec-websocket-key']) {
+    writeHttpUpgradeError(socket, 400, {}, JSON.stringify({ ok: false, error: 'missing sec-websocket-key' }));
+    return;
+  }
+  // 暂停可读侧，待异步鉴权、限流与 DO 绑定全部完成后再发送 101 并恢复读侧，避免误发 101 引发重连风暴或丢失首包
   try { socket.pause(); } catch {}
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
@@ -286,23 +406,66 @@ server.on('upgrade', (req, socket) => {
   headers.delete('x-cfw-internal-mux');
   headers.set('upgrade', 'websocket');
   headers.set('cf-connecting-ip', clientIp(req));
+
+  const ws = new DeferredUpgradeWebSocket();
+  let preUpgradeClosed = false;
+  const onPreClose = () => {
+    preUpgradeClosed = true;
+    ws.abortLocally(1006, 'client closed before upgrade');
+  };
+  socket.once('close', onPreClose);
+
   const store = { ws, consumed: false };
   upgradeStorage.run(store, async () => {
     try {
       const resp = await worker.fetch(new Request(url.toString(), { method: 'GET', headers }), env);
-      if (resp.status !== 101 || !store.consumed) {
-        const closeCode = resp.status === 429 || resp.status === 503
-          ? 1013
-          : (resp.status >= 500 ? 1011 : 1008);
-        const reason = resp.status === 401 ? 'unauthorized'
-          : (resp.status === 403 ? 'forbidden'
-          : (resp.status === 429 ? 'rate limited' : 'rejected'));
-        ws.close(closeCode, reason);
-      } else {
-        try { socket.resume(); } catch {}
+      socket.removeListener('close', onPreClose);
+      if (preUpgradeClosed || socket.destroyed) {
+        ws.abortLocally(1006, 'client closed before upgrade');
+        return;
       }
+      if (resp && resp.status === 101 && store.consumed) {
+        const realWs = upgradeHttpToWebSocket(req, socket);
+        if (!realWs) {
+          ws.abortLocally(1011, 'upgrade failed');
+          return;
+        }
+        socket.on('end', () => {
+          try { if (!socket.destroyed) socket.destroy(); } catch {}
+        });
+        ws.attachReal(realWs);
+        if (head && head.length > 0 && typeof realWs._onData === 'function') {
+          realWs._onData(head);
+        }
+        try { socket.resume(); } catch {}
+        return;
+      }
+      ws.abortLocally(1008, 'rejected');
+      const status = (resp && resp.status) || 500;
+      // 400/401/403 鉴权与身份参数拒收：保持协议 1008 close 语义以便浏览器/WebView 客户端精确识别 unauthorized/forbidden 并立刻清 token 重鉴权（且不发送 hello，避免触发退避清零）；
+      // 429/501/503/5xx 等限流与服务不可用拒收：严禁写入 HTTP 101，直接回真实 HTTP 错误码，彻底阻断 101 -> onopen -> 250ms 重连风暴。
+      if (status === 400 || status === 401 || status === 403) {
+        const realWs = upgradeHttpToWebSocket(req, socket);
+        if (realWs) {
+          const reason = status === 401 ? 'unauthorized'
+            : (status === 403 ? 'forbidden' : 'rejected');
+          realWs.close(1008, reason);
+        }
+        return;
+      }
+      const bodyText = resp ? await resp.text().catch(() => '') : JSON.stringify({ ok: false, error: 'rejected' });
+      const errHeaders = {};
+      if (resp && resp.headers) {
+        const ct = resp.headers.get('content-type');
+        const ra = resp.headers.get('retry-after');
+        if (ct) errHeaders['Content-Type'] = ct;
+        if (ra) errHeaders['Retry-After'] = ra;
+      }
+      writeHttpUpgradeError(socket, status, errHeaders, bodyText);
     } catch {
-      ws.close(1011, 'internal error');
+      socket.removeListener('close', onPreClose);
+      ws.abortLocally(1011, 'internal error');
+      writeHttpUpgradeError(socket, 500, {}, JSON.stringify({ ok: false, error: 'internal error' }));
     }
   });
 });

@@ -10,22 +10,30 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -48,15 +56,20 @@ import javax.net.ssl.SSLSocketFactory;
 public final class NativeWsClient {
     private static final String TAG = "CfwNative";
     private static final String WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    private static final String USER_AGENT = "ChatForWorld-Android-Native/0.1.176";
+    private static final String USER_AGENT = "ChatForWorld-Android-Native/0.1.178";
 
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int HANDSHAKE_TIMEOUT_MS = 15_000;
     private static final int READ_TIMEOUT_MS = 35_000;
+    private static final long WATCHDOG_TICK_MS = 3_000L;
     private static final long HEARTBEAT_INTERVAL_MS = 18_000L;
     private static final long HEARTBEAT_MIN_GAP_MS = 10_000L;
     private static final long IDLE_PING_MS = 15_000L;
     private static final long STALE_TIMEOUT_MS = 65_000L;
+    private static final long PROBE_TIMEOUT_MS = 9_000L;
+    private static final long WRITE_STALL_TIMEOUT_MS = 6_000L;
+    private static final int MAX_WRITE_QUEUE = 128;
+    private static final int MAX_CONNECT_ADDRESSES = 6;
 
     private static final int MAX_HEADER_BYTES = 16 * 1024;
     private static final int MAX_HEADER_LINES = 100;
@@ -117,6 +130,8 @@ public final class NativeWsClient {
     private final String connId;
     private final ParsedEndpoint endpoint;
     private final ReentrantLock writeLock = new ReentrantLock();
+    private final ExecutorService writeExecutor;
+    private final AtomicInteger pendingWrites = new AtomicInteger(0);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean closeSent = new AtomicBoolean(false);
     private final AtomicBoolean closeEmitted = new AtomicBoolean(false);
@@ -127,6 +142,8 @@ public final class NativeWsClient {
     private volatile boolean open = false;
     private volatile long lastActivityAt = 0L;
     private volatile long lastHeartbeatAt = 0L;
+    private volatile long probeDeadlineMs = 0L;
+    private volatile long activeWriteStartAt = 0L;
     private volatile ScheduledFuture<?> heartbeatFuture;
 
     public NativeWsClient(String connId, String url, Listener listener) {
@@ -137,6 +154,14 @@ public final class NativeWsClient {
         this.connId = connId;
         this.endpoint = parsed;
         this.listener = listener;
+        this.writeExecutor = new ThreadPoolExecutor(
+                1,
+                1,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(MAX_WRITE_QUEUE),
+                new DaemonThreadFactory("cfw-ws-write-" + connId + "-")
+        );
     }
 
     public static boolean isValidUrl(String url) {
@@ -236,36 +261,97 @@ public final class NativeWsClient {
         if (text == null || !open || closed.get()) return false;
         byte[] payload = text.getBytes(StandardCharsets.UTF_8);
         if (payload.length > MAX_OUTBOUND_BYTES) return false;
-        try {
-            writeFrame(OP_TEXT, payload);
-            return true;
-        } catch (IOException error) {
-            abort(1006, "write failed: " + safeErr(error));
-            return false;
-        }
+        return enqueueWrite(OP_TEXT, payload, "write");
     }
 
     public boolean sendPing() {
         if (!open || closed.get()) return false;
+        return enqueueWrite(OP_PING, new byte[0], "ping");
+    }
+
+    public boolean sendPong(byte[] payload) {
+        if (!open || closed.get()) return false;
+        return enqueueWrite(OP_PONG, payload == null ? new byte[0] : payload, "pong");
+    }
+
+    private boolean enqueueWrite(final int opcode, final byte[] payload, final String label) {
+        if (!open || closed.get()) return false;
+        long startedAt = activeWriteStartAt;
+        if (startedAt > 0L && (nowMs() - startedAt) > WRITE_STALL_TIMEOUT_MS) {
+            Log.w(TAG, "ws write stall detected on enqueue id=" + connId + " stalledMs=" + (nowMs() - startedAt));
+            abort(1006, label + " stalled");
+            return false;
+        }
+        if (pendingWrites.incrementAndGet() > MAX_WRITE_QUEUE) {
+            pendingWrites.decrementAndGet();
+            Log.w(TAG, "ws write queue overflow id=" + connId);
+            abort(1006, "write queue overflow");
+            return false;
+        }
         try {
-            writeFrame(OP_PING, new byte[0]);
+            writeExecutor.execute(() -> {
+                pendingWrites.decrementAndGet();
+                if (!open || closed.get()) return;
+                long writeStart = nowMs();
+                activeWriteStartAt = writeStart;
+                try {
+                    writeFrame(opcode, payload);
+                    long elapsed = nowMs() - writeStart;
+                    if (elapsed > WRITE_STALL_TIMEOUT_MS && !closed.get()) {
+                        Log.w(TAG, "ws write exceeded stall limit id=" + connId + " elapsedMs=" + elapsed);
+                        abort(1006, label + " stalled (" + elapsed + "ms)");
+                    }
+                } catch (IOException error) {
+                    abort(1006, label + " failed: " + safeErr(error));
+                } finally {
+                    activeWriteStartAt = 0L;
+                }
+            });
             return true;
-        } catch (IOException error) {
-            abort(1006, "ping failed: " + safeErr(error));
+        } catch (RejectedExecutionException rejected) {
+            pendingWrites.decrementAndGet();
+            if (!closed.get()) {
+                abort(1006, "write queue rejected");
+            }
             return false;
         }
     }
 
     public void sendHeartbeat() {
+        checkHeartbeat(HEARTBEAT_MIN_GAP_MS);
+    }
+
+    private void checkHeartbeat(long minGapMs) {
         if (!open || closed.get()) return;
         long now = nowMs();
-        long idleMs = now - lastActivityAt;
-        if (idleMs > STALE_TIMEOUT_MS) {
-            Log.i(TAG, "ws heartbeat stale id=" + connId + " idleMs=" + idleMs);
-            abort(1006, "heartbeat timeout");
+        long writeStart = activeWriteStartAt;
+        if (writeStart > 0L && (now - writeStart) > WRITE_STALL_TIMEOUT_MS) {
+            Log.w(TAG, "ws write stalled id=" + connId + " stalledMs=" + (now - writeStart));
+            abort(1006, "write stalled");
             return;
         }
-        if (now - lastHeartbeatAt < HEARTBEAT_MIN_GAP_MS) {
+        long idleMs = now - lastActivityAt;
+        long deadline = probeDeadlineMs;
+        if (deadline > 0L) {
+            if (now >= deadline) {
+                Log.i(TAG, "ws wakeup probe timeout id=" + connId + " idleMs=" + idleMs);
+                abort(1006, "heartbeat probe timeout");
+            }
+            return;
+        }
+        if (idleMs > STALE_TIMEOUT_MS) {
+            // Do not kill immediately after CPU suspend (PowerGenie / PEM): send probe and allow 9s window.
+            probeDeadlineMs = now + PROBE_TIMEOUT_MS;
+            lastHeartbeatAt = now;
+            Log.i(TAG, "ws wakeup probe started id=" + connId + " idleMs=" + idleMs);
+            boolean okPing = sendPing();
+            boolean okText = sendText("{\"t\":\"ping\"}");
+            if (!okPing && !okText && !closed.get()) {
+                abort(1006, "wakeup probe write failed");
+            }
+            return;
+        }
+        if (now - lastHeartbeatAt < minGapMs) {
             return;
         }
         lastHeartbeatAt = now;
@@ -286,6 +372,7 @@ public final class NativeWsClient {
         }
         open = false;
         cancelHeartbeat();
+        shutdownWriteExecutor();
         CLOSE_EXECUTOR.execute(() -> {
             try {
                 sendCloseFrameBestEffort(safeCode, safeReason, 250L);
@@ -304,6 +391,7 @@ public final class NativeWsClient {
         closed.set(true);
         open = false;
         cancelHeartbeat();
+        shutdownWriteExecutor();
         CLOSE_EXECUTOR.execute(() -> {
             try {
                 sendCloseFrameBestEffort(safeCode, safeReason, 0L);
@@ -319,16 +407,70 @@ public final class NativeWsClient {
         }
         open = false;
         cancelHeartbeat();
+        shutdownWriteExecutor();
         closeSocketQuietly();
         emitCloseOnce(code, reason == null ? "" : reason);
+    }
+
+    private Socket connectRawSocket() throws IOException {
+        InetAddress[] resolved = InetAddress.getAllByName(endpoint.host);
+        if (resolved == null || resolved.length == 0) {
+            throw new UnknownHostException(endpoint.host);
+        }
+        List<InetAddress> ordered = new ArrayList<>(resolved.length);
+        for (InetAddress addr : resolved) {
+            if (addr instanceof Inet4Address) {
+                ordered.add(addr);
+            }
+        }
+        for (InetAddress addr : resolved) {
+            if (!(addr instanceof Inet4Address)) {
+                ordered.add(addr);
+            }
+        }
+
+        int maxAttempts = Math.min(ordered.size(), MAX_CONNECT_ADDRESSES);
+        int perAddrTimeout = maxAttempts <= 1
+                ? CONNECT_TIMEOUT_MS
+                : Math.max(4_000, CONNECT_TIMEOUT_MS / Math.min(maxAttempts, 2));
+
+        IOException lastError = null;
+        for (int i = 0; i < maxAttempts; i++) {
+            if (closed.get()) return null;
+            InetAddress addr = ordered.get(i);
+            Socket candidate = new Socket();
+            // Store before connect() so detachAndClose() can immediately abort a hanging connect.
+            this.socket = candidate;
+            if (closed.get()) {
+                closeSocketQuietly();
+                return null;
+            }
+            try {
+                candidate.connect(new InetSocketAddress(addr, endpoint.port), perAddrTimeout);
+                return candidate;
+            } catch (IOException error) {
+                lastError = error;
+                try { candidate.close(); } catch (Exception ignored) {}
+                if (this.socket == candidate) {
+                    this.socket = null;
+                }
+                if (closed.get()) return null;
+                Log.i(TAG, "ws connect fallback id=" + connId + " addr=" + addr.getHostAddress()
+                        + " err=" + safeErr(error));
+            }
+        }
+        throw lastError != null ? lastError : new IOException("Connect failed for " + endpoint.host);
     }
 
     private void runConnection() {
         try {
             if (closed.get()) return;
 
-            Socket rawSocket = new Socket();
-            rawSocket.connect(new InetSocketAddress(endpoint.host, endpoint.port), CONNECT_TIMEOUT_MS);
+            Socket rawSocket = connectRawSocket();
+            if (rawSocket == null || closed.get()) {
+                closeSocketQuietly();
+                return;
+            }
             rawSocket.setTcpNoDelay(true);
             rawSocket.setKeepAlive(true);
             rawSocket.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
@@ -337,6 +479,12 @@ public final class NativeWsClient {
             if (endpoint.tls) {
                 SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
                 SSLSocket sslSocket = (SSLSocket) factory.createSocket(rawSocket, endpoint.host, endpoint.port, true);
+                // Store before startHandshake() so detachAndClose() can immediately abort a hanging TLS handshake.
+                this.socket = sslSocket;
+                if (closed.get()) {
+                    closeSocketQuietly();
+                    return;
+                }
                 SSLParameters params = sslSocket.getSSLParameters();
                 if (!isIpLiteral(endpoint.host)) {
                     params.setServerNames(Collections.singletonList(new SNIHostName(endpoint.host)));
@@ -359,7 +507,7 @@ public final class NativeWsClient {
             }
 
             if (closed.get()) {
-                try { activeSocket.close(); } catch (Exception ignored) {}
+                closeSocketQuietly();
                 return;
             }
 
@@ -378,6 +526,7 @@ public final class NativeWsClient {
             long now = nowMs();
             lastActivityAt = now;
             lastHeartbeatAt = now;
+            probeDeadlineMs = 0L;
             open = true;
 
             startHeartbeat();
@@ -392,6 +541,7 @@ public final class NativeWsClient {
             if (closed.compareAndSet(false, true)) {
                 open = false;
                 cancelHeartbeat();
+                shutdownWriteExecutor();
                 closeSocketQuietly();
                 String msg = safeErr(error);
                 if (l != null) {
@@ -404,6 +554,7 @@ public final class NativeWsClient {
         } finally {
             open = false;
             cancelHeartbeat();
+            shutdownWriteExecutor();
             closeSocketQuietly();
         }
     }
@@ -536,10 +687,23 @@ public final class NativeWsClient {
                 firstByte = in.read();
             } catch (SocketTimeoutException timeout) {
                 if (closed.get()) break;
-                long idleMs = nowMs() - lastActivityAt;
+                long now = nowMs();
+                long idleMs = now - lastActivityAt;
+                long deadline = probeDeadlineMs;
+                if (deadline > 0L) {
+                    if (now >= deadline) {
+                        abort(1006, "read probe timeout");
+                        break;
+                    }
+                    continue;
+                }
                 if (idleMs > STALE_TIMEOUT_MS) {
-                    abort(1006, "read timeout");
-                    break;
+                    probeDeadlineMs = now + PROBE_TIMEOUT_MS;
+                    lastHeartbeatAt = now;
+                    Log.i(TAG, "ws read wakeup probe id=" + connId + " idleMs=" + idleMs);
+                    sendPing();
+                    sendText("{\"t\":\"ping\"}");
+                    continue;
                 }
                 sendPing();
                 continue;
@@ -614,20 +778,21 @@ public final class NativeWsClient {
             }
 
             lastActivityAt = nowMs();
+            probeDeadlineMs = 0L;
 
             if (isControl) {
                 if (opcode == OP_CLOSE) {
                     handlePeerClose(payload);
                     break;
                 } else if (opcode == OP_PING) {
-                    try {
-                        writeFrame(OP_PONG, payload);
-                    } catch (IOException error) {
-                        abort(1006, "pong write failed: " + safeErr(error));
+                    if (!sendPong(payload) && !closed.get()) {
+                        abort(1006, "pong enqueue failed");
                         break;
                     }
+                    emitMessage("{\"t\":\"pong\",\"native\":true}");
                 } else if (opcode == OP_PONG) {
-                    // lastActivityAt already updated
+                    // Synchronize JS _cfwLastPongAt with live native RFC 6455 PONG activity.
+                    emitMessage("{\"t\":\"pong\",\"native\":true}");
                 } else {
                     protocolClose(1002, "unknown control opcode");
                     break;
@@ -690,6 +855,7 @@ public final class NativeWsClient {
         closed.set(true);
         open = false;
         cancelHeartbeat();
+        shutdownWriteExecutor();
         int echoCode = isValidWireCloseCode(code) ? code : 1000;
         sendCloseFrameBestEffort(echoCode, "", 250L);
         closeSocketQuietly();
@@ -700,6 +866,7 @@ public final class NativeWsClient {
         closed.set(true);
         open = false;
         cancelHeartbeat();
+        shutdownWriteExecutor();
         sendCloseFrameBestEffort(code, reason, 250L);
         closeSocketQuietly();
         emitCloseOnce(code, reason);
@@ -806,10 +973,10 @@ public final class NativeWsClient {
         cancelHeartbeat();
         heartbeatFuture = HEARTBEAT_SCHEDULER.scheduleAtFixedRate(() -> {
             try {
-                sendHeartbeat();
+                checkHeartbeat(HEARTBEAT_INTERVAL_MS);
             } catch (Exception ignored) {
             }
-        }, HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        }, WATCHDOG_TICK_MS, WATCHDOG_TICK_MS, TimeUnit.MILLISECONDS);
     }
 
     private void cancelHeartbeat() {
@@ -818,6 +985,14 @@ public final class NativeWsClient {
         if (f != null) {
             f.cancel(false);
         }
+    }
+
+    private void shutdownWriteExecutor() {
+        try {
+            writeExecutor.shutdownNow();
+        } catch (Exception ignored) {}
+        pendingWrites.set(0);
+        activeWriteStartAt = 0L;
     }
 
     private void closeSocketQuietly() {

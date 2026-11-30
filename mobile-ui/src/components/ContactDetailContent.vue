@@ -2,8 +2,9 @@
   <article v-if="contact" class="cfw-card detail-card cfw-contact-profile-card">
     <!-- Hero 摘要区 -->
     <div class="cfw-profile-hero-center">
-      <div class="cfw-avatar xl" :style="contact.whale ? {} : { background: avatarGradient(contact.id) }">
-        <img v-if="contact.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+      <div class="cfw-avatar xl" :style="((!contact.group && contact.space?.avatarImg) || contact.whale) ? {} : { background: avatarGradient(contact.id) }">
+        <img v-if="!contact.group && contact.space?.avatarImg" :src="contact.space.avatarImg" :alt="displayName" />
+        <img v-else-if="contact.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
         <span v-else>{{ initialOf(displayName) }}</span>
       </div>
       <h2 class="cfw-ellipsis cfw-profile-name">{{ displayName }}</h2>

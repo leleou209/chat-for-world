@@ -181,19 +181,24 @@
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#fbd3e9,#f9e2c8,#cfe2f3)"></span>
                   <span>暮色云霞</span>
                 </button>
-                <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'custom' }" type="button" @click="openMobileWallpaperPicker">
-                  <span class="cfw-style-swatch" style="background:linear-gradient(135deg,#38bdf8,#818cf8)"></span>
+                <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'custom' }" type="button" @click="onCustomWallpaperCardClick">
+                  <span
+                    class="cfw-style-swatch"
+                    :style="mobileWallpaper.hasCustom ? { backgroundImage: 'var(--tg-chat-custom-bg)', backgroundSize: 'cover', backgroundPosition: 'center' } : { background: 'linear-gradient(135deg,#38bdf8,#818cf8)' }"
+                  ></span>
                   <span>自定义图片</span>
                 </button>
               </div>
-              <input ref="mobileWpInputRef" type="file" accept="image/*" style="display:none" @change="onMobileWallpaperPicked" />
               <div class="cfw-inset-list" style="margin-bottom:10px">
                 <div class="cfw-setting-row">
                   <div class="cfw-row-main">
                     <div class="cfw-row-title" style="font-size:13.5px">背景柔暗度（{{ mobileWallpaper.dim }}%）</div>
                     <input type="range" min="0" max="65" :value="mobileWallpaper.dim" style="width:100%" @input="onMobileWpDim($event.target.value)" />
                   </div>
-                  <button v-if="mobileWallpaper.hasCustom" class="cfw-btn sm" type="button" @click="resetMobileWallpaper">重置</button>
+                  <div v-if="mobileWallpaper.hasCustom" style="display:flex;gap:6px;flex:none">
+                    <button class="cfw-btn primary sm" type="button" @click="openMobileWallpaperPicker">换图</button>
+                    <button class="cfw-btn sm" type="button" @click="resetMobileWallpaper">重置</button>
+                  </div>
                 </div>
               </div>
 
@@ -214,7 +219,6 @@
                   </div>
                 </div>
               </div>
-              <input ref="mobileAvInputRef" type="file" accept="image/*" style="display:none" @change="onMobileAvatarPicked" />
 
               <!-- 后台保活与消息提醒优化（Android 原生 + 移动通用） -->
               <div class="cfw-section-title" style="margin:6px 2px 8px">后台保活与消息提醒</div>
@@ -393,8 +397,9 @@
 
           <div class="cfw-provider-card" :class="{ active: isCurServer(detailServer.url) }" style="margin-bottom:12px">
             <div class="cfw-provider-top">
-              <div class="cfw-avatar sm" :style="{ background: avatarGradient('cloud:' + normKey(detailServer.url)) }">
-                {{ (detailServer.cloudNick || '云').slice(0, 1).toUpperCase() }}
+              <div class="cfw-avatar sm" :style="detailServerAvatar ? {} : { background: avatarGradient('cloud:' + normKey(detailServer.url)) }">
+                <img v-if="detailServerAvatar" :src="detailServerAvatar" alt="工作区头像" />
+                <span v-else>{{ (detailServer.cloudNick || '云').slice(0, 1).toUpperCase() }}</span>
               </div>
               <div class="cfw-provider-meta">
                 <div class="cfw-provider-name">
@@ -609,7 +614,9 @@
           </div>
           <div class="cfw-provider-card active" style="margin-bottom:12px">
             <div class="cfw-provider-top">
-              <div class="cfw-avatar sm local-av"><img src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" /></div>
+              <div class="cfw-avatar sm local-av">
+                <img :src="localWsAvatar || 'assets/mascot-whale-hero.jpg'" alt="泡泡鲸" />
+              </div>
               <div class="cfw-provider-meta">
                 <div class="cfw-provider-name">
                   <span class="cfw-ellipsis">{{ state.me.localNick || state.me.name || '本地账户' }}</span>
@@ -805,7 +812,9 @@
                 :data-local-name="(f.localNick || f.name || '').toLowerCase()"
                 @click="pickLocalFriend(f.id)"
               >
-                <div class="cfw-avatar sm"><img src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" /></div>
+                <div class="cfw-avatar sm">
+                  <img :src="f.space?.avatarImg || 'assets/mascot-whale-hero.jpg'" :alt="f.localNick || f.name || '泡泡鲸'" />
+                </div>
                 <div class="cfw-row-main">
                   <div class="cfw-row-title cfw-ellipsis">{{ f.localNick || f.name }}</div>
                   <div class="cfw-row-sub">本地 P2P 信任好友 · 点击进入聊天</div>
@@ -930,6 +939,27 @@
           <div class="cfw-sheet-head">
             <h3>编辑空间资料</h3>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+          <div class="cfw-inset-list" style="margin-bottom:12px">
+            <div class="cfw-setting-row">
+              <span
+                class="cfw-avatar sm"
+                :class="{ 'local-av': isLocal }"
+                :style="{ flex: 'none', ...(!mobileCustomAvatar && !isLocal ? { background: avatarGradient(state.activeWsId || 'cloud') } : {}) }"
+              >
+                <img v-if="mobileCustomAvatar" :src="mobileCustomAvatar" alt="自定义头像" />
+                <img v-else-if="isLocal" src="assets/mascot-whale-hero.jpg" alt="默认头像" />
+                <span v-else>{{ String(spaceEditNick || state.me?.name || '?').trim().slice(0, 1).toUpperCase() }}</span>
+              </span>
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14px">空间头像</div>
+                <div class="cfw-row-sub" style="font-size:12px">仅作用于当前工作区，自动居中裁切</div>
+              </div>
+              <div style="display:flex;gap:6px;flex:none">
+                <button class="cfw-btn primary sm" type="button" @click="openMobileAvatarPicker">更换头像</button>
+                <button v-if="mobileCustomAvatar" class="cfw-btn sm" type="button" @click="resetMobileAvatar">恢复默认</button>
+              </div>
+            </div>
           </div>
           <form :key="state.activeWsId" @submit.prevent="onSaveSpaceProfile">
             <div class="cfw-field">
@@ -1346,6 +1376,10 @@
       </div>
     </div>
   </Transition>
+
+  <!-- 持久化顶层文件选择器（常驻根部，独立于 v-if="modal" 与 v-for，避免 Vue3 ref 数组崩溃及跨弹窗生命周期销毁） -->
+  <input ref="mobileWpInputRef" type="file" accept="image/*" style="display:none" @change="onMobileWallpaperPicked" />
+  <input ref="mobileAvInputRef" type="file" accept="image/*" style="display:none" @change="onMobileAvatarPicked" />
 </template>
 
 <script setup>
@@ -1680,10 +1714,14 @@ const diag = computed(() => {
     name: nameOfFp(fp),
     state: p.dc?.readyState === 'open' ? 'P2P 直连' : p.status === 'relay' ? '服务器中转' : (p.pc?.connectionState || p.status || '等待')
   }));
+  const hasNative = !!(typeof window !== 'undefined' && window.CfwNative && typeof window.CfwNative.wsConnect === 'function');
+  const online = hasNative
+    ? !(window.MobileNet && window.MobileNet.network && window.MobileNet.network.online === false)
+    : (typeof navigator === 'undefined' || navigator.onLine !== false);
   return {
     signal: sock(window.MobileNet?.signalWs),
     relay: sock(window.MobileNet?.relayWs),
-    online: navigator.onLine,
+    online,
     peers
   };
 });
@@ -1712,77 +1750,173 @@ const mobileCustomAvatar = computed(() => {
   void uiStore.tick;
   return eng()?.getMobileWorkspaceAvatar?.() || '';
 });
+const localWsAvatar = computed(() => {
+  void uiStore.tick;
+  const wss = eng()?.ensureMobileWorkspaces?.();
+  return wss?.local?.space?.avatarImg || (isLocal.value ? mobileCustomAvatar.value : '') || '';
+});
+const detailServerAvatar = computed(() => {
+  void uiStore.tick;
+  const srv = detailServer.value;
+  if (!srv) return '';
+  const wsId = 'cloud:' + normKey(srv.url);
+  const wss = eng()?.ensureMobileWorkspaces?.() || {};
+  return wss[wsId]?.space?.avatarImg || (state.value.activeWsId === wsId ? mobileCustomAvatar.value : '') || '';
+});
 function pickWallpaper(id) {
   eng()?.applyMobileWallpaper?.(id);
   bumpUI();
+}
+function onCustomWallpaperCardClick() {
+  if (mobileWallpaper.value.hasCustom) {
+    pickWallpaper('custom');
+  } else {
+    openMobileWallpaperPicker();
+  }
 }
 function onMobileWpDim(val) {
   eng()?.setMobileWallpaperDim?.(val);
   bumpUI();
 }
 function openMobileWallpaperPicker() {
-  if (mobileWpInputRef.value) {
-    mobileWpInputRef.value.value = '';
-    mobileWpInputRef.value.click();
+  const raw = mobileWpInputRef.value;
+  const el = Array.isArray(raw) ? raw[0] : raw;
+  if (el && typeof el.click === 'function') {
+    el.value = '';
+    el.click();
   }
 }
 function openMobileAvatarPicker() {
-  if (mobileAvInputRef.value) {
-    mobileAvInputRef.value.value = '';
-    mobileAvInputRef.value.click();
+  const raw = mobileAvInputRef.value;
+  const el = Array.isArray(raw) ? raw[0] : raw;
+  if (el && typeof el.click === 'function') {
+    el.value = '';
+    el.click();
   }
 }
-function compressPickedImg(file, { maxEdge = 1280, square = false, quality = 0.8 } = {}) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('读取图片失败'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('图片格式不支持'));
-      img.onload = () => {
+function compressPickedImg(file, maxEdgeOrOpts = 1280, qualityArg = 0.8) {
+  const opts = (maxEdgeOrOpts && typeof maxEdgeOrOpts === 'object')
+    ? maxEdgeOrOpts
+    : { maxEdge: Number(maxEdgeOrOpts) || 1280, square: false, quality: Number(qualityArg) || 0.8 };
+  const maxEdge = opts.maxEdge || 1280;
+  const square = !!opts.square;
+  const quality = Number.isFinite(opts.quality) ? opts.quality : 0.8;
+
+  const decodeAndCompress = (src, onDone) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => {
+      try { onDone?.(); } catch (_) {}
+      reject(new Error('图片格式不支持'));
+    };
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width || 0;
+        const h = img.naturalHeight || img.height || 0;
+        if (!w || !h) {
+          reject(new Error('图片尺寸无效'));
+          return;
+        }
         const c = document.createElement('canvas');
         const ctx = c.getContext('2d');
+        if (!ctx) {
+          reject(new Error('画布不可用'));
+          return;
+        }
         if (square) {
-          const side = Math.min(img.width, img.height);
-          const sx = Math.floor((img.width - side) / 2);
-          const sy = Math.floor((img.height - side) / 2);
-          const out = Math.min(maxEdge, side);
-          c.width = out; c.height = out;
+          const side = Math.min(w, h);
+          const sx = Math.floor((w - side) / 2);
+          const sy = Math.floor((h - side) / 2);
+          const out = Math.max(1, Math.min(maxEdge, side));
+          c.width = out;
+          c.height = out;
           ctx.drawImage(img, sx, sy, side, side, 0, 0, out, out);
         } else {
-          const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
-          c.width = Math.max(1, Math.round(img.width * scale));
-          c.height = Math.max(1, Math.round(img.height * scale));
+          const scale = Math.min(1, maxEdge / Math.max(w, h));
+          c.width = Math.max(1, Math.round(w * scale));
+          c.height = Math.max(1, Math.round(h * scale));
           ctx.drawImage(img, 0, 0, c.width, c.height);
         }
         resolve(c.toDataURL('image/jpeg', quality));
-      };
-      img.src = reader.result;
+      } catch (err) {
+        reject(err);
+      } finally {
+        try { onDone?.(); } catch (_) {}
+      }
+    };
+    img.src = src;
+  });
+
+  const viaFileReader = () => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.onload = () => {
+      decodeAndCompress(String(reader.result || ''), null).then(resolve, reject);
     };
     reader.readAsDataURL(file);
   });
+
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    let objUrl = '';
+    try {
+      objUrl = URL.createObjectURL(file);
+    } catch (_) {
+      objUrl = '';
+    }
+    if (objUrl) {
+      return decodeAndCompress(objUrl, () => {
+        try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      }).catch(() => viaFileReader());
+    }
+  }
+  return viaFileReader();
 }
 async function onMobileWallpaperPicked(ev) {
-  const file = ev?.target?.files?.[0];
-  if (!file) return;
+  const inputEl = ev?.target;
+  const file = inputEl?.files?.[0];
+  if (!file) {
+    if (inputEl) inputEl.value = '';
+    return;
+  }
   try {
-    const dataUrl = await compressPickedImg(file, { maxEdge: 1280, square: false, quality: 0.78 });
-    eng()?.setMobileCustomWallpaper?.(dataUrl);
+    let dataUrl = await compressPickedImg(file, { maxEdge: 1280, square: false, quality: 0.78 });
+    let saved = eng()?.setMobileCustomWallpaper?.(dataUrl);
+    if (saved === false) {
+      dataUrl = await compressPickedImg(file, { maxEdge: 800, square: false, quality: 0.65 });
+      saved = eng()?.setMobileCustomWallpaper?.(dataUrl);
+    }
+    if (saved === false) {
+      eng()?.showToast?.('图片压缩后仍超出本机存储空间，请换一张较小的图片', true);
+    }
     bumpUI();
-  } catch (e) { eng()?.showToast?.('设置自定义背景失败', true); }
+  } catch (e) {
+    eng()?.showToast?.('设置自定义背景失败，请确认所选文件为图片', true);
+  } finally {
+    if (inputEl) inputEl.value = '';
+  }
 }
 function resetMobileWallpaper() {
   eng()?.clearMobileCustomWallpaper?.();
   bumpUI();
 }
 async function onMobileAvatarPicked(ev) {
-  const file = ev?.target?.files?.[0];
-  if (!file) return;
+  const inputEl = ev?.target;
+  const file = inputEl?.files?.[0];
+  if (!file) {
+    if (inputEl) inputEl.value = '';
+    return;
+  }
   try {
     const dataUrl = await compressPickedImg(file, { maxEdge: 256, square: true, quality: 0.85 });
-    eng()?.setMobileWorkspaceAvatar?.(dataUrl);
+    const saved = eng()?.setMobileWorkspaceAvatar?.(dataUrl);
+    if (saved === false) {
+      eng()?.showToast?.('头像保存失败，请重试', true);
+    }
     bumpUI();
-  } catch (e) { eng()?.showToast?.('上传头像失败', true); }
+  } catch (e) {
+    eng()?.showToast?.('上传头像失败，请确认所选文件为图片', true);
+  } finally {
+    if (inputEl) inputEl.value = '';
+  }
 }
 function resetMobileAvatar() {
   eng()?.clearMobileWorkspaceAvatar?.();

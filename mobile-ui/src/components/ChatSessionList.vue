@@ -61,8 +61,14 @@
           @click="onRowClick(f.id)"
         >
           <div class="cfw-avatar-wrap">
-            <div class="cfw-avatar chat-lg" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
-              <img v-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+            <div class="cfw-avatar chat-lg" :style="((!f.group && f.space?.avatarImg) || f.whale) ? {} : { background: avatarGradient(f.id) }">
+              <img
+                v-if="!f.group && f.space?.avatarImg"
+                :src="f.space.avatarImg"
+                :alt="displayName(f)"
+                style="object-fit:cover;width:100%;height:100%;border-radius:inherit"
+              />
+              <img v-else-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
               <span v-else>{{ initialOf(displayName(f)) }}</span>
             </div>
             <span v-if="f.online && !f.group" class="cfw-avatar-online-dot" aria-hidden="true"></span>

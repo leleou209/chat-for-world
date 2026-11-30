@@ -9,7 +9,8 @@
 
       <button class="cfw-chat-head-info" type="button" data-action="open-chat-info" @click="openChatInfo">
         <div class="cfw-avatar sm" :style="friendAvatarStyle">
-          <img v-if="activeFriend.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+          <img v-if="!activeFriend.group && activeFriend.space?.avatarImg" :src="activeFriend.space.avatarImg" :alt="displayName(activeFriend)" />
+          <img v-else-if="activeFriend.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
           <span v-else>{{ initialOf(displayName(activeFriend)) }}</span>
         </div>
         <div class="sub-head-meta" style="min-width:0;flex:1">
@@ -412,7 +413,11 @@ const activeFriend = computed(() => {
   return hit ? { ...hit } : null;
 });
 
-const friendAvatarStyle = computed(() => activeFriend.value && !activeFriend.value.whale ? { background: avatarGradient(activeFriend.value.id) } : {});
+const friendAvatarStyle = computed(() => {
+  const f = activeFriend.value;
+  if (!f || f.whale || (!f.group && f.space?.avatarImg)) return {};
+  return { background: avatarGradient(f.id) };
+});
 
 const otherUnread = computed(() => {
   void uiStore.tick;
@@ -506,7 +511,11 @@ const matchedCount = computed(() => timelineResult.value.matched);
 
 const netBanner = computed(() => {
   void uiStore.tick;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  const hasNative = !!(typeof window !== 'undefined' && window.CfwNative && typeof window.CfwNative.wsConnect === 'function');
+  const isOffline = hasNative
+    ? !!(window.MobileNet && window.MobileNet.network && window.MobileNet.network.online === false)
+    : (typeof navigator !== 'undefined' && navigator.onLine === false);
+  if (isOffline) {
     return { kind: 'offline', text: '网络已离线 · 点此重试连接' };
   }
   if (isLocal.value || !state.value.me?.code) return null;

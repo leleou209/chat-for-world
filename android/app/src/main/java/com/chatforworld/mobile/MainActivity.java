@@ -7,6 +7,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
@@ -27,6 +28,8 @@ import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -67,7 +70,9 @@ import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -106,8 +111,11 @@ public final class MainActivity extends Activity {
     private PermissionRequest pendingWebPermission;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
-    private Boolean lastReportedOnline = null;
-    private String lastReportedTransport = null;
+    private final Handler networkHandler = new Handler(Looper.getMainLooper());
+    private final Object networkNotifyLock = new Object();
+    private Runnable pendingNetworkNotify = null;
+    private volatile Boolean lastReportedOnline = null;
+    private volatile String lastReportedTransport = null;
     private volatile String pendingOpenChatId = null;
 
     public static boolean isCurrentlyInForeground() {
@@ -143,6 +151,7 @@ public final class MainActivity extends Activity {
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         final boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         NativeWsClient.setAllowEmulatorLoopback(debuggable);
+        NativeHttpClient.setAllowLocalDebugHttp(debuggable);
         if (debuggable) {
             WebView.setWebContentsDebuggingEnabled(true);
         }
@@ -196,17 +205,115 @@ public final class MainActivity extends Activity {
                     ValueCallback<Uri[]> callback,
                     FileChooserParams params) {
                 if (filePathCallback != null) {
-                    filePathCallback.onReceiveValue(null);
+                    try { filePathCallback.onReceiveValue(null); } catch (Exception ignored) {}
+                    filePathCallback = null;
                 }
                 filePathCallback = callback;
+
+                boolean allowMultiple = params != null
+                        && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+                String[] rawAcceptTypes = params != null ? params.getAcceptTypes() : null;
+                List<String> tokens = new ArrayList<>();
+                if (rawAcceptTypes != null) {
+                    for (String entry : rawAcceptTypes) {
+                        if (entry == null) continue;
+                        for (String part : entry.split(",")) {
+                            String clean = part.trim().toLowerCase(Locale.US);
+                            if (!clean.isEmpty()) {
+                                tokens.add(clean);
+                            }
+                        }
+                    }
+                }
+
+                boolean imageOnly = !tokens.isEmpty();
+                boolean hasWildcardOrExtension = false;
+                List<String> validMimeTypes = new ArrayList<>();
+                for (String token : tokens) {
+                    boolean isImageToken = token.startsWith("image/")
+                            || ".png".equals(token)
+                            || ".jpg".equals(token)
+                            || ".jpeg".equals(token)
+                            || ".webp".equals(token)
+                            || ".gif".equals(token)
+                            || ".bmp".equals(token)
+                            || ".heic".equals(token)
+                            || ".heif".equals(token)
+                            || ".avif".equals(token);
+                    if (!isImageToken) {
+                        imageOnly = false;
+                    }
+                    if ("*/*".equals(token) || token.startsWith(".")) {
+                        hasWildcardOrExtension = true;
+                    } else if (token.indexOf('/') > 0 && !validMimeTypes.contains(token)) {
+                        validMimeTypes.add(token);
+                    }
+                }
+
+                Intent primary;
+                if (imageOnly) {
+                    Intent imgIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                    imgIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                    imgIntent.setType("image/*");
+                    if (allowMultiple) {
+                        imgIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    imgIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    primary = Intent.createChooser(imgIntent, "选择图片");
+                    primary.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } else {
+                    primary = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    primary.addCategory(Intent.CATEGORY_OPENABLE);
+                    primary.setType("*/*");
+                    if (!hasWildcardOrExtension && !validMimeTypes.isEmpty()) {
+                        primary.putExtra(Intent.EXTRA_MIME_TYPES, validMimeTypes.toArray(new String[0]));
+                    }
+                    if (allowMultiple) {
+                        primary.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    primary.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+
                 try {
-                    Intent chooser = params.createIntent();
-                    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivityForResult(chooser, FILE_CHOOSER_REQUEST);
-                } catch (Exception ignored) {
-                    filePathCallback = null;
-                    callback.onReceiveValue(null);
-                    return false;
+                    startActivityForResult(primary, FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (Exception primaryErr) {
+                    Log.w("CfwNative", "primary file chooser failed: " + primaryErr.getMessage());
+                }
+
+                try {
+                    Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                    fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                    fallback.setType(imageOnly ? "image/*" : "*/*");
+                    if (allowMultiple) {
+                        fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(fallback, FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (Exception fallbackErr) {
+                    Log.w("CfwNative", "fallback file chooser failed: " + fallbackErr.getMessage());
+                }
+
+                if (imageOnly) {
+                    try {
+                        Intent universal = new Intent(Intent.ACTION_GET_CONTENT);
+                        universal.addCategory(Intent.CATEGORY_OPENABLE);
+                        universal.setType("*/*");
+                        if (allowMultiple) {
+                            universal.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                        }
+                        universal.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivityForResult(universal, FILE_CHOOSER_REQUEST);
+                        return true;
+                    } catch (Exception universalErr) {
+                        Log.w("CfwNative", "universal file chooser failed: " + universalErr.getMessage());
+                    }
+                }
+
+                filePathCallback = null;
+                if (callback != null) {
+                    try { callback.onReceiveValue(null); } catch (Exception ignored) {}
                 }
                 return true;
             }
@@ -955,6 +1062,23 @@ public final class MainActivity extends Activity {
             TRANSPORT_MANAGER.close(connId, code, reason);
         }
 
+        @JavascriptInterface
+        public boolean hasNativeHttpBridge() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void httpRequest(
+                String reqId,
+                String method,
+                String url,
+                String headersJson,
+                String body,
+                int timeoutMs) {
+            NativeHttpClient.execute(method, url, headersJson, body, timeoutMs,
+                    resultJson -> activity.dispatchNativeHttpResult(reqId, resultJson));
+        }
+
         private SecretKey getOrCreateKey() throws Exception {
             return getOrCreateKey(KEYSTORE_ALIAS);
         }
@@ -986,6 +1110,26 @@ public final class MainActivity extends Activity {
                 : Base64.encodeToString(payloadUtf8.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
         final String script = "window.__cfwNativeWsEvent && window.__cfwNativeWsEvent('"
                 + connId + "', '" + eventType + "', '" + payloadB64 + "')";
+        wv.post(() -> {
+            WebView activeWv = this.webView;
+            if (activeWv != null && !isFinishing() && !isDestroyed()) {
+                try {
+                    activeWv.evaluateJavascript(script, null);
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    private void dispatchNativeHttpResult(String reqId, String resultJson) {
+        if (isFinishing() || isDestroyed()) return;
+        WebView wv = this.webView;
+        if (wv == null) return;
+        final String safeReqId = reqId == null ? "" : reqId;
+        final String safeResult = resultJson == null
+                ? "{\"ok\":false,\"status\":0,\"statusText\":\"\",\"headers\":{},\"body\":\"\",\"error\":\"empty result\"}"
+                : resultJson;
+        final String script = "window.__cfwNativeHttpDone && window.__cfwNativeHttpDone("
+                + JSONObject.quote(safeReqId) + "," + JSONObject.quote(safeResult) + ")";
         wv.post(() -> {
             WebView activeWv = this.webView;
             if (activeWv != null && !isFinishing() && !isDestroyed()) {
@@ -1176,6 +1320,35 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void cancelPendingNetworkNotify() {
+        synchronized (networkNotifyLock) {
+            if (pendingNetworkNotify != null) {
+                networkHandler.removeCallbacks(pendingNetworkNotify);
+                pendingNetworkNotify = null;
+            }
+        }
+    }
+
+    private void scheduleNetworkNotify(long delayMs) {
+        synchronized (networkNotifyLock) {
+            if (pendingNetworkNotify != null) {
+                networkHandler.removeCallbacks(pendingNetworkNotify);
+            }
+            final Runnable[] holder = new Runnable[1];
+            Runnable task = () -> {
+                synchronized (networkNotifyLock) {
+                    if (pendingNetworkNotify == holder[0]) {
+                        pendingNetworkNotify = null;
+                    }
+                }
+                notifyNetworkChanged(false);
+            };
+            holder[0] = task;
+            pendingNetworkNotify = task;
+            networkHandler.postDelayed(task, delayMs);
+        }
+    }
+
     private void registerNetworkCallback() {
         if (connectivityManager == null || networkCallback != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             notifyNetworkChanged(true);
@@ -1184,22 +1357,20 @@ public final class MainActivity extends Activity {
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
-                notifyNetworkChanged(false);
+                // 取消尚未执行的断网/切换回调，并防抖 600ms 合并 LinkTurbo 瞬时抖动
+                scheduleNetworkNotify(600L);
             }
 
             @Override
             public void onLost(Network network) {
-                // 延迟 800ms 复核系统默认网络，避免双 Wi-Fi / 4G-5G 切换瞬间误报断网触发重连风暴
-                if (webView != null) {
-                    webView.postDelayed(() -> notifyNetworkChanged(false), 800);
-                } else {
-                    notifyNetworkChanged(false);
-                }
+                // 防抖 1500ms 复核系统默认网络，避免华为 LinkTurbo / vivo 双 Wi-Fi 切换瞬间误报断网
+                scheduleNetworkNotify(1500L);
             }
 
             @Override
             public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
-                notifyNetworkChanged(false);
+                // 取消挂起回调并防抖 600ms，将 LinkTurbo wifi <-> cellular 突发合并为单次通知
+                scheduleNetworkNotify(600L);
             }
         };
         try {
@@ -1212,6 +1383,7 @@ public final class MainActivity extends Activity {
     }
 
     private void unregisterNetworkCallback() {
+        cancelPendingNetworkNotify();
         if (connectivityManager == null || networkCallback == null) return;
         try {
             connectivityManager.unregisterNetworkCallback(networkCallback);
@@ -1225,7 +1397,7 @@ public final class MainActivity extends Activity {
     }
 
     private void notifyNetworkChanged(boolean force) {
-        if (webView == null) return;
+        if (isFinishing() || isDestroyed() || webView == null) return;
         boolean online = false;
         String transport = "unknown";
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && connectivityManager != null) {
@@ -1240,7 +1412,9 @@ public final class MainActivity extends Activity {
             }
         }
         // 过滤蜂窝信号强度/带宽抖动引发的无效 onCapabilitiesChanged 风暴，仅在 online 或 transport 真变化时通知 JS
-        if (!force && lastReportedOnline != null && lastReportedOnline == online && transport.equals(lastReportedTransport)) {
+        Boolean prevOnline = lastReportedOnline;
+        String prevTransport = lastReportedTransport;
+        if (!force && prevOnline != null && prevOnline == online && transport.equals(prevTransport)) {
             return;
         }
         lastReportedOnline = online;
@@ -1248,7 +1422,17 @@ public final class MainActivity extends Activity {
         Log.i("CfwNative", "netChanged online=" + online + " transport=" + transport + " force=" + force);
         final String script = "window.MobileNet && window.MobileNet.onNativeNetworkChanged && window.MobileNet.onNativeNetworkChanged({online:"
                 + online + ",transport:'" + transport + "'})";
-        webView.post(() -> webView.evaluateJavascript(script, null));
+        WebView wv = webView;
+        if (wv != null) {
+            wv.post(() -> {
+                WebView activeWv = this.webView;
+                if (activeWv != null && !isFinishing() && !isDestroyed()) {
+                    try {
+                        activeWv.evaluateJavascript(script, null);
+                    } catch (Exception ignored) {}
+                }
+            });
+        }
     }
 
     private WebResourceResponse loadBundledAsset(Uri uri) {
@@ -1293,11 +1477,37 @@ public final class MainActivity extends Activity {
         if (requestCode != FILE_CHOOSER_REQUEST || filePathCallback == null) {
             return;
         }
-        Uri[] results = resultCode == RESULT_OK && data != null
-                ? WebChromeClient.FileChooserParams.parseResult(resultCode, data)
-                : null;
-        filePathCallback.onReceiveValue(results);
+        ValueCallback<Uri[]> callback = filePathCallback;
         filePathCallback = null;
+        Uri[] results = null;
+        if (resultCode == RESULT_OK && data != null) {
+            LinkedHashSet<Uri> collected = new LinkedHashSet<>();
+            ClipData clipData = data.getClipData();
+            if (clipData != null) {
+                for (int i = 0; i < clipData.getItemCount(); i++) {
+                    ClipData.Item item = clipData.getItemAt(i);
+                    if (item != null && item.getUri() != null) {
+                        collected.add(item.getUri());
+                    }
+                }
+            }
+            Uri singleUri = data.getData();
+            if (singleUri != null) {
+                collected.add(singleUri);
+            }
+            Uri[] parsed = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            if (parsed != null) {
+                for (Uri uri : parsed) {
+                    if (uri != null) {
+                        collected.add(uri);
+                    }
+                }
+            }
+            if (!collected.isEmpty()) {
+                results = collected.toArray(new Uri[0]);
+            }
+        }
+        callback.onReceiveValue(results);
     }
 
     @Override

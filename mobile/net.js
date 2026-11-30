@@ -477,7 +477,182 @@
     }
     return new Uint8Array(await crypto.subtle.digest('SHA-256', shared));
   };
+  const _nativeHttpPending = new Map();
+  let _nativeHttpSeq = 0;
+  function hasNativeHttpBridge() {
+    try {
+      return !!(window.CfwNative && typeof window.CfwNative.httpRequest === 'function');
+    } catch (e) {
+      return false;
+    }
+  }
+  function canUseNativeHttp(url, opts) {
+    if (!hasNativeHttpBridge()) return false;
+    const u = String(url || '').trim();
+    if (!/^https?:\/\//i.test(u)) return false;
+    const body = opts && opts.body;
+    if (body !== undefined && body !== null && typeof body !== 'string') return false;
+    return true;
+  }
+  function normalizeHttpHeadersObj(rawHeaders) {
+    const out = {};
+    if (!rawHeaders) return out;
+    if (typeof Headers === 'function' && rawHeaders instanceof Headers) {
+      rawHeaders.forEach((v, k) => { out[String(k)] = String(v); });
+      return out;
+    }
+    if (Array.isArray(rawHeaders)) {
+      rawHeaders.forEach(pair => {
+        if (Array.isArray(pair) && pair.length >= 2 && pair[0] != null) {
+          out[String(pair[0])] = String(pair[1] ?? '');
+        }
+      });
+      return out;
+    }
+    if (typeof rawHeaders === 'object') {
+      Object.entries(rawHeaders).forEach(([k, v]) => {
+        if (v !== undefined && v !== null) out[String(k)] = String(v);
+      });
+    }
+    return out;
+  }
+  window.__cfwNativeHttpDone = function (reqId, resultJson) {
+    const id = String(reqId || '');
+    const pending = _nativeHttpPending.get(id);
+    if (!pending) return;
+    _nativeHttpPending.delete(id);
+    clearTimeout(pending.timer);
+    if (pending.cleanup) pending.cleanup();
+    let data = null;
+    if (resultJson && typeof resultJson === 'object') {
+      data = resultJson;
+    } else if (typeof resultJson === 'string') {
+      const trimmed = resultJson.trim();
+      if (trimmed.startsWith('{')) {
+        try { data = JSON.parse(trimmed); } catch (e) {}
+      }
+      if (!data) {
+        try { data = JSON.parse(decodeBase64Utf8(trimmed)); } catch (e) {}
+      }
+    }
+    if (!data || typeof data !== 'object') {
+      pending.reject(new Error('Native HTTP invalid response'));
+      return;
+    }
+    const status = Number(data.status) || 0;
+    if (data.error && status <= 0) {
+      const msg = String(data.error || 'Native HTTP failed');
+      const err = new Error(msg);
+      if (/timeout|timed out|abort/i.test(msg)) {
+        err.code = 'REQUEST_TIMEOUT';
+        err.name = 'AbortError';
+      }
+      pending.reject(err);
+      return;
+    }
+    const ok = typeof data.ok === 'boolean' ? data.ok : (status >= 200 && status < 300);
+    const statusText = String(data.statusText || '');
+    const lowerHeaders = Object.create(null);
+    if (data.headers && typeof data.headers === 'object') {
+      Object.entries(data.headers).forEach(([k, v]) => {
+        lowerHeaders[String(k).toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v ?? '');
+      });
+    }
+    const bodyText = typeof data.body === 'string'
+      ? data.body
+      : (typeof data.bodyB64 === 'string' ? decodeBase64Utf8(data.bodyB64) : '');
+    pending.resolve({
+      ok,
+      status,
+      statusText,
+      headers: {
+        get(k) {
+          const lk = String(k || '').toLowerCase();
+          return Object.prototype.hasOwnProperty.call(lowerHeaders, lk) ? lowerHeaders[lk] : null;
+        },
+        has(k) {
+          return Object.prototype.hasOwnProperty.call(lowerHeaders, String(k || '').toLowerCase());
+        },
+        entries() { return Object.entries(lowerHeaders); }
+      },
+      async text() { return bodyText; },
+      async json() { return JSON.parse(bodyText); },
+      async arrayBuffer() { return new TextEncoder().encode(bodyText).buffer; }
+    });
+  };
+  function nativeHttpFetch(url, opts = {}, timeoutMs = 12000) {
+    if (!hasNativeHttpBridge()) {
+      return fetch(url, opts);
+    }
+    const signal = opts && opts.signal;
+    if (signal && signal.aborted) {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      return Promise.reject(err);
+    }
+    const reqId = 'h-' + (++_nativeHttpSeq) + '-' + Date.now().toString(36);
+    const method = String((opts && opts.method) || 'GET').toUpperCase();
+    const headersObj = normalizeHttpHeadersObj(opts && opts.headers);
+    const bodyStr = (opts && typeof opts.body === 'string') ? opts.body : '';
+    const effectiveTimeout = Math.max(1000, Math.min(60000, Number(timeoutMs) || 12000));
+    return new Promise((resolve, reject) => {
+      let onAbort = null;
+      const cleanup = () => {
+        if (signal && onAbort) {
+          try { signal.removeEventListener('abort', onAbort); } catch (e) {}
+        }
+      };
+      const timer = setTimeout(() => {
+        if (!_nativeHttpPending.delete(reqId)) return;
+        cleanup();
+        const err = new Error('Native HTTP request timeout');
+        err.code = 'REQUEST_TIMEOUT';
+        err.name = 'AbortError';
+        reject(err);
+      }, effectiveTimeout + 2500);
+      if (signal) {
+        onAbort = () => {
+          if (!_nativeHttpPending.delete(reqId)) return;
+          clearTimeout(timer);
+          cleanup();
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      _nativeHttpPending.set(reqId, { resolve, reject, timer, cleanup });
+      try {
+        const accepted = window.CfwNative.httpRequest(
+          reqId,
+          method,
+          String(url),
+          JSON.stringify(headersObj),
+          bodyStr,
+          effectiveTimeout
+        );
+        if (accepted === false) {
+          if (_nativeHttpPending.delete(reqId)) {
+            clearTimeout(timer);
+            cleanup();
+            reject(new Error('Native HTTP request rejected'));
+          }
+        }
+      } catch (err) {
+        if (_nativeHttpPending.delete(reqId)) {
+          clearTimeout(timer);
+          cleanup();
+          reject(err);
+        }
+      }
+    });
+  }
+  NET.nativeFetch = nativeHttpFetch;
+  NET.hasNativeHttp = hasNativeHttpBridge;
   async function timedFetch(url, opts = {}, timeoutMs = 12000) {
+    if (canUseNativeHttp(url, opts)) {
+      return nativeHttpFetch(url, opts, timeoutMs);
+    }
     if (typeof AbortController !== 'function') return fetch(url, opts);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -661,13 +836,21 @@
   }
 
   const _muxSupport = {}; // normalizeApi(api) -> 'yes' | 'no' | undefined
+  const _muxHealthCap = {}; // normalizeApi(api) -> true | false | undefined
+  const _muxFailCount = {}; // normalizeApi(api) -> consecutive pre-open fail count
   let _hasDisconnectedSinceOpen = false;
   let _everOpenedAny = false;
   NET.setServerCapabilities = function (api, caps) {
     const key = normalizeApi(api);
     if (!key || !caps || typeof caps !== 'object') return;
-    if (caps.muxWs === true) _muxSupport[key] = 'yes';
-    else if (caps.muxWs === false) _muxSupport[key] = 'no';
+    if (caps.muxWs === true) {
+      _muxSupport[key] = 'yes';
+      _muxHealthCap[key] = true;
+      _muxFailCount[key] = 0;
+    } else if (caps.muxWs === false) {
+      _muxSupport[key] = 'no';
+      _muxHealthCap[key] = false;
+    }
   };
   function shouldUseMux(api) {
     const key = normalizeApi(api);
@@ -833,6 +1016,7 @@
     socket._cfwOpenedAt = Date.now();
     socket._cfwLastPongAt = Date.now();
     socket._cfwEverOpened = false;
+    socket._cfwGotServerFrame = false;
     socket.onmessage = event => {
       const now = Date.now();
       socket._cfwLastPongAt = now;
@@ -840,6 +1024,15 @@
       try {
         const message = JSON.parse(event.data);
         if (!message) return;
+        // 仅在真正收到服务端帧（hello/pong/msg 等）后清零退避计数，彻底阻断 101 -> 立刻 close(1013/1008) 的 250ms 重连风暴
+        if (!socket._cfwGotServerFrame) {
+          socket._cfwGotServerFrame = true;
+          curAttempt = 0;
+          if (kind === 'mux') {
+            _muxSupport[reqApiKey] = 'yes';
+            _muxFailCount[reqApiKey] = 0;
+          }
+        }
         if (message.from === '__server__') {
           handleServerControlMessage(message.data || message);
           return;
@@ -859,8 +1052,6 @@
       console.log('[CFW-WS] opened', kind, 'native=' + !!socket._isNative);
       socket._cfwEverOpened = true;
       _everOpenedAny = true;
-      if (kind === 'mux') _muxSupport[reqApiKey] = 'yes';
-      curAttempt = 0;
       const now = Date.now();
       socket._cfwLastPongAt = now;
       NET._lastActivityAt = now;
@@ -870,6 +1061,8 @@
           clearSocketTimers(socket);
           return;
         }
+        // 原生 Java WebSocket 由 NativeWsClient 后台线程维护心跳与断链判定，禁止 WebView JS 冻结恢复后误杀健康连接
+        if (socket._isNative) return;
         // 宽容 65s（>3.5 个心跳周期），彻底避免 Android WebView 定时器抖动或跨境单次丢包引发客户端误杀健康连接
         if (Date.now() - (socket._cfwLastPongAt || 0) > 65000) {
           console.log('[CFW-WS] ping-stale-close', kind, 'gap=' + (Date.now() - (socket._cfwLastPongAt || 0)));
@@ -908,22 +1101,29 @@
       const closeCode = ev && ev.code;
       const closeReason = String((ev && ev.reason) || '');
       console.log('[CFW-WS] close', kind, 'code=' + closeCode, 'reason=' + closeReason, 'current=' + isCurrent, 'native=' + !!socket._isNative);
-      // 若 token 过期被拒（1008 unauthorized），立刻清 token 重鉴权，绝不误判为不支持 mux
-      const isAuthReject = closeCode === 1008 && (closeReason === 'unauthorized' || closeReason === 'forbidden');
-      if (isCurrent && isAuthReject && closeReason === 'unauthorized') {
+      // 若 token 过期被拒（1008 unauthorized 或 HTTP 401/403），立刻清 token 重鉴权，绝不误判为不支持 mux
+      const isAuthReject = (closeCode === 1008 && (closeReason === 'unauthorized' || closeReason === 'forbidden'))
+        || /\b401\b|\b403\b|unauthorized|forbidden/i.test(closeReason);
+      const isRateLimited = closeCode === 1013 || /\b429\b|rate.?limit/i.test(closeReason);
+      if (isCurrent && isAuthReject && (closeReason === 'unauthorized' || /\b401\b|unauthorized/i.test(closeReason))) {
         NET.sessionToken = null;
         NET.sessionExpiresAt = 0;
       }
-      // 若 /mux/ws 在从未成功 open 前以 1006/1008/1002 关闭（且非鉴权拒绝）且未曾确认支持 mux，则自动降级为双 WS
-      if (isCurrent && NET.started && !NET.paused && kind === 'mux' && !socket._cfwEverOpened && !isAuthReject && _muxSupport[reqApiKey] !== 'yes' && (closeCode === 1006 || closeCode === 1008 || closeCode === 1002)) {
-        _muxSupport[reqApiKey] = 'no';
-        NET.muxMode = false;
-        clearSlotSocket('mux', socket);
-        console.log('[CFW-WS] mux fallback -> dual signal+relay for', reqApiKey);
-        notifyServerState();
-        connectSocket('signal', 0, 'mux-fallback');
-        connectSocket('relay', 0, 'mux-fallback');
-        return;
+      // 严禁单次瞬态 1006 永久降级 /mux/ws：仅当服务端明确返回 mux_ws_unsupported / HTTP 501 / 404，
+      // 或 /health 明确声明 muxWs===false 且 /mux/ws 连续 >=3 次握手前失败时，才降级为双 WS
+      const isExplicitMuxUnsupported = /mux_ws_unsupported|\b501\b|\b404\b/i.test(closeReason);
+      if (isCurrent && NET.started && !NET.paused && kind === 'mux' && !socket._cfwGotServerFrame && !isAuthReject && !isRateLimited && _muxSupport[reqApiKey] !== 'yes') {
+        _muxFailCount[reqApiKey] = (_muxFailCount[reqApiKey] || 0) + 1;
+        if (isExplicitMuxUnsupported || (_muxHealthCap[reqApiKey] === false && _muxFailCount[reqApiKey] >= 3)) {
+          _muxSupport[reqApiKey] = 'no';
+          NET.muxMode = false;
+          clearSlotSocket('mux', socket);
+          console.log('[CFW-WS] mux fallback -> dual signal+relay for', reqApiKey, 'reason=' + closeReason);
+          notifyServerState();
+          connectSocket('signal', 0, 'mux-fallback');
+          connectSocket('relay', 0, 'mux-fallback');
+          return;
+        }
       }
       notifyServerState();
       if (!NET.started || NET.paused || !isCurrent) return;
@@ -941,6 +1141,9 @@
         const base = (document.visibilityState === 'hidden' && !nativeKeepAlive) ? 4500 : 1500;
         const raw = Math.min(25000, base * (2 ** Math.min(curAttempt - 1, 4)));
         delay = Math.round(raw * (0.75 + Math.random() * 0.5));
+      }
+      if (isRateLimited) {
+        delay = Math.max(delay, 5000);
       }
       socket._cfwRetry = setTimeout(() => {
         if (!NET.started || NET.paused || !isCurrentSocket(kind, socket)) return;
@@ -1023,35 +1226,36 @@
     connectAllSockets(0, reason);
     NET.refreshIceServers(true).catch(() => {});
   }
-  function probeOrReconnectSockets() {
+  function probeOrReconnectSockets(probeReason = 'probe', options = {}) {
     if (!NET.started || NET.paused || !NET.me.code) return;
+    const forcePing = !!(options && options.forcePing);
     activeSocketKinds().forEach(kind => {
       const current = getSlotSocket(kind);
       if (current && current.readyState === 1) {
         const recent = Math.max(current._cfwLastPongAt || 0, current._cfwOpenedAt || 0);
-        // 10 秒内刚收到过服务端活动/pong，说明链路完全健康，不必重复探测制造抖动
-        if (Date.now() - recent < 10000) return;
+        // 10 秒内刚收到过服务端活动/pong，说明链路完全健康，不必重复探测制造抖动（切网探活除外）
+        if (!forcePing && Date.now() - recent < 10000) return;
         const before = current._cfwLastPongAt || 0;
         clearTimeout(current._cfwProbeTimer);
         let sendOk = false;
         try { current.send('{"t":"ping"}'); sendOk = true; } catch (e) {}
         if (!sendOk) {
           if (_everOpenedAny) _hasDisconnectedSinceOpen = true;
-          detachSocket(current, 'probe-send-fail');
+          detachSocket(current, probeReason + '-send-fail');
           clearSlotSocket(kind, current);
-          connectSocket(kind, 0, 'probe-send-fail');
+          connectSocket(kind, 0, probeReason + '-send-fail');
           return;
         }
         current._cfwProbeTimer = setTimeout(() => {
           current._cfwProbeTimer = null;
           if (!NET.started || NET.paused || !isCurrentSocket(kind, current)) return;
           if ((current._cfwLastPongAt || 0) <= before) {
-            console.log('[CFW-WS] probe-timeout', kind);
+            console.log('[CFW-WS] probe-timeout', kind, 'reason=' + probeReason);
             if (_everOpenedAny) _hasDisconnectedSinceOpen = true;
-            detachSocket(current, 'probe-timeout');
+            detachSocket(current, probeReason + '-timeout');
             if (isCurrentSocket(kind, current)) {
               clearSlotSocket(kind, current);
-              connectSocket(kind, 0, 'probe-timeout');
+              connectSocket(kind, 0, probeReason + '-timeout');
             }
           }
         }, 8500);
@@ -1065,7 +1269,7 @@
         clearSlotSocket(kind, current);
       }
       if (current && current._cfwRetry) clearTimeout(current._cfwRetry);
-      connectSocket(kind, 0, 'probe-reconnect');
+      connectSocket(kind, 0, probeReason + '-reconnect');
     });
   }
   function ensureSockets() {
@@ -1103,7 +1307,7 @@
   NET.resume = function () {
     if (!NET.started) return;
     NET.paused = false;
-    probeOrReconnectSockets();
+    probeOrReconnectSockets('resume');
     Object.keys(NET.peerCodes).forEach(fp => connectPeer(fp));
   };
   NET.backgroundTick = function () {
@@ -1115,6 +1319,8 @@
     activeSocketKinds().forEach(kind => {
       const cur = getSlotSocket(kind);
       if (cur && cur.readyState === 1) {
+        // 原生 Java WebSocket 已在 MainActivity.onKeepAliveTick() 中完成后台心跳，禁止 JS 侧误杀
+        if (cur._isNative) return;
         const lastActivity = Math.max(cur._cfwLastPongAt || 0, cur._cfwOpenedAt || 0);
         if (lastActivity > 0 && now - lastActivity > 75000) {
           console.log('[CFW-WS] bgTick-stale', kind, 'gap=' + (now - lastActivity));
@@ -1154,18 +1360,23 @@
     const recoveredOnline = !prev.online && next.online;
     NET.network = next;
     if (next.online && NET.started) {
+      const bothAlive = !!(NET.signalWs && NET.signalWs.readyState === 1 && NET.relayWs && NET.relayWs.readyState === 1);
       if (transportChanged || recoveredOnline) {
-        console.log('[CFW-WS] netChange', JSON.stringify(prev), '->', JSON.stringify(next), 'transportChanged=' + transportChanged, 'recoveredOnline=' + recoveredOnline);
-        // Wi-Fi <-> 4G/5G 切换：旧接口上的 WS / P2P 链路均可能半开假死，立刻强制重建并通知对端拆除半开 DataChannel
-        NET._pendingP2PReset = true;
-        forceReconnectSockets('net-' + (transportChanged ? 'transport' : 'recovered'));
-        Object.keys(NET.peers).forEach(fp => teardownMobilePeerPC(fp));
+        const netReason = 'net-' + (transportChanged ? 'transport' : 'recovered');
+        console.log('[CFW-WS] netChange', JSON.stringify(prev), '->', JSON.stringify(next), 'transportChanged=' + transportChanged, 'recoveredOnline=' + recoveredOnline, 'bothAlive=' + bothAlive);
+        if (bothAlive) {
+          // 优先发 ping 探活，仅在探测失败/超时时才重连，避免双 Wi-Fi / 4G-5G 瞬时抖动误杀健康长连接
+          probeOrReconnectSockets(netReason, { forcePing: true });
+        } else {
+          NET._pendingP2PReset = true;
+          forceReconnectSockets(netReason);
+          Object.keys(NET.peers).forEach(fp => teardownMobilePeerPC(fp));
+        }
         if (NET.hooks.onTransportChanged) {
           try { NET.hooks.onTransportChanged(next); } catch (e) {}
         }
-      } else {
-        const bothAlive = NET.signalWs && NET.signalWs.readyState === 1 && NET.relayWs && NET.relayWs.readyState === 1;
-        if (!bothAlive) NET.resume();
+      } else if (!bothAlive) {
+        NET.resume();
       }
     }
     if (NET.hooks.onNetwork) NET.hooks.onNetwork(NET.network, { transportChanged, recoveredOnline });
@@ -1735,12 +1946,32 @@
       headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
       body: JSON.stringify({ to, toDeviceId: NET.peerDeviceIds[fp] || null, from: NET.me.fp, fromDeviceId: NET.me.deviceId || null, data: { t: 'relay', env: envelope } })
     }, 10000);
-    let response = await doPost();
-    if (response.status === 401) {
-      const tok = await NET.authenticate(true).catch(() => null);
-      if (tok) response = await doPost();
+    const retryDelays = [300, 900];
+    let response = null;
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        response = await doPost();
+        if (response.status === 401) {
+          const tok = await NET.authenticate(true).catch(() => null);
+          if (tok) response = await doPost();
+          break;
+        }
+        if (response.ok) break;
+        const isTransientHttp = response.status === 502 || response.status === 503 || response.status === 504;
+        if (isTransientHttp && attempt < retryDelays.length) {
+          await new Promise(r => setTimeout(r, retryDelays[attempt]));
+          continue;
+        }
+        break;
+      } catch (err) {
+        if (attempt < retryDelays.length) {
+          await new Promise(r => setTimeout(r, retryDelays[attempt]));
+          continue;
+        }
+        throw err;
+      }
     }
-    if (!response.ok) throw new Error('中继发送失败（HTTP ' + response.status + '）');
+    if (!response || !response.ok) throw new Error('中继发送失败（HTTP ' + (response ? response.status : 0) + '）');
     const result = await response.json().catch(() => null);
     if (!result || result.delivered !== true) {
       if (!(NET.peers[fp]?.dc && NET.peers[fp].dc.readyState === 'open')) {
@@ -1796,6 +2027,12 @@
   async function sendWithRetry(fp,envelope){let lastError;for(let attempt=0;attempt<3;attempt++){try{return await sendEnvelope(fp,envelope)}catch(error){lastError=error;if(error&&error.code==='TARGET_OFFLINE')throw error;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,250*(2**attempt)))}}throw lastError||new Error('附件分块发送失败')}
   // 页面隐藏时保留已建立的长连接以免无推送机制的试用端漏消息；仅在回到前台时补建失败槽位。
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') NET.resume(); });
-  window.addEventListener('online', () => NET.onNativeNetworkChanged({ online: true, transport: 'browser' }));
-  window.addEventListener('offline', () => NET.onNativeNetworkChanged({ online: false, transport: 'browser' }));
+  window.addEventListener('online', () => {
+    if (hasNativeWsBridge()) return;
+    NET.onNativeNetworkChanged({ online: true, transport: 'browser' });
+  });
+  window.addEventListener('offline', () => {
+    if (hasNativeWsBridge()) return;
+    NET.onNativeNetworkChanged({ online: false, transport: 'browser' });
+  });
 })();

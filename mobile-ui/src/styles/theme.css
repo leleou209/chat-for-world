@@ -26,6 +26,7 @@
 
   /* 聊天画布与气泡（浅海白昼） */
   --tg-chat-canvas: linear-gradient(145deg, #dceaf5 0%, #ebf3f8 46%, #ddf0ec 100%);
+  --tg-chat-canvas-solid: #dceaf5;
   --tg-pattern-opacity: 0.22;
   --tg-bubble-sent: #2481cc;
   --tg-bubble-sent-grad: linear-gradient(180deg, #3b9ef5 0%, #2481cc 100%);
@@ -67,6 +68,7 @@ body[data-theme="deep"] {
 
   /* 聊天画布与气泡（Telegram Classic Dark Night Navy） */
   --tg-chat-canvas: #0e1621;
+  --tg-chat-canvas-solid: #0e1621;
   --tg-pattern-opacity: 0.06;
   --tg-bubble-sent: #274a6d;
   --tg-bubble-sent-grad: linear-gradient(135deg, #2f5b86 0%, #274a6d 100%);
@@ -94,6 +96,7 @@ body[data-theme="forest"] {
   --tg-pinned-bg: #f3f9f5;
   --tg-selected-row: #dcf1e7;
   --tg-chat-canvas: linear-gradient(145deg, #d7ede2 0%, #ecf6f0 48%, #d8eae3 100%);
+  --tg-chat-canvas-solid: #d7ede2;
   --tg-bubble-sent: #16805a;
   --tg-bubble-sent-grad: linear-gradient(180deg, #22a073 0%, #16805a 100%);
 }
@@ -109,6 +112,7 @@ body[data-theme="sunset"] {
   --tg-pinned-bg: #fdf7f2;
   --tg-selected-row: #fce9d9;
   --tg-chat-canvas: linear-gradient(145deg, #fce7d6 0%, #fff5ec 48%, #fbe4d8 100%);
+  --tg-chat-canvas-solid: #fce7d6;
   --tg-bubble-sent: #d96b27;
   --tg-bubble-sent-grad: linear-gradient(180deg, #ec823d 0%, #d96b27 100%);
 }
@@ -124,6 +128,7 @@ body[data-theme="sakura"] {
   --tg-pinned-bg: #fdf5f9;
   --tg-selected-row: #fce4ef;
   --tg-chat-canvas: linear-gradient(145deg, #fbe2ee 0%, #fff5f9 48%, #f6e3f4 100%);
+  --tg-chat-canvas-solid: #fbe2ee;
   --tg-bubble-sent: #c84b82;
   --tg-bubble-sent-grad: linear-gradient(180deg, #df6299 0%, #c84b82 100%);
 }
@@ -144,6 +149,7 @@ body[data-theme="graphite"] {
   --tg-pinned-bg: #1c2026;
   --tg-selected-row: #232836;
   --tg-chat-canvas: #101214;
+  --tg-chat-canvas-solid: #101214;
   --tg-pattern-opacity: 0.05;
   --tg-bubble-sent: #4f5cc7;
   --tg-bubble-sent-grad: linear-gradient(135deg, #6373e8 0%, #4652b8 100%);
@@ -158,10 +164,25 @@ body[data-theme="graphite"] {
 }
 
 /* 多种聊天背景 + 自定义图片壁纸 */
+body[data-wallpaper="minimal"] .cfw-chat-wrap {
+  background: #eef2f7 !important;
+}
+.dark body[data-wallpaper="minimal"] .cfw-chat-wrap,
+body[data-theme="deep"][data-wallpaper="minimal"] .cfw-chat-wrap,
+body[data-theme="graphite"][data-wallpaper="minimal"] .cfw-chat-wrap {
+  background: var(--tg-chat-canvas) !important;
+}
 body[data-wallpaper="minimal"] .cfw-chat-wrap::before { opacity: 0 !important; }
 body[data-wallpaper="dots"] .cfw-chat-wrap::before {
-  opacity: 0.4 !important;
-  background-image: radial-gradient(rgba(100, 116, 139, 0.28) 1.3px, transparent 1.3px) !important;
+  opacity: 0.55 !important;
+  background-image: radial-gradient(rgba(100, 116, 139, 0.34) 1.4px, transparent 1.4px) !important;
+  background-size: 20px 20px !important;
+}
+.dark body[data-wallpaper="dots"] .cfw-chat-wrap::before,
+body[data-theme="deep"][data-wallpaper="dots"] .cfw-chat-wrap::before,
+body[data-theme="graphite"][data-wallpaper="dots"] .cfw-chat-wrap::before {
+  opacity: 0.52 !important;
+  background-image: radial-gradient(rgba(186, 214, 247, 0.36) 1.5px, transparent 1.5px) !important;
   background-size: 20px 20px !important;
 }
 body[data-wallpaper="aurora"] .cfw-chat-wrap {
@@ -177,7 +198,9 @@ body[data-wallpaper="dusk"] .cfw-chat-wrap {
 }
 body[data-wallpaper="dusk"] .cfw-chat-wrap::before { opacity: 0 !important; }
 body[data-wallpaper="custom"] .cfw-chat-wrap {
-  background-image: linear-gradient(rgba(10, 16, 28, var(--tg-chat-bg-dim, 0.22)), rgba(10, 16, 28, var(--tg-chat-bg-dim, 0.22))), var(--tg-chat-custom-bg, var(--tg-chat-canvas)) !important;
+  background-color: var(--tg-chat-canvas-solid, #0e1621) !important;
+  background-image: var(--tg-chat-custom-bg, none) !important;
+  background-repeat: no-repeat !important;
   background-size: cover !important;
   background-position: center !important;
 }
@@ -308,12 +331,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   border: 1px solid rgba(36, 129, 204, 0.22);
 }
 .dark .cfw-avatar.local-av,
-body[data-theme="deep"] .cfw-avatar.local-av {
+body[data-theme="deep"] .cfw-avatar.local-av,
+body[data-theme="graphite"] .cfw-avatar.local-av {
   background: linear-gradient(135deg, #1d3550 0%, #15283d 100%);
   color: #7dd3fc;
   border-color: rgba(106, 178, 242, 0.32);
 }
-.cfw-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cfw-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
 
 .cfw-head-meta { display: flex; flex-direction: column; min-width: 0; }
 .cfw-head-meta strong {
@@ -702,6 +726,16 @@ body[data-theme="deep"] .cfw-avatar.local-av {
   opacity: var(--tg-pattern-opacity);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%235488b4' stroke-width='1.1' stroke-linecap='round'%3E%3Ccircle cx='24' cy='24' r='6'/%3E%3Ccircle cx='92' cy='28' r='3'/%3E%3Cpath d='M12 72 q12 -8 24 0 t24 0'/%3E%3Cpath d='M68 88 q10 -7 20 0 t20 0'/%3E%3Ccircle cx='66' cy='46' r='2'/%3E%3Cpath d='M42 18 l4 4 m0 -4 l-4 4'/%3E%3Cpath d='M98 62 l3 3 m0 -3 l-3 3'/%3E%3Ccircle cx='26' cy='102' r='4'/%3E%3C/g%3E%3C/svg%3E");
   background-size: 150px 150px;
+}
+/* 通用背景柔暗度遮罩：对全部壁纸（波纹/极简/星点/极光/暮色/自定义图片）统一生效 */
+.cfw-chat-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: rgba(10, 16, 28, var(--tg-chat-bg-dim, 0.12));
+  transition: background-color 0.12s ease;
 }
 
 .cfw-chat-head {
@@ -1632,7 +1666,9 @@ body[data-theme="deep"] .cfw-avatar.local-av {
   background: url('../assets/space-cover-day.jpg') center/cover no-repeat;
   position: relative;
 }
-.dark .cfw-welcome-cover, body[data-theme="deep"] .cfw-welcome-cover {
+.dark .cfw-welcome-cover,
+body[data-theme="deep"] .cfw-welcome-cover,
+body[data-theme="graphite"] .cfw-welcome-cover {
   background-image: url('../assets/space-cover-night.jpg');
 }
 .cfw-welcome-cover::after {
@@ -1684,7 +1720,9 @@ body[data-theme="deep"] .cfw-avatar.local-av {
   background: url('../assets/space-cover-day.jpg') center 78%/cover no-repeat;
   animation: cfwCoverDrift 18s ease-in-out infinite;
 }
-.dark .cfw-space-banner-bg, body[data-theme="deep"] .cfw-space-banner-bg {
+.dark .cfw-space-banner-bg,
+body[data-theme="deep"] .cfw-space-banner-bg,
+body[data-theme="graphite"] .cfw-space-banner-bg {
   background-image: url('../assets/space-cover-night.jpg');
   background-position: center 42%;
 }
@@ -1694,7 +1732,9 @@ body[data-theme="deep"] .cfw-avatar.local-av {
   inset: 0;
   background: linear-gradient(180deg, rgba(14,42,71,0.02) 0%, rgba(14,42,71,0.16) 100%);
 }
-.dark .cfw-space-banner::after, body[data-theme="deep"] .cfw-space-banner::after {
+.dark .cfw-space-banner::after,
+body[data-theme="deep"] .cfw-space-banner::after,
+body[data-theme="graphite"] .cfw-space-banner::after {
   background: linear-gradient(180deg, rgba(14,22,33,0.06) 0%, rgba(14,22,33,0.34) 100%);
 }
 .cfw-space-banner-pill {
@@ -2123,9 +2163,11 @@ body[data-theme="deep"] .cfw-avatar.local-av {
 }
 .cfw-msg-row.me .cfw-bubble-file-btn { background: rgba(255, 255, 255, 0.16); }
 .dark .cfw-bubble-file-btn,
-body[data-theme="deep"] .cfw-bubble-file-btn { background: rgba(255, 255, 255, 0.11); }
+body[data-theme="deep"] .cfw-bubble-file-btn,
+body[data-theme="graphite"] .cfw-bubble-file-btn { background: rgba(255, 255, 255, 0.11); }
 .dark .cfw-msg-row.me .cfw-bubble-file-btn,
-body[data-theme="deep"] .cfw-msg-row.me .cfw-bubble-file-btn { background: rgba(255, 255, 255, 0.18); }
+body[data-theme="deep"] .cfw-msg-row.me .cfw-bubble-file-btn,
+body[data-theme="graphite"] .cfw-msg-row.me .cfw-bubble-file-btn { background: rgba(255, 255, 255, 0.18); }
 
 /* 列表在线绿点 + 草稿 / 正在输入预览 */
 .cfw-avatar-wrap {
@@ -2252,7 +2294,8 @@ body[data-theme="deep"] .cfw-msg-row.me .cfw-bubble-file-btn { background: rgba(
   color: var(--tg-danger);
 }
 .dark .cfw-net-strip.connecting,
-body[data-theme="deep"] .cfw-net-strip.connecting {
+body[data-theme="deep"] .cfw-net-strip.connecting,
+body[data-theme="graphite"] .cfw-net-strip.connecting {
   background: rgba(245, 158, 11, 0.18);
   color: #fbbf24;
 }
@@ -2483,6 +2526,8 @@ body[data-theme="deep"] .cfw-net-strip.connecting {
 
 /* 会话内安全警示与双向本地 P2P 邀请条 */
 .cfw-inline-action-strip {
+  position: relative;
+  z-index: 8;
   flex: none;
   display: flex;
   align-items: center;

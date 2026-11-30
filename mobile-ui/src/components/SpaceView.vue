@@ -10,7 +10,7 @@
           </div>
           <div class="cfw-space-hero-row">
             <div class="cfw-avatar lg local-av cfw-space-hero-av">
-              <img src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+              <img :src="myAvatar || 'assets/mascot-whale-hero.jpg'" alt="头像" />
             </div>
             <div style="min-width:0;flex:1;padding-top:2px">
               <h2 class="cfw-ellipsis" style="margin:0;font-size:18px;font-weight:800">{{ state.me.name || '我' }}</h2>
@@ -56,8 +56,9 @@
               @click="openFriendSpace(f)"
             >
               <span class="cfw-story-ring" :class="{ online: f.online }">
-                <span class="cfw-avatar sm" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
-                  <img v-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+                <span class="cfw-avatar sm" :style="(f.space?.avatarImg || f.whale) ? {} : { background: avatarGradient(f.id) }">
+                  <img v-if="f.space?.avatarImg" :src="f.space.avatarImg" :alt="displayName(f)" />
+                  <img v-else-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
                   <span v-else>{{ initialOf(displayName(f)) }}</span>
                 </span>
               </span>
@@ -131,8 +132,9 @@
             <span class="cfw-space-banner-pill">只读 · 加密通道</span>
           </div>
           <div class="cfw-space-hero-row">
-            <div class="cfw-avatar lg cfw-space-hero-av" :style="selectedFriend.whale ? {} : { background: avatarGradient(selectedFriend.id) }">
-              <img v-if="selectedFriend.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+            <div class="cfw-avatar lg cfw-space-hero-av" :style="(selectedFriend.space?.avatarImg || selectedFriend.whale) ? {} : { background: avatarGradient(selectedFriend.id) }">
+              <img v-if="selectedFriend.space?.avatarImg" :src="selectedFriend.space.avatarImg" :alt="displayName(selectedFriend)" />
+              <img v-else-if="selectedFriend.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
               <span v-else>{{ initialOf(displayName(selectedFriend)) }}</span>
             </div>
             <div style="min-width:0;flex:1;padding-top:2px">
@@ -196,6 +198,10 @@ const curWs = computed(() => {
   void uiStore.tick;
   const wss = eng()?.ensureMobileWorkspaces();
   return wss?.[state.value.activeWsId] || wss?.local || { kind: 'local', space: { sign: '', posts: [] } };
+});
+const myAvatar = computed(() => {
+  void uiStore.tick;
+  return eng()?.getMobileWorkspaceAvatar?.() || curWs.value?.space?.avatarImg || '';
 });
 const scopeTag = computed(() => {
   const e = eng();

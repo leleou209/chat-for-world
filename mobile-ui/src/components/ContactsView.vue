@@ -81,8 +81,9 @@
             :data-contact="f.id"
             @click="selectContact(f.id)"
           >
-            <div class="cfw-avatar" :style="f.whale ? {} : { background: avatarGradient(f.id) }">
-              <img v-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+            <div class="cfw-avatar" :style="((!f.group && f.space?.avatarImg) || f.whale) ? {} : { background: avatarGradient(f.id) }">
+              <img v-if="!f.group && f.space?.avatarImg" :src="f.space.avatarImg" :alt="displayName(f)" />
+              <img v-else-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
               <span v-else>{{ initialOf(displayName(f)) }}</span>
             </div>
             <div class="cfw-row-main">

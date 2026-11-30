@@ -166,38 +166,69 @@
     try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(list.slice(0, 24))); } catch {}
   }
 
+  function isLikelyImageFile(file) {
+    if (!file) return false;
+    const type = String(file.type || '').trim().toLowerCase();
+    if (type.startsWith('image/')) return true;
+    if (!type || type === 'application/octet-stream') {
+      const name = String(file.name || '').trim();
+      if (!name || !name.includes('.')) return true;
+      return /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif)$/i.test(name);
+    }
+    return false;
+  }
+
   function addCustomFromFile(file) {
     return new Promise((resolve, reject) => {
-      if (!file || !String(file.type || '').startsWith('image/')) {
+      if (!isLikelyImageFile(file)) {
         return reject(new Error('请选择图片文件'));
+      }
+      const decodeImage = (src, cleanup) => {
+        const img = new Image();
+        img.onerror = () => {
+          if (cleanup) cleanup();
+          reject(new Error('解析图片失败'));
+        };
+        img.onload = () => {
+          try {
+            const max = 220;
+            const scale = Math.min(1, max / Math.max(img.width || 1, img.height || 1));
+            const w = Math.max(32, Math.round((img.width || max) * scale));
+            const h = Math.max(32, Math.round((img.height || max) * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/png');
+            const list = loadCustom();
+            const item = {
+              id: 'custom-' + Date.now().toString(36),
+              label: String(file.name || '自定义表情').replace(/\.[^.]+$/, '').slice(0, 12),
+              src: dataUrl
+            };
+            list.unshift(item);
+            saveCustom(list);
+            if (cleanup) cleanup();
+            resolve(item);
+          } catch (err) {
+            if (cleanup) cleanup();
+            reject(new Error('解析图片失败'));
+          }
+        };
+        img.src = src;
+      };
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        try {
+          const objUrl = URL.createObjectURL(file);
+          decodeImage(objUrl, () => { try { URL.revokeObjectURL(objUrl); } catch {} });
+          return;
+        } catch {}
       }
       const reader = new FileReader();
       reader.onerror = () => reject(new Error('读取图片失败'));
       reader.onload = () => {
-        const img = new Image();
-        img.onerror = () => reject(new Error('解析图片失败'));
-        img.onload = () => {
-          const max = 220;
-          const scale = Math.min(1, max / Math.max(img.width || 1, img.height || 1));
-          const w = Math.max(32, Math.round((img.width || max) * scale));
-          const h = Math.max(32, Math.round((img.height || max) * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/png');
-          const list = loadCustom();
-          const item = {
-            id: 'custom-' + Date.now().toString(36),
-            label: String(file.name || '自定义表情').replace(/\.[^.]+$/, '').slice(0, 12),
-            src: dataUrl
-          };
-          list.unshift(item);
-          saveCustom(list);
-          resolve(item);
-        };
-        img.src = String(reader.result || '');
+        decodeImage(String(reader.result || ''), null);
       };
       reader.readAsDataURL(file);
     });

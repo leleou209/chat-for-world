@@ -11,11 +11,11 @@
               style="width:34px;height:34px"
               type="button"
               data-action="toggle-theme-inline"
-              :aria-label="uiStore.theme === 'deep' ? '切换为浅海白昼' : '切换为深海夜航'"
-              :title="uiStore.theme === 'deep' ? '切换为浅海 · 白昼' : '切换为深海 · 夜航'"
+              :aria-label="isDark ? '切换为浅海白昼' : '切换为深海夜航'"
+              :title="isDark ? '切换为浅海 · 白昼' : '切换为深海 · 夜航'"
               @click="toggleThemeInline"
             >
-              <Sun v-if="uiStore.theme === 'deep'" :size="18" />
+              <Sun v-if="isDark" :size="18" />
               <Moon v-else :size="18" />
             </button>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭侧边栏" @click="close">
@@ -32,8 +32,13 @@
           data-action="open-cur-acct-settings"
           @click="openCurSettings"
         >
-          <div class="cfw-avatar" :class="{ 'local-av': curWs.kind === 'local' }" :style="curWs.kind === 'local' ? {} : { background: avatarGradient(curWs.id) }">
-            <img v-if="curWs.kind === 'local'" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+          <div
+            class="cfw-avatar"
+            :class="{ 'local-av': curWs.kind === 'local' }"
+            :style="(curAvatar || curWs.kind === 'local') ? {} : { background: avatarGradient(curWs.id) }"
+          >
+            <img v-if="curAvatar" :src="curAvatar" alt="自定义头像" />
+            <img v-else-if="curWs.kind === 'local'" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
             <span v-else>{{ initialOf(curName) }}</span>
           </div>
           <div class="cfw-head-meta" style="flex:1">
@@ -58,8 +63,13 @@
             :data-ws-id="w.id"
             @click="switchWs(w.id)"
           >
-            <div class="cfw-avatar sm" :class="{ 'local-av': w.kind === 'local' }" :style="w.kind === 'local' ? {} : { background: avatarGradient(w.id) }">
-              <img v-if="w.kind === 'local'" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+            <div
+              class="cfw-avatar sm"
+              :class="{ 'local-av': w.kind === 'local' }"
+              :style="(w.space?.avatarImg || w.kind === 'local') ? {} : { background: avatarGradient(w.id) }"
+            >
+              <img v-if="w.space?.avatarImg" :src="w.space.avatarImg" alt="工作区头像" />
+              <img v-else-if="w.kind === 'local'" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
               <span v-else>{{ initialOf(wsName(w)) }}</span>
             </div>
             <div class="cfw-head-meta" style="flex:1">
@@ -98,9 +108,14 @@ import { computed } from 'vue';
 import { ChevronRight, Moon, Plus, Settings, Sun, X } from 'lucide-vue-next';
 import { avatarGradient, closeUiModal, eng, uiStore } from '../store';
 
+const isDark = computed(() => uiStore.theme === 'deep' || uiStore.theme === 'graphite');
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const wss = computed(() => { void uiStore.tick; return eng()?.ensureMobileWorkspaces() || { local: { id: 'local', kind: 'local' } }; });
 const curWs = computed(() => wss.value[state.value.activeWsId] || wss.value.local);
+const curAvatar = computed(() => {
+  void uiStore.tick;
+  return eng()?.getMobileWorkspaceAvatar?.() || curWs.value?.space?.avatarImg || '';
+});
 const otherWorkspaces = computed(() => Object.values(wss.value).filter(w => w.id !== state.value.activeWsId));
 
 const curName = computed(() => wsName(curWs.value));
@@ -134,6 +149,6 @@ function switchWs(id) { closeUiModal(); eng()?.switchMobileWorkspace(id); }
 function openCloudJoin() { uiStore.panelOpen = false; eng()?.openCloudJoin('', 'drawer'); }
 function openSettingsHub() { uiStore.panelOpen = false; eng()?.openSettings(); }
 function toggleThemeInline() {
-  eng()?.applyMobileTheme(uiStore.theme === 'deep' ? 'paper' : 'deep');
+  eng()?.applyMobileTheme(isDark.value ? 'paper' : 'deep');
 }
 </script>

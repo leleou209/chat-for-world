@@ -1,5 +1,5 @@
 <template>
-  <div id="cfw-app" class="cfw-shell" :class="{ dark: uiStore.theme === 'deep' }">
+  <div id="cfw-app" class="cfw-shell" :class="{ dark: uiStore.theme === 'deep' || uiStore.theme === 'graphite' }">
     <!-- 顶部单层导航栏：手机进入聊天详情、登录欢迎页、平板双栏聊天均隐藏，彻底根治双重顶栏 -->
     <TopBar
       v-if="showGlobalNavbar"
@@ -125,13 +125,25 @@ const isChatScrollLocked = computed(() => isAuth.value && page.value === 'chat' 
 const showGlobalNavbar = computed(() => isAuth.value && !isPhoneInChat.value && !isTabletSplitChat.value);
 const showGlobalTabbar = computed(() => isAuth.value && !isPhoneInChat.value && !isTabletSplitChat.value);
 
+const THEME_META_COLORS = {
+  paper: '#f2f5f9',
+  forest: '#eef5f0',
+  mint: '#eef5f0',
+  sunset: '#faf3ec',
+  warm: '#faf3ec',
+  sakura: '#faf1f5',
+  rose: '#faf1f5',
+  deep: '#0b1220',
+  graphite: '#101214'
+};
+
 watchEffect(() => {
   if (typeof document !== 'undefined') {
     const isDark = uiStore.theme === 'deep' || uiStore.theme === 'graphite';
     document.body.classList.toggle('in-chat', isPhoneInChat.value);
     document.documentElement.classList.toggle('dark', isDark);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', uiStore.theme === 'graphite' ? '#181b1f' : (isDark ? '#17212b' : '#ffffff'));
+    if (meta) meta.setAttribute('content', THEME_META_COLORS[uiStore.theme] || (isDark ? '#0b1220' : '#f2f5f9'));
   }
 });
 
@@ -187,7 +199,11 @@ const totalUnread = computed(() => {
 const netBanner = computed(() => {
   void uiStore.tick;
   if (!isAuth.value) return null;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  const hasNative = !!(typeof window !== 'undefined' && window.CfwNative && typeof window.CfwNative.wsConnect === 'function');
+  const isOffline = hasNative
+    ? !!(window.MobileNet && window.MobileNet.network && window.MobileNet.network.online === false)
+    : (typeof navigator !== 'undefined' && navigator.onLine === false);
+  if (isOffline) {
     return { kind: 'offline', text: '网络已离线 · 点此重试连接' };
   }
   if (isLocal.value || !state.value.me?.code) return null;
