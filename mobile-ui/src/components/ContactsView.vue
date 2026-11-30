@@ -31,8 +31,28 @@
         <button class="cfw-icon-btn accent-ghost" type="button" data-action="create-group" aria-label="创建群聊" title="创建群聊" @click="openCreateGroup">
           <Users :size="19" :stroke-width="1.9" />
         </button>
-        <button class="cfw-icon-btn accent-ghost" type="button" data-action="add-contact" aria-label="添加联系人" title="添加联系人" @click="openAdd">
-          <UserPlus :size="20" :stroke-width="1.9" />
+        <button
+          class="cfw-icon-btn accent-ghost cfw-add-contact-btn"
+          :class="{ 'is-bootstrapped': isBootstrapped }"
+          type="button"
+          data-action="add-contact"
+          :aria-label="isBootstrapped ? '已开启自举 · 点击管理或一键解除' : '添加联系人'"
+          :title="isBootstrapped ? '已开启自举 · 点击管理或一键解除' : '添加联系人'"
+          @click="openAdd"
+        >
+          <template v-if="isBootstrapped">
+            <span class="cfw-water-ripple r1" aria-hidden="true"></span>
+            <span class="cfw-water-ripple r2" aria-hidden="true"></span>
+            <span class="cfw-water-ripple r3" aria-hidden="true"></span>
+            <svg class="cfw-boot-whale-svg" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <path class="cfw-whale-spout" d="M13.5 7.5c0-2-1.8-3-2.6-2.2M13.5 7.5c0-2 1.8-3 2.6-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <path d="M5.2 19.2c0-5.4 4.5-9.2 10.6-9.2 5.2 0 8.7 2.8 9.2 6.8 1.5-.3 2.8-1.3 3.7-2.7.4 2.1-.2 4.1-1.6 5.4 1.3.5 2.2 1.2 2.7 2.1-1.7.4-3.3.2-4.6-.7-1.9 2.3-5.2 3.5-9.4 3.5-6.2 0-10.6-1.8-10.6-5.2Z" fill="currentColor"/>
+              <path d="M8.5 21.5c2.2 1.1 5.6 1.4 9 .7" stroke="rgba(15,23,42,0.28)" stroke-width="1.3" stroke-linecap="round"/>
+              <circle cx="10.4" cy="16.4" r="1.35" fill="#0f172a"/>
+              <circle cx="10.8" cy="16.0" r="0.45" fill="#ffffff"/>
+            </svg>
+          </template>
+          <UserPlus v-else :size="20" :stroke-width="1.9" />
         </button>
       </div>
 
@@ -110,6 +130,7 @@ import ContactDetailContent from './ContactDetailContent.vue';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');
+const isBootstrapped = computed(() => !isLocal.value && !!state.value.me?.bootstrapped);
 const isSplit = computed(() => uiStore.width >= 780);
 const mobileDetailOpen = ref(false);
 

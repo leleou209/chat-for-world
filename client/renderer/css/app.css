@@ -1019,3 +1019,43 @@ body[data-theme="deep"] .space-cover-content .avatar{border-color:rgba(241,245,2
 .desk-tw-tags{display:flex;flex-wrap:wrap;gap:4px}
 .desk-tw-tag{font-size:10px;padding:1px 5px;border-radius:5px;background:var(--accent-soft);color:var(--accent-ink);font-family:var(--mono)}
 .desk-tw-acts{display:flex;gap:6px;margin-top:2px}
+
+/* Build 177：桌面端自举态动态鲸鱼游动翻滚 + 水面波纹 + 深色一键解除徽标 */
+@keyframes deskWhaleSwimRoll{
+  0%,100%{transform:translate3d(0,0,0) rotate(-3deg) scale(1)}
+  18%{transform:translate3d(1px,-1.6px,0) rotate(4deg) scale(1.02)}
+  36%{transform:translate3d(-.8px,.8px,0) rotate(-4deg) scale(.99)}
+  54%{transform:translate3d(1px,-1.4px,0) rotate(3deg) scale(1.02)}
+  62%{transform:translate3d(0,1.4px,0) rotate(-10deg) scale(.95)}
+  74%{transform:translate3d(0,-3px,0) rotate(180deg) scale(1.09)}
+  86%{transform:translate3d(0,.6px,0) rotate(368deg) scale(.97)}
+  93%{transform:translate3d(0,-.4px,0) rotate(358deg) scale(1.01)}
+  99.9%{transform:translate3d(0,0,0) rotate(357deg) scale(1)}
+}
+@keyframes deskWaterRippleOut{
+  0%{transform:translate3d(-50%,-50%,0) scale(.72);opacity:.76}
+  70%{opacity:.26}
+  100%{transform:translate3d(-50%,-50%,0) scale(1.58);opacity:0}
+}
+@keyframes deskSpoutTwinkle{0%,58%,100%{opacity:.92}66%,84%{opacity:.35}}
+#contactsHeaderAction{position:relative;overflow:visible}
+#contactsHeaderAction.is-bootstrapped{background:linear-gradient(135deg,#0f172a 0%,#164e63 100%);color:#7dd3fc;border:1px solid rgba(56,189,248,.42);box-shadow:0 4px 16px rgba(14,165,233,.32)}
+#contactsHeaderAction.is-bootstrapped:hover{filter:brightness(1.08)}
+.desk-water-ripple{position:absolute;left:50%;top:50%;width:100%;height:100%;min-width:34px;min-height:34px;border-radius:999px;border:1.5px solid rgba(56,189,248,.68);box-shadow:0 0 8px rgba(56,189,248,.24);pointer-events:none;will-change:transform,opacity;animation:deskWaterRippleOut 2.7s cubic-bezier(.22,.61,.36,1) infinite}
+.desk-water-ripple.r2{animation-delay:.9s}
+.desk-water-ripple.r3{animation-delay:1.8s}
+.desk-boot-whale-svg{width:20px;height:20px;position:relative;z-index:1;display:block;flex:none;transform-origin:50% 54%;will-change:transform;animation:deskWhaleSwimRoll 5.2s cubic-bezier(.37,0,.25,1) infinite}
+.desk-boot-whale-svg .desk-whale-spout{animation:deskSpoutTwinkle 5.2s ease-in-out infinite}
+.desk-boot-dark-banner{display:flex;align-items:center;gap:12px;padding:11px 13px;margin:10px 0 12px;border-radius:14px;background:linear-gradient(135deg,#0b1324 0%,#16243b 62%,#10324a 100%);color:#f8fafc;border:1px solid rgba(56,189,248,.34);box-shadow:0 8px 22px rgba(15,23,42,.24)}
+.desk-boot-dark-banner.hidden{display:none}
+.desk-boot-dark-emblem{position:relative;width:40px;height:40px;border-radius:12px;flex:none;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 35% 30%,rgba(56,189,248,.28),rgba(15,23,42,.92));border:1px solid rgba(56,189,248,.42);color:#7dd3fc}
+.desk-boot-dark-emblem .desk-boot-whale-svg{width:24px;height:24px}
+.desk-boot-dark-emblem .desk-water-ripple{width:34px;height:34px}
+.desk-boot-dark-info{flex:1;min-width:0}
+.desk-boot-dark-title{font-size:13.5px;font-weight:700;color:#f8fafc;display:flex;align-items:center;gap:6px}
+.desk-boot-dark-title::before{content:'';width:7px;height:7px;border-radius:999px;background:#38bdf8;box-shadow:0 0 8px rgba(56,189,248,.9)}
+.desk-boot-dark-sub{font-size:11.5px;color:rgba(226,232,240,.78);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desk-boot-dark-off{flex:none;padding:7px 12px;border-radius:10px;border:1px solid rgba(248,113,113,.44);background:rgba(239,68,68,.2);color:#fecaca;font-size:12px;font-weight:700;cursor:pointer;transition:transform .14s ease,background .16s ease}
+.desk-boot-dark-off:hover{background:rgba(239,68,68,.34)}
+.desk-boot-dark-off:active{transform:scale(.96)}
+@media (prefers-reduced-motion:reduce){.desk-water-ripple,.desk-boot-whale-svg,.desk-boot-whale-svg .desk-whale-spout{animation:none!important}}

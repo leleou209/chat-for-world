@@ -188,6 +188,24 @@ function totalMobileUnreadCount(){
     return Object.values(state.sessions||{}).reduce((sum,s)=>sum+(Number(s&&s.unread)||0),0);
   }
 }
+function getMobileBootstrappedAccounts(){
+  try{
+    const wss=ensureMobileWorkspaces();
+    const list=[];
+    const seen=new Set();
+    Object.values(wss||{}).forEach(w=>{
+      if(!w||w.kind!=='cloud'||!w.bootstrapped)return;
+      const key=w.id||normServerKey(w.serverUrl||'');
+      if(seen.has(key))return;
+      seen.add(key);
+      const nick=String(w.cloudNick||(w.id===state.activeWsId?state.me.name:'')||friendlyServerLabel(w.serverUrl)).trim()||'云端马甲';
+      list.push({id:key,nick,serverUrl:w.serverUrl||''});
+    });
+    return list;
+  }catch(e){
+    return (state.activeWsId!=='local'&&state.me&&state.me.bootstrapped)?[{id:state.activeWsId,nick:state.me.name||'云端马甲',serverUrl:API}]:[];
+  }
+}
 function syncMobileKeepAliveStatus(){
   if(!window.CfwNative)return;
   const prefs=getMobileNotifyPrefs();
@@ -201,10 +219,21 @@ function syncMobileKeepAliveStatus(){
     }
     const unread=totalMobileUnreadCount();
     const wsOpen=!!(window.MobileNet&&MobileNet.signalWs&&MobileNet.signalWs.readyState===1&&MobileNet.relayWs&&MobileNet.relayWs.readyState===1);
+    const bootList=getMobileBootstrappedAccounts();
+    const bootSummary=bootList.length===1
+      ?`「${bootList[0].nick}」账户已自举`
+      :(bootList.length>1?`有 ${bootList.length} 个账户正在自举`:'');
     const title='chat for world';
-    const subtitle=unread>0
-      ?`有 ${unread} 条未读新消息 · 点击立即查看`
-      :(wsOpen?'后台加密通道在线 · 随时接收消息':'后台保活运行中 · 正在保持连接');
+    let subtitle;
+    if(unread>0&&bootSummary){
+      subtitle=`有 ${unread} 条未读新消息 · ${bootSummary}`;
+    }else if(unread>0){
+      subtitle=`有 ${unread} 条未读新消息 · 点击立即查看`;
+    }else if(bootSummary){
+      subtitle=`${bootSummary} · ${wsOpen?'后台加密通道在线':'后台保活运行中'}`;
+    }else{
+      subtitle=wsOpen?'后台加密通道在线 · 随时接收消息':'后台保活运行中 · 正在保持连接';
+    }
     if(typeof window.CfwNative.updateKeepAliveStatus==='function'){
       window.CfwNative.updateKeepAliveStatus(title,subtitle);
     }
@@ -1383,7 +1412,7 @@ function switchMobileWorkspace(targetId){
       syncMobileWorkspacePeers();
       ensureMobileLocalOriginSignaling().catch(()=>{});
     }
-    persist();render();
+    persist();render();syncMobileKeepAliveStatus();
   }else{
     if(window.MobileNet){
       if(MobileNet.stopServerOnly)MobileNet.stopServerOnly();
@@ -1401,7 +1430,7 @@ function switchMobileWorkspace(targetId){
     // 1.6s 切换宽限期：快速连切服务器不闪红条、不弹假报错，160ms 防抖只真正连接最终目标服
     setMobileNetPhase('switching',targetId,`正在切换至 ${friendlyServerLabel(next.serverUrl)}…`,1600);
     syncMobileWorkspacePeers();
-    persist();render();
+    persist();render();syncMobileKeepAliveStatus();
     if(state.me.code){
       const switchEpoch=mobileNetEpoch;
       mobileSwitchTimer=setTimeout(()=>{
@@ -2360,7 +2389,7 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     state.activeWsId=cid;
     state.friends=wss[cid].friends;
     state.sessions=wss[cid].sessions;
-    persist();render();
+    persist();render();syncMobileKeepAliveStatus();
     MobileNet.init({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name||'',deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
     clearMobileInitRetry();
     probeMobileServerHealth(startApi);
@@ -3445,7 +3474,7 @@ async function saveBootstrap(event){
     const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId];
     if(cur&&cur.kind==='cloud'){cur.cloudNick=nick;cur.vc=vc||null;cur.bootstrapped=true;}
     syncCurrentServerRecord();
-    persist();closeModal();render();showToast('公开资料已同步到服务器');
+    persist();closeModal();render();syncMobileKeepAliveStatus();showToast('公开资料已同步到服务器');
   }catch(error){button.disabled=false;button.textContent='保存自举状态';showToast(error.message==='nick already in use'?'这个昵称已被占用，请换一个':`保存失败：${error.message}`,true)}
 }
 async function cancelBootstrap(){
@@ -3454,7 +3483,7 @@ async function cancelBootstrap(){
   const wss=ensureMobileWorkspaces(),cur=wss[state.activeWsId];
   if(cur&&cur.kind==='cloud')cur.bootstrapped=false;
   syncCurrentServerRecord();
-  persist();closeModal();render();showToast('已取消公开自举')
+  persist();closeModal();render();syncMobileKeepAliveStatus();showToast('已解除公开自举')
 }
 async function saveSpace(){
   const nick=document.getElementById('spaceNick').value.trim(),sign=document.getElementById('spaceSign').value.trim();
@@ -3481,7 +3510,7 @@ async function saveSpace(){
     cur.cloudNick=nick;
     syncCurrentServerRecord();
   }
-  persist();render();broadcastMobileSpace();showToast(cur.kind==='cloud'?'云端空间已保存并同步（未影响本地资料）':'本地空间已保存（未上传云端）');
+  persist();render();syncMobileKeepAliveStatus();broadcastMobileSpace();showToast(cur.kind==='cloud'?'云端空间已保存并同步（未影响本地资料）':'本地空间已保存（未上传云端）');
   return true;
 }
 function currentMobileDisplayNick(){

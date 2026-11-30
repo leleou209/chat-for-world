@@ -641,7 +641,6 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void updateKeepAliveStatus(String title, String subtitle) {
-            if (!KeepAliveService.isRunning()) return;
             KeepAliveService.update(context, title, subtitle);
         }
 

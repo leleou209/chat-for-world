@@ -2625,3 +2625,153 @@ body[data-theme="deep"] .cfw-net-strip.connecting {
   gap: 6px;
   margin-top: 2px;
 }
+
+/* ===== Build 177：自举态动态鲸鱼游动翻滚 + 水面波纹 + 深色一键解除徽标 ===== */
+@keyframes cfwWhaleSwimRoll {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-3deg) scale(1); }
+  18% { transform: translate3d(1px, -1.8px, 0) rotate(4deg) scale(1.02); }
+  36% { transform: translate3d(-0.8px, 0.8px, 0) rotate(-4deg) scale(0.99); }
+  54% { transform: translate3d(1px, -1.5px, 0) rotate(3deg) scale(1.02); }
+  62% { transform: translate3d(0, 1.4px, 0) rotate(-10deg) scale(0.95); }
+  74% { transform: translate3d(0, -3.2px, 0) rotate(180deg) scale(1.09); }
+  86% { transform: translate3d(0, 0.6px, 0) rotate(368deg) scale(0.97); }
+  93% { transform: translate3d(0, -0.4px, 0) rotate(358deg) scale(1.01); }
+  99.9% { transform: translate3d(0, 0, 0) rotate(357deg) scale(1); }
+}
+@keyframes cfwWaterRippleOut {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0.76);
+    opacity: 0.78;
+  }
+  70% {
+    opacity: 0.28;
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(1.72);
+    opacity: 0;
+  }
+}
+@keyframes cfwSpoutTwinkle {
+  0%, 58%, 100% { opacity: 0.92; }
+  66%, 84% { opacity: 0.35; }
+}
+.cfw-add-contact-btn {
+  position: relative;
+  overflow: visible !important;
+}
+.cfw-add-contact-btn.is-bootstrapped {
+  background: linear-gradient(135deg, #0f172a 0%, #164e63 100%) !important;
+  color: #38bdf8 !important;
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.cfw-water-ripple {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.28);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: cfwWaterRippleOut 2.7s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+.cfw-water-ripple.r2 { animation-delay: 0.9s; }
+.cfw-water-ripple.r3 { animation-delay: 1.8s; }
+.cfw-water-ripple.dark {
+  width: 36px;
+  height: 36px;
+  border-color: rgba(125, 211, 252, 0.55);
+}
+.cfw-boot-whale-svg {
+  width: 22px;
+  height: 22px;
+  position: relative;
+  z-index: 1;
+  display: block;
+  transform-origin: 50% 54%;
+  will-change: transform;
+  animation: cfwWhaleSwimRoll 5.2s cubic-bezier(0.37, 0, 0.25, 1) infinite;
+}
+.cfw-boot-whale-svg .cfw-whale-spout {
+  animation: cfwSpoutTwinkle 5.2s ease-in-out infinite;
+}
+.cfw-boot-dark-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 13px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #0b1324 0%, #16243b 62%, #10324a 100%);
+  color: #f8fafc;
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.cfw-boot-dark-emblem {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, 0.28), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #7dd3fc;
+  overflow: visible;
+}
+.cfw-boot-dark-emblem .cfw-boot-whale-svg {
+  width: 25px;
+  height: 25px;
+}
+.cfw-boot-dark-info {
+  flex: 1;
+  min-width: 0;
+}
+.cfw-boot-dark-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cfw-boot-dark-title::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.9);
+}
+.cfw-boot-dark-sub {
+  font-size: 12px;
+  color: rgba(226, 232, 240, 0.78);
+  margin-top: 2px;
+}
+.cfw-boot-dark-off {
+  flex: none;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  background: rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.16s ease;
+}
+.cfw-boot-dark-off:active {
+  transform: scale(0.95);
+  background: rgba(239, 68, 68, 0.32);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cfw-water-ripple,
+  .cfw-boot-whale-svg,
+  .cfw-boot-whale-svg .cfw-whale-spout {
+    animation: none !important;
+  }
+}

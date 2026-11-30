@@ -688,24 +688,50 @@
             </p>
             <button class="cfw-btn primary full" type="button" data-action="open-settings" @click="openSettings">前往云端服务器管理</button>
           </template>
-          <div v-else style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-            <button class="cfw-card" style="text-align:left;cursor:pointer" type="button" data-action="open-bootstrap" @click="openBootstrap">
-              <Radio :size="20" style="color:var(--tg-accent-ink);margin-bottom:6px" />
-              <b style="display:block;font-size:15px;margin-bottom:3px">云端自举</b>
-              <small style="color:var(--tg-muted)">公开云端昵称</small>
-            </button>
-            <button class="cfw-card" style="text-align:left;cursor:pointer" type="button" data-action="open-search" @click="openSearch">
-              <Search :size="20" style="color:var(--tg-accent-ink);margin-bottom:6px" />
-              <b style="display:block;font-size:15px;margin-bottom:3px">搜索成员</b>
-              <small style="color:var(--tg-muted)">查找当前服务器</small>
-            </button>
-            <button class="cfw-card" style="grid-column:1 / -1;text-align:left;cursor:pointer;display:flex;align-items:center;gap:12px" type="button" data-action="create-group" @click="openCreateGroup">
-              <Users :size="20" style="color:var(--tg-accent-ink);flex:none" />
-              <span>
-                <b style="display:block;font-size:15px;margin-bottom:2px">创建加密群聊</b>
-                <small style="color:var(--tg-muted)">选择当前工作区好友建群并发送群验证码邀请</small>
-              </span>
-            </button>
+          <div v-else>
+            <!-- 已开启自举时的深色动态鲸鱼徽标：一眼可见状态 + 点击一键解除自举 -->
+            <div v-if="state.me.bootstrapped" class="cfw-boot-dark-banner" data-testid="boot-active-dark-banner">
+              <div class="cfw-boot-dark-emblem" aria-hidden="true">
+                <span class="cfw-water-ripple dark r1"></span>
+                <span class="cfw-water-ripple dark r2"></span>
+                <svg class="cfw-boot-whale-svg" viewBox="0 0 32 32" fill="none">
+                  <path class="cfw-whale-spout" d="M13.5 7.5c0-2-1.8-3-2.6-2.2M13.5 7.5c0-2 1.8-3 2.6-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  <path d="M5.2 19.2c0-5.4 4.5-9.2 10.6-9.2 5.2 0 8.7 2.8 9.2 6.8 1.5-.3 2.8-1.3 3.7-2.7.4 2.1-.2 4.1-1.6 5.4 1.3.5 2.2 1.2 2.7 2.1-1.7.4-3.3.2-4.6-.7-1.9 2.3-5.2 3.5-9.4 3.5-6.2 0-10.6-1.8-10.6-5.2Z" fill="currentColor"/>
+                  <path d="M8.5 21.5c2.2 1.1 5.6 1.4 9 .7" stroke="rgba(15,23,42,0.34)" stroke-width="1.3" stroke-linecap="round"/>
+                  <circle cx="10.4" cy="16.4" r="1.35" fill="#0f172a"/>
+                  <circle cx="10.8" cy="16.0" r="0.45" fill="#ffffff"/>
+                </svg>
+              </div>
+              <div class="cfw-boot-dark-info">
+                <div class="cfw-boot-dark-title">已开启自举</div>
+                <div class="cfw-boot-dark-sub cfw-ellipsis">当前马甲「{{ state.me.name || '当前账户' }}」公开可被搜索</div>
+              </div>
+              <button
+                class="cfw-boot-dark-off"
+                type="button"
+                data-action="cancel-bootstrap"
+                @click="onCancelBootstrap"
+              >一键解除</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <button class="cfw-card" style="text-align:left;cursor:pointer" type="button" data-action="open-bootstrap" @click="openBootstrap">
+                <Radio :size="20" style="color:var(--tg-accent-ink);margin-bottom:6px" />
+                <b style="display:block;font-size:15px;margin-bottom:3px">{{ state.me.bootstrapped ? '修改自举' : '云端自举' }}</b>
+                <small style="color:var(--tg-muted)">{{ state.me.bootstrapped ? '修改昵称或验证码' : '公开云端昵称' }}</small>
+              </button>
+              <button class="cfw-card" style="text-align:left;cursor:pointer" type="button" data-action="open-search" @click="openSearch">
+                <Search :size="20" style="color:var(--tg-accent-ink);margin-bottom:6px" />
+                <b style="display:block;font-size:15px;margin-bottom:3px">搜索成员</b>
+                <small style="color:var(--tg-muted)">查找当前服务器</small>
+              </button>
+              <button class="cfw-card" style="grid-column:1 / -1;text-align:left;cursor:pointer;display:flex;align-items:center;gap:12px" type="button" data-action="create-group" @click="openCreateGroup">
+                <Users :size="20" style="color:var(--tg-accent-ink);flex:none" />
+                <span>
+                  <b style="display:block;font-size:15px;margin-bottom:2px">创建加密群聊</b>
+                  <small style="color:var(--tg-muted)">选择当前工作区好友建群并发送群验证码邀请</small>
+                </span>
+              </button>
+            </div>
           </div>
         </template>
 

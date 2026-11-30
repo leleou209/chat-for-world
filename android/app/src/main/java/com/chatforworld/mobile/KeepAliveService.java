@@ -34,6 +34,8 @@ public final class KeepAliveService extends Service {
     private static final long TICK_INTERVAL_MS = 22_000L;
 
     private static volatile boolean running = false;
+    private static volatile String pendingTitle = null;
+    private static volatile String pendingSubtitle = null;
     private Handler handler;
     private PowerManager.WakeLock tickWakeLock;
     private String currentTitle = "chat for world";
@@ -80,6 +82,8 @@ public final class KeepAliveService extends Service {
     }
 
     public static void update(Context context, String title, String subtitle) {
+        if (title != null && !title.isEmpty()) pendingTitle = title;
+        if (subtitle != null && !subtitle.isEmpty()) pendingSubtitle = subtitle;
         if (context == null || !running) return;
         Context app = context.getApplicationContext();
         Intent intent = new Intent(app, KeepAliveService.class);
@@ -119,6 +123,10 @@ public final class KeepAliveService extends Service {
             String s = intent.getStringExtra(EXTRA_SUBTITLE);
             if (t != null && !t.isEmpty()) currentTitle = t;
             if (s != null && !s.isEmpty()) currentSubtitle = s;
+        }
+        if (ACTION_START.equals(action)) {
+            if (pendingTitle != null && !pendingTitle.isEmpty()) currentTitle = pendingTitle;
+            if (pendingSubtitle != null && !pendingSubtitle.isEmpty()) currentSubtitle = pendingSubtitle;
         }
         Notification notif = buildNotification(currentTitle, currentSubtitle);
         if (!running) {

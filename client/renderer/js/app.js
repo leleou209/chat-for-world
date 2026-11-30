@@ -1413,10 +1413,17 @@ function contactListForFilter(){
   const people=friends.filter(f=>!f.group),groups=friends.filter(f=>f.group);
   return contactsFilter==='groups'?groups:contactsFilter==='people'?people:friends;
 }
+const DESK_BOOT_WHALE_SVG='<svg class="desk-boot-whale-svg" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path class="desk-whale-spout" d="M13.5 7.5c0-2-1.8-3-2.6-2.2M13.5 7.5c0-2 1.8-3 2.6-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M5.2 19.2c0-5.4 4.5-9.2 10.6-9.2 5.2 0 8.7 2.8 9.2 6.8 1.5-.3 2.8-1.3 3.7-2.7.4 2.1-.2 4.1-1.6 5.4 1.3.5 2.2 1.2 2.7 2.1-1.7.4-3.3.2-4.6-.7-1.9 2.3-5.2 3.5-9.4 3.5-6.2 0-10.6-1.8-10.6-5.2Z" fill="currentColor"/><path d="M8.5 21.5c2.2 1.1 5.6 1.4 9 .7" stroke="rgba(15,23,42,0.3)" stroke-width="1.3" stroke-linecap="round"/><circle cx="10.4" cy="16.4" r="1.35" fill="#0f172a"/><circle cx="10.8" cy="16.0" r="0.45" fill="#ffffff"/></svg>';
 function updateContactsHeaderAction(){
   const btn=$('contactsHeaderAction');if(!btn)return;
-  const isCloud=activeWorkspace()?.kind==='cloud';
-  if(isCloud){
+  const ws=activeWorkspace(),s=curSrv();
+  const isCloud=ws?.kind==='cloud';
+  const isBoot=!!(isCloud&&(s?.bootstrapped||ws?.bootstrapped||me?.bootstrapped));
+  btn.classList.toggle('is-bootstrapped',isBoot);
+  if(isCloud&&isBoot){
+    btn.innerHTML='<span class="desk-water-ripple r1" aria-hidden="true"></span><span class="desk-water-ripple r2" aria-hidden="true"></span><span class="desk-water-ripple r3" aria-hidden="true"></span>'+DESK_BOOT_WHALE_SVG+'<span>自举中</span>';
+    btn.title='已开启自举 · 点击管理或一键解除';
+  }else if(isCloud){
     btn.innerHTML='<svg class="ic"><use href="#i-contacts"/></svg>添加';
     btn.title='通过自举或搜索添加当前云端服务器好友';
   }else{
@@ -1912,7 +1919,12 @@ function openAddContact(){
   const ws=activeWorkspace();
   const s=curSrv();
   if(!ws||ws.kind!=='cloud'||!s){toast('本地账户不直连云端注册表；请先点击左侧「＋」接入或切换至一个云端服务器','err');return}
-  const t=$('addBootTitle');if(t)t.textContent=s.bootstrapped?'管理自举':'自举';
+  const t=$('addBootTitle');if(t)t.textContent=s.bootstrapped?'修改自举':'自举';
+  const banner=$('addBootActiveBanner'),sub=$('addBootActiveSub');
+  if(banner){
+    banner.classList.toggle('hidden',!s.bootstrapped);
+    if(sub)sub.textContent='当前马甲「'+(ws.cloudNick||s.cloudNick||'当前账户')+'」公开可被搜索';
+  }
   openModal('m-add-contact');
 }
 function chooseAddMode(mode){
@@ -1935,8 +1947,8 @@ async function cancelBootstrap(){
   const ws=activeWorkspace(),s=curSrv();if(!s||!me.code)return;
   try{
     await api('/unbootstrap',{method:'POST',body:JSON.stringify({code:me.code})});
-    s.bootstrapped=false;if(ws&&ws.kind==='cloud')ws.bootstrapped=false;
-    renderIdentity();renderContactsSidebar();persistState();closeModal('m-boot');toast('已取消自举：你在 '+s.name+' 上不再可被搜到','ok');
+    s.bootstrapped=false;if(ws&&ws.kind==='cloud')ws.bootstrapped=false;me.bootstrapped=false;
+    renderIdentity();renderContactsSidebar();updateContactsHeaderAction();persistState();closeModal('m-boot');closeModal('m-add-contact');toast('已解除自举：你在 '+s.name+' 上不再可被搜到','ok');
   }catch(err){
     if(err&&err.message==='unknown code'&&Number.isInteger(me.cur)&&me.cur>=0){
       try{
@@ -1944,7 +1956,8 @@ async function cancelBootstrap(){
         const repaired=curSrv();
         if(repaired)repaired.bootstrapped=false;
         if(ws&&ws.kind==='cloud')ws.bootstrapped=false;
-        renderIdentity();renderContactsSidebar();persistState();closeModal('m-boot');
+        me.bootstrapped=false;
+        renderIdentity();renderContactsSidebar();updateContactsHeaderAction();persistState();closeModal('m-boot');closeModal('m-add-contact');
         toast('云端身份已失效，已修复本机状态；请重新自举','ok');
         return;
       }catch(repairError){err=repairError}
@@ -1973,6 +1986,7 @@ async function doBootstrap(){
     renderIdentity();
     renderServers();
     renderContactsSidebar();
+    updateContactsHeaderAction();
     persistState();
     toast('自举完成：在 '+s.name+' 上以云端马甲「'+nick+'」公开'+(d.hasVc?'（需凭验证码加你）':'（未设验证码，任何人可加）'),'ok');
   }catch(err){
