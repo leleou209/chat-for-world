@@ -2949,3 +2949,76 @@ body[data-theme="graphite"] .cfw-inline-action-strip.danger {
     transform: none !important;
   }
 }
+
+/* 安卓后台保活放行提醒条（防止 vivo fast_freezer / 华为 PowerGenie 切后台 5 秒冻结收信） */
+.cfw-bg-opt-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: rgba(245, 158, 11, 0.12);
+  border-bottom: 0.5px solid rgba(217, 119, 6, 0.25);
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.3;
+  flex: none;
+}
+.dark .cfw-bg-opt-strip,
+body[data-theme="deep"] .cfw-bg-opt-strip,
+body[data-theme="graphite"] .cfw-bg-opt-strip {
+  background: rgba(245, 158, 11, 0.16);
+  border-bottom-color: rgba(251, 191, 36, 0.24);
+  color: #fde68a;
+}
+.cfw-bg-opt-text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+.cfw-bg-opt-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.cfw-bg-opt-btn {
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  background: rgba(255, 255, 255, 0.72);
+  color: #92400e;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cfw-bg-opt-btn.primary {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+.dark .cfw-bg-opt-btn,
+body[data-theme="deep"] .cfw-bg-opt-btn,
+body[data-theme="graphite"] .cfw-bg-opt-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(251, 191, 36, 0.36);
+  color: #fef3c7;
+}
+.dark .cfw-bg-opt-btn.primary,
+body[data-theme="deep"] .cfw-bg-opt-btn.primary,
+body[data-theme="graphite"] .cfw-bg-opt-btn.primary {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  color: #111827;
+}
+.cfw-bg-opt-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}

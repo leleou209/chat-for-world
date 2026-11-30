@@ -117,6 +117,7 @@ public final class MainActivity extends Activity {
     private volatile Boolean lastReportedOnline = null;
     private volatile String lastReportedTransport = null;
     private volatile String pendingOpenChatId = null;
+    private PowerManager.WakeLock rxWakeLock;
 
     public static boolean isCurrentlyInForeground() {
         return currentlyInForeground;
@@ -794,7 +795,10 @@ public final class MainActivity extends Activity {
                         {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
                         {"com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"},
                         {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"},
-                        // vivo / iQOO OriginOS / FuntouchOS
+                        // vivo / iQOO OriginOS / FuntouchOS（优先后台耗电管理 / 应用电池优化，彻底解除 fast_freezer 冻结）
+                        {"com.iqoo.powersaving", "com.iqoo.powersaving.activity.ExcessivePowerManagerActivity"},
+                        {"com.iqoo.powersaving", "com.iqoo.powersaving.activity.AppOptimizationActivity"},
+                        {"com.iqoo.powersaving", "com.iqoo.powersaving.PowerSavingManagerActivity"},
                         {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
                         {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
                         // 华为 / 荣耀 HarmonyOS / MagicOS
@@ -1100,11 +1104,35 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void acquireShortRxWakeLock() {
+        try {
+            if (rxWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    rxWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cfw:rx-msg");
+                    rxWakeLock.setReferenceCounted(false);
+                }
+            }
+            if (rxWakeLock != null) {
+                rxWakeLock.acquire(6000L);
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void dispatchNativeWsEvent(String connId, String eventType, String payloadUtf8) {
         if (isFinishing() || isDestroyed()) return;
         WebView wv = this.webView;
         if (wv == null) return;
         if (!NativeTransportManager.isValidConnId(connId)) return;
+        final boolean isBgDataMessage = !currentlyInForeground
+                && "message".equals(eventType)
+                && payloadUtf8 != null
+                && !payloadUtf8.isEmpty()
+                && !payloadUtf8.contains("\"t\":\"pong\"");
+        if (isBgDataMessage) {
+            // 后台收到真实业务消息时短暂持锁并唤醒 WebView 定时器，确保 WebCrypto 解密、ACK 与弹系统通知不被休眠打断
+            acquireShortRxWakeLock();
+        }
         final String payloadB64 = (payloadUtf8 == null || payloadUtf8.isEmpty())
                 ? ""
                 : Base64.encodeToString(payloadUtf8.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
@@ -1114,6 +1142,9 @@ public final class MainActivity extends Activity {
             WebView activeWv = this.webView;
             if (activeWv != null && !isFinishing() && !isDestroyed()) {
                 try {
+                    if (isBgDataMessage) {
+                        activeWv.resumeTimers();
+                    }
                     activeWv.evaluateJavascript(script, null);
                 } catch (Exception ignored) {}
             }
@@ -1285,6 +1316,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         currentlyInForeground = true;
+        KeepAliveService.cancelBackgroundAlarm(this);
         activeInstance = new WeakReference<>(this);
         if (webView != null) {
             webView.resumeTimers();
@@ -1314,9 +1346,12 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         currentlyInForeground = false;
         super.onStop();
-        // 后台保活运行中时保持 WebView JS 定时器活跃，防止退到后台瞬间冻结 WS 心跳与消息接收
-        if (webView != null && KeepAliveService.isRunning()) {
-            try { webView.resumeTimers(); } catch (Exception ignored) {}
+        // 后台保活运行中时保持 WebView JS 定时器活跃，并由系统 AlarmManager 排程后台定时唤醒兜底（对抗厂商 fast_freezer 冻结）
+        if (KeepAliveService.isRunning()) {
+            KeepAliveService.scheduleBackgroundAlarm(this);
+            if (webView != null) {
+                try { webView.resumeTimers(); } catch (Exception ignored) {}
+            }
         }
     }
 

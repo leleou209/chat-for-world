@@ -26,6 +26,18 @@
       </button>
     </Transition>
 
+    <!-- 安卓后台保活放行提醒条（仅当未加入电池优化白名单时显示，防止 vivo/华为/小米 切后台 5 秒冻结收信） -->
+    <div v-if="showBgKeepAliveStrip" class="cfw-bg-opt-strip" role="status">
+      <div class="cfw-bg-opt-text">切后台可能被系统省电冻结收信，建议一键放行</div>
+      <div class="cfw-bg-opt-actions">
+        <button class="cfw-bg-opt-btn primary" type="button" @click="allowBatteryWhitelist">一键放行</button>
+        <button class="cfw-bg-opt-btn" type="button" @click="openOemBgPower">高耗电</button>
+        <button class="cfw-bg-opt-close" type="button" aria-label="暂时关闭" @click="dismissBgHint">
+          <X :size="14" />
+        </button>
+      </div>
+    </div>
+
     <!-- 主内容区（零延迟瞬时挂载 + 丝滑入场动效） -->
     <main id="main" class="cfw-main" :class="{ 'no-scroll': isChatScrollLocked }">
       <WelcomeView v-if="!isAuth" />
@@ -103,7 +115,7 @@
 </template>
 
 <script setup>
-import { computed, watchEffect } from 'vue';
+import { computed, ref, watchEffect } from 'vue';
 import { RefreshCw, WifiOff, X } from 'lucide-vue-next';
 import { avatarGradient, bumpUI, clearInAppBanner, clearUiToast, eng, uiStore } from './store';
 import TopBar from './components/TopBar.vue';
@@ -231,6 +243,24 @@ const netBanner = computed(() => {
   }
   return { kind: 'disconnected', text: (ns.wsId === state.value.activeWsId && ns.message) || '云端连接已断开 · 点此一键重连' };
 });
+
+const bgHintDismissed = ref(false);
+const showBgKeepAliveStrip = computed(() => {
+  void uiStore.tick;
+  if (bgHintDismissed.value || !isAuth.value || !showGlobalNavbar.value || page.value !== 'chat') return false;
+  const st = eng()?.getAndroidSystemStatus?.();
+  if (!st) return false;
+  return st.batteryIgnored === false;
+});
+function allowBatteryWhitelist() {
+  window.CfwNative?.requestIgnoreBatteryOptimizations?.();
+}
+function openOemBgPower() {
+  window.CfwNative?.openOemBackgroundSettings?.();
+}
+function dismissBgHint() {
+  bgHintDismissed.value = true;
+}
 
 function tapReconnect() {
   const e = eng();

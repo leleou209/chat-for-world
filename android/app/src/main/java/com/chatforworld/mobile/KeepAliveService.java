@@ -1,5 +1,6 @@
 package com.chatforworld.mobile;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -13,6 +14,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 /**
@@ -32,6 +34,8 @@ public final class KeepAliveService extends Service {
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_SUBTITLE = "subtitle";
     private static final long TICK_INTERVAL_MS = 22_000L;
+    private static final long BG_ALARM_INTERVAL_MS = 45_000L;
+    private static final int ALARM_REQ_CODE = 1099;
 
     private static volatile boolean running = false;
     private static volatile String pendingTitle = null;
@@ -98,9 +102,54 @@ public final class KeepAliveService extends Service {
     public static void stop(Context context) {
         if (context == null) return;
         running = false;
+        cancelBackgroundAlarm(context);
         Context app = context.getApplicationContext();
         try {
             app.stopService(new Intent(app, KeepAliveService.class));
+        } catch (Exception ignored) {}
+    }
+
+    private static PendingIntent buildAlarmPendingIntent(Context context, boolean create) {
+        Context app = context.getApplicationContext();
+        Intent intent = new Intent(app, KeepAliveAlarmReceiver.class);
+        intent.setAction(KeepAliveAlarmReceiver.ACTION_ALARM_TICK);
+        int flags = (create ? PendingIntent.FLAG_UPDATE_CURRENT : PendingIntent.FLAG_NO_CREATE)
+                | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getBroadcast(app, ALARM_REQ_CODE, intent, flags);
+    }
+
+    public static void scheduleBackgroundAlarm(Context context) {
+        if (context == null || !running || MainActivity.isCurrentlyInForeground()) return;
+        try {
+            AlarmManager am = (AlarmManager) context.getApplicationContext().getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            PendingIntent pi = buildAlarmPendingIntent(context, true);
+            long triggerAt = SystemClock.elapsedRealtime() + BG_ALARM_INTERVAL_MS;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            }
+        } catch (Exception error) {
+            Log.w("CfwKeepAlive", "scheduleBackgroundAlarm failed: " + error.getMessage());
+        }
+    }
+
+    public static void cancelBackgroundAlarm(Context context) {
+        if (context == null) return;
+        try {
+            AlarmManager am = (AlarmManager) context.getApplicationContext().getSystemService(Context.ALARM_SERVICE);
+            PendingIntent pi = buildAlarmPendingIntent(context, false);
+            if (am != null && pi != null) {
+                am.cancel(pi);
+                pi.cancel();
+            }
         } catch (Exception ignored) {}
     }
 
@@ -237,6 +286,7 @@ public final class KeepAliveService extends Service {
     private void stopSelfClean() {
         running = false;
         if (handler != null) handler.removeCallbacks(heartbeatTask);
+        cancelBackgroundAlarm(this);
         releaseWakeLock();
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
