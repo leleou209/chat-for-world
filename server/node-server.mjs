@@ -2,7 +2,7 @@
 // chat for world · Linux 独立微服务器运行时（零第三方依赖，直接运行 server/src/worker.js + 6 DO）
 //
 // 环境变量：
-//   PORT=8787  HOST=0.0.0.0  DATA_DIR=./data
+//   PORT=8787  HOST=0.0.0.0  DATA_DIR=./data  CFW_MODS_DIR=./data/mods
 //   CFW_NODE_ID=bj-hub  CFW_ROLE=center|worker  CFW_MODULES=center,federation  CFW_UNIT_TYPE=linux-3core
 //   CFW_INIT_CORES=3  CFW_ENV=production
 //   ADMIN_RESET_TOKEN=<secret>  SESSION_SECRET=<secret>
@@ -21,14 +21,17 @@ import { AliasDO } from './src/alias-do.js';
 import { hasModule, nodeCapabilities } from './src/modules.js';
 import { runScheduledTrustProbes } from './src/trust-wall.js';
 import { persistentNamespaceFor, upgradeHttpToWebSocket } from './node-storage.mjs';
+import { createLinuxModLoader } from './node-mod-loader.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = String(process.env.HOST || '0.0.0.0');
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, 'data'));
+const MODS_DIR = path.resolve(process.env.CFW_MODS_DIR || path.join(DATA_DIR, 'mods'));
 const INIT_CORES = Math.max(0, Number(process.env.CFW_INIT_CORES || 1));
 
 // 若未显式传入令牌，首次启动自动生成并持久化在 DATA_DIR/secrets.json（绝不写进仓库）
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(MODS_DIR, { recursive: true });
 const secretFile = path.join(DATA_DIR, 'secrets.json');
 let persistedSecrets = {};
 try {
@@ -104,6 +107,10 @@ env.__LINUX_BLOB_STORE = {
     return removed;
   }
 };
+
+// Linux 底座本地 mods/ 高速热刷新加载器（注入给 plugin-host.js，保持 server/src/** 零 Node 依赖）
+const modLoader = createLinuxModLoader(MODS_DIR);
+env.__LINUX_MOD_LOADER = modLoader;
 
 const namespaces = [
   ['REGISTRY', RegistryDO],
@@ -184,12 +191,8 @@ if (hasModule(env, 'federation') && process.env.CFW_PEERS) {
   }
 }
 
-// 读取静态管理台（若存在）
-const consolePath = path.resolve(import.meta.dirname, '..', 'admin-console', 'unit.html');
-const fallbackConsolePath = path.resolve(import.meta.dirname, 'console.html');
-let consoleHtml = null;
-if (fs.existsSync(consolePath)) consoleHtml = fs.readFileSync(consolePath, 'utf8');
-else if (fs.existsSync(fallbackConsolePath)) consoleHtml = fs.readFileSync(fallbackConsolePath, 'utf8');
+// 启动前完成本地 mods/ 目录首次热扫描（单模块语法错误隔离记录，绝不阻断服务启动）
+const initialModReport = await modLoader.scanAndReload();
 
 const MAX_HTTP_BODY_BYTES = 512 * 1024;
 const TRUSTED_PROXY_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -207,17 +210,6 @@ function clientIp(req) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || ('127.0.0.1:' + PORT)}`);
-
-  if (url.pathname === '/console' || url.pathname === '/console/') {
-    if (!hasModule(env, 'center') || !consoleHtml) {
-      res.writeHead(404, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'console not enabled on this node' }));
-      return;
-    }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end(consoleHtml);
-    return;
-  }
 
   const chunks = [];
   let totalBytes = 0;
@@ -495,6 +487,8 @@ server.listen(PORT, HOST, () => {
   console.log('CFW_LINUX_SERVER_READY', JSON.stringify({
     listen: `http://${HOST}:${PORT}`,
     dataDir: DATA_DIR,
+    modsDir: MODS_DIR,
+    loadedLocalMods: initialModReport.loadedCount,
     ...nodeCapabilities(env)
   }));
   if (hasModule(env, 'trust-wall')) {

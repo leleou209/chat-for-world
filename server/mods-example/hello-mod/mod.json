@@ -1,0 +1,15 @@
+{
+  "contractVersion": 1,
+  "id": "hello-mod",
+  "name": "Hello 示例热载模块",
+  "version": "1.0.0",
+  "entry": "index.mjs",
+  "category": "example",
+  "trustLevel": "yellow",
+  "yellowReason": "示例外部扩展模块（用于演示 Linux 热加载与隔离 KV 沙箱）",
+  "description": "ModContract v1 示例模块，提供 /ping 健康响应与基于隔离 ctx.kv 的 /counter 持久化计数器。",
+  "routes": [
+    "/plugins/hello-mod/ping",
+    "/plugins/hello-mod/counter"
+  ]
+}

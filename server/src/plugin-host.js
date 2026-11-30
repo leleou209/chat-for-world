@@ -1,67 +1,125 @@
-// chat for world · 统一双底座功能插件宿主（Linux Node + Cloudflare Worker/Pages）
+// chat for world · 统一双底座三层接口化模块宿主（ModContract v1 · Linux Node + Cloudflare Workers）
 //
-// 设计原则：
-// 1. 一套插件业务代码，零平台硬耦合，通过 createPlatformAdapter(env) 自动适配：
-//    - Linux 底座：本地磁盘 Blob 存储 + coturn HMAC TURN + Ollama/OpenAI-API + PersistentDOStorage
-//    - Cloudflare 底座：CF R2 Blob 存储（10GB免费/免出站费）+ CF Calls TURN（1TB免费）+ Workers AI + DO SQLite
-// 2. 五大官方核心插件：
-//    - quota-guard      (🟢 绿色治理件)：综合额度监控、邀请码门控、配额预警
-//    - offline-mailbox  (🟡 黄色降分件)：云端端到端密文离线托管与多端同步（服务端零明文）
-//    - cloud-drive      (🟡 黄色降分件)：群文件/大媒体加密分片云盘（Linux 本地盘 ↔ CF R2）
-//    - media-relay      (🟢 绿色功能件)：WebRTC TURN 穿透 + 加密语音/视频短时中转即焚
-//    - ai-bot           (🟡 黄色边界件)：仅显式 @Bot/私聊触发，严禁全群静默旁听
-import { parseNodeConfig, hasModule } from './modules.js';
+// 架构约束：
+// 1. 零 Node.js 内置模块依赖：本文件与 server/src/mods/*.js 必须可直接被 Cloudflare Wrangler 打包；
+//    Linux 本地 mods/ 扫描与热重载能力仅由 server/node-server.mjs 经 env.__LINUX_MOD_LOADER 注入。
+// 2. 三层模块体系：
+//    - Level 0 (核心引擎, locked: true)     ：core-im（禁止停用/卸载，切关恒返 403 core_mod_locked）
+//    - Level 1 (系统内核件, protected: true)：cluster-topology / server-cluster / trust-wall（软停用需干跑影响确认且保留快照）
+//    - Level 2 (业务扩展件, ModContract v1) ：5 大官方内置件 + Linux 本地 mods/ 热载件 + 跨底座零重部署 Remote Interface Mods
+// 3. 强隔离沙箱与故障熔断：
+//    - 外部模块绝不接触原始 env / 密钥 / DO Stub；KV 与 Blob 按 modId 严格命名空间隔离；
+//    - 每次执行受超时控制（500~15000ms，默认 8000ms）、try/catch 与连续异常熔断保护，单模块崩溃绝不影响核心 IM 与 WebSocket。
+import {
+  parseNodeConfig,
+  hasModule,
+  SYSTEM_MOD_IDS,
+  getSystemModOverrides,
+  setSystemModOverride,
+  isSystemModEnabled
+} from './modules.js';
+import { BUILTIN_MODS, BUILTIN_MOD_LIST } from './mods/index.js';
 
-export const PLUGIN_CATALOG = Object.freeze({
-  'quota-guard': {
-    id: 'quota-guard',
-    name: '额度与注册守护',
-    category: 'governance',
+export const CORE_MOD_CATALOG = Object.freeze({
+  'core-im': Object.freeze({
+    contractVersion: 1,
+    id: 'core-im',
+    name: '核心通信与底层友邻引擎',
+    version: '1.0.0',
+    tier: 0,
+    source: 'core',
+    category: 'core',
     trustLevel: 'green',
     yellowReason: null,
-    description: '合并配额水位告警、单服容量保护与可选邀请码准入控制',
-    routes: ['/plugins/quota-guard/status', '/plugins/quota-guard/check-invite']
-  },
-  'offline-mailbox': {
-    id: 'offline-mailbox',
-    name: '云端密文离线托管',
-    category: 'messaging',
-    trustLevel: 'yellow',
-    yellowReason: '服务端持久化存储端到端密文收件箱（虽无明文，仍落盘元信息）',
-    description: '对方离线可投递端到端密文，上线或多端切换按游标拉取同步并支持阅后清理',
-    routes: ['/plugins/offline-mailbox/deposit', '/plugins/offline-mailbox/pull', '/plugins/offline-mailbox/stats']
-  },
-  'cloud-drive': {
-    id: 'cloud-drive',
-    name: '群文件加密云盘',
-    category: 'storage',
-    trustLevel: 'yellow',
-    yellowReason: '服务端托管加密文件对象，需遵守存储配额与到期自动清理策略',
-    description: '支持群聊/私聊加密文件上传、列举与下载（Linux 本地盘 ↔ Cloudflare R2 双适配）',
-    routes: ['/plugins/cloud-drive/upload', '/plugins/cloud-drive/list', '/plugins/cloud-drive/download', '/plugins/cloud-drive/delete']
-  },
-  'media-relay': {
-    id: 'media-relay',
-    name: '音视频与媒体中转',
-    category: 'media',
-    trustLevel: 'green',
-    yellowReason: null,
-    description: '统一签发穿透 TURN 凭证（coturn ↔ CF Calls）并提供语音/视频密文短时中转缓冲',
-    routes: ['/plugins/media-relay/ice', '/plugins/media-relay/clip/upload', '/plugins/media-relay/clip/fetch']
-  },
-  'ai-bot': {
-    id: 'ai-bot',
-    name: 'AI Bot 助手',
-    category: 'assistant',
-    trustLevel: 'yellow',
-    yellowReason: '显式发给 Bot 或 @Bot 的消息将离开端到端域交由模型处理（严禁全群旁听）',
-    description: '支持私聊 Bot 与群聊显式 @Bot 问答/翻译/总结（Ollama/OpenAI ↔ Cloudflare Workers AI）',
-    routes: ['/plugins/ai-bot/ask', '/plugins/ai-bot/info']
-  }
+    locked: true,
+    protected: true,
+    canDisable: false,
+    description: 'Registry/Signal/Relay/Mux 端到端加密通信核心 + 底层 1v1 友邻引擎（不可卸载或停用）',
+    routes: ['/registry/*', '/signal/*', '/relay/*', '/mux/ws', '/health']
+  })
 });
+
+export const SYSTEM_MOD_CATALOG = Object.freeze({
+  'cluster-topology': Object.freeze({
+    contractVersion: 1,
+    id: 'cluster-topology',
+    name: '多核服务器 · 节点纳管与共用高速路',
+    version: '1.0.0',
+    tier: 1,
+    source: 'system',
+    category: 'system',
+    trustLevel: 'green',
+    yellowReason: null,
+    locked: false,
+    protected: true,
+    canDisable: true,
+    description: '可调树图拓扑、节点纳管与跨核共用高速路转发（停用保留拓扑快照，重开即恢复）',
+    routes: ['/admin/topology/*', '/cluster/*']
+  }),
+  'server-cluster': Object.freeze({
+    contractVersion: 1,
+    id: 'server-cluster',
+    name: '服务器集群 · 1v1 友邻与多大核上联路由',
+    version: '1.0.0',
+    tier: 1,
+    source: 'system',
+    category: 'system',
+    trustLevel: 'green',
+    yellowReason: null,
+    locked: false,
+    protected: true,
+    canDisable: true,
+    description: '1v1 友邻直连、跨服转发与多大核上联路由（停用保留友邻表快照，重开即恢复）',
+    routes: ['/federation/*']
+  }),
+  'trust-wall': Object.freeze({
+    contractVersion: 1,
+    id: 'trust-wall',
+    name: '大服联合评分墙 (≥10核专属)',
+    version: '1.0.0',
+    tier: 1,
+    source: 'system',
+    category: 'system',
+    trustLevel: 'green',
+    yellowReason: null,
+    locked: false,
+    protected: true,
+    canDisable: true,
+    description: '≥10 核大服联合制评分墙、预警降档、高危全网广播与 30 天黑名单（停用保留评分墙快照）',
+    routes: ['/trust/*', '/admin/trust/*', '/federation/trust-sync']
+  })
+});
+
+export const PLUGIN_CATALOG = Object.freeze(
+  Object.fromEntries(
+    BUILTIN_MOD_LIST.map(m => [
+      m.id,
+      Object.freeze({
+        contractVersion: m.contractVersion,
+        id: m.id,
+        name: m.name,
+        version: m.version,
+        tier: m.tier,
+        source: m.source,
+        category: m.category,
+        trustLevel: m.trustLevel,
+        yellowReason: m.yellowReason,
+        description: m.description,
+        routes: m.routes
+      })
+    ])
+  )
+);
+
+const CUSTOM_MOD_ID_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
+const EXT_KV_KEY_RE = /^[a-z0-9._-]{1,32}$/i;
+const CIRCUIT_BREAKER_THRESHOLD = 5;
+const CIRCUIT_BREAKER_COOLDOWN_MS = 15000;
 
 const memPluginStates = new WeakMap(); // env -> Map<ns, obj>
 const memBlobFallback = new WeakMap(); // env -> Map<key, { dataB64, meta }>
+const modRuntimeStats = new WeakMap(); // env -> Map<modId, stats>
+const cfReloadMeta = new WeakMap();    // env -> { lastReloadAt, reloadDurationMs }
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -84,12 +142,264 @@ function internalHeaders(env) {
 }
 
 function getMemMap(wm, env) {
-  let m = wm.get(env);
+  const key = (env && typeof env === 'object') ? env : {};
+  let m = wm.get(key);
   if (!m) {
     m = new Map();
-    wm.set(env, m);
+    wm.set(key, m);
   }
   return m;
+}
+
+function cloneSafe(val) {
+  if (val === undefined) return undefined;
+  try {
+    return JSON.parse(JSON.stringify(val));
+  } catch {
+    return null;
+  }
+}
+
+function clampTimeoutMs(v, fallback = 8000) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(500, Math.min(15000, Math.floor(n)));
+}
+
+function isReservedModId(id) {
+  const key = String(id || '').trim().toLowerCase();
+  if (!key) return true;
+  if (CORE_MOD_CATALOG[key]) return true;
+  if (SYSTEM_MOD_CATALOG[key]) return true;
+  if (Array.isArray(SYSTEM_MOD_IDS) && SYSTEM_MOD_IDS.includes(key)) return true;
+  if (PLUGIN_CATALOG[key]) return true;
+  return false;
+}
+
+function fnv1aHex(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+function extModKvBucket(modId) {
+  const base = `xm.${modId}`;
+  if (base.length <= 48) return base;
+  return `xm.${modId.slice(0, 36)}.${fnv1aHex(modId)}`;
+}
+
+function sanitizeScopedBlobKey(modId, key) {
+  const cleanKey = String(key || '').trim();
+  if (
+    !cleanKey
+    || cleanKey.length > 128
+    || cleanKey.startsWith('/')
+    || cleanKey.includes('..')
+    || cleanKey.includes('\\')
+    || cleanKey.includes('\0')
+    || !/^[a-z0-9._/-]+$/i.test(cleanKey)
+  ) {
+    throw new Error('invalid blob key');
+  }
+  return `extmod/${modId}/${cleanKey}`;
+}
+
+function sanitizeCustomRoutes(id, rawRoutes) {
+  const prefix = `/plugins/${id}/`;
+  if (!Array.isArray(rawRoutes) || !rawRoutes.length) {
+    return [`/plugins/${id}/*`];
+  }
+  const out = [];
+  for (const r of rawRoutes) {
+    const s = String(r || '').trim();
+    if (!s) continue;
+    if (s === `/plugins/${id}` || s.startsWith(prefix)) {
+      out.push(s.slice(0, 128));
+    } else if (s.startsWith('/')) {
+      out.push(`/plugins/${id}${s}`.slice(0, 128));
+    }
+    if (out.length >= 32) break;
+  }
+  return out.length ? out : [`/plugins/${id}/*`];
+}
+
+function validateRemoteEndpoint(rawEndpoint, env) {
+  const raw = String(rawEndpoint || '').trim();
+  if (!raw) return { ok: false, error: 'endpoint required' };
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { ok: false, error: 'invalid endpoint URL' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'endpoint must not embed credentials' };
+  }
+  const proto = parsed.protocol.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+  const isProd = String((env && env.CFW_ENV) || 'dev').trim().toLowerCase() === 'production';
+  if (proto === 'https:') {
+    return { ok: true, endpoint: parsed.toString().replace(/\/+$/, '') };
+  }
+  if (proto === 'http:' && !isProd && (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]')) {
+    return { ok: true, endpoint: parsed.toString().replace(/\/+$/, '') };
+  }
+  return {
+    ok: false,
+    error: isProd
+      ? 'remote mod endpoint must use https:// in production'
+      : 'remote mod endpoint must use https:// (or http://127.0.0.1 / http://localhost outside production)'
+  };
+}
+
+function getModStats(env, modId) {
+  const map = getMemMap(modRuntimeStats, env);
+  let st = map.get(modId);
+  if (!st) {
+    st = {
+      errors: 0,
+      consecutiveErrors: 0,
+      lastError: null,
+      lastErrorAt: null,
+      circuitOpenUntil: null
+    };
+    map.set(modId, st);
+  }
+  return st;
+}
+
+function resetModCircuit(env, modId) {
+  const map = getMemMap(modRuntimeStats, env);
+  const st = map.get(modId);
+  if (st) {
+    st.consecutiveErrors = 0;
+    st.circuitOpenUntil = null;
+  }
+}
+
+function clearModStats(env, modId) {
+  const map = getMemMap(modRuntimeStats, env);
+  map.delete(modId);
+}
+
+async function runModWithIsolation(env, modId, timeoutMs, fn) {
+  const stats = getModStats(env, modId);
+  const now = Date.now();
+  if (stats.circuitOpenUntil && stats.circuitOpenUntil > now) {
+    return json({
+      ok: false,
+      error: 'mod_circuit_open',
+      modId,
+      retryAfterMs: stats.circuitOpenUntil - now,
+      consecutiveErrors: stats.consecutiveErrors,
+      lastError: stats.lastError
+    }, 503);
+  }
+  const effectiveTimeout = clampTimeoutMs(timeoutMs, 8000);
+  let timer = null;
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`mod execution timed out after ${effectiveTimeout}ms`)), effectiveTimeout);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    });
+    const taskPromise = Promise.resolve().then(fn);
+    // 防止超时后异步任务延迟抛错触发 unhandledRejection
+    taskPromise.catch(() => {});
+    const result = await Promise.race([taskPromise, timeoutPromise]);
+    if (!(result instanceof Response)) {
+      throw new Error('mod handle() must return a Response');
+    }
+    stats.consecutiveErrors = 0;
+    stats.circuitOpenUntil = null;
+    return result;
+  } catch (err) {
+    const detail = String((err && err.message) || err || 'unknown error').slice(0, 300);
+    stats.errors += 1;
+    stats.consecutiveErrors += 1;
+    stats.lastError = detail;
+    stats.lastErrorAt = Date.now();
+    if (stats.consecutiveErrors >= CIRCUIT_BREAKER_THRESHOLD) {
+      stats.circuitOpenUntil = Date.now() + CIRCUIT_BREAKER_COOLDOWN_MS;
+    }
+    return json({
+      ok: false,
+      error: 'mod_runtime_error',
+      modId,
+      detail
+    }, 502);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+async function hmacSha256Hex(secret, message) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(String(secret)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(String(message)));
+  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function safeRecordAudit(recordAdminAudit, env, request, entry) {
+  if (typeof recordAdminAudit !== 'function') return;
+  try {
+    await recordAdminAudit(env, request, entry);
+  } catch { /* non-fatal */ }
+}
+
+function getLinuxModLoader(env) {
+  if (env && env.__LINUX_MOD_LOADER && typeof env.__LINUX_MOD_LOADER.listMods === 'function') {
+    return env.__LINUX_MOD_LOADER;
+  }
+  return null;
+}
+
+async function getRemoteModsStore(adapter) {
+  const stored = await adapter.kv.get('remote-mods');
+  const mods = (stored && stored.mods && typeof stored.mods === 'object' && !Array.isArray(stored.mods))
+    ? stored.mods
+    : {};
+  return { mods, updatedAt: Number((stored && stored.updatedAt) || 0) };
+}
+
+function sanitizeRemoteModRecord(rec, { enabled, config, stats } = {}) {
+  return {
+    contractVersion: 1,
+    id: rec.id,
+    name: rec.name,
+    version: rec.version || '1.0.0',
+    tier: 2,
+    source: 'remote-interface',
+    category: rec.category || 'remote',
+    trustLevel: rec.trustLevel === 'green' ? 'green' : 'yellow',
+    yellowReason: rec.trustLevel === 'green' ? null : (rec.yellowReason || '远程接口扩展模块（请求转发至外部服务端点）'),
+    description: rec.description || '',
+    routes: Array.isArray(rec.routes) && rec.routes.length ? rec.routes : [`/plugins/${rec.id}/*`],
+    locked: false,
+    protected: false,
+    canDisable: true,
+    enabled: typeof enabled === 'boolean' ? enabled : Boolean(rec.enabled),
+    endpoint: rec.endpoint,
+    hasSecret: Boolean(rec.secret),
+    timeoutMs: clampTimeoutMs(rec.timeoutMs, 8000),
+    sha256: null,
+    loadedAt: rec.updatedAt || rec.createdAt || null,
+    createdAt: rec.createdAt || null,
+    updatedAt: rec.updatedAt || null,
+    errors: stats ? stats.errors : 0,
+    consecutiveErrors: stats ? stats.consecutiveErrors : 0,
+    lastError: stats ? stats.lastError : null,
+    lastErrorAt: stats ? stats.lastErrorAt : null,
+    config: config || {}
+  };
 }
 
 /**
@@ -253,14 +563,20 @@ export function createPlatformAdapter(env = {}) {
 }
 
 /**
- * 解析当前节点已启用的插件集合（合并环境变量 CFW_PLUGINS / CFW_MODULES 与 AdminDO 热切换配置）。
+ * 解析当前节点已启用的 Level 2 模块集合（内置 5 件 + Linux 本地热载件 + Remote Interface Mods）。
+ * 安全铁律：新扫描发现的 linux-local 模块默认 enabled: false，必须在 AdminDO overrides 显式置 true 才启用。
  */
 export async function getEnabledPluginsState(env) {
   const adapter = createPlatformAdapter(env);
-  const stored = (await adapter.kv.get('registry')) || { overrides: {}, configs: {} };
+  const [stored, remoteStore] = await Promise.all([
+    adapter.kv.get('registry'),
+    getRemoteModsStore(adapter)
+  ]);
+  const overrides = (stored && stored.overrides && typeof stored.overrides === 'object') ? stored.overrides : {};
+  const configs = (stored && stored.configs && typeof stored.configs === 'object') ? stored.configs : {};
   const enabled = new Set();
 
-  // 从环境变量读取默认启用插件（CFW_PLUGINS="quota-guard,offline-mailbox,cloud-drive,media-relay,ai-bot"）
+  // 1. 内置 5 件：CFW_PLUGINS 或默认 2 个纯绿件 + CFW_MODULES 合并 + AdminDO overrides
   const rawEnv = String((env && env.CFW_PLUGINS) || '').trim();
   const cfg = parseNodeConfig(env);
   if (rawEnv) {
@@ -269,39 +585,136 @@ export async function getEnabledPluginsState(env) {
       if (PLUGIN_CATALOG[id]) enabled.add(id);
     }
   } else {
-    // 默认开启两个纯绿色零隐私降分基础件（quota-guard + media-relay），黄色持久化/AI 件按需显式开启
     enabled.add('quota-guard');
     enabled.add('media-relay');
   }
   for (const mod of cfg.modules || []) {
     if (PLUGIN_CATALOG[mod]) enabled.add(mod);
   }
-  // 合并中心点热启停覆盖
-  const overrides = (stored && stored.overrides && typeof stored.overrides === 'object') ? stored.overrides : {};
   for (const [id, on] of Object.entries(overrides)) {
     if (!PLUGIN_CATALOG[id]) continue;
     if (on === true) enabled.add(id);
     else if (on === false) enabled.delete(id);
   }
+
+  // 2. Linux 本地 mods/ 热载模块：严格默认关闭，仅当 AdminDO overrides[id] === true 时启用
+  const linuxLoader = getLinuxModLoader(env);
+  const localMods = linuxLoader ? linuxLoader.listMods() : [];
+  for (const lm of localMods) {
+    if (overrides[lm.id] === true) enabled.add(lm.id);
+  }
+
+  // 3. Remote Interface Mods（Cloudflare + Linux 通用零重部署）：尊重 overrides 与 record.enabled
+  const remoteMods = remoteStore.mods || {};
+  for (const [id, rec] of Object.entries(remoteMods)) {
+    if (!rec || typeof rec !== 'object') continue;
+    const isOn = overrides[id] === true || (overrides[id] === undefined && rec.enabled === true);
+    if (isOn) enabled.add(id);
+  }
+
   return {
     adapter,
     enabled: [...enabled],
-    configs: (stored && stored.configs && typeof stored.configs === 'object') ? stored.configs : {},
-    overrides
+    configs,
+    overrides,
+    localMods,
+    remoteMods
   };
 }
 
 export async function getPublicPluginsManifest(env) {
-  const st = await getEnabledPluginsState(env);
-  const { adapter, enabled } = st;
-  const items = enabled.map(id => {
-    const meta = PLUGIN_CATALOG[id];
-    let backend = adapter.platform;
-    if (id === 'cloud-drive') backend = adapter.blob.backend;
-    else if (id === 'media-relay') backend = adapter.turnBackend;
-    else if (id === 'ai-bot') backend = adapter.ai.backend;
-    return { ...meta, enabled: true, backend };
-  });
+  const [st, sysState] = await Promise.all([
+    getEnabledPluginsState(env),
+    getSystemModOverrides(env).catch(() => ({ overrides: {}, updatedAt: 0 }))
+  ]);
+  const { adapter, enabled, localMods, remoteMods } = st;
+  const enabledSet = new Set(enabled);
+
+  // 内置已启用插件
+  const builtinItems = enabled
+    .filter(id => Boolean(PLUGIN_CATALOG[id]))
+    .map(id => {
+      const meta = PLUGIN_CATALOG[id];
+      let backend = adapter.platform;
+      if (id === 'cloud-drive') backend = adapter.blob.backend;
+      else if (id === 'media-relay') backend = adapter.turnBackend;
+      else if (id === 'ai-bot') backend = adapter.ai.backend;
+      return { ...meta, enabled: true, backend };
+    });
+
+  // 已启用的外部自定义扩展（Linux 本地 + Remote Interface）
+  const activeCustomMods = [];
+  const customPluginItems = [];
+
+  for (const lm of localMods) {
+    if (!enabledSet.has(lm.id)) continue;
+    activeCustomMods.push({
+      id: lm.id,
+      name: lm.name,
+      version: lm.version,
+      source: 'linux-local',
+      trustLevel: lm.trustLevel,
+      sha256: lm.sha256 || null,
+      routes: lm.routes
+    });
+    customPluginItems.push({
+      contractVersion: lm.contractVersion || 1,
+      id: lm.id,
+      name: lm.name,
+      version: lm.version,
+      tier: 2,
+      source: 'linux-local',
+      category: lm.category || 'custom',
+      trustLevel: lm.trustLevel,
+      yellowReason: lm.yellowReason || null,
+      description: lm.description || '',
+      routes: lm.routes,
+      sha256: lm.sha256 || null,
+      enabled: true,
+      backend: 'linux-local'
+    });
+  }
+
+  for (const rec of Object.values(remoteMods || {})) {
+    if (!rec || !enabledSet.has(rec.id)) continue;
+    const trustLevel = rec.trustLevel === 'green' ? 'green' : 'yellow';
+    const routes = Array.isArray(rec.routes) && rec.routes.length ? rec.routes : [`/plugins/${rec.id}/*`];
+    activeCustomMods.push({
+      id: rec.id,
+      name: rec.name,
+      version: rec.version || '1.0.0',
+      source: 'remote-interface',
+      trustLevel,
+      sha256: null,
+      routes
+    });
+    customPluginItems.push({
+      contractVersion: 1,
+      id: rec.id,
+      name: rec.name,
+      version: rec.version || '1.0.0',
+      tier: 2,
+      source: 'remote-interface',
+      category: rec.category || 'remote',
+      trustLevel,
+      yellowReason: trustLevel === 'yellow' ? (rec.yellowReason || '远程接口扩展模块（请求转发至外部服务端点）') : null,
+      description: rec.description || '',
+      routes,
+      sha256: null,
+      enabled: true,
+      backend: 'remote-interface'
+    });
+  }
+
+  const allItems = [...builtinItems, ...customPluginItems];
+  const yellowPlugins = allItems.filter(i => i.trustLevel === 'yellow').map(i => i.id);
+
+  const sysOverrides = (sysState && sysState.overrides && typeof sysState.overrides === 'object') ? sysState.overrides : {};
+  const sysIds = Array.isArray(SYSTEM_MOD_IDS) && SYSTEM_MOD_IDS.length
+    ? SYSTEM_MOD_IDS
+    : Object.keys(SYSTEM_MOD_CATALOG);
+  const disabledSystemMods = sysIds.filter(id => sysOverrides[id] === false);
+
   return {
     ok: true,
     platform: adapter.platform,
@@ -311,14 +724,16 @@ export async function getPublicPluginsManifest(env) {
       ai: adapter.ai.backend
     },
     enabledIds: enabled,
-    yellowPlugins: items.filter(i => i.trustLevel === 'yellow').map(i => i.id),
-    plugins: items
+    yellowPlugins,
+    activeCustomMods,
+    disabledSystemMods,
+    plugins: allItems
   };
 }
 
 async function generateCfCallsTurn(env, ttlSec = 3600) {
-  const tokenId = String(env.CF_CALLS_TURN_TOKEN_ID || '').trim();
-  const apiToken = String(env.CF_CALLS_TURN_API_TOKEN || '').trim();
+  const tokenId = String((env && env.CF_CALLS_TURN_TOKEN_ID) || '').trim();
+  const apiToken = String((env && env.CF_CALLS_TURN_API_TOKEN) || '').trim();
   if (!tokenId || !apiToken) return null;
   const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(tokenId)}/credentials/generate`, {
     method: 'POST',
@@ -333,19 +748,453 @@ async function generateCfCallsTurn(env, ttlSec = 3600) {
   return Array.isArray(data.iceServers) ? data.iceServers : [data.iceServers];
 }
 
+async function readAdminJsonState(env, adminPath) {
+  if (!env || !env.ADMIN || typeof env.ADMIN.get !== 'function' || typeof env.ADMIN.idFromName !== 'function') {
+    return null;
+  }
+  try {
+    const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+    const res = await admin.fetch(new Request(`https://internal${adminPath}`, {
+      method: 'GET',
+      headers: internalHeaders(env)
+    }));
+    const data = await res.json().catch(() => null);
+    return (res.ok && data && data.ok) ? data.state : null;
+  } catch {
+    return null;
+  }
+}
+
+async function defaultComputeSystemModImpact(env, modId) {
+  if (modId === 'cluster-topology') {
+    const topo = await readAdminJsonState(env, '/admin/topology/state');
+    const nodeCount = topo && topo.nodes ? Object.keys(topo.nodes).length : 0;
+    const linkCount = topo && Array.isArray(topo.links) ? topo.links.length : 0;
+    return {
+      severity: nodeCount > 0 ? 'high' : 'medium',
+      warnings: [
+        '停用后将暂停 /admin/topology/* 拓扑编排与 /cluster/* 跨核共用高速路转发。',
+        '所有节点拓扑与链路配置快照仍安全保留在 AdminDO，重新启用即可原样恢复。'
+      ],
+      metrics: { managedNodes: nodeCount, links: linkCount },
+      preservesSnapshot: true
+    };
+  }
+  if (modId === 'server-cluster') {
+    const fed = await readAdminJsonState(env, '/admin/federation/state');
+    const peerCount = fed && fed.peers ? Object.keys(fed.peers).length : 0;
+    return {
+      severity: peerCount > 0 ? 'high' : 'medium',
+      warnings: [
+        '停用后将暂停 /federation/* 1v1 友邻路由与多大核上联转发。',
+        '所有已登记友邻表与路由快照仍安全保留在 AdminDO，重新启用即可原样恢复。'
+      ],
+      metrics: { peers: peerCount },
+      preservesSnapshot: true
+    };
+  }
+  if (modId === 'trust-wall') {
+    const trust = await readAdminJsonState(env, '/admin/trust/state');
+    const serverCount = trust && trust.servers ? Object.keys(trust.servers).length : 0;
+    const blacklistCount = trust && trust.blacklist ? Object.keys(trust.blacklist).length : 0;
+    return {
+      severity: 'high',
+      warnings: [
+        '停用后将暂停 /trust/*、/admin/trust/* 评分墙接口及定时健康探测任务。',
+        '所有服务器评级、高危黑名单与审计快照仍保留在 AdminDO，重新启用即可恢复。'
+      ],
+      metrics: { trackedServers: serverCount, blacklistEntries: blacklistCount },
+      preservesSnapshot: true
+    };
+  }
+  return {
+    severity: 'medium',
+    warnings: ['停用该系统级内核模块会暂停对应系统路由，数据快照将被完整保留。'],
+    metrics: {},
+    preservesSnapshot: true
+  };
+}
+
+async function resolveSystemModImpact(env, modId, computeSystemModImpact) {
+  let raw = null;
+  if (typeof computeSystemModImpact === 'function') {
+    try {
+      raw = await computeSystemModImpact(modId, env);
+    } catch {
+      raw = null;
+    }
+  }
+  if (!raw || typeof raw !== 'object') {
+    raw = await defaultComputeSystemModImpact(env, modId);
+  }
+  return {
+    ...raw,
+    ok: true,
+    id: modId,
+    tier: 1,
+    protected: true,
+    canDisable: true,
+    severity: String(raw.severity || 'high'),
+    warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+    metrics: (raw.metrics && typeof raw.metrics === 'object') ? raw.metrics : {},
+    preservesSnapshot: raw.preservesSnapshot !== false
+  };
+}
+
+async function buildAdminModsSnapshot(env) {
+  const [st, sysState] = await Promise.all([
+    getEnabledPluginsState(env),
+    getSystemModOverrides(env).catch(() => ({ overrides: {}, updatedAt: 0 }))
+  ]);
+  const { adapter, enabled, configs, localMods, remoteMods } = st;
+  const enabledSet = new Set(enabled);
+  const sysOverrides = (sysState && sysState.overrides && typeof sysState.overrides === 'object') ? sysState.overrides : {};
+
+  // Level 0 Core
+  const coreMods = Object.values(CORE_MOD_CATALOG).map(meta => ({
+    ...meta,
+    enabled: true,
+    sha256: null,
+    loadedAt: null,
+    errors: 0,
+    consecutiveErrors: 0,
+    lastError: null,
+    lastErrorAt: null,
+    config: {}
+  }));
+
+  // Level 1 System
+  const sysIds = Array.isArray(SYSTEM_MOD_IDS) && SYSTEM_MOD_IDS.length
+    ? SYSTEM_MOD_IDS
+    : Object.keys(SYSTEM_MOD_CATALOG);
+  const systemMods = await Promise.all(sysIds.map(async id => {
+    const meta = SYSTEM_MOD_CATALOG[id] || {
+      contractVersion: 1,
+      id,
+      name: id,
+      version: '1.0.0',
+      tier: 1,
+      source: 'system',
+      category: 'system',
+      trustLevel: 'green',
+      yellowReason: null,
+      locked: false,
+      protected: true,
+      canDisable: true,
+      description: '',
+      routes: []
+    };
+    const isOn = await isSystemModEnabled(env, id).catch(() => false);
+    return {
+      ...meta,
+      enabled: Boolean(isOn),
+      override: typeof sysOverrides[id] === 'boolean' ? sysOverrides[id] : null,
+      sha256: null,
+      loadedAt: null,
+      errors: 0,
+      consecutiveErrors: 0,
+      lastError: null,
+      lastErrorAt: null,
+      config: {}
+    };
+  }));
+
+  // Level 2 Business: builtin + linux-local + remote-interface
+  const businessMods = [];
+  for (const meta of Object.values(PLUGIN_CATALOG)) {
+    const stats = getModStats(env, meta.id);
+    let backend = adapter.platform;
+    if (meta.id === 'cloud-drive') backend = adapter.blob.backend;
+    else if (meta.id === 'media-relay') backend = adapter.turnBackend;
+    else if (meta.id === 'ai-bot') backend = adapter.ai.backend;
+    businessMods.push({
+      ...meta,
+      locked: false,
+      protected: false,
+      canDisable: true,
+      enabled: enabledSet.has(meta.id),
+      backend,
+      sha256: null,
+      loadedAt: null,
+      errors: stats.errors,
+      consecutiveErrors: stats.consecutiveErrors,
+      lastError: stats.lastError,
+      lastErrorAt: stats.lastErrorAt,
+      config: configs[meta.id] || {}
+    });
+  }
+
+  for (const lm of localMods) {
+    const stats = getModStats(env, lm.id);
+    businessMods.push({
+      contractVersion: lm.contractVersion || 1,
+      id: lm.id,
+      name: lm.name,
+      version: lm.version,
+      tier: 2,
+      source: 'linux-local',
+      category: lm.category || 'custom',
+      trustLevel: lm.trustLevel,
+      yellowReason: lm.yellowReason || null,
+      description: lm.description || '',
+      routes: lm.routes,
+      locked: false,
+      protected: false,
+      canDisable: true,
+      enabled: enabledSet.has(lm.id),
+      timeoutMs: clampTimeoutMs(lm.timeoutMs, 8000),
+      sha256: lm.sha256 || null,
+      loadedAt: lm.loadedAt || null,
+      errors: stats.errors,
+      consecutiveErrors: stats.consecutiveErrors,
+      lastError: stats.lastError,
+      lastErrorAt: stats.lastErrorAt,
+      config: configs[lm.id] || {}
+    });
+  }
+
+  for (const rec of Object.values(remoteMods || {})) {
+    if (!rec || !rec.id) continue;
+    const stats = getModStats(env, rec.id);
+    businessMods.push(sanitizeRemoteModRecord(rec, {
+      enabled: enabledSet.has(rec.id),
+      config: configs[rec.id] || {},
+      stats
+    }));
+  }
+
+  const linuxLoader = getLinuxModLoader(env);
+  let loaderInfo;
+  if (linuxLoader && typeof linuxLoader.getStatus === 'function') {
+    const ls = linuxLoader.getStatus();
+    loaderInfo = {
+      supportsLocalReload: true,
+      modsDir: ls.modsDir || linuxLoader.modsDir || null,
+      lastReloadAt: ls.lastReloadAt || null,
+      reloadDurationMs: Number(ls.reloadDurationMs || 0),
+      errors: Array.isArray(ls.errors) ? ls.errors : []
+    };
+  } else {
+    const meta = (env && typeof env === 'object' ? cfReloadMeta.get(env) : null) || { lastReloadAt: null, reloadDurationMs: 0 };
+    loaderInfo = {
+      supportsLocalReload: false,
+      modsDir: null,
+      lastReloadAt: meta.lastReloadAt,
+      reloadDurationMs: meta.reloadDurationMs,
+      errors: []
+    };
+  }
+
+  return {
+    ok: true,
+    platform: adapter.platform,
+    adapters: {
+      blob: adapter.blob.backend,
+      turn: adapter.turnBackend,
+      ai: adapter.ai.backend
+    },
+    loader: loaderInfo,
+    tiers: {
+      core: coreMods,
+      system: systemMods,
+      business: businessMods
+    },
+    mods: [...coreMods, ...systemMods, ...businessMods]
+  };
+}
+
 /**
- * 统一插件路由处理器（/plugins/* 与 /admin/plugins*）。
+ * 构造面向外部 Linux 本地模块的强隔离 ModContext：
+ * - 绝不暴露原始 env、ADMIN_RESET_TOKEN、SESSION_SECRET、CLUSTER_INTERNAL_TOKEN 或任何 DO Stub；
+ * - kv 严格限定于 extmod:${modId}:${cleanKey}（键名校验 /^[a-z0-9._-]{1,32}$/i）；
+ * - blob 严格限定于 extmod/${modId}/${cleanKey}（拒收 `..` 与前导 `/`）；
+ * - requireSessionAuth 仅返回 { ok, session: { code, fp, deviceId }, error }。
  */
-export async function handlePlugins(request, env, { requireSessionAuth, requireExternalAdmin, recordAdminAudit, handleRelayIce }) {
+function createSandboxedModContext({ modId, request, subPath, url, adapter, config, requireSessionAuth, env }) {
+  const bucketNs = extModKvBucket(modId);
+
+  const scopedKv = Object.freeze({
+    async get(key) {
+      const cleanKey = String(key || '').trim();
+      if (!EXT_KV_KEY_RE.test(cleanKey)) {
+        throw new Error('invalid kv key: must match /^[a-z0-9._-]{1,32}$/i');
+      }
+      const scopedKey = `extmod:${modId}:${cleanKey}`;
+      const bucket = (await adapter.kv.get(bucketNs)) || { entries: {} };
+      const entries = (bucket && bucket.entries && typeof bucket.entries === 'object') ? bucket.entries : {};
+      if (!Object.prototype.hasOwnProperty.call(entries, scopedKey)) return null;
+      return cloneSafe(entries[scopedKey]);
+    },
+    async put(key, val) {
+      const cleanKey = String(key || '').trim();
+      if (!EXT_KV_KEY_RE.test(cleanKey)) {
+        throw new Error('invalid kv key: must match /^[a-z0-9._-]{1,32}$/i');
+      }
+      const scopedKey = `extmod:${modId}:${cleanKey}`;
+      const bucket = (await adapter.kv.get(bucketNs)) || { entries: {} };
+      const entries = (bucket && bucket.entries && typeof bucket.entries === 'object') ? { ...bucket.entries } : {};
+      entries[scopedKey] = cloneSafe(val);
+      await adapter.kv.put(bucketNs, { entries, updatedAt: Date.now() });
+      return { ok: true, key: cleanKey };
+    },
+    async delete(key) {
+      const cleanKey = String(key || '').trim();
+      if (!EXT_KV_KEY_RE.test(cleanKey)) {
+        throw new Error('invalid kv key: must match /^[a-z0-9._-]{1,32}$/i');
+      }
+      const scopedKey = `extmod:${modId}:${cleanKey}`;
+      const bucket = (await adapter.kv.get(bucketNs)) || { entries: {} };
+      const entries = (bucket && bucket.entries && typeof bucket.entries === 'object') ? { ...bucket.entries } : {};
+      const existed = Object.prototype.hasOwnProperty.call(entries, scopedKey);
+      if (existed) {
+        delete entries[scopedKey];
+        await adapter.kv.put(bucketNs, { entries, updatedAt: Date.now() });
+      }
+      return existed;
+    }
+  });
+
+  const scopedBlob = Object.freeze({
+    backend: adapter.blob.backend,
+    async put(key, dataB64, meta = {}) {
+      const scopedKey = sanitizeScopedBlobKey(modId, key);
+      return await adapter.blob.put(scopedKey, String(dataB64 || ''), cloneSafe(meta) || {});
+    },
+    async get(key) {
+      const scopedKey = sanitizeScopedBlobKey(modId, key);
+      return await adapter.blob.get(scopedKey);
+    },
+    async delete(key) {
+      const scopedKey = sanitizeScopedBlobKey(modId, key);
+      return await adapter.blob.delete(scopedKey);
+    }
+  });
+
+  return Object.freeze({
+    modId,
+    subPath,
+    method: request.method,
+    url: new URL(url.toString()),
+    platform: adapter.platform,
+    config: cloneSafe(config || {}) || {},
+    kv: scopedKv,
+    blob: scopedBlob,
+    async requireSessionAuth(opts) {
+      if (typeof requireSessionAuth !== 'function') {
+        return { ok: false, session: null, error: json({ ok: false, error: 'session auth unavailable' }, 503) };
+      }
+      const cleanOpts = (opts && typeof opts === 'object')
+        ? { expectCode: opts.expectCode ?? null, expectSender: opts.expectSender ?? null }
+        : undefined;
+      const res = await requireSessionAuth(request, env, cleanOpts);
+      if (res && res.error) {
+        return { ok: false, session: null, error: res.error };
+      }
+      const s = res && res.session;
+      return {
+        ok: true,
+        session: s ? {
+          code: s.code ?? null,
+          fp: s.fp ?? null,
+          deviceId: s.deviceId ?? null
+        } : null,
+        error: null
+      };
+    },
+    json: (data, status = 200) => json(data, status)
+  });
+}
+
+/**
+ * 代理调用 Remote Interface Mod：
+ * - 签发 Web Crypto HMAC-SHA256 请求头（X-CFW-Mod-Id / X-CFW-Mod-Timestamp / X-CFW-Mod-Signature）；
+ * - 仅在调用方持有有效 Session Token 时附加可信身份头 X-CFW-User-Code / X-CFW-User-Fp，绝不透传原始令牌；
+ * - 8s 超时 + 故障隔离（超时、网络异常或上游 5xx 均隔离返回 502）。
+ */
+async function invokeRemoteMod(request, env, rec, subPath, url, requireSessionAuth) {
+  const method = String(request.method || 'GET').toUpperCase();
+  const hasBody = !['GET', 'HEAD'].includes(method);
+  const rawBody = hasBody ? await request.text() : '';
+
+  const forwardUrl = new URL(url.toString());
+  forwardUrl.searchParams.delete('token');
+  const searchStr = forwardUrl.search;
+  const cleanSub = subPath.startsWith('/') ? subPath : '/' + subPath;
+  const targetUrl = `${rec.endpoint}${cleanSub}${searchStr}`;
+
+  const timestamp = String(Date.now());
+  const outHeaders = new Headers();
+  outHeaders.set('X-CFW-Mod-Id', rec.id);
+  outHeaders.set('X-CFW-Mod-Timestamp', timestamp);
+
+  if (rec.secret) {
+    const signingInput = `${timestamp}.${method}.${cleanSub}${searchStr}.${rawBody}`;
+    const sig = await hmacSha256Hex(rec.secret, signingInput);
+    outHeaders.set('X-CFW-Mod-Signature', sig);
+  }
+
+  const incomingCt = request.headers.get('content-type');
+  if (incomingCt) outHeaders.set('content-type', incomingCt);
+  else if (hasBody) outHeaders.set('content-type', 'application/json; charset=utf-8');
+
+  // 仅在调用方出示有效签名的 Session Token 时透传可信用户标识
+  if (typeof requireSessionAuth === 'function') {
+    const auth = await requireSessionAuth(request, env).catch(() => null);
+    if (auth && !auth.error && !auth.skipped && auth.session) {
+      if (auth.session.code) outHeaders.set('X-CFW-User-Code', String(auth.session.code));
+      if (auth.session.fp) outHeaders.set('X-CFW-User-Fp', String(auth.session.fp));
+    }
+  }
+
+  const timeoutMs = clampTimeoutMs(rec.timeoutMs, 8000);
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), timeoutMs);
+  if (abortTimer && typeof abortTimer.unref === 'function') abortTimer.unref();
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method,
+      headers: outHeaders,
+      body: hasBody ? rawBody : undefined,
+      signal: controller.signal
+    });
+    if (upstream.status >= 500) {
+      throw new Error(`remote mod upstream HTTP ${upstream.status}`);
+    }
+    const respBuf = await upstream.arrayBuffer();
+    const respHeaders = new Headers({
+      'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET,POST,OPTIONS',
+      'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-cluster-token',
+      'access-control-expose-headers': 'retry-after'
+    });
+    return new Response(respBuf, { status: upstream.status, headers: respHeaders });
+  } finally {
+    clearTimeout(abortTimer);
+  }
+}
+
+/**
+ * 统一模块路由处理器（/plugins/*、/admin/plugins* 与 /admin/mods*）。
+ */
+export async function handlePlugins(request, env, deps = {}) {
+  const {
+    requireSessionAuth,
+    requireExternalAdmin,
+    recordAdminAudit,
+    handleRelayIce,
+    computeSystemModImpact
+  } = deps;
   const url = new URL(request.url);
   const path = url.pathname;
 
-  // 1. 公开只读插件清单（客户端与评分墙可查明该服搭载了哪些绿/黄功能件及适配底座）
+  // 1. 公开只读插件清单（客户端与评分墙可查明该服搭载了哪些绿/黄功能件、自定义模块及软停用系统件）
   if (path === '/plugins/manifest' && request.method === 'GET') {
     return json(await getPublicPluginsManifest(env), 200);
   }
 
-  // 2. Center 管理面：查看 / 热开关 / 配置插件
+  // 2. 兼容原 Center 管理面：/admin/plugins 与 /admin/plugins/toggle
   if (path === '/admin/plugins' && request.method === 'GET') {
     if (!hasModule(env, 'center')) return json({ ok: false, error: 'unknown route' }, 404);
     const denied = requireExternalAdmin(request, env);
@@ -370,9 +1219,13 @@ export async function handlePlugins(request, env, { requireSessionAuth, requireE
     if (denied) return denied;
     let body = null;
     try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-    const id = String(body && body.id || '').trim().toLowerCase();
-    if (!PLUGIN_CATALOG[id]) return json({ ok: false, error: `unknown plugin id: ${id}` }, 400);
+    const id = String((body && body.id) || '').trim().toLowerCase();
     const st = await getEnabledPluginsState(env);
+    const isLocal = st.localMods.some(m => m.id === id);
+    const isRemote = Boolean(st.remoteMods && st.remoteMods[id]);
+    if (!PLUGIN_CATALOG[id] && !isLocal && !isRemote) {
+      return json({ ok: false, error: `unknown plugin id: ${id}` }, 400);
+    }
     const nextOverrides = { ...st.overrides };
     const nextConfigs = { ...st.configs };
     if (typeof body.enabled === 'boolean') nextOverrides[id] = body.enabled;
@@ -380,325 +1233,346 @@ export async function handlePlugins(request, env, { requireSessionAuth, requireE
       nextConfigs[id] = { ...(nextConfigs[id] || {}), ...body.config };
     }
     await st.adapter.kv.put('registry', { overrides: nextOverrides, configs: nextConfigs, updatedAt: Date.now() });
-    await recordAdminAudit(env, request, { action: `plugin.toggle.${id}`, status: 200, ok: true });
+    if (isRemote && typeof body.enabled === 'boolean') {
+      const nextRemote = { ...st.remoteMods, [id]: { ...st.remoteMods[id], enabled: body.enabled, updatedAt: Date.now() } };
+      await st.adapter.kv.put('remote-mods', { mods: nextRemote, updatedAt: Date.now() });
+    }
+    if (body.enabled === true) resetModCircuit(env, id);
+    await safeRecordAudit(recordAdminAudit, env, request, { action: `plugin.toggle.${id}`, status: 200, ok: true });
     return json({ ok: true, id, enabled: (await getEnabledPluginsState(env)).enabled.includes(id), config: nextConfigs[id] || {} }, 200);
   }
 
-  // 解析具体插件调用 /plugins/<pluginId>/...
+  // 3. 三层统一模块管理面：/admin/mods*（仅 center 节点 + 管理员令牌）
+  if (path === '/admin/mods' || path.startsWith('/admin/mods/')) {
+    if (!hasModule(env, 'center')) return json({ ok: false, error: 'unknown route' }, 404);
+    const denied = requireExternalAdmin(request, env);
+    if (denied) return denied;
+
+    if (path === '/admin/mods' && request.method === 'GET') {
+      return json(await buildAdminModsSnapshot(env), 200);
+    }
+
+    if (path === '/admin/mods/impact' && (request.method === 'GET' || request.method === 'POST')) {
+      let id = '';
+      if (request.method === 'GET') {
+        id = String(url.searchParams.get('id') || '').trim().toLowerCase();
+      } else {
+        let body = null;
+        try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+        id = String((body && body.id) || '').trim().toLowerCase();
+      }
+      if (!id) return json({ ok: false, error: 'mod id required' }, 400);
+      if (CORE_MOD_CATALOG[id]) {
+        return json({
+          ok: true,
+          id,
+          tier: 0,
+          locked: true,
+          protected: true,
+          canDisable: false,
+          severity: 'blocked',
+          warnings: ['Level 0 核心引擎禁止卸载或停用'],
+          metrics: {},
+          preservesSnapshot: true
+        }, 200);
+      }
+      if (SYSTEM_MOD_CATALOG[id]) {
+        const impact = await resolveSystemModImpact(env, id, computeSystemModImpact);
+        return json(impact, 200);
+      }
+      const st = await getEnabledPluginsState(env);
+      const existsL2 = Boolean(PLUGIN_CATALOG[id]) || st.localMods.some(m => m.id === id) || Boolean(st.remoteMods && st.remoteMods[id]);
+      if (!existsL2) return json({ ok: false, error: `unknown mod id: ${id}` }, 404);
+      return json({
+        ok: true,
+        id,
+        tier: 2,
+        protected: false,
+        canDisable: true,
+        severity: 'low',
+        warnings: [`停用 Level 2 扩展模块 ${id} 仅暂停 /plugins/${id}/* 接口，不影响核心 IM 通信与在线 WebSocket。`],
+        metrics: {},
+        preservesSnapshot: true
+      }, 200);
+    }
+
+    if (path === '/admin/mods/toggle' && request.method === 'POST') {
+      let body = null;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+      const id = String((body && body.id) || '').trim().toLowerCase();
+      if (!id) return json({ ok: false, error: 'mod id required' }, 400);
+
+      // Level 0 核心锁死
+      if (CORE_MOD_CATALOG[id]) {
+        return json({
+          ok: false,
+          error: 'core_mod_locked',
+          id,
+          tier: 0,
+          reason: 'Level 0 核心引擎禁止卸载或停用'
+        }, 403);
+      }
+
+      // Level 1 系统级内核件（软停用必须显式 confirm: true，否则 409 返回干跑影响评估）
+      if (SYSTEM_MOD_CATALOG[id]) {
+        if (typeof body.enabled !== 'boolean') {
+          return json({ ok: false, error: 'enabled boolean required for system mod' }, 400);
+        }
+        if (body.enabled === false && body.confirm !== true) {
+          const impact = await resolveSystemModImpact(env, id, computeSystemModImpact);
+          return json({
+            ok: false,
+            error: 'confirmation_required',
+            requiresConfirm: true,
+            id,
+            tier: 1,
+            impact
+          }, 409);
+        }
+        const saved = await setSystemModOverride(env, id, body.enabled);
+        const nowEnabled = await isSystemModEnabled(env, id);
+        await safeRecordAudit(recordAdminAudit, env, request, { action: `mod.toggle.${id}`, status: 200, ok: true });
+        return json({
+          ok: true,
+          id,
+          tier: 1,
+          enabled: Boolean(nowEnabled),
+          override: body.enabled,
+          preservesSnapshot: true,
+          updatedAt: (saved && saved.updatedAt) || Date.now()
+        }, 200);
+      }
+
+      // Level 2 业务件（内置 / Linux 本地 / Remote Interface）
+      const st = await getEnabledPluginsState(env);
+      const localRec = st.localMods.find(m => m.id === id) || null;
+      const remoteRec = (st.remoteMods && st.remoteMods[id]) || null;
+      const source = PLUGIN_CATALOG[id] ? 'builtin' : (localRec ? 'linux-local' : (remoteRec ? 'remote-interface' : null));
+      if (!source) {
+        return json({ ok: false, error: `unknown mod id: ${id}` }, 404);
+      }
+      const nextOverrides = { ...st.overrides };
+      const nextConfigs = { ...st.configs };
+      if (typeof body.enabled === 'boolean') nextOverrides[id] = body.enabled;
+      if (body.config && typeof body.config === 'object') {
+        nextConfigs[id] = { ...(nextConfigs[id] || {}), ...body.config };
+      }
+      await st.adapter.kv.put('registry', { overrides: nextOverrides, configs: nextConfigs, updatedAt: Date.now() });
+      if (source === 'remote-interface' && typeof body.enabled === 'boolean') {
+        const nextRemote = { ...st.remoteMods, [id]: { ...remoteRec, enabled: body.enabled, updatedAt: Date.now() } };
+        await st.adapter.kv.put('remote-mods', { mods: nextRemote, updatedAt: Date.now() });
+      }
+      if (body.enabled === true) resetModCircuit(env, id);
+      await safeRecordAudit(recordAdminAudit, env, request, { action: `mod.toggle.${id}`, status: 200, ok: true });
+      const after = await getEnabledPluginsState(env);
+      return json({
+        ok: true,
+        id,
+        tier: 2,
+        source,
+        enabled: after.enabled.includes(id),
+        config: nextConfigs[id] || {}
+      }, 200);
+    }
+
+    if (path === '/admin/mods/reload' && request.method === 'POST') {
+      const linuxLoader = getLinuxModLoader(env);
+      if (linuxLoader && typeof linuxLoader.scanAndReload === 'function') {
+        const report = await linuxLoader.scanAndReload();
+        for (const id of [...(report.added || []), ...(report.updated || [])]) {
+          resetModCircuit(env, id);
+        }
+        for (const id of (report.removed || [])) {
+          clearModStats(env, id);
+        }
+        const snapshot = await buildAdminModsSnapshot(env);
+        await safeRecordAudit(recordAdminAudit, env, request, { action: 'mod.reload.linux', status: 200, ok: true });
+        return json({
+          ok: true,
+          mode: 'linux-local-hot-reload',
+          scanned: report.scanned,
+          loadedCount: report.loadedCount,
+          added: report.added || [],
+          updated: report.updated || [],
+          removed: report.removed || [],
+          unchanged: report.unchanged || [],
+          errors: report.errors || [],
+          durationMs: report.durationMs || 0,
+          lastReloadAt: report.lastReloadAt || Date.now(),
+          mods: snapshot.mods
+        }, 200);
+      }
+
+      const t0 = Date.now();
+      const snapshot = await buildAdminModsSnapshot(env);
+      const now = Date.now();
+      const durationMs = Math.max(0, now - t0);
+      if (env && typeof env === 'object') {
+        cfReloadMeta.set(env, { lastReloadAt: now, reloadDurationMs: durationMs });
+      }
+      await safeRecordAudit(recordAdminAudit, env, request, { action: 'mod.reload.cf', status: 200, ok: true });
+      return json({
+        ok: true,
+        mode: 'cloudflare-state-refresh',
+        scanned: snapshot.tiers.business.length,
+        added: [],
+        updated: [],
+        removed: [],
+        errors: [],
+        durationMs,
+        lastReloadAt: now,
+        mods: snapshot.mods
+      }, 200);
+    }
+
+    if (path === '/admin/mods/remote' && request.method === 'POST') {
+      let body = null;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+      const action = String((body && body.action) || '').trim().toLowerCase();
+      const id = String((body && body.id) || '').trim().toLowerCase();
+      if (!CUSTOM_MOD_ID_RE.test(id)) {
+        return json({ ok: false, error: `invalid remote mod id: ${id}` }, 400);
+      }
+      if (isReservedModId(id)) {
+        return json({ ok: false, error: `mod id '${id}' is reserved` }, 400);
+      }
+      const st = await getEnabledPluginsState(env);
+      const nextRemote = { ...(st.remoteMods || {}) };
+      const nextOverrides = { ...st.overrides };
+      const nextConfigs = { ...st.configs };
+
+      if (action === 'remove') {
+        const existed = Object.prototype.hasOwnProperty.call(nextRemote, id);
+        delete nextRemote[id];
+        delete nextOverrides[id];
+        await st.adapter.kv.put('remote-mods', { mods: nextRemote, updatedAt: Date.now() });
+        await st.adapter.kv.put('registry', { overrides: nextOverrides, configs: nextConfigs, updatedAt: Date.now() });
+        clearModStats(env, id);
+        await safeRecordAudit(recordAdminAudit, env, request, { action: `mod.remote.remove.${id}`, status: 200, ok: true });
+        return json({ ok: true, action: 'remove', id, removed: existed }, 200);
+      }
+
+      if (action === 'upsert') {
+        const linuxLoader = getLinuxModLoader(env);
+        if (linuxLoader && linuxLoader.getMod(id)) {
+          return json({ ok: false, error: `mod id '${id}' collides with a loaded linux-local mod` }, 409);
+        }
+        const prev = nextRemote[id] || null;
+        const epCheck = validateRemoteEndpoint(body.endpoint !== undefined ? body.endpoint : (prev && prev.endpoint), env);
+        if (!epCheck.ok) {
+          return json({ ok: false, error: epCheck.error }, 400);
+        }
+        const now = Date.now();
+        const trustLevel = body.trustLevel === 'green'
+          ? 'green'
+          : (body.trustLevel === 'yellow' ? 'yellow' : ((prev && prev.trustLevel) || 'yellow'));
+        const enabled = typeof body.enabled === 'boolean' ? body.enabled : Boolean(prev && prev.enabled);
+        const record = {
+          id,
+          name: String(body.name || (prev && prev.name) || id).trim().slice(0, 80),
+          version: String(body.version || (prev && prev.version) || '1.0.0').trim().slice(0, 32),
+          category: String(body.category || (prev && prev.category) || 'remote').trim().slice(0, 40),
+          description: String(body.description !== undefined ? body.description : ((prev && prev.description) || '')).trim().slice(0, 300),
+          endpoint: epCheck.endpoint,
+          secret: body.secret !== undefined ? String(body.secret || '') : String((prev && prev.secret) || ''),
+          trustLevel,
+          yellowReason: trustLevel === 'yellow'
+            ? String(body.yellowReason || (prev && prev.yellowReason) || '远程接口扩展模块（请求转发至外部服务端点）').trim().slice(0, 200)
+            : null,
+          routes: sanitizeCustomRoutes(id, body.routes !== undefined ? body.routes : (prev && prev.routes)),
+          enabled,
+          timeoutMs: clampTimeoutMs(body.timeoutMs !== undefined ? body.timeoutMs : (prev && prev.timeoutMs), 8000),
+          createdAt: (prev && prev.createdAt) || now,
+          updatedAt: now
+        };
+        nextRemote[id] = record;
+        nextOverrides[id] = enabled;
+        await st.adapter.kv.put('remote-mods', { mods: nextRemote, updatedAt: now });
+        await st.adapter.kv.put('registry', { overrides: nextOverrides, configs: nextConfigs, updatedAt: now });
+        resetModCircuit(env, id);
+        await safeRecordAudit(recordAdminAudit, env, request, { action: `mod.remote.upsert.${id}`, status: 200, ok: true });
+        return json({
+          ok: true,
+          action: 'upsert',
+          mod: sanitizeRemoteModRecord(record, { enabled, config: nextConfigs[id] || {}, stats: getModStats(env, id) })
+        }, 200);
+      }
+
+      return json({ ok: false, error: 'action must be upsert or remove' }, 400);
+    }
+
+    return json({ ok: false, error: 'unknown admin mods route' }, 404);
+  }
+
+  // 4. 业务模块分发 /plugins/<modId>/...
   const segs = path.split('/').filter(Boolean); // ['plugins', pluginId, ...]
   if (segs[0] !== 'plugins' || !segs[1]) {
     return json({ ok: false, error: 'unknown plugin route' }, 404);
   }
   const pluginId = segs[1].toLowerCase();
   const sub = '/' + segs.slice(2).join('/');
-  if (!PLUGIN_CATALOG[pluginId]) {
-    return json({ ok: false, error: `unknown plugin: ${pluginId}` }, 404);
-  }
   const st = await getEnabledPluginsState(env);
-  if (!st.enabled.includes(pluginId)) {
-    return json({ ok: false, error: `plugin ${pluginId} is disabled on this node`, pluginId }, 403);
-  }
   const { adapter } = st;
   const pluginCfg = st.configs[pluginId] || {};
 
-  /* ── 插件 1：quota-guard（🟢 额度与注册守护） ─────────────────────────── */
-  if (pluginId === 'quota-guard') {
-    if (sub === '/status' && request.method === 'GET') {
-      const inviteCodes = Array.isArray(pluginCfg.inviteCodes) ? pluginCfg.inviteCodes : [];
-      return json({
-        ok: true,
-        pluginId,
-        platform: adapter.platform,
-        inviteOnly: !!pluginCfg.inviteOnly,
-        activeInviteCount: inviteCodes.length,
-        maxStorageMb: Number(pluginCfg.maxStorageMb || (adapter.platform === 'linux-node' ? 2048 : 256)),
-        dailyRequestBudget: Number(pluginCfg.dailyRequestBudget || (adapter.platform === 'cloudflare-worker' ? 100000 : 1000000))
-      }, 200);
+  // 4a. 官方内置 Level 2 模块
+  const builtinMod = BUILTIN_MODS[pluginId];
+  if (builtinMod) {
+    if (!st.enabled.includes(pluginId)) {
+      return json({ ok: false, error: `plugin ${pluginId} is disabled on this node`, pluginId }, 403);
     }
-    if (sub === '/check-invite' && request.method === 'POST') {
-      let body = null;
-      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-      const code = String(body && body.inviteCode || '').trim();
-      if (!pluginCfg.inviteOnly) return json({ ok: true, valid: true, inviteOnly: false }, 200);
-      const validCodes = Array.isArray(pluginCfg.inviteCodes) ? pluginCfg.inviteCodes : [];
-      const valid = !!code && validCodes.includes(code);
-      return json({ ok: true, valid, inviteOnly: true }, valid ? 200 : 403);
-    }
-    return json({ ok: false, error: 'unknown quota-guard route' }, 404);
+    const ctx = {
+      modId: pluginId,
+      subPath: sub,
+      method: request.method,
+      url,
+      platform: adapter.platform,
+      config: pluginCfg,
+      kv: adapter.kv,
+      blob: adapter.blob,
+      ai: adapter.ai,
+      turnBackend: adapter.turnBackend,
+      requireSessionAuth: opts => requireSessionAuth(request, env, opts),
+      handleRelayIce: () => handleRelayIce(request, env),
+      generateCfCallsTurn: ttlSec => generateCfCallsTurn(env, ttlSec),
+      json
+    };
+    return await runModWithIsolation(env, pluginId, builtinMod.timeoutMs || 8000, () => builtinMod.handle(request, ctx));
   }
 
-  /* ── 插件 2：offline-mailbox（🟡 云端密文离线托管与多端同步） ─────────── */
-  if (pluginId === 'offline-mailbox') {
-    const auth = await requireSessionAuth(request, env);
-    if (auth.error) return auth.error;
-    const ttlMs = Math.max(60 * 1000, Number(pluginCfg.ttlHours || 168) * 3600 * 1000);
-    const maxPerUser = Math.max(10, Math.min(2000, Number(pluginCfg.maxPerUser || 300)));
-
-    if (sub === '/deposit' && request.method === 'POST') {
-      let body = null;
-      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-      const toCode = String(body && body.toCode || '').trim();
-      const cipher = String(body && body.cipher || '').trim();
-      const iv = String(body && body.iv || '').trim();
-      if (!toCode || !cipher) return json({ ok: false, error: 'toCode and encrypted cipher required' }, 400);
-      // 严禁落明文：拒绝携带 plaintext / text 字段的误用请求
-      if (body.plaintext !== undefined || body.text !== undefined) {
-        return json({ ok: false, error: 'offline-mailbox accepts ciphertext only (plaintext forbidden)' }, 400);
-      }
-      if (cipher.length > 131072) return json({ ok: false, error: 'cipher payload exceeds 128KB mailbox limit' }, 413);
-      const box = (await adapter.kv.get('offline-mailbox')) || { seq: 0, boxes: {} };
-      const now = Date.now();
-      const list = (box.boxes[toCode] || []).filter(item => item && item.expiresAt > now);
-      box.seq = Number(box.seq || 0) + 1;
-      const entry = {
-        seq: box.seq,
-        msgId: String(body.msgId || `mb-${box.seq}`).slice(0, 64),
-        fromCode: String((auth.session && auth.session.code) || body.fromCode || '').slice(0, 24),
-        fromFp: String((auth.session && auth.session.fp) || body.fromFp || '').slice(0, 80),
-        cipher,
-        iv: iv.slice(0, 64),
-        ts: Number(body.ts) || now,
-        expiresAt: now + ttlMs
-      };
-      list.push(entry);
-      while (list.length > maxPerUser) list.shift();
-      box.boxes[toCode] = list;
-      await adapter.kv.put('offline-mailbox', box);
-      return json({ ok: true, seq: entry.seq, queued: list.length, expiresAt: entry.expiresAt, zeroPlaintext: true }, 200);
+  // 4b. Linux 本地热载 Level 2 模块（严格沙箱上下文 + 故障熔断隔离）
+  const linuxLoader = getLinuxModLoader(env);
+  const localMod = linuxLoader ? linuxLoader.getMod(pluginId) : null;
+  if (localMod) {
+    if (!st.enabled.includes(pluginId)) {
+      return json({ ok: false, error: `plugin ${pluginId} is disabled on this node`, pluginId }, 403);
     }
-
-    if (sub === '/pull' && request.method === 'GET') {
-      const targetCode = String(url.searchParams.get('code') || (auth.session && auth.session.code) || '').trim();
-      if (!targetCode) return json({ ok: false, error: 'code required' }, 400);
-      if (auth.session && auth.session.code && auth.session.code !== targetCode) {
-        return json({ ok: false, error: 'cannot pull another account mailbox' }, 403);
-      }
-      const after = Number(url.searchParams.get('after') || 0);
-      const ackSeq = Number(url.searchParams.get('ack') || 0);
-      const box = (await adapter.kv.get('offline-mailbox')) || { seq: 0, boxes: {} };
-      const now = Date.now();
-      let list = (box.boxes[targetCode] || []).filter(item => item && item.expiresAt > now);
-      let changed = list.length !== (box.boxes[targetCode] || []).length;
-      if (ackSeq > 0) {
-        const beforeLen = list.length;
-        list = list.filter(item => item.seq > ackSeq);
-        if (list.length !== beforeLen) changed = true;
-      }
-      if (changed) {
-        box.boxes[targetCode] = list;
-        await adapter.kv.put('offline-mailbox', box);
-      }
-      const items = list.filter(item => item.seq > after);
-      return json({ ok: true, code: targetCode, items, remaining: list.length, latestSeq: list.length ? list[list.length - 1].seq : after }, 200);
-    }
-
-    if (sub === '/stats' && request.method === 'GET') {
-      const box = (await adapter.kv.get('offline-mailbox')) || { seq: 0, boxes: {} };
-      const now = Date.now();
-      let totalQueued = 0;
-      for (const arr of Object.values(box.boxes || {})) {
-        totalQueued += (arr || []).filter(i => i && i.expiresAt > now).length;
-      }
-      return json({ ok: true, platform: adapter.platform, activeMailboxes: Object.keys(box.boxes || {}).length, totalQueued }, 200);
-    }
-    return json({ ok: false, error: 'unknown offline-mailbox route' }, 404);
+    const sandboxCtx = createSandboxedModContext({
+      modId: pluginId,
+      request,
+      subPath: sub,
+      url,
+      adapter,
+      config: pluginCfg,
+      requireSessionAuth,
+      env
+    });
+    return await runModWithIsolation(env, pluginId, localMod.timeoutMs, () => localMod.handle(request, sandboxCtx));
   }
 
-  /* ── 插件 3：cloud-drive（🟡 群文件/大媒体加密云盘 · Linux盘 ↔ CF R2） ── */
-  if (pluginId === 'cloud-drive') {
-    const auth = await requireSessionAuth(request, env);
-    if (auth.error) return auth.error;
-    const maxBytes = Number(pluginCfg.maxFileBytes || (adapter.blob.backend === 'memory-do-fallback' ? 2 * 1024 * 1024 : 25 * 1024 * 1024));
-    const ttlMs = Math.max(3600 * 1000, Number(pluginCfg.ttlHours || 336) * 3600 * 1000);
-
-    if (sub === '/upload' && request.method === 'POST') {
-      let body = null;
-      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-      const roomId = String(body && body.roomId || 'default').trim().slice(0, 64);
-      const cipherB64 = String(body && body.cipherB64 || '').trim();
-      const name = String(body && body.name || 'encrypted.bin').trim().slice(0, 128);
-      const mime = String(body && body.mime || 'application/octet-stream').trim().slice(0, 64);
-      const sha256 = String(body && body.sha256 || '').trim().slice(0, 64);
-      if (!cipherB64) return json({ ok: false, error: 'cipherB64 required' }, 400);
-      const approxBytes = Math.floor(cipherB64.length * 0.75);
-      if (approxBytes > maxBytes) {
-        return json({ ok: false, error: `file exceeds cloud-drive limit (${maxBytes} bytes)` }, 413);
-      }
-      const fileId = `drv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const now = Date.now();
-      const meta = {
-        fileId,
-        roomId,
-        name,
-        mime,
-        sha256,
-        size: approxBytes,
-        iv: String(body.iv || '').slice(0, 64),
-        uploaderCode: String((auth.session && auth.session.code) || body.uploaderCode || '').slice(0, 24),
-        backend: adapter.blob.backend,
-        createdAt: now,
-        expiresAt: now + ttlMs
-      };
-      await adapter.blob.put(`cloud-drive/${fileId}`, cipherB64, meta);
-      const idx = (await adapter.kv.get('cloud-drive-idx')) || { files: {} };
-      idx.files[fileId] = meta;
-      await adapter.kv.put('cloud-drive-idx', idx);
-      return json({ ok: true, file: meta, backend: adapter.blob.backend }, 200);
+  // 4c. Remote Interface Mod（Cloudflare + Linux 通用零重部署 HTTP 签名代理）
+  const remoteMod = st.remoteMods && st.remoteMods[pluginId];
+  if (remoteMod) {
+    if (!st.enabled.includes(pluginId)) {
+      return json({ ok: false, error: `plugin ${pluginId} is disabled on this node`, pluginId }, 403);
     }
-
-    if (sub === '/list' && request.method === 'GET') {
-      const roomId = String(url.searchParams.get('roomId') || '').trim();
-      const idx = (await adapter.kv.get('cloud-drive-idx')) || { files: {} };
-      const now = Date.now();
-      const list = Object.values(idx.files || {})
-        .filter(f => f && f.expiresAt > now && (!roomId || f.roomId === roomId))
-        .sort((a, b) => b.createdAt - a.createdAt);
-      return json({ ok: true, backend: adapter.blob.backend, files: list }, 200);
-    }
-
-    if (sub === '/download' && request.method === 'GET') {
-      const fileId = String(url.searchParams.get('fileId') || '').trim();
-      if (!fileId) return json({ ok: false, error: 'fileId required' }, 400);
-      const idx = (await adapter.kv.get('cloud-drive-idx')) || { files: {} };
-      const meta = idx.files && idx.files[fileId];
-      if (!meta || meta.expiresAt <= Date.now()) return json({ ok: false, error: 'file not found or expired' }, 404);
-      const blobRes = await adapter.blob.get(`cloud-drive/${fileId}`);
-      if (!blobRes) return json({ ok: false, error: 'blob payload missing' }, 404);
-      return json({ ok: true, file: meta, cipherB64: blobRes.dataB64, backend: adapter.blob.backend }, 200);
-    }
-
-    if (sub === '/delete' && request.method === 'POST') {
-      let body = null;
-      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-      const fileId = String(body && body.fileId || '').trim();
-      if (!fileId) return json({ ok: false, error: 'fileId required' }, 400);
-      const idx = (await adapter.kv.get('cloud-drive-idx')) || { files: {} };
-      const meta = idx.files && idx.files[fileId];
-      if (!meta) return json({ ok: false, error: 'file not found' }, 404);
-      if (auth.session && auth.session.code && meta.uploaderCode && meta.uploaderCode !== auth.session.code) {
-        return json({ ok: false, error: 'only uploader can delete this cloud-drive file' }, 403);
-      }
-      await adapter.blob.delete(`cloud-drive/${fileId}`);
-      delete idx.files[fileId];
-      await adapter.kv.put('cloud-drive-idx', idx);
-      return json({ ok: true, deleted: fileId }, 200);
-    }
-    return json({ ok: false, error: 'unknown cloud-drive route' }, 404);
+    return await runModWithIsolation(
+      env,
+      pluginId,
+      remoteMod.timeoutMs,
+      () => invokeRemoteMod(request, env, remoteMod, sub, url, requireSessionAuth)
+    );
   }
 
-  /* ── 插件 4：media-relay（🟢 音视频 TURN 穿透 + 短时语音/视频中转） ───── */
-  if (pluginId === 'media-relay') {
-    const auth = await requireSessionAuth(request, env);
-    if (auth.error) return auth.error;
-
-    if (sub === '/ice' && request.method === 'GET') {
-      // 若配置了 Cloudflare Calls TURN，优先签发 1TB/月 免费全球 TURN
-      if (adapter.turnBackend === 'cloudflare-calls-turn') {
-        const cfIce = await generateCfCallsTurn(env, 3600).catch(() => null);
-        if (cfIce && cfIce.length) {
-          return json({ ok: true, backend: 'cloudflare-calls-turn', hasTurn: true, ttlSec: 3600, iceServers: cfIce }, 200);
-        }
-      }
-      // 复用核心 /relay/ice（Linux coturn HMAC / STUN 列表）
-      const baseRes = await handleRelayIce(request, env);
-      const data = await baseRes.json().catch(() => ({ ok: false }));
-      return json({ ...data, backend: adapter.turnBackend }, baseRes.status);
-    }
-
-    if (sub === '/clip/upload' && request.method === 'POST') {
-      let body = null;
-      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-      const kind = ['audio', 'video'].includes(String(body && body.kind)) ? body.kind : 'audio';
-      const cipherB64 = String(body && body.cipherB64 || '').trim();
-      const toCode = String(body && body.toCode || '').trim();
-      if (!cipherB64) return json({ ok: false, error: 'cipherB64 required' }, 400);
-      const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const burnOnFetch = body.burnOnFetch !== false;
-      const ttlMs = Math.min(24 * 3600 * 1000, Math.max(60 * 1000, Number(body.ttlSec || 1800) * 1000));
-      const meta = {
-        clipId,
-        kind,
-        toCode,
-        fromCode: String((auth.session && auth.session.code) || '').slice(0, 24),
-        iv: String(body.iv || '').slice(0, 64),
-        durationMs: Number(body.durationMs || 0),
-        burnOnFetch,
-        expiresAt: Date.now() + ttlMs
-      };
-      await adapter.blob.put(`media-relay/${clipId}`, cipherB64, meta);
-      return json({ ok: true, clipId, backend: adapter.blob.backend, burnOnFetch, expiresAt: meta.expiresAt }, 200);
-    }
-
-    if (sub === '/clip/fetch' && request.method === 'GET') {
-      const clipId = String(url.searchParams.get('clipId') || '').trim();
-      if (!clipId) return json({ ok: false, error: 'clipId required' }, 400);
-      const obj = await adapter.blob.get(`media-relay/${clipId}`);
-      if (!obj || (obj.meta && obj.meta.expiresAt && obj.meta.expiresAt <= Date.now())) {
-        if (obj) await adapter.blob.delete(`media-relay/${clipId}`).catch(() => {});
-        return json({ ok: false, error: 'media clip not found or expired' }, 404);
-      }
-      if (obj.meta && obj.meta.burnOnFetch) {
-        await adapter.blob.delete(`media-relay/${clipId}`).catch(() => {});
-      }
-      return json({ ok: true, clip: obj.meta || { clipId }, cipherB64: obj.dataB64, burned: !!(obj.meta && obj.meta.burnOnFetch) }, 200);
-    }
-    return json({ ok: false, error: 'unknown media-relay route' }, 404);
-  }
-
-  /* ── 插件 5：ai-bot（🟡 仅显式 @Bot/私聊触发的隐私边界 AI 助手） ─────── */
-  if (pluginId === 'ai-bot') {
-    if (sub === '/info' && request.method === 'GET') {
-      return json({
-        ok: true,
-        pluginId,
-        botName: String(pluginCfg.botName || '泡泡鲸助手'),
-        provider: adapter.ai.backend,
-        privacyRule: 'explicit-trigger-only',
-        passiveGroupListening: false
-      }, 200);
-    }
-    if (sub === '/ask' && request.method === 'POST') {
-      const auth = await requireSessionAuth(request, env);
-      if (auth.error) return auth.error;
-      let body = null;
-      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-      const mode = String(body && body.mode || 'dm-bot').trim().toLowerCase();
-      const prompt = String(body && body.prompt || '').trim();
-      const explicitTrigger = body && body.explicitTrigger === true;
-      if (!prompt) return json({ ok: false, error: 'prompt required' }, 400);
-      if (prompt.length > 8000) return json({ ok: false, error: 'prompt too long' }, 413);
-      // 隐私红线硬守卫：群聊场景必须同时声明 explicitTrigger=true 且显式 @bot / @ai / @助手 触发
-      if (mode === 'group' && (!explicitTrigger || !/^@(?:bot|ai|助手)\b/i.test(prompt))) {
-        return json({
-          ok: false,
-          error: 'passive-group-listening-forbidden',
-          reason: '群聊仅允许显式 @Bot 触发，禁止静默旁听普通端到端群消息'
-        }, 403);
-      }
-      if (!explicitTrigger) {
-        return json({ ok: false, error: 'explicitTrigger=true required to leave E2E boundary' }, 403);
-      }
-      try {
-        const res = await adapter.ai.complete({
-          prompt,
-          systemPrompt: String(pluginCfg.systemPrompt || ''),
-          model: String(body.model || pluginCfg.model || ''),
-          senderNick: String(body.senderNick || '')
-        });
-        return json({
-          ok: true,
-          botName: String(pluginCfg.botName || '泡泡鲸助手'),
-          reply: res.reply,
-          provider: res.provider,
-          model: res.model,
-          privacyBoundary: 'explicit-trigger-only'
-        }, 200);
-      } catch (err) {
-        return json({ ok: false, error: 'ai provider error', detail: String(err && err.message || err) }, 502);
-      }
-    }
-    return json({ ok: false, error: 'unknown ai-bot route' }, 404);
-  }
-
-  return json({ ok: false, error: 'unhandled plugin route' }, 404);
+  return json({ ok: false, error: `unknown plugin: ${pluginId}` }, 404);
 }

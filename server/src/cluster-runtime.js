@@ -1,6 +1,6 @@
-// chat for world · 集群服务器跨核统治、探活同步与严格逻辑树多跳转发运行时（Build 172）
+// chat for world · 多核服务器（集群大服）跨核骨干共用高速路、探活同步与严格逻辑树多跳转发运行时
 import { timingSafeEqualStr } from './auth.js';
-import { parseNodeConfig, hasModule } from './modules.js';
+import { parseNodeConfig, hasModule, isSystemModEnabled } from './modules.js';
 import { parseRouteId } from './shard.js';
 import {
   defaultTopologyPolicy,
@@ -14,11 +14,50 @@ import {
   compileNextHopTable,
   resolveHopUrls,
   sanitizeTopologyForView,
-  summarizeClusterCapacity
+  summarizeClusterCapacity,
+  validateNoSiblingInterconnect,
+  computeTopologyDisableImpact
 } from './cluster-topology.js';
 
-const centerTopoCache = new WeakMap(); // env -> TopologyState
-const workerSyncCache = new WeakMap(); // env -> compiled NextHopTable pushed by Center
+const centerTopoCache = new WeakMap();  // env -> TopologyState
+const workerSyncCache = new WeakMap();  // env -> compiled NextHopTable pushed by Center
+const highwayStatsMap = new WeakMap();  // env -> Backbone Shared Highway runtime stats
+
+function randomHex(byteLen = 4) {
+  const buf = new Uint8Array(byteLen);
+  crypto.getRandomValues(buf);
+  return [...buf].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function getHighwayStats(env) {
+  if (!env || typeof env !== 'object') {
+    return { totalForwards: 0, internalHits: 0, publicFallbacks: 0, failedHops: 0, totalRttMs: 0, lastForwardAt: null };
+  }
+  let st = highwayStatsMap.get(env);
+  if (!st) {
+    st = { totalForwards: 0, internalHits: 0, publicFallbacks: 0, failedHops: 0, totalRttMs: 0, lastForwardAt: null };
+    highwayStatsMap.set(env, st);
+  }
+  return st;
+}
+
+function snapshotHighwayStats(env) {
+  const st = getHighwayStats(env);
+  const completed = st.internalHits + st.publicFallbacks;
+  return {
+    ...st,
+    avgRttMs: completed > 0 ? Math.round(st.totalRttMs / completed) : 0
+  };
+}
+
+function topologyModDisabledResponse() {
+  return json({
+    ok: false,
+    error: 'cluster-topology-mod-disabled',
+    snapshotPreserved: true,
+    hint: 'Level 1 系统件 cluster-topology 已软停用，拓扑快照保留于 AdminDO，重新启用即可恢复'
+  }, 503);
+}
 
 function json(obj, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
@@ -186,14 +225,19 @@ export function getWorkerRoutingSnapshot(env) {
 /**
  * 向远程子核（或单跳节点）投递 POST /cluster/forward：
  * 严格优先尝试 internalEndpoint（阿里云内网 / BGP 优化专线），失败时自动回退到同一跳的 publicEndpoint，
- * 绝不改变路由跳序！
+ * 绝不改变路由跳序，同时统计主干共用高速路（Backbone Shared Highway）指标！
  */
 async function sendHopToNode(env, targetNode, forwardBody, policy) {
+  const stats = getHighwayStats(env);
+  stats.totalForwards++;
+  stats.lastForwardAt = Date.now();
   const urls = resolveHopUrls(targetNode, policy);
   if (!urls.length) {
+    stats.failedHops++;
     return { ok: false, status: 502, error: `node rank ${targetNode && targetNode.rank} has no reachable endpoint` };
   }
   const secret = clusterSecretFor(env, targetNode.workerSecret);
+  const hopSeq = (Array.isArray(forwardBody && forwardBody.trace) ? forwardBody.trace.length : 0) + 1;
   let lastErr = 'hop request failed';
   let lastStatus = 502;
   const attempts = [];
@@ -205,7 +249,9 @@ async function sendHopToNode(env, targetNode, forwardBody, policy) {
         method: 'POST',
         headers: {
           'content-type': 'application/json; charset=utf-8',
-          'x-cluster-token': secret
+          'x-cluster-token': secret,
+          'x-cfw-backbone-hop': String(hopSeq),
+          'x-cfw-highway': 'backbone-shared'
         },
         body: JSON.stringify({
           ...forwardBody,
@@ -217,6 +263,10 @@ async function sendHopToNode(env, targetNode, forwardBody, policy) {
       attempts.push({ channel: candidate.channel, url: candidate.url, status: res.status, rttMs });
       // 如果拿到了合法业务/拓扑响应（哪怕 4xx 业务拒绝或 200 成功），不再重复投递以免消息重复！
       if (res.status < 500) {
+        stats.totalRttMs += rttMs;
+        stats.lastForwardAt = Date.now();
+        if (candidate.channel === 'internal') stats.internalHits++;
+        else if (candidate.channel === 'public') stats.publicFallbacks++;
         return { ok: res.ok && data && data.ok !== false, status: res.status, data, channel: candidate.channel, rttMs, attempts };
       }
       lastStatus = res.status;
@@ -229,6 +279,7 @@ async function sendHopToNode(env, targetNode, forwardBody, policy) {
       lastStatus = 502;
     }
   }
+  stats.failedHops++;
   return { ok: false, status: lastStatus, error: lastErr, attempts };
 }
 
@@ -407,7 +458,7 @@ async function executeClusterForward(env, body) {
   }];
 
   const hopResult = await sendHopToNode(env, nextNode, {
-    envelopeId: body.envelopeId || `cl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    envelopeId: body.envelopeId || `cl-${Date.now()}-${randomHex(4)}`,
     fromRank: Number(body.fromRank || selfRank),
     targetRank,
     kind,
@@ -477,6 +528,18 @@ export async function maybeForwardClusterDelivery(env, { kind, subPath, targetCo
   if (!hasRemoteNodes) return null;
 
   const route = computeClusterRoute(topo, selfRank, targetRank);
+  // 检查路径上是否有任何 remote 节点（如果有，必须走严格拓扑转发！）
+  const touchesRemote = route.ok
+    ? route.path.some(r => {
+        const n = topo.nodes[String(r)];
+        return n && n.kind === 'remote';
+      })
+    : targetNode.kind === 'remote';
+
+  if (touchesRemote && !(await isSystemModEnabled(env, 'cluster-topology'))) {
+    return topologyModDisabledResponse();
+  }
+
   if (!route.ok) {
     if (topo.policy.strictTopology) {
       return json({ ok: false, error: route.error, reason: route.reason, fromRank: selfRank, targetRank }, 503);
@@ -484,11 +547,6 @@ export async function maybeForwardClusterDelivery(env, { kind, subPath, targetCo
     return null;
   }
 
-  // 检查路径上是否有任何 remote 节点（如果有，必须走严格拓扑转发！）
-  const touchesRemote = route.path.some(r => {
-    const n = topo.nodes[String(r)];
-    return n && n.kind === 'remote';
-  });
   if (!touchesRemote) return null;
 
   return await executeClusterForward(env, {
@@ -592,16 +650,21 @@ export async function handleAdminTopology(request, env, { requireExternalAdmin, 
   const path = new URL(request.url).pathname;
 
   if (path === '/admin/topology' && request.method === 'GET') {
-    const topo = await loadClusterTopology(env);
+    const [topo, modEnabled] = await Promise.all([
+      loadClusterTopology(env),
+      isSystemModEnabled(env, 'cluster-topology')
+    ]);
     const cfg = parseNodeConfig(env);
     const capacity = summarizeClusterCapacity(topo, cfg.cores);
     const view = sanitizeTopologyForView(topo);
+    const siblingIsolation = validateNoSiblingInterconnect(topo);
+    const highwayStats = snapshotHighwayStats(env);
     const routingMatrix = {};
     for (const r of Object.keys(topo.nodes)) {
       routingMatrix[r] = compileNextHopTable(topo, Number(r)).routes;
     }
     await recordAdminAudit(env, request, { action: 'topology.read', status: 200, ok: true });
-    return json({ ok: true, topology: view, capacity, routingMatrix });
+    return json({ ok: true, modEnabled, topology: view, capacity, routingMatrix, siblingIsolation, highwayStats });
   }
 
   if (path === '/admin/topology/node' && request.method === 'POST') {
@@ -778,6 +841,9 @@ export async function handleClusterInternal(request, env) {
   }
 
   if (path === '/cluster/forward' && request.method === 'POST') {
+    if (hasModule(env, 'center') && !(await isSystemModEnabled(env, 'cluster-topology'))) {
+      return topologyModDisabledResponse();
+    }
     let body = null;
     try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
     return await executeClusterForward(env, body || {});
@@ -787,25 +853,50 @@ export async function handleClusterInternal(request, env) {
 }
 
 /**
+ * 供管理面与插件宿主预览软停用 Level 1 `cluster-topology` 系统件的真实影响。
+ */
+export async function getTopologyDisableImpact(env) {
+  const topo = await loadClusterTopology(env);
+  const cfg = parseNodeConfig(env);
+  return computeTopologyDisableImpact(topo, cfg.cores);
+}
+
+/**
  * 供 /health 输出脱敏集群容量与拓扑摘要（不泄露密钥或内网地址）。
  */
 export async function getHealthTopologySummary(env) {
   const cfg = parseNodeConfig(env);
+  const hw = getHighwayStats(env);
+  const compactHighway = {
+    totalForwards: hw.totalForwards,
+    internalHits: hw.internalHits,
+    publicFallbacks: hw.publicFallbacks,
+    failedHops: hw.failedHops
+  };
   if (!hasModule(env, 'center')) {
     const snap = getWorkerRoutingSnapshot(env);
+    const allowLeafShortcut = !!(snap && snap.policy && snap.policy.allowLeafShortcut);
     return {
+      modEnabled: true,
       mode: snap && snap.policy ? snap.policy.mode : 'tree-first',
       selfRank: cfg.selfRank,
       tier: cfg.tier,
       region: cfg.region,
       parentRank: cfg.parentRank || null,
       syncedTopologyVersion: snap ? snap.version : 0,
-      effectiveCores: cfg.cores
+      effectiveCores: cfg.cores,
+      siblingIsolation: { allowLeafShortcut, enforced: !allowLeafShortcut },
+      highwayStats: compactHighway
     };
   }
-  const topo = await loadClusterTopology(env);
+  const [topo, modEnabled] = await Promise.all([
+    loadClusterTopology(env),
+    isSystemModEnabled(env, 'cluster-topology')
+  ]);
   const cap = summarizeClusterCapacity(topo, cfg.cores);
+  const iso = validateNoSiblingInterconnect(topo);
   return {
+    modEnabled,
     mode: topo.policy.mode,
     strictTopology: topo.policy.strictTopology,
     selfRank: cfg.selfRank,
@@ -813,10 +904,12 @@ export async function getHealthTopologySummary(env) {
     region: cfg.region,
     managedCores: cap.managedCores,
     remoteHealthyCores: cap.remoteHealthy,
-    effectiveCores: cap.effectiveCores,
-    bigNodeEligible: cap.bigNodeEligible,
+    effectiveCores: modEnabled ? cap.effectiveCores : (Number(cfg.cores) || 1),
+    bigNodeEligible: modEnabled ? cap.bigNodeEligible : ((Number(cfg.cores) || 1) >= 10),
     qualificationBasis: cap.qualificationBasis,
     regions: cap.regions,
+    siblingIsolation: { allowLeafShortcut: iso.allowLeafShortcut, enforced: !iso.allowLeafShortcut },
+    highwayStats: compactHighway,
     version: topo.version
   };
 }

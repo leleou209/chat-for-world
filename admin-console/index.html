@@ -3,690 +3,2488 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>chat for world · 集群服务器图形化管理台</title>
+<title>chat for world · 统一中心管理台</title>
 <style>
   :root {
-    --bg: #f3f5f2; --card: #fff; --ink: #14212e; --muted: #64748b; --line: #e2e8e4;
-    --accent: #0ea5e9; --ok: #10b981; --warn: #f59e0b; --high: #ea580c; --danger: #dc2626;
-    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    --mono: "JetBrains Mono", Consolas, monospace;
+    --bg: #f3f6f4;
+    --card: #ffffff;
+    --subtle: #f8faf9;
+    --ink: #0f172a;
+    --ink-2: #334155;
+    --muted: #64748b;
+    --line: #dfe7e3;
+    --line-strong: #cbd5e1;
+    --accent: #0ea5e9;
+    --accent-dark: #0284c7;
+    --accent-soft: #f0f9ff;
+    --indigo: #6366f1;
+    --indigo-soft: #eef2ff;
+    --ok: #10b981;
+    --ok-dark: #059669;
+    --ok-soft: #ecfdf5;
+    --warn: #f59e0b;
+    --warn-dark: #b45309;
+    --warn-soft: #fffbeb;
+    --high: #ea580c;
+    --danger: #dc2626;
+    --danger-soft: #fef2f2;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, .04);
+    --shadow-md: 0 8px 24px rgba(15, 23, 42, .08);
+    --shadow-lg: 0 20px 50px rgba(15, 23, 42, .22);
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--ink); }
+  html, body { margin: 0; padding: 0; font-family: var(--font); background: var(--bg); color: var(--ink); line-height: 1.5; }
+  code { font-family: var(--mono); font-size: .9em; background: #f1f5f9; padding: 1px 5px; border-radius: 5px; color: var(--ink-2); }
+
+  /* ── Top Header ───────────────────────────────────────── */
   .top {
-    position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.94); backdrop-filter: blur(10px);
-    border-bottom: 1px solid var(--line); padding: 12px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between;
+    position: sticky; top: 0; z-index: 30;
+    background: rgba(255, 255, 255, .94); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+    padding: 11px 22px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; justify-content: space-between;
   }
-  .top-left { display: flex; align-items: center; gap: 10px; }
-  .top-left strong { font-size: 16px; }
+  .top-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand { font-size: 16px; font-weight: 800; letter-spacing: -.01em; display: inline-flex; align-items: center; gap: 6px; }
   .conn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  input {
-    border: 1px solid var(--line); background: #f8faf9; color: var(--ink); border-radius: 10px;
-    padding: 7px 11px; font-size: 12.5px; outline: none; font-family: var(--mono);
+  .remember-chk {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12px; color: var(--ink-2); cursor: pointer; user-select: none;
+    padding: 4px 8px; border-radius: 8px; background: var(--subtle); border: 1px solid var(--line);
   }
-  input:focus { border-color: var(--accent); background: #fff; }
+  .remember-chk input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
+
+  /* ── Server Identity Strip (/health) ─────────────────── */
+  .identity-strip {
+    background: #ffffff;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 22px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
+    font-size: 12px; color: var(--ink-2);
+  }
+  .id-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .id-item { display: inline-flex; align-items: center; gap: 5px; }
+  .id-label { color: var(--muted); }
+  .id-sep { color: var(--line-strong); }
+
+  /* ── Inputs & Buttons ─────────────────────────────────── */
+  input[type="text"], input[type="password"], input[type="number"], input[type="url"], input:not([type]), select, textarea {
+    border: 1px solid var(--line-strong); background: #fff; color: var(--ink);
+    border-radius: 9px; padding: 7px 11px; font-size: 12.5px; outline: none;
+    font-family: var(--font); transition: border-color .14s, box-shadow .14s;
+  }
+  input.mono-in, textarea.mono-in { font-family: var(--mono); }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(14, 165, 233, .14);
+  }
   button {
-    border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 10px;
-    padding: 7px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all .14s;
+    border: 1px solid var(--line-strong); background: #fff; color: var(--ink);
+    border-radius: 9px; padding: 7px 13px; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; transition: all .14s; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    white-space: nowrap;
   }
-  button:hover { border-color: var(--accent); }
+  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-dark); background: #fafdff; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-  button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+  button.primary:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); color: #fff; }
   button.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
+  button.ok:hover:not(:disabled) { background: var(--ok-dark); border-color: var(--ok-dark); color: #fff; }
+  button.warn { background: var(--warn); color: #fff; border-color: var(--warn); }
+  button.warn:hover:not(:disabled) { background: var(--warn-dark); border-color: var(--warn-dark); color: #fff; }
+  button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+  button.danger:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+  button.danger-outline { background: #fff; color: var(--danger); border-color: #fecaca; }
+  button.danger-outline:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); color: #b91c1c; }
+  button.sm { padding: 4px 9px; font-size: 11.5px; border-radius: 7px; }
 
-  .wrap { max-width: 1220px; margin: 18px auto 40px; padding: 0 20px; display: flex; flex-direction: column; gap: 16px; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
-  .stat small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
-  .stat b { font-size: 24px; font-family: var(--mono); }
+  /* ── Pills & Badges ───────────────────────────────────── */
+  .pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+    white-space: nowrap; line-height: 1.45;
+  }
+  .pill.active, .pill.ok, .pill.green { background: var(--ok-soft); color: var(--ok-dark); border: 1px solid #a7f3d0; }
+  .pill.sky, .pill.info { background: var(--accent-soft); color: var(--accent-dark); border: 1px solid #bae6fd; }
+  .pill.indigo { background: var(--indigo-soft); color: #4338ca; border: 1px solid #c7d2fe; }
+  .pill.sealed, .pill.warn_50, .pill.yellow, .pill.warn { background: var(--warn-soft); color: var(--warn-dark); border: 1px solid #fde68a; }
+  .pill.high_75 { background: #ffedd5; color: #c2410c; border: 1px solid #fed7aa; }
+  .pill.full, .pill.critical_90, .pill.exhausted, .pill.danger, .pill.err { background: var(--danger-soft); color: var(--danger); border: 1px solid #fecaca; }
+  .pill.muted, .pill.slate { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
 
-  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; }
-  .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-  .panel-head h2 { margin: 0; font-size: 15px; }
+  /* ── Main Wrap & Tabs ─────────────────────────────────── */
+  .wrap { max-width: 1260px; margin: 16px auto 48px; padding: 0 20px; display: flex; flex-direction: column; gap: 15px; }
+
+  .tabs-bar {
+    display: flex; flex-wrap: wrap; gap: 6px;
+    background: #fff; border: 1px solid var(--line); border-radius: 14px;
+    padding: 6px; box-shadow: var(--shadow-sm);
+  }
+  .tab-btn {
+    border: 1px solid transparent; background: transparent; color: var(--ink-2);
+    border-radius: 10px; padding: 8px 14px; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: all .15s; flex: 1 1 auto;
+  }
+  .tab-btn:hover { background: var(--subtle); color: var(--ink); border-color: transparent; }
+  .tab-btn.active {
+    background: var(--accent-soft); color: var(--accent-dark); border-color: #bae6fd;
+    box-shadow: inset 0 0 0 1px rgba(14, 165, 233, .12);
+  }
+  .tab-count {
+    font-family: var(--mono); font-size: 11px; font-weight: 700;
+    padding: 1px 6px; border-radius: 999px; background: rgba(15, 23, 42, .06); color: var(--ink-2);
+  }
+  .tab-btn.active .tab-count { background: #e0f2fe; color: var(--accent-dark); }
+  .tab-pane { display: none; flex-direction: column; gap: 15px; }
+  .tab-pane.active { display: flex; }
+
+  /* ── Notices / Architectural Banners ─────────────────── */
+  .banner {
+    padding: 10px 14px; border-radius: 12px; font-size: 12.5px; line-height: 1.55;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .banner.info { background: var(--accent-soft); border: 1px solid #bae6fd; color: #0c4a6e; }
+  .banner.warn { background: var(--warn-soft); border: 1px solid #fde68a; color: #92400e; }
+  .banner.ok { background: var(--ok-soft); border: 1px solid #a7f3d0; color: #065f46; }
+  .banner.danger { background: var(--danger-soft); border: 1px solid #fecaca; color: #991b1b; }
+  .arch-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 11px; border-radius: 10px; font-size: 12px; font-weight: 600;
+    background: linear-gradient(90deg, #f0f9ff, #eef2ff); border: 1px solid #c7d2fe; color: #1e3a8a;
+  }
+
+  /* ── Cards, Stats & Tables ────────────────────────────── */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; }
+  .stat {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 13px 16px; box-shadow: var(--shadow-sm);
+  }
+  .stat small { display: block; color: var(--muted); font-size: 11.5px; margin-bottom: 4px; font-weight: 600; }
+  .stat b { font-size: 22px; font-family: var(--mono); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .stat .sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+
+  .panel {
+    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+    padding: 16px 18px; box-shadow: var(--shadow-sm);
+  }
+  .panel-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  .panel-head h2 { margin: 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .panel-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
   .panel-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
-  .shard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .two-col { display: grid; grid-template-columns: 1.15fr .85fr; gap: 15px; }
+  @media (max-width: 880px) { .two-col { grid-template-columns: 1fr; } }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; background: #fafcfb; white-space: nowrap; }
+  tbody tr:hover { background: #fafdff; }
+  .mono { font-family: var(--mono); }
+  .muted { color: var(--muted); }
+
+  /* ── Shards Grid ──────────────────────────────────────── */
+  .shard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 12px; }
   .shard {
-    border: 1.5px solid var(--line); border-radius: 14px; padding: 13px; background: #fafbfa;
+    border: 1.5px solid var(--line); border-radius: 14px; padding: 13px; background: var(--subtle);
     display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: all .15s;
   }
   .shard:hover { border-color: var(--accent); transform: translateY(-1px); background: #fff; }
-  .shard.selected { border-color: var(--accent); background: #f0f9ff; }
-  .shard-top { display: flex; align-items: center; justify-content: space-between; }
-  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
-  .pill.active { background: #ecfdf5; color: #059669; }
-  .pill.sealed { background: #fef3c7; color: #b45309; }
-  .pill.full { background: #fee2e2; color: #dc2626; }
-  .pill.warn_50 { background: #fef3c7; color: #b45309; }
-  .pill.high_75 { background: #ffedd5; color: #c2410c; }
-  .pill.critical_90, .pill.exhausted { background: #fee2e2; color: #dc2626; }
-  .bar-bg { height: 8px; border-radius: 99px; background: #e5e9e6; overflow: hidden; }
+  .shard.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 2px rgba(14, 165, 233, .14); }
+  .shard-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .bar-bg { height: 7px; border-radius: 99px; background: #e2e8f0; overflow: hidden; }
   .bar-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width .25s; }
   .bar-fill.warn { background: var(--warn); }
   .bar-fill.full { background: var(--danger); }
 
-  .two-col { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; }
-  @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } }
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-  th { color: var(--muted); font-weight: 600; font-size: 11.5px; }
-  .mono { font-family: var(--mono); }
-  .toast { position: fixed; bottom: 20px; right: 20px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 13px; display: none; z-index: 50; }
-  .toast.show { display: block; }
-  select {
-    border: 1px solid var(--line); background: #f8faf9; color: var(--ink); border-radius: 10px;
-    padding: 7px 10px; font-size: 12.5px; outline: none; font-family: var(--font);
+  /* ── Topology Editor & Graph ─────────────────────────── */
+  .highway-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px;
+    margin-bottom: 12px;
   }
-  .topo-layout { display: grid; grid-template-columns: 1.45fr .95fr; gap: 14px; align-items: start; }
+  .hw-card {
+    border: 1px solid #c7d2fe; background: linear-gradient(180deg, #fafbff, #f5f7ff);
+    border-radius: 12px; padding: 10px 13px;
+  }
+  .hw-card small { display: block; color: #4338ca; font-size: 11px; font-weight: 600; margin-bottom: 2px; }
+  .hw-card b { font-size: 19px; font-family: var(--mono); color: #1e1b4b; }
+  .hw-card .sub { font-size: 11px; color: var(--muted); }
+
+  .policy-bar {
+    display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center;
+    padding: 9px 13px; border-radius: 12px; background: var(--accent-soft); border: 1px solid #bae6fd;
+    font-size: 12px; margin-bottom: 12px;
+  }
+  .policy-bar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 600; color: #0c4a6e; }
+  .policy-bar input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+
+  .topo-layout { display: grid; grid-template-columns: 1.42fr .98fr; gap: 14px; align-items: start; }
   @media (max-width: 960px) { .topo-layout { grid-template-columns: 1fr; } }
   .topo-stage {
-    border: 1.5px solid var(--line); border-radius: 14px; background: radial-gradient(circle at 20% 20%, #f8fbff, #f3f7f5);
+    border: 1.5px solid var(--line); border-radius: 14px;
+    background: radial-gradient(circle at 20% 20%, #f8fbff, #f3f7f5);
     position: relative; overflow: hidden; min-height: 360px;
   }
-  .topo-stage svg { width: 100%; height: 380px; display: block; user-select: none; }
-  .topo-legend { display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); background: #fff; font-size: 11.5px; color: var(--muted); }
+  .topo-stage svg { width: 100%; height: 390px; display: block; user-select: none; }
+  .topo-legend {
+    display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 12px;
+    border-top: 1px solid var(--line); background: #fff; font-size: 11.5px; color: var(--muted);
+  }
   .topo-form { display: flex; flex-direction: column; gap: 10px; }
-  .topo-box { border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; background: #fafcfb; display: flex; flex-direction: column; gap: 8px; }
-  .topo-box h3 { margin: 0; font-size: 13px; }
+  .topo-box {
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+    background: #fafcfb; display: flex; flex-direction: column; gap: 8px;
+  }
+  .topo-box h3 { margin: 0; font-size: 13px; font-weight: 700; }
   .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-  .policy-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 9px 12px; border-radius: 12px; background: #f0f9ff; border: 1px solid #bae6fd; font-size: 12px; margin-bottom: 12px; }
-  .policy-bar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 600; }
-  .route-banner { padding: 8px 12px; border-radius: 10px; font-size: 12.5px; font-family: var(--mono); background: #fffbeb; border: 1px solid #fde68a; color: #92400e; display: none; margin-top: 8px; }
+  .form-row-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 720px) { .form-row, .form-row-3 { grid-template-columns: 1fr; } }
+
+  .route-banner {
+    padding: 9px 12px; border-radius: 10px; font-size: 12.5px; font-family: var(--mono);
+    background: var(--warn-soft); border: 1px solid #fde68a; color: #92400e; display: none; margin-top: 8px;
+  }
   .route-banner.show { display: block; }
-  .route-banner.err { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+  .route-banner.ok { background: var(--ok-soft); border-color: #a7f3d0; color: #065f46; }
+  .route-banner.err { background: var(--danger-soft); border-color: #fecaca; color: #b91c1c; }
+
+  /* ── Mods Workbench (3 Tiers) ─────────────────────────── */
+  .tier-section { display: flex; flex-direction: column; gap: 10px; }
+  .tier-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    padding-bottom: 6px; border-bottom: 1px dashed var(--line-strong);
+  }
+  .tier-head h3 { margin: 0; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .tier-desc { font-size: 12px; color: var(--muted); }
+  .mod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+  .mod-card {
+    border: 1.5px solid var(--line); border-radius: 14px; padding: 13px 14px; background: #fff;
+    display: flex; flex-direction: column; gap: 8px; transition: border-color .15s, box-shadow .15s;
+  }
+  .mod-card:hover { border-color: #bae6fd; box-shadow: var(--shadow-sm); }
+  .mod-card.l0 { background: linear-gradient(180deg, #f8fafc, #ffffff); border-color: #cbd5e1; }
+  .mod-card.l1 { border-color: #fde68a; background: linear-gradient(180deg, #fffdf7, #ffffff); }
+  .mod-card.l1.disabled-card { border-color: #f59e0b; background: #fffbeb; }
+  .mod-card.disabled-card { opacity: .88; }
+  .mod-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .mod-title { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .mod-id { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .mod-pills { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .mod-desc { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+  .mod-meta {
+    font-size: 11.5px; color: var(--muted); font-family: var(--mono);
+    display: flex; flex-wrap: wrap; gap: 6px 12px;
+    padding: 6px 9px; border-radius: 8px; background: var(--subtle); border: 1px solid var(--line);
+  }
+  .mod-warn-note {
+    font-size: 11.5px; color: #92400e; background: var(--warn-soft);
+    border: 1px solid #fde68a; border-radius: 8px; padding: 5px 8px;
+  }
+  .mod-err-note {
+    font-size: 11.5px; color: #991b1b; background: var(--danger-soft);
+    border: 1px solid #fecaca; border-radius: 8px; padding: 5px 8px; font-family: var(--mono);
+  }
+  .mod-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 4px; }
+  .mod-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  .remote-form {
+    display: none; margin-bottom: 14px; padding: 14px;
+    border-radius: 14px; border: 1.5px dashed #7dd3fc; background: #f8fcff;
+    flex-direction: column; gap: 10px;
+  }
+  .remote-form.open { display: flex; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .filter-pill {
+    border: 1px solid var(--line-strong); background: #fff; color: var(--ink-2);
+    border-radius: 999px; padding: 3px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .filter-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  /* ── Cluster Form & Lookup ────────────────────────────── */
+  .cluster-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 8px; }
+
+  /* ── Modals ───────────────────────────────────────────── */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(15, 23, 42, .52); backdrop-filter: blur(3px);
+    display: none; align-items: center; justify-content: center; padding: 18px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    background: #fff; border-radius: 18px; border: 1px solid var(--line);
+    box-shadow: var(--shadow-lg); width: 100%; max-width: 560px; max-height: 88vh;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-head {
+    padding: 15px 18px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .modal-head h3 { margin: 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .modal-foot {
+    padding: 12px 18px; border-top: 1px solid var(--line); background: #fafcfb;
+    display: flex; justify-content: flex-end; gap: 8px;
+  }
+  .impact-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
+  .impact-kv {
+    border: 1px solid var(--line); background: var(--subtle); border-radius: 10px; padding: 9px 11px;
+  }
+  .impact-kv small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+  .impact-kv b { font-family: var(--mono); font-size: 15px; color: var(--ink); }
+  .warn-list {
+    margin: 0; padding: 10px 14px 10px 28px; border-radius: 11px;
+    background: var(--warn-soft); border: 1px solid #fde68a; color: #92400e; font-size: 12.5px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .warn-list.high { background: var(--danger-soft); border-color: #fecaca; color: #991b1b; }
+
+  /* ── Toast ────────────────────────────────────────────── */
+  .toast {
+    position: fixed; bottom: 22px; right: 22px; max-width: 420px;
+    background: #0f172a; color: #fff; padding: 11px 16px; border-radius: 12px;
+    font-size: 12.5px; line-height: 1.45; box-shadow: var(--shadow-md);
+    display: none; z-index: 80;
+  }
+  .toast.show { display: block; }
+  .toast.err { background: #991b1b; }
+  .toast.ok { background: #065f46; }
 </style>
 </head>
 <body>
 
 <header class="top">
   <div class="top-left">
-    <strong id="title">🐳 chat for world · 集群服务器管理台</strong>
-    <span class="pill active" id="connBadge">未连接</span>
+    <span class="brand">🐳 chat for world · 统一中心管理台</span>
+    <span class="pill muted" id="connBadge">检测节点中...</span>
   </div>
   <div class="conn">
-    <input id="apiUrl" style="width:270px" placeholder="服务器地址" value="http://127.0.0.1:8788">
-    <input id="adminToken" type="password" style="width:170px" placeholder="Admin Token" value="local-lab-admin-token">
-    <button class="primary" onclick="refreshAll()">连接 / 刷新</button>
+    <input id="apiUrl" class="mono-in" style="width:240px" placeholder="中心服务器地址">
+    <input id="adminToken" class="mono-in" type="password" autocomplete="off" style="width:190px" placeholder="输入中心 Admin Token">
+    <label class="remember-chk" title="仅保存在当前标签页 sessionStorage，关闭标签页自动清除">
+      <input type="checkbox" id="rememberToken">
+      <span>本次会话记住令牌</span>
+    </label>
+    <button class="primary" id="btnConnect">连接 / 刷新</button>
   </div>
 </header>
 
+<div class="identity-strip" id="identityStrip">
+  <div class="id-group">
+    <span class="id-item"><span class="id-label">节点</span> <strong class="mono" id="hdrNodeId">—</strong></span>
+    <span class="id-sep">|</span>
+    <span class="pill sky" id="hdrPlatform">探测底座...</span>
+    <span class="pill muted" id="hdrCores">— 核</span>
+    <span class="pill muted" id="hdrClusterMode">集群模式: —</span>
+    <span class="pill muted" id="hdrEnv" style="display:none">dev</span>
+  </div>
+  <div class="id-group">
+    <span class="id-item"><span class="id-label">适配器</span> <span class="mono" id="hdrAdapters">—</span></span>
+  </div>
+</div>
+
 <main class="wrap">
-  <section class="stats">
-    <div class="stat"><small>分片小服务器总数</small><b id="stTotal">—</b></div>
-    <div class="stat"><small>活跃小台 / 满载 / 封存</small><b id="stSplit">—</b></div>
-    <div class="stat"><small>集群总用户数</small><b id="stUsers">—</b></div>
-    <div class="stat"><small>每日配额与告警水位</small><b id="stQuota">—</b></div>
-    <div class="stat"><small>写入状态</small><b id="stLock">—</b></div>
-  </section>
+  <div class="banner info" id="authNotice" style="display:none">
+    <span id="authNoticeText">已通过公开 /health 识别中心节点；请在顶部粘贴中心 Admin Token 后点击「连接 / 刷新」加载管理数据。</span>
+    <button class="sm primary" id="btnFocusToken">输入 Admin Token</button>
+  </div>
 
-  <!-- 1. 集群服务器拓扑（一个大服务器由多个小服务器拼合） -->
-  <section class="panel">
-    <div class="panel-head">
-      <h2>1. 集群服务器拓扑（大服务器 = 多个 100 人小分片拼合）</h2>
-      <div class="panel-actions">
-        <button class="ok" onclick="joinNextRank()">＋ 扩容新小台</button>
-        <button onclick="toggleLock()" id="lockBtn">🔒 紧急锁库</button>
-        <input id="quotaInput" type="number" min="0" style="width:92px" placeholder="日配额">
-        <button onclick="applyQuota()">设日配额</button>
-        <button class="primary" id="seedBtn" onclick="seedLabUsers(10)" title="仅本地实验服可用">⚡ 本地模拟注册 +10 人</button>
-      </div>
-    </div>
-    <div class="shard-grid" id="shardGrid"></div>
-  </section>
+  <nav class="tabs-bar" id="tabsBar" role="tablist">
+    <button class="tab-btn active" data-tab="shards" role="tab" aria-selected="true">
+      🧩 总览与分片 <span class="tab-count" id="tcShards">0</span>
+    </button>
+    <button class="tab-btn" data-tab="topology" role="tab" aria-selected="false">
+      🗺️ 多核服务器 · 拓扑与共用高速路 <span class="tab-count" id="tcTopo">1核</span>
+    </button>
+    <button class="tab-btn" data-tab="mods" role="tab" aria-selected="false">
+      ⚙️ Mods 热装卸台 <span class="tab-count" id="tcMods">—</span>
+    </button>
+    <button class="tab-btn" data-tab="cluster" role="tab" aria-selected="false">
+      🌐 服务器集群 · 1v1 友邻与多大核上联 <span class="tab-count" id="tcCluster">孤岛</span>
+    </button>
+  </nav>
 
-  <!-- 1.5 集群服务器可调图拓扑编排器（Build 172 · 严格逻辑分支树优先 + 跨网域双链路骨干） -->
-  <section class="panel">
-    <div class="panel-head">
-      <div>
-        <h2>1.5 集群内部网络图拓扑与跨网域骨干调度（逻辑树优先服从）</h2>
-        <div id="topoCapLine" style="font-size:12px;color:var(--muted);margin-top:3px">等待加载拓扑容量...</div>
-      </div>
-      <div class="panel-actions">
-        <button class="primary" onclick="probeAndSyncTopology()">🛰️ 一键探活远程核并下发路由表</button>
-        <button onclick="loadTopology()">刷新图拓扑</button>
-      </div>
-    </div>
+  <!-- ═══════════════════════════════════════════════════════
+       TAB 1 · 总览与分片 (shards)
+       ═══════════════════════════════════════════════════════ -->
+  <section class="tab-pane active" id="pane-shards">
+    <section class="stats">
+      <div class="stat"><small>分片小服务器总数</small><b id="stTotal">—</b></div>
+      <div class="stat"><small>活跃小台 / 满载 / 封存</small><b id="stSplit">—</b></div>
+      <div class="stat"><small>总用户数</small><b id="stUsers">—</b></div>
+      <div class="stat"><small>每日配额与告警水位</small><b id="stQuota">—</b></div>
+      <div class="stat"><small>写入状态</small><b id="stLock">—</b></div>
+    </section>
 
-    <div class="policy-bar">
-      <label><input type="checkbox" id="polTreeFirst" checked onchange="saveTopologyPolicy()"> 逻辑分支树优先（tree-first）</label>
-      <label><input type="checkbox" id="polStrict" checked onchange="saveTopologyPolicy()"> 严格服从拓扑（禁止私自抄近道）</label>
-      <label><input type="checkbox" id="polNoShortcut" checked onchange="saveTopologyPolicy()"> 禁止叶核↔叶核绕过关键核直连</label>
-      <label><input type="checkbox" id="polInternal" checked onchange="saveTopologyPolicy()"> 跨核优先走内网/BGP高速通道</label>
-    </div>
-
-    <div class="topo-layout">
-      <div>
-        <div class="topo-stage">
-          <svg id="topoSvg" viewBox="0 0 720 380"></svg>
-          <div class="topo-legend">
-            <span>🔵 主控骨干 (root)</span>
-            <span>💠 区域关键核 (hub)</span>
-            <span>🟢 地区子叶 (leaf)</span>
-            <span style="color:#059669">━━ 逻辑树父子边</span>
-            <span style="color:#6366f1">━━ 内网/BGP高速骨干</span>
-            <span style="color:#f59e0b">━━ 模拟算路强制路径</span>
-          </div>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px">
-          <span style="font-size:12.5px;font-weight:600">算路演练：</span>
-          <select id="simFrom"></select>
-          <span>→</span>
-          <select id="simTo"></select>
-          <button class="primary" onclick="previewTopologyRoute()">模拟强制路径</button>
-          <button onclick="clearRouteHighlight()">清除高亮</button>
-        </div>
-        <div class="route-banner" id="routeBanner"></div>
-      </div>
-
-      <div class="topo-form">
-        <div class="topo-box">
-          <h3>纳管 / 编辑核节点（点击左侧节点可自动填入）</h3>
-          <div class="form-row">
-            <input id="tnRank" type="number" min="1" placeholder="排号 rank (如 2)">
-            <input id="tnNodeId" placeholder="节点ID (如 uk-leaf-1)">
-          </div>
-          <div class="form-row">
-            <input id="tnLabel" placeholder="显示名称 (如 英国子叶1)">
-            <input id="tnRegion" placeholder="网域 (如 sg / uk / cn)">
-          </div>
-          <div class="form-row">
-            <select id="tnKind">
-              <option value="remote">remote（独立远程子服/CF）</option>
-              <option value="local">local（本机同进程分片）</option>
-            </select>
-            <select id="tnTier">
-              <option value="leaf">leaf（地区子叶）</option>
-              <option value="hub">hub（区域关键骨干核）</option>
-              <option value="root">root（全局主控骨干）</option>
-            </select>
-          </div>
-          <div class="form-row">
-            <input id="tnParent" type="number" min="0" placeholder="逻辑树父核 rank (留空=无)">
-            <input id="tnSecret" type="password" placeholder="专属密钥 (可选，默认共享)">
-          </div>
-          <input id="tnPub" placeholder="公网入口 publicEndpoint (如 https://cf-leaf.workers.dev)">
-          <input id="tnInt" placeholder="内网/BGP高速通道 internalEndpoint (可选，如 http://10.0.0.2:8787)">
-          <div style="display:flex;gap:8px">
-            <button class="ok" style="flex:1" onclick="saveTopoNode()">保存 / 纳管核节点</button>
-            <button class="danger" onclick="removeTopoNode()">移除节点</button>
-          </div>
-        </div>
-
-        <div class="topo-box">
-          <h3>骨干直连边（root/hub 高速路配置）</h3>
-          <div class="form-row">
-            <input id="teFrom" type="number" min="1" placeholder="起点 rank (如 1)">
-            <input id="teTo" type="number" min="1" placeholder="终点 rank (如 2)">
-          </div>
-          <div class="form-row">
-            <select id="teKind">
-              <option value="vpc-internal">vpc-internal (云内网 w=10)</option>
-              <option value="bgp-express">bgp-express (BGP专线 w=25)</option>
-              <option value="backbone">backbone (骨干直连 w=30)</option>
-              <option value="regional-fast">regional-fast (区域快路 w=15)</option>
-              <option value="fallback">fallback (备选回退 w=200)</option>
-            </select>
-            <input id="teWeight" type="number" min="1" placeholder="权重 (默认按类型)">
-          </div>
-          <div style="display:flex;gap:8px">
-            <button class="primary" style="flex:1" onclick="saveTopoEdge()">添加 / 更新骨干边</button>
-            <button onclick="removeTopoEdge()">删除连边</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- 2. 单台脱敏成员 & 审计日志 -->
-  <section class="two-col">
-    <div class="panel">
+    <section class="panel">
       <div class="panel-head">
-        <h2 id="memberTitle">2. 分片小台成员（点击上方任意小台查看 · 零凭证脱敏）</h2>
+        <div>
+          <h2>分片小服务器池（多个 100 人小分片拼合）</h2>
+          <div class="panel-sub">点击任意分片卡片查看脱敏成员列表；扩容与封存均写入 AdminDO 审计日志。</div>
+        </div>
+        <div class="panel-actions">
+          <button class="ok" id="btnJoinShard">＋ 扩容新小台</button>
+          <button id="lockBtn">🔒 紧急锁库</button>
+          <input id="quotaInput" type="number" min="0" style="width:94px" placeholder="日配额">
+          <button id="btnApplyQuota">设日配额</button>
+          <button class="primary" id="seedBtn" style="display:none" title="仅本地实验服 (dev) 可用">⚡ 本地模拟注册 +10 人</button>
+        </div>
       </div>
-      <div style="overflow-x:auto">
+      <div class="shard-grid" id="shardGrid">
+        <div class="muted" style="font-size:13px">等待连接中心服务器...</div>
+      </div>
+    </section>
+
+    <section class="two-col">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 id="memberTitle">分片小台成员（点击上方任意小台查看 · 零凭证脱敏）</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>路由号</th><th>云端昵称</th><th>指纹</th><th>公开</th><th>设备数</th></tr></thead>
+            <tbody id="memberBody"><tr><td colspan="5" class="muted">点击上方任意小服务器卡片加载脱敏成员列表</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>管理审计日志（最近 25 条 · 仅落脱敏 ipHash）</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>时间</th><th>动作</th><th>目标台</th><th>状态</th></tr></thead>
+            <tbody id="auditBody"><tr><td colspan="4" class="muted">暂无审计记录</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════
+       TAB 2 · 多核服务器 · 拓扑与共用高速路 (topology)
+       ═══════════════════════════════════════════════════════ -->
+  <section class="tab-pane" id="pane-topology">
+    <div class="banner warn" id="topoDisabledBanner" style="display:none">
+      <span>⚠️ Level 1 系统件 <strong>多核服务器拓扑 (cluster-topology)</strong> 当前已软停用 — AdminDO 拓扑快照完整保留，当前运行于单核回退模式。</span>
+      <button class="sm warn" id="btnJumpModsFromTopo">前往 Mods 装卸台重新启用 →</button>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>多核服务器（集群大服）· 逻辑树拓扑与骨干共用高速路</h2>
+          <div style="margin-top:6px"><span class="arch-badge">🛡️ 多核内部铁律：仅同级/上下级关系 · 同级小核不互联防串内容 · 跨核走骨干共用高速路</span></div>
+          <div id="topoCapLine" class="panel-sub" style="margin-top:6px">等待加载拓扑容量...</div>
+        </div>
+        <div class="panel-actions">
+          <button class="primary" id="btnProbeTopo">🛰️ 一键探活远程核并下发路由表</button>
+          <button id="btnRefreshTopo">刷新图拓扑</button>
+        </div>
+      </div>
+
+      <!-- Live highwayStats card -->
+      <div class="highway-grid" id="highwayStatsGrid">
+        <div class="hw-card">
+          <small>共用高速路 · 总转发次数</small>
+          <b id="hwTotal">0</b>
+          <div class="sub">跨核投递总计数</div>
+        </div>
+        <div class="hw-card">
+          <small>内网专线命中 (VPC/BGP)</small>
+          <b id="hwInternal">0</b>
+          <div class="sub" id="hwInternalRate">命中率 —</div>
+        </div>
+        <div class="hw-card">
+          <small>公网回退次数</small>
+          <b id="hwPublic">0</b>
+          <div class="sub">专线不可达自动兜底</div>
+        </div>
+        <div class="hw-card">
+          <small>平均转发耗时 (ms)</small>
+          <b id="hwAvgMs">0 ms</b>
+          <div class="sub" id="hwErrSub">异常 0 次</div>
+        </div>
+      </div>
+
+      <div class="policy-bar">
+        <label><input type="checkbox" id="polTreeFirst" checked> 逻辑分支树优先（tree-first）</label>
+        <label><input type="checkbox" id="polStrict" checked> 严格服从拓扑（禁止私自抄近道）</label>
+        <label><input type="checkbox" id="polNoShortcut" checked> 禁止同级小核互连（叶核↔叶核绕过骨干）</label>
+        <label><input type="checkbox" id="polInternal" checked> 跨核优先走内网/BGP共用高速路</label>
+      </div>
+
+      <div class="topo-layout">
+        <div>
+          <div class="topo-stage">
+            <svg id="topoSvg" viewBox="0 0 720 390"></svg>
+            <div class="topo-legend">
+              <span>🔵 主控骨干 (root)</span>
+              <span>💠 区域关键核 (hub)</span>
+              <span>🟢 地区小核 (leaf)</span>
+              <span style="color:#059669">━━ 逻辑树上下级边</span>
+              <span style="color:#6366f1">━━ 骨干共用高速路</span>
+              <span style="color:#f59e0b">━━ 模拟算路强制路径</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px">
+            <span style="font-size:12.5px;font-weight:700">算路演练：</span>
+            <select id="simFrom"></select>
+            <span>→</span>
+            <select id="simTo"></select>
+            <button class="primary" id="btnPreviewRoute">模拟强制路径</button>
+            <button id="btnClearRoute">清除高亮</button>
+          </div>
+          <div class="route-banner" id="routeBanner"></div>
+        </div>
+
+        <div class="topo-form">
+          <div class="topo-box">
+            <h3>纳管 / 编辑核节点（点击左侧节点自动填入）</h3>
+            <div class="form-row">
+              <input id="tnRank" type="number" min="1" placeholder="排号 rank (如 2)">
+              <input id="tnNodeId" class="mono-in" placeholder="节点ID (如 uk-leaf-1)">
+            </div>
+            <div class="form-row">
+              <input id="tnLabel" placeholder="显示名称 (如 英国子叶1)">
+              <input id="tnRegion" class="mono-in" placeholder="网域 (如 sg / uk / cn)">
+            </div>
+            <div class="form-row">
+              <select id="tnKind">
+                <option value="remote">remote（独立远程子服/CF）</option>
+                <option value="local">local（本机同进程分片）</option>
+              </select>
+              <select id="tnTier">
+                <option value="leaf">leaf（地区小核）</option>
+                <option value="hub">hub（区域关键骨干核）</option>
+                <option value="root">root（全局主控骨干）</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <input id="tnParent" type="number" min="0" placeholder="逻辑树上级 rank (留空=无)">
+              <input id="tnSecret" class="mono-in" type="password" autocomplete="off" placeholder="专属密钥 (可选，默认共享)">
+            </div>
+            <input id="tnPub" class="mono-in" placeholder="公网入口 publicEndpoint (如 https://cf-leaf.workers.dev)">
+            <input id="tnInt" class="mono-in" placeholder="内网/BGP高速路 internalEndpoint (如 http://10.0.0.2:8787)">
+            <div style="display:flex;gap:8px">
+              <button class="ok" style="flex:1" id="btnSaveTopoNode">保存 / 纳管核节点</button>
+              <button class="danger-outline" id="btnRemoveTopoNode">移除节点</button>
+            </div>
+          </div>
+
+          <div class="topo-box">
+            <h3>骨干共用高速路连边（root / hub 高速路配置）</h3>
+            <div class="form-row">
+              <input id="teFrom" type="number" min="1" placeholder="起点 rank (如 1)">
+              <input id="teTo" type="number" min="1" placeholder="终点 rank (如 2)">
+            </div>
+            <div class="form-row">
+              <select id="teKind">
+                <option value="vpc-internal">vpc-internal (云内网 w=10)</option>
+                <option value="bgp-express">bgp-express (BGP专线 w=25)</option>
+                <option value="backbone">backbone (骨干直连 w=30)</option>
+                <option value="regional-fast">regional-fast (区域快路 w=15)</option>
+                <option value="fallback">fallback (备选回退 w=200)</option>
+              </select>
+              <input id="teWeight" type="number" min="1" placeholder="权重 (默认按类型)">
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="primary" style="flex:1" id="btnSaveTopoEdge">添加 / 更新骨干边</button>
+              <button id="btnRemoveTopoEdge">删除连边</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════
+       TAB 3 · Mods 热装卸台（三级分层） (mods)
+       ═══════════════════════════════════════════════════════ -->
+  <section class="tab-pane" id="pane-mods">
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Mods 热装卸台（三级分层 · 双底座统一调度）</h2>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px" id="modsLoaderStatus">
+            <span class="pill sky" id="modsPlatformBadge">探测加载器模式...</span>
+            <span class="pill muted mono" id="modsDirBadge" style="display:none"></span>
+            <span class="pill muted mono" id="modsReloadMsBadge" style="display:none"></span>
+          </div>
+          <div class="mod-err-note" id="modsLoaderErrors" style="display:none;margin-top:6px"></div>
+        </div>
+        <div class="panel-actions">
+          <button class="primary" id="btnReloadMods">⚡ 高速刷新 Mods</button>
+          <button class="ok" id="btnToggleRemoteForm">＋ 注册远程接口 Mod</button>
+        </div>
+      </div>
+
+      <!-- Toggleable Remote Interface Mod Form -->
+      <div class="remote-form" id="remoteModForm">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <strong style="font-size:13.5px">注册 / 更新远程接口 Mod（Cloudflare & Linux 通用热加载）</strong>
+          <button class="sm" id="btnCloseRemoteForm">收起</button>
+        </div>
+        <div class="form-row-3">
+          <input id="rmId" class="mono-in" placeholder="Mod ID (如 custom-audit)">
+          <input id="rmName" placeholder="显示名称 (如 自定义审计扩展)">
+          <select id="rmTrust">
+            <option value="green">🟢 green · 绿件（零隐私降分）</option>
+            <option value="yellow">🟡 yellow · 黄件（评分墙披露）</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <input id="rmEndpoint" class="mono-in" placeholder="远程 HTTPS 接口地址 (https://mod.example.com/hook)">
+          <input id="rmSecret" class="mono-in" type="password" autocomplete="off" placeholder="接口共享密钥 secret (可选)">
+        </div>
+        <input id="rmDesc" placeholder="功能说明（展示于管理台与评分墙清单）">
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button class="sm" id="btnResetRemoteForm">清空表单</button>
+          <button class="ok" id="btnSaveRemoteMod">保存远程接口 Mod</button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:20px">
+        <!-- Level 0 -->
+        <div class="tier-section">
+          <div class="tier-head">
+            <h3>🔒 Level 0 · 核心底座（锁定不可卸载）</h3>
+            <span class="tier-desc">端到端加密聊天核心通信底座，始终强制运行，不可停用或卸载。</span>
+          </div>
+          <div class="mod-grid" id="modsLevel0">
+            <div class="muted" style="font-size:12.5px">等待加载 Level 0 核心件...</div>
+          </div>
+        </div>
+
+        <!-- Level 1 -->
+        <div class="tier-section" id="modsLevel1Section">
+          <div class="tier-head">
+            <h3>🛡️ Level 1 · 受保护系统件（停用前强制影响核验，保留 AdminDO 快照）</h3>
+            <span class="tier-desc">涉及多核拓扑、跨服集群与大服评分墙；停用前必须通过 Dry-Run 影响核验确认。</span>
+          </div>
+          <div class="mod-grid" id="modsLevel1">
+            <div class="muted" style="font-size:12.5px">等待加载 Level 1 系统件...</div>
+          </div>
+        </div>
+
+        <!-- Level 2 -->
+        <div class="tier-section">
+          <div class="tier-head">
+            <h3>🧩 Level 2 · 热组合业务与扩展 Mods（自由启停）</h3>
+            <div class="filter-bar" id="l2FilterBar">
+              <button class="filter-pill active" data-filter="all">全部</button>
+              <button class="filter-pill" data-filter="builtin">内置</button>
+              <button class="filter-pill" data-filter="linux-local">Linux 本地</button>
+              <button class="filter-pill" data-filter="remote-interface">远程接口</button>
+              <button class="filter-pill" data-filter="green">🟢 绿件</button>
+              <button class="filter-pill" data-filter="yellow">🟡 黄件</button>
+            </div>
+          </div>
+          <div class="mod-grid" id="modsLevel2">
+            <div class="muted" style="font-size:12.5px">等待加载 Level 2 业务与扩展 Mods...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════
+       TAB 4 · 服务器集群 · 1v1 友邻与多大核上联 (cluster)
+       ═══════════════════════════════════════════════════════ -->
+  <section class="tab-pane" id="pane-cluster">
+    <div class="banner info">
+      <span>🌐 <strong>服务器集群边界</strong>：友邻仅存在于独立服务器之间（不存在于多核大服内部）· 默认孤岛静默 · 支持同时上联多个多核大服 · Valley-Free 铁律防大核流量穿小服</span>
+    </div>
+
+    <div class="banner warn" id="clusterDisabledBanner" style="display:none">
+      <span>⚠️ Level 1 系统件 <strong>服务器集群 (server-cluster)</strong> 当前已软停用 — 友邻与上联快照完整保留于 AdminDO，当前对外静默。</span>
+      <button class="sm warn" id="btnJumpModsFromCluster">前往 Mods 装卸台重新启用 →</button>
+    </div>
+
+    <section class="stats">
+      <div class="stat">
+        <small>集群模式</small>
+        <b id="clStatMode">—</b>
+        <div class="sub" id="clStatModeSub">等待加载...</div>
+      </div>
+      <div class="stat">
+        <small>直连友邻数 (1v1 peer)</small>
+        <b id="clStatPeers">0</b>
+        <div class="sub" id="clStatPeersSub">独立服平级互联</div>
+      </div>
+      <div class="stat">
+        <small>上联大核数 (upstream)</small>
+        <b id="clStatUpstreams">0</b>
+        <div class="sub" id="clStatUpstreamsSub">支持多大核冗余上联</div>
+      </div>
+      <div class="stat">
+        <small>可达服务器数</small>
+        <b id="clStatReachable">0</b>
+        <div class="sub">距离矢量路由表规模</div>
+      </div>
+      <div class="stat">
+        <small>Valley-Free 拦截次数</small>
+        <b id="clStatValleyFree">0</b>
+        <div class="sub">防大核流量穿越小服</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>建立直连友邻 / 多大核上联关系</h2>
+          <div class="panel-sub">独立服务器可按需与另一独立服建立 1v1 友邻，或同时上联多个多核大服实现冗余路由。</div>
+        </div>
+        <div class="panel-actions">
+          <button class="primary" id="btnSyncRoutes">📡 同步距离矢量路由</button>
+          <button id="btnRefreshCluster">刷新集群状态</button>
+        </div>
+      </div>
+
+      <div class="cluster-form-grid" style="margin-bottom:10px">
+        <input id="clPeerId" class="mono-in" placeholder="对端节点 ID (如 big-sg / friend-2)">
+        <input id="clEndpoint" class="mono-in" placeholder="对端地址 (https://peer.example.com)">
+        <select id="clRole">
+          <option value="peer">peer · 1v1 友邻（独立服平级）</option>
+          <option value="upstream">upstream · 上联多核大服（支持多上联）</option>
+        </select>
+        <input id="clLabel" placeholder="备注名 (可选)">
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <button class="ok" id="btnSavePeer">保存直连关系</button>
+        <button class="primary" id="btnRequestHandshake">🤝 发起 1v1 互认握手</button>
+        <span class="muted" style="font-size:12px" id="clActionHint"></span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>直连友邻与上联大核清单（GET /federation/peers）</h2>
+        <span class="pill muted" id="clPeersBadge">0 个节点</span>
+      </div>
+      <div class="table-wrap">
         <table>
-          <thead><tr><th>路由号</th><th>云端昵称</th><th>指纹</th><th>公开</th><th>设备数</th></tr></thead>
-          <tbody id="memberBody"><tr><td colspan="5" style="color:var(--muted)">点击上方任意小服务器卡片加载脱敏成员列表</td></tr></tbody>
+          <thead>
+            <tr>
+              <th>节点 ID</th>
+              <th>角色 (peer / upstream)</th>
+              <th>握手状态</th>
+              <th>地址</th>
+              <th>收 / 发 / 错</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="clPeersBody">
+            <tr><td colspan="7" class="muted">等待加载直连友邻列表...</td></tr>
+          </tbody>
         </table>
       </div>
-    </div>
-    <div class="panel">
+    </section>
+
+    <section class="panel">
       <div class="panel-head">
-        <h2>3. 管理审计日志（仅落脱敏 ipHash）</h2>
+        <div>
+          <h2>距离矢量路由表与可达性查询（GET /federation/routes）</h2>
+          <div class="panel-sub">无全网地图；仅根据直连友邻与上联大核宣告计算最小跳数下一跳与多上联冗余备选路径。</div>
+        </div>
+        <div class="panel-actions">
+          <input id="routeLookupTarget" class="mono-in" style="width:220px" placeholder="输入目标服务器 ID 查路由">
+          <button class="primary" id="btnLookupRoute">查询路由</button>
+          <button id="btnClearLookup">清除</button>
+        </div>
       </div>
-      <div style="overflow-x:auto">
+
+      <div class="route-banner" id="clLookupBanner" style="margin-top:0;margin-bottom:12px"></div>
+
+      <div class="table-wrap">
         <table>
-          <thead><tr><th>时间</th><th>动作</th><th>目标台</th><th>状态</th></tr></thead>
-          <tbody id="auditBody"><tr><td colspan="4" style="color:var(--muted)">暂无审计记录</td></tr></tbody>
+          <thead>
+            <tr>
+              <th>目标服务器</th>
+              <th>下一跳 (nextHop)</th>
+              <th>跳数 (hops)</th>
+              <th>来源角色 (peer / upstream)</th>
+              <th>备选下一跳 (多上联冗余)</th>
+              <th>属性</th>
+            </tr>
+          </thead>
+          <tbody id="clRoutesBody">
+            <tr><td colspan="6" class="muted">当前孤岛静默或暂无可达路由</td></tr>
+          </tbody>
         </table>
       </div>
-    </div>
-  </section>
-
-  <!-- 3. 服务器集群（多独立大服务器协作网络 · G4-K10 留位） -->
-  <section class="panel">
-    <div class="panel-head">
-      <h2>4. 服务器集群 / 协作网络（G4-K10 跨独立大服务器「烫手山芋」转发留位）</h2>
-      <span class="pill warn_50">cfw-forward-v1 已留位 · 公开 Beta 后启用</span>
-    </div>
-    <div style="font-size:13px;color:var(--muted);line-height:1.6">
-      当前已预留 <code>POST /relay/forward</code>（<code>hopLimit 1..8</code> 递减、<code>persisted: false</code> 沿途不落盘）；后续接入合作大服务器（Peers）后，将在此展示跨独立大服务器的转发链路与互认状态。
-    </div>
+    </section>
   </section>
 </main>
+
+<!-- ── Modal 1: Level 1 Dry-Run Impact Verification ──────── -->
+<div class="modal-backdrop" id="impactModal" role="dialog" aria-modal="true" aria-labelledby="impactModalTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="impactModalTitle">⚠️ Level 1 受保护系统件 · 软停用影响核验</h3>
+      <span class="pill warn" id="impactSeverityBadge">—</span>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:13px;color:var(--ink-2)">
+        即将软停用系统件：<strong id="impactModName">—</strong> <code id="impactModId">—</code>
+      </div>
+      <div class="impact-metrics" id="impactMetrics"></div>
+      <div id="impactWarningsWrap"></div>
+      <div class="banner ok" style="margin:0">
+        <span>✅ 仅软停用，AdminDO 拓扑/友邻快照完整保留，重新启用即恢复</span>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button id="btnCancelImpact">取消</button>
+      <button class="danger" id="btnConfirmDisable">确认软停用</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Modal 2: Mod JSON Config Editor ───────────────────── -->
+<div class="modal-backdrop" id="configModal" role="dialog" aria-modal="true" aria-labelledby="configModalTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="configModalTitle">⚙️ 配置 Mod JSON</h3>
+      <span class="pill sky mono" id="configModIdBadge">—</span>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:12.5px;color:var(--muted)">编辑该 Mod 的 JSON 配置对象，保存后通过 <code>POST /admin/mods/toggle</code> 热生效。</div>
+      <textarea id="configJsonInput" class="mono-in" rows="11" style="width:100%;resize:vertical" spellcheck="false"></textarea>
+      <div id="configJsonErr" style="color:var(--danger);font-size:12px;display:none"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="btnCancelConfig">取消</button>
+      <button class="primary" id="btnSaveConfig">保存配置</button>
+    </div>
+  </div>
+</div>
 
 <div class="toast" id="toast"></div>
 
 <script>
-let LAST_CLUSTER = null;
-let LAST_TOPO = null;
-let HIGHLIGHT_PATH = [];
-let SELECTED_RANK = null;
+(() => {
+  'use strict';
 
-function toast(msg) {
-  const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.classList.add('show');
-  clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove('show'), 2600);
-}
-function apiBase() { return document.getElementById('apiUrl').value.trim().replace(/\/+$/, ''); }
-function token() { return document.getElementById('adminToken').value.trim(); }
-async function adminFetch(path, opts = {}) {
-  const r = await fetch(apiBase() + path, {
-    ...opts,
-    headers: { 'content-type': 'application/json', 'x-admin-token': token(), ...(opts.headers || {}) }
-  });
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
-  return body;
-}
+  const SESSION_TOKEN_KEY = 'cfw_console_admin_token';
+  const SESSION_TAB_KEY = 'cfw_console_active_tab';
 
-async function refreshAll() {
-  try {
-    const [cl, q, au] = await Promise.all([
-      adminFetch('/admin/cluster'),
-      adminFetch('/admin/quota'),
-      adminFetch('/admin/audit?limit=15')
-    ]);
-    LAST_CLUSTER = cl;
-    document.getElementById('connBadge').textContent = '已连接';
-    document.getElementById('connBadge').className = 'pill active';
-    document.getElementById('stTotal').textContent = cl.counts?.total ?? 0;
-    document.getElementById('stSplit').textContent = `${cl.counts?.active ?? 0} / ${cl.counts?.full ?? 0} / ${cl.counts?.sealed ?? 0}`;
-    document.getElementById('stUsers').textContent = cl.totalUsers ?? 0;
-    const qt = q.quota || cl.quota || {};
-    const qText = qt.daily === null ? '不限' : `${qt.used}/${qt.daily}`;
-    document.getElementById('stQuota').innerHTML = `${qText} <span class="pill ${qt.alertLevel||'active'}">${qt.alertLevel||'ok'}</span>`;
-    document.getElementById('stLock').innerHTML = cl.locked ? '<span style="color:var(--danger)">已锁库</span>' : '<span style="color:var(--ok)">正常开放</span>';
-    document.getElementById('lockBtn').textContent = cl.locked ? '🔓 解除锁库' : '🔒 紧急锁库';
+  let ACTIVE_TAB = 'shards';
+  let LAST_HEALTH = null;
+  let LAST_CLUSTER = null;
+  let LAST_TOPO = null;
+  let LAST_MODS = null;
+  let LAST_FED_PEERS = null;
+  let LAST_FED_ROUTES = null;
+  let HIGHLIGHT_PATH = [];
+  let SELECTED_RANK = null;
+  let L2_FILTER = 'all';
+  let PENDING_IMPACT_MOD = null;
+  let PENDING_CONFIG_MOD_ID = null;
+
+  /* ── XSS-Safe HTML Escape ───────────────────────────── */
+  function esc(v) {
+    return String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function $(id) { return document.getElementById(id); }
+
+  function toast(msg, kind = '') {
+    const el = $('toast');
+    el.textContent = String(msg || '');
+    el.className = 'toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.className = 'toast'; }, 3200);
+  }
+
+  /* ── Connection & Session Token (sessionStorage ONLY) ── */
+  function defaultApiUrl() {
+    const proto = window.location.protocol;
+    if ((proto === 'http:' || proto === 'https:') && window.location.origin && window.location.origin !== 'null') {
+      return window.location.origin;
+    }
+    return 'http://127.0.0.1:8788';
+  }
+
+  function apiBase() {
+    return $('apiUrl').value.trim().replace(/\/+$/, '');
+  }
+
+  function token() {
+    return $('adminToken').value.trim();
+  }
+
+  function syncSessionTokenStorage() {
+    try {
+      const remember = $('rememberToken').checked;
+      const val = token();
+      if (remember && val) {
+        sessionStorage.setItem(SESSION_TOKEN_KEY, val);
+      } else {
+        sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      }
+    } catch { /* ignore restricted storage */ }
+  }
+
+  function restoreSessionState() {
+    $('apiUrl').value = defaultApiUrl();
+    let hasSavedToken = false;
+    try {
+      const savedTab = sessionStorage.getItem(SESSION_TAB_KEY);
+      if (savedTab && ['shards', 'topology', 'mods', 'cluster'].includes(savedTab)) {
+        ACTIVE_TAB = savedTab;
+      }
+      const savedToken = sessionStorage.getItem(SESSION_TOKEN_KEY);
+      if (savedToken) {
+        $('adminToken').value = savedToken;
+        $('rememberToken').checked = true;
+        hasSavedToken = true;
+      }
+    } catch { /* ignore */ }
+    switchTab(ACTIVE_TAB, false);
+    return hasSavedToken;
+  }
+
+  async function rawFetchJson(path, opts = {}, withAdminToken = true) {
+    const headers = { ...(opts.headers || {}) };
+    if (opts.body !== undefined && !headers['content-type']) {
+      headers['content-type'] = 'application/json';
+    }
+    if (withAdminToken && token()) {
+      headers['x-admin-token'] = token();
+    }
+    const r = await fetch(apiBase() + path, { ...opts, headers });
+    const body = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, body };
+  }
+
+  async function adminFetch(path, opts = {}) {
+    if (!token()) {
+      const err = new Error('请先在顶部输入中心 Admin Token');
+      err.code = 'NO_TOKEN';
+      throw err;
+    }
+    const res = await rawFetchJson(path, opts, true);
+    if (!res.ok) {
+      const err = new Error((res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status));
+      err.status = res.status;
+      err.body = res.body;
+      throw err;
+    }
+    return res.body;
+  }
+
+  /* ── Formatting Helpers ─────────────────────────────── */
+  function platformLabel(platform) {
+    const p = String(platform || '').toLowerCase();
+    if (p === 'linux-node' || p.includes('linux')) return '🐧 Linux Node';
+    if (p === 'cloudflare-worker' || p.includes('cloudflare') || p.includes('cf')) return '☁️ Cloudflare Worker';
+    return p || '未知底座';
+  }
+
+  function clusterModeMeta(mode) {
+    const m = String(mode || '').toLowerCase();
+    if (m === 'multi-upstream') return { text: '🌐 多大核冗余上联 (multi-upstream)', short: '多大核上联', cls: 'active', desc: '同时上联多个多核大服，具备冗余路由与 Valley-Free 保护' };
+    if (m === 'upstream-attached') return { text: '🛰️ 上联多核大服 (upstream-attached)', short: '已上联大核', cls: 'sky', desc: '已接入多核大服上联出口，受 Valley-Free 保护' };
+    if (m === 'peer-mesh') return { text: '🤝 灰色地带 1v1 互联 (peer-mesh)', short: '1v1 互联', cls: 'warn', desc: '仅独立服务器间 1v1 友邻互联，无大核上联' };
+    if (m === 'disabled') return { text: '⏸️ 已软停用 (disabled)', short: '已停用', cls: 'danger', desc: 'Level 1 server-cluster 已软停用，AdminDO 快照保留' };
+    return { text: '🏝️ 孤岛静默 (island)', short: '孤岛静默', cls: 'muted', desc: '默认安全静默态，不主动外联任何独立服务器' };
+  }
+
+  function inferClusterMode(peersData, healthData) {
+    const explicit = (peersData && (peersData.clusterMode || peersData.mode))
+      || (LAST_FED_ROUTES && LAST_FED_ROUTES.clusterMode)
+      || (healthData && (
+        healthData.clusterMode
+        || (healthData.cluster && (healthData.cluster.mode || healthData.cluster.clusterMode))
+        || (healthData.serverCluster && (healthData.serverCluster.mode || healthData.serverCluster.clusterMode))
+        || (healthData.federation && (healthData.federation.clusterMode || healthData.federation.mode))
+      ));
+    if (explicit) return String(explicit).toLowerCase();
+    if (isModSoftDisabled('server-cluster')) return 'disabled';
+    const list = (peersData && Array.isArray(peersData.peers)) ? peersData.peers : [];
+    const enabled = list.filter(p => p && p.enabled !== false);
+    const upstreams = enabled.filter(p => String(p.role || 'peer').toLowerCase() === 'upstream');
+    const peers = enabled.filter(p => String(p.role || 'peer').toLowerCase() !== 'upstream');
+    if (upstreams.length >= 2) return 'multi-upstream';
+    if (upstreams.length === 1) return 'upstream-attached';
+    if (peers.length >= 1) return 'peer-mesh';
+    return 'island';
+  }
+
+  function isModSoftDisabled(modId) {
+    if (!LAST_MODS || !Array.isArray(LAST_MODS.list)) return false;
+    const hit = LAST_MODS.list.find(m => m && m.id === modId);
+    return !!(hit && hit.enabled === false);
+  }
+
+  function fmtTime(ts) {
+    if (!ts) return '—';
+    try { return new Date(ts).toLocaleTimeString(); } catch { return '—'; }
+  }
+
+  /* ── Public GET /health (No Token Required) ─────────── */
+  async function loadHealth() {
+    try {
+      const res = await rawFetchJson('/health', { method: 'GET' }, false);
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      const h = res.body;
+      LAST_HEALTH = h;
+
+      $('hdrNodeId').textContent = h.nodeId || 'unknown-node';
+      $('hdrPlatform').textContent = platformLabel(h.platform);
+      const effCores = Number(h.effectiveCores || (h.topology && h.topology.effectiveCores) || h.cores || 1);
+      const declCores = Number(h.cores || 1);
+      $('hdrCores').textContent = effCores > declCores ? `有效 ${effCores} 核 (本机 ${declCores} 核)` : `${effCores} 核`;
+      $('hdrCores').className = effCores >= 10 ? 'pill active' : 'pill muted';
+      $('tcTopo').textContent = `${effCores}核`;
+
+      const mode = inferClusterMode(LAST_FED_PEERS, h);
+      const mm = clusterModeMeta(mode);
+      $('hdrClusterMode').textContent = `集群: ${mm.short}`;
+      $('hdrClusterMode').className = `pill ${mm.cls}`;
+      $('tcCluster').textContent = mm.short;
+
+      const envTag = $('hdrEnv');
+      if (h.env) {
+        envTag.style.display = '';
+        envTag.textContent = String(h.env);
+        envTag.className = h.env === 'production' ? 'pill indigo' : 'pill warn';
+      } else {
+        envTag.style.display = 'none';
+      }
+
+      const ad = h.adapters || {};
+      const adParts = [];
+      if (ad.blob) adParts.push(`Blob:${ad.blob}`);
+      if (ad.turn) adParts.push(`TURN:${ad.turn}`);
+      if (ad.ai) adParts.push(`AI:${ad.ai}`);
+      $('hdrAdapters').textContent = adParts.length ? adParts.join(' · ') : '默认内置';
+
+      // Gracefully show lab-only seed button only on dev/lab servers
+      const isLab = String(h.env || '').toLowerCase() !== 'production'
+        && (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(apiBase()) || String(h.env || '').toLowerCase() === 'dev');
+      $('seedBtn').style.display = isLab ? '' : 'none';
+
+      if (!token()) {
+        $('connBadge').textContent = '节点在线 · 待输入令牌';
+        $('connBadge').className = 'pill warn';
+        $('authNotice').style.display = '';
+        $('authNoticeText').textContent = `已识别中心节点「${h.nodeId || 'center'}」（${platformLabel(h.platform)} · ${effCores} 核）；请在顶部输入中心 Admin Token 并点击「连接 / 刷新」。`;
+      }
+      return h;
+    } catch (err) {
+      $('hdrNodeId').textContent = '不可达';
+      $('hdrPlatform').textContent = '连接异常';
+      $('hdrPlatform').className = 'pill danger';
+      $('connBadge').textContent = '服务不可达';
+      $('connBadge').className = 'pill full';
+      $('authNotice').style.display = '';
+      $('authNoticeText').textContent = `无法读取 ${apiBase()}/health：${err.message}`;
+      return null;
+    }
+  }
+
+  /* ── Tabs ───────────────────────────────────────────── */
+  function switchTab(tabId, refreshIfAuthed = true) {
+    ACTIVE_TAB = tabId;
+    try { sessionStorage.setItem(SESSION_TAB_KEY, tabId); } catch {}
+    document.querySelectorAll('#tabsBar .tab-btn').forEach(btn => {
+      const on = btn.dataset.tab === tabId;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('.tab-pane').forEach(pane => {
+      pane.classList.toggle('active', pane.id === 'pane-' + tabId);
+    });
+    if (refreshIfAuthed && token()) {
+      if (tabId === 'topology') loadTopology();
+      else if (tabId === 'mods') loadMods();
+      else if (tabId === 'cluster') loadClusterTab();
+    }
+  }
+
+  /* ── Global Refresh ─────────────────────────────────── */
+  async function refreshAll() {
+    syncSessionTokenStorage();
+    await loadHealth();
+    if (!token()) {
+      toast('请先输入中心 Admin Token', 'err');
+      $('adminToken').focus();
+      return;
+    }
+    try {
+      const [cl, q, au] = await Promise.all([
+        adminFetch('/admin/cluster'),
+        adminFetch('/admin/quota'),
+        adminFetch('/admin/audit?limit=25')
+      ]);
+      LAST_CLUSTER = cl;
+      $('connBadge').textContent = '已连接';
+      $('connBadge').className = 'pill active';
+      $('authNotice').style.display = 'none';
+
+      renderOverview(cl, q, au);
+      await Promise.all([
+        loadMods().catch(() => {}),
+        loadTopology().catch(() => {}),
+        loadClusterTab().catch(() => {})
+      ]);
+      if (SELECTED_RANK) loadRankMembers(SELECTED_RANK).catch(() => {});
+    } catch (err) {
+      $('connBadge').textContent = err.status === 401 ? '令牌无效 (401)' : '连接失败';
+      $('connBadge').className = 'pill full';
+      $('authNotice').style.display = '';
+      $('authNoticeText').textContent = `管理鉴权失败：${err.message}`;
+      toast('刷新失败：' + err.message, 'err');
+    }
+  }
+
+  /* ── TAB 1: Overview & Shards ───────────────────────── */
+  function renderOverview(cl, q, au) {
+    const counts = cl.counts || {};
+    const totalShards = counts.total ?? (cl.servers ? cl.servers.length : 0);
+    $('stTotal').textContent = String(totalShards);
+    $('tcShards').textContent = String(totalShards);
+    $('stSplit').textContent = `${counts.active ?? 0} / ${counts.full ?? 0} / ${counts.sealed ?? 0}`;
+    $('stUsers').textContent = cl.totalUsers === null || cl.totalUsers === undefined ? '—' : String(cl.totalUsers);
+
+    const qt = (q && q.quota) || cl.quota || {};
+    const qText = qt.daily === null || qt.daily === undefined ? '不限' : `${qt.used ?? 0}/${qt.daily}`;
+    const lvl = String(qt.alertLevel || 'active');
+    $('stQuota').innerHTML = `${esc(qText)} <span class="pill ${esc(lvl)}">${esc(qt.alertLevel || 'ok')}</span>`;
+
+    $('stLock').innerHTML = cl.locked
+      ? '<span style="color:var(--danger)">已锁库</span>'
+      : '<span style="color:var(--ok-dark)">正常开放</span>';
+    $('lockBtn').textContent = cl.locked ? '🔓 解除锁库' : '🔒 紧急锁库';
 
     renderShards(cl.servers || []);
-    renderAudit(au.items || []);
-    await loadTopology();
-    if (SELECTED_RANK) loadRankMembers(SELECTED_RANK).catch(() => {});
-  } catch (err) {
-    document.getElementById('connBadge').textContent = '连接失败';
-    document.getElementById('connBadge').className = 'pill full';
-    toast('刷新失败：' + err.message);
-  }
-}
-
-function renderShards(servers) {
-  const grid = document.getElementById('shardGrid');
-  if (!servers.length) {
-    grid.innerHTML = '<div style="color:var(--muted);font-size:13px">当前还没有分片小服务器，点击「＋ 扩容新小台」创建 rank 1</div>';
-    return;
-  }
-  grid.innerHTML = servers.map(s => {
-    const pct = Math.min(100, Math.round((s.used / (s.limit || 100)) * 100));
-    const fillCls = pct >= 90 ? 'full' : pct >= 70 ? 'warn' : '';
-    const sel = SELECTED_RANK === s.rank ? ' selected' : '';
-    return `<div class="shard${sel}" onclick="loadRankMembers(${s.rank})">
-      <div class="shard-top">
-        <strong class="mono">小服务器 #${s.rank}</strong>
-        <span class="pill ${s.status}">${s.status}</span>
-      </div>
-      <div class="bar-bg"><div class="bar-fill ${fillCls}" style="width:${pct}%"></div></div>
-      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
-        <span class="mono">${s.used} / ${s.limit} 人 (${pct}%)</span>
-        <span>剩余 ${s.remaining}</span>
-      </div>
-      <div style="display:flex;gap:6px;margin-top:4px" onclick="event.stopPropagation()">
-        ${s.status === 'active' ? `<button style="padding:4px 8px;font-size:11px" onclick="sealRank(${s.rank})">封存此台</button>` : ''}
-        <button style="padding:4px 8px;font-size:11px" onclick="loadRankMembers(${s.rank})">看成员</button>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-async function loadRankMembers(rank) {
-  SELECTED_RANK = rank;
-  if (LAST_CLUSTER) renderShards(LAST_CLUSTER.servers || []);
-  document.getElementById('memberTitle').textContent = `2. 小服务器 #${rank} 脱敏成员（零凭证）`;
-  try {
-    const d = await adminFetch(`/admin/server/${rank}?limit=50`);
-    const rows = d.accounts || [];
-    const tbody = document.getElementById('memberBody');
-    tbody.innerHTML = rows.length ? rows.map(a => `<tr>
-      <td class="mono">${a.code}</td>
-      <td>${a.nick || '—'}</td>
-      <td class="mono" style="font-size:11px">${a.fp || '—'}</td>
-      <td>${a.listed ? '已自举' : '私密'}</td>
-      <td>${a.deviceCount ?? 0}</td>
-    </tr>`).join('') : '<tr><td colspan="5" style="color:var(--muted)">该小台暂无账号</td></tr>';
-  } catch (err) { toast('读取成员失败：' + err.message); }
-}
-
-function renderAudit(items) {
-  const tbody = document.getElementById('auditBody');
-  tbody.innerHTML = items.length ? items.map(it => `<tr>
-    <td class="mono" style="font-size:11px">${new Date(it.ts).toLocaleTimeString()}</td>
-    <td class="mono">${it.action}</td>
-    <td class="mono">${it.targetRank ?? '—'}</td>
-    <td>${it.status}</td>
-  </tr>`).join('') : '<tr><td colspan="4" style="color:var(--muted)">暂无审计记录</td></tr>';
-}
-
-async function joinNextRank() {
-  const ranks = (LAST_CLUSTER?.servers || []).map(s => s.rank);
-  const next = ranks.length ? Math.max(...ranks) + 1 : 1;
-  try {
-    await adminFetch('/admin/cluster', { method: 'POST', body: JSON.stringify({ action: 'join', rank: next }) });
-    toast(`已扩容新小台 #${next}`);
-    await refreshAll();
-  } catch (err) { toast('扩容失败：' + err.message); }
-}
-
-async function sealRank(rank) {
-  try {
-    await adminFetch('/admin/cluster', { method: 'POST', body: JSON.stringify({ action: 'seal', rank }) });
-    toast(`已封存小台 #${rank}`);
-    await refreshAll();
-  } catch (err) { toast('封存失败：' + err.message); }
-}
-
-async function toggleLock() {
-  const next = !(LAST_CLUSTER && LAST_CLUSTER.locked);
-  try {
-    await adminFetch('/admin/lock', { method: 'POST', body: JSON.stringify({ locked: next }) });
-    toast(next ? '已开启紧急锁库' : '已解除锁库');
-    await refreshAll();
-  } catch (err) { toast('操作失败：' + err.message); }
-}
-
-async function applyQuota() {
-  const raw = document.getElementById('quotaInput').value.trim();
-  const daily = raw === '' ? null : Number(raw);
-  try {
-    await adminFetch('/admin/quota', { method: 'POST', body: JSON.stringify({ daily }) });
-    toast(daily === null ? '已取消日配额限制' : `日配额已设为 ${daily}`);
-    await refreshAll();
-  } catch (err) { toast('设置配额失败：' + err.message); }
-}
-
-async function seedLabUsers(count) {
-  try {
-    const r = await fetch(apiBase() + '/lab/seed?count=' + count, { method: 'POST', headers: { 'x-admin-token': token() } });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
-    toast(`已通过真实 Worker 模拟注册 ${d.created} 人（分布于分片 ${d.ranks.join(', ')}）`);
-    await refreshAll();
-  } catch (err) { toast('模拟注册失败（仅本地 lab 支持）：' + err.message); }
-}
-
-/* ── 集群可调图拓扑编排器（Build 172） ─────────────────────────────────────── */
-async function loadTopology() {
-  try {
-    const d = await adminFetch('/admin/topology');
-    LAST_TOPO = d;
-    const pol = (d.topology && d.topology.policy) || {};
-    document.getElementById('polTreeFirst').checked = pol.mode !== 'weighted-graph';
-    document.getElementById('polStrict').checked = pol.strictTopology !== false;
-    document.getElementById('polNoShortcut').checked = pol.allowLeafShortcut !== true;
-    document.getElementById('polInternal').checked = pol.preferInternalLink !== false;
-    const cap = d.capacity || {};
-    const bigTag = cap.bigNodeEligible ? '✅ 满足 ≥10 核大服评分墙资格' : `未达 10 核大服门槛（当前有效 ${cap.effectiveCores || 1} 核）`;
-    document.getElementById('topoCapLine').textContent =
-      `单机声明 ${cap.localDeclaredCores || 1} 核 · 纳管活跃核 ${cap.managedCores || 0}（远程健康 ${cap.remoteHealthy || 0}/${cap.remoteTotal || 0}）· 有效核数 ${cap.effectiveCores || 1} · ${bigTag} · 拓扑版本 v${d.topology?.version || 1}`;
-    renderTopologyGraph(d.topology || { nodes: {}, edges: [] });
-    populateSimSelectors(d.topology?.nodes || {});
-  } catch (err) {
-    document.getElementById('topoCapLine').textContent = '拓扑未加载：' + err.message;
-  }
-}
-
-function populateSimSelectors(nodesMap) {
-  const list = Object.values(nodesMap || {}).sort((a, b) => a.rank - b.rank);
-  const fromEl = document.getElementById('simFrom');
-  const toEl = document.getElementById('simTo');
-  const prevFrom = fromEl.value;
-  const prevTo = toEl.value;
-  const opts = list.map(n => `<option value="${n.rank}">#${n.rank} ${n.label || n.nodeId} [${n.tier}/${n.region}]</option>`).join('');
-  fromEl.innerHTML = opts;
-  toEl.innerHTML = opts;
-  if (prevFrom && nodesMap[prevFrom]) fromEl.value = prevFrom;
-  if (prevTo && nodesMap[prevTo]) toEl.value = prevTo;
-  else if (list.length >= 2) toEl.value = String(list[list.length - 1].rank);
-}
-
-function autoLayoutNodes(nodesList) {
-  const roots = nodesList.filter(n => n.tier === 'root').sort((a, b) => a.rank - b.rank);
-  const hubs = nodesList.filter(n => n.tier === 'hub').sort((a, b) => a.rank - b.rank);
-  const leaves = nodesList.filter(n => n.tier !== 'root' && n.tier !== 'hub').sort((a, b) => a.rank - b.rank);
-  const pos = {};
-  const placeRow = (arr, y) => {
-    const gap = 720 / (arr.length + 1);
-    arr.forEach((n, i) => {
-      pos[n.rank] = { x: Number.isFinite(n.x) ? n.x : Math.round(gap * (i + 1)), y: Number.isFinite(n.y) ? n.y : y };
-    });
-  };
-  placeRow(roots, 75);
-  placeRow(hubs, 190);
-  placeRow(leaves, 310);
-  return pos;
-}
-
-function isHighlightedHop(a, b) {
-  for (let i = 0; i + 1 < HIGHLIGHT_PATH.length; i++) {
-    if ((HIGHLIGHT_PATH[i] === a && HIGHLIGHT_PATH[i + 1] === b) || (HIGHLIGHT_PATH[i] === b && HIGHLIGHT_PATH[i + 1] === a)) return true;
-  }
-  return false;
-}
-
-function renderTopologyGraph(topo) {
-  const svg = document.getElementById('topoSvg');
-  const nodesList = Object.values(topo.nodes || {}).sort((a, b) => a.rank - b.rank);
-  if (!nodesList.length) {
-    svg.innerHTML = '<text x="360" y="190" text-anchor="middle" fill="#64748b" font-size="14">暂无拓扑节点，请先扩容或纳管子核</text>';
-    return;
-  }
-  const pos = autoLayoutNodes(nodesList);
-  const parts = [];
-  parts.push(`<defs>
-    <marker id="arr-tree" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
-    </marker>
-    <marker id="arr-hi" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
-    </marker>
-  </defs>`);
-
-  // 1. 逻辑树父子边（parentRank）
-  for (const n of nodesList) {
-    if (!n.parentRank || !pos[n.parentRank]) continue;
-    const p1 = pos[n.rank], p2 = pos[n.parentRank];
-    const hi = isHighlightedHop(n.rank, n.parentRank);
-    parts.push(`<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${hi ? '#f59e0b' : '#10b981'}" stroke-width="${hi ? 4.5 : 2.2}" marker-end="url(#${hi ? 'arr-hi' : 'arr-tree'})" opacity="${hi ? 1 : 0.85}" />`);
+    renderAudit((au && au.items) || []);
   }
 
-  // 2. 显式骨干/加速连边
-  for (const e of topo.edges || []) {
-    if (!e || e.enabled === false || !pos[e.from] || !pos[e.to]) continue;
-    const p1 = pos[e.from], p2 = pos[e.to];
-    const hi = isHighlightedHop(e.from, e.to);
-    const stroke = hi ? '#f59e0b' : (e.kind === 'fallback' ? '#94a3b8' : '#6366f1');
-    const dash = e.kind === 'fallback' ? 'stroke-dasharray="6 4"' : '';
-    const mx = Math.round((p1.x + p2.x) / 2), my = Math.round((p1.y + p2.y) / 2) - 6;
-    parts.push(`<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${stroke}" stroke-width="${hi ? 5 : 3}" ${dash} opacity="0.92" />`);
-    parts.push(`<text x="${mx}" y="${my}" text-anchor="middle" fill="${hi ? '#b45309' : '#4338ca'}" font-size="10.5" font-weight="700">${e.kind} (w=${e.weight})</text>`);
-  }
-
-  // 3. 节点渲染（可点击填入编辑表单）
-  for (const n of nodesList) {
-    const p = pos[n.rank];
-    const inPath = HIGHLIGHT_PATH.includes(n.rank);
-    const fill = n.tier === 'root' ? '#0284c7' : n.tier === 'hub' ? '#0891b2' : '#10b981';
-    const ring = inPath ? '#f59e0b' : (n.tier === 'root' ? '#0369a1' : '#ffffff');
-    const r = n.tier === 'root' ? 24 : n.tier === 'hub' ? 21 : 18;
-    const healthColor = n.kind === 'local' ? '#94a3b8' : (n.health && n.health.ok ? '#22c55e' : (n.health ? '#ef4444' : '#f59e0b'));
-    parts.push(`<g style="cursor:pointer" onclick="fillNodeForm(${n.rank})">
-      <circle cx="${p.x}" cy="${p.y}" r="${r + (inPath ? 4 : 0)}" fill="${fill}" stroke="${ring}" stroke-width="${inPath ? 4 : 2.5}" />
-      <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">#${n.rank}</text>
-      <circle cx="${p.x + r - 3}" cy="${p.y - r + 3}" r="5" fill="${healthColor}" stroke="#fff" stroke-width="1.5" />
-      <text x="${p.x}" y="${p.y + r + 15}" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="700">${n.label || n.nodeId}</text>
-      <text x="${p.x}" y="${p.y + r + 28}" text-anchor="middle" fill="#64748b" font-size="10">${n.tier} · ${n.region}${n.kind === 'remote' ? ' · 远程' : ''}</text>
-    </g>`);
-  }
-  svg.innerHTML = parts.join('');
-}
-
-function fillNodeForm(rank) {
-  const n = LAST_TOPO?.topology?.nodes?.[String(rank)];
-  if (!n) return;
-  document.getElementById('tnRank').value = n.rank;
-  document.getElementById('tnNodeId').value = n.nodeId || '';
-  document.getElementById('tnLabel').value = n.label || '';
-  document.getElementById('tnRegion').value = n.region || 'default';
-  document.getElementById('tnKind').value = n.kind || 'local';
-  document.getElementById('tnTier').value = n.tier || 'leaf';
-  document.getElementById('tnParent').value = n.parentRank || '';
-  document.getElementById('tnPub').value = n.publicEndpoint || '';
-  document.getElementById('tnInt').value = n.internalEndpoint || '';
-  document.getElementById('tnSecret').value = '';
-  toast(`已载入核 #${rank} (${n.label || n.nodeId}) 配置`);
-}
-
-async function saveTopoNode() {
-  const rank = Number(document.getElementById('tnRank').value);
-  if (!Number.isInteger(rank) || rank < 1) return toast('请填写有效正整数 rank');
-  const parentRaw = document.getElementById('tnParent').value.trim();
-  const body = {
-    rank,
-    nodeId: document.getElementById('tnNodeId').value.trim() || undefined,
-    label: document.getElementById('tnLabel').value.trim() || undefined,
-    region: document.getElementById('tnRegion').value.trim() || 'default',
-    kind: document.getElementById('tnKind').value,
-    tier: document.getElementById('tnTier').value,
-    parentRank: parentRaw === '' || parentRaw === '0' ? null : Number(parentRaw),
-    publicEndpoint: document.getElementById('tnPub').value.trim(),
-    internalEndpoint: document.getElementById('tnInt').value.trim()
-  };
-  const secret = document.getElementById('tnSecret').value.trim();
-  if (secret) body.workerSecret = secret;
-  try {
-    await adminFetch('/admin/topology/node', { method: 'POST', body: JSON.stringify(body) });
-    toast(`核 #${rank} 已保存进集群拓扑`);
-    await refreshAll();
-  } catch (err) { toast('保存核失败：' + err.message); }
-}
-
-async function removeTopoNode() {
-  const rank = Number(document.getElementById('tnRank').value);
-  if (!Number.isInteger(rank) || rank < 1) return toast('请先选择或填写要移除的 rank');
-  try {
-    await adminFetch('/admin/topology/node/remove', { method: 'POST', body: JSON.stringify({ rank }) });
-    toast(`已移除并封存核 #${rank}`);
-    await refreshAll();
-  } catch (err) { toast('移除失败：' + err.message); }
-}
-
-async function saveTopoEdge() {
-  const from = Number(document.getElementById('teFrom').value);
-  const to = Number(document.getElementById('teTo').value);
-  const weightRaw = document.getElementById('teWeight').value.trim();
-  try {
-    await adminFetch('/admin/topology/edge', {
-      method: 'POST',
-      body: JSON.stringify({
-        from, to,
-        kind: document.getElementById('teKind').value,
-        ...(weightRaw ? { weight: Number(weightRaw) } : {})
-      })
-    });
-    toast(`已添加/更新骨干连边 #${from} ↔ #${to}`);
-    await loadTopology();
-  } catch (err) { toast('连边失败：' + err.message); }
-}
-
-async function removeTopoEdge() {
-  const from = Number(document.getElementById('teFrom').value);
-  const to = Number(document.getElementById('teTo').value);
-  try {
-    await adminFetch('/admin/topology/edge/remove', { method: 'POST', body: JSON.stringify({ from, to }) });
-    toast(`已删除连边 #${from} ↔ #${to}`);
-    await loadTopology();
-  } catch (err) { toast('删边失败：' + err.message); }
-}
-
-async function saveTopologyPolicy() {
-  try {
-    await adminFetch('/admin/topology/policy', {
-      method: 'POST',
-      body: JSON.stringify({
-        mode: document.getElementById('polTreeFirst').checked ? 'tree-first' : 'weighted-graph',
-        strictTopology: document.getElementById('polStrict').checked,
-        allowLeafShortcut: !document.getElementById('polNoShortcut').checked,
-        preferInternalLink: document.getElementById('polInternal').checked
-      })
-    });
-    toast('集群路由策略已更新');
-    await loadTopology();
-  } catch (err) { toast('策略更新失败：' + err.message); }
-}
-
-async function previewTopologyRoute() {
-  const fromRank = Number(document.getElementById('simFrom').value);
-  const toRank = Number(document.getElementById('simTo').value);
-  const banner = document.getElementById('routeBanner');
-  try {
-    const res = await fetch(apiBase() + '/admin/topology/route-preview', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-admin-token': token() },
-      body: JSON.stringify({ fromRank, toRank })
-    });
-    const d = await res.json();
-    if (!d.ok) {
-      HIGHLIGHT_PATH = [];
-      banner.className = 'route-banner show err';
-      banner.textContent = `⛔ 拓扑拦截不可达（#${fromRank} → #${toRank}）：${d.reason || d.error}`;
-    } else {
-      HIGHLIGHT_PATH = d.path || [];
-      const nodes = LAST_TOPO?.topology?.nodes || {};
-      const pretty = HIGHLIGHT_PATH.map(r => `#${r}(${nodes[r]?.label || nodes[r]?.nodeId || r})`).join(' → ');
-      banner.className = 'route-banner show';
-      banner.textContent = `✅ 强制路径：${pretty} ｜ 总代价 ${d.totalWeight} ｜ 裁决依据：${d.enforcedBy}`;
+  function renderShards(servers) {
+    const grid = $('shardGrid');
+    if (!servers.length) {
+      grid.innerHTML = '<div class="muted" style="font-size:13px">当前还没有分片小服务器，点击「＋ 扩容新小台」创建 rank 1</div>';
+      return;
     }
-    if (LAST_TOPO) renderTopologyGraph(LAST_TOPO.topology);
-  } catch (err) { toast('算路失败：' + err.message); }
-}
+    grid.innerHTML = servers.map(s => {
+      const rank = Number(s.rank);
+      const limit = Number(s.limit || 100);
+      const used = Number(s.used ?? 0);
+      const remaining = s.remaining ?? Math.max(0, limit - used);
+      const pct = Math.min(100, Math.round((used / (limit || 100)) * 100));
+      const fillCls = pct >= 90 ? 'full' : pct >= 70 ? 'warn' : '';
+      const sel = SELECTED_RANK === rank ? ' selected' : '';
+      const status = String(s.status || 'active');
+      return `<div class="shard${sel}" data-shard-card="${rank}">
+        <div class="shard-top">
+          <strong class="mono">小服务器 #${rank}</strong>
+          <span class="pill ${esc(status)}">${esc(status)}</span>
+        </div>
+        <div class="bar-bg"><div class="bar-fill ${fillCls}" style="width:${pct}%"></div></div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
+          <span class="mono">${esc(used)} / ${esc(limit)} 人 (${pct}%)</span>
+          <span>剩余 ${esc(remaining)}</span>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:4px">
+          ${status === 'active' ? `<button class="sm" data-action="seal-shard" data-rank="${rank}">封存此台</button>` : ''}
+          <button class="sm" data-action="view-shard" data-rank="${rank}">看成员</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
 
-function clearRouteHighlight() {
-  HIGHLIGHT_PATH = [];
-  document.getElementById('routeBanner').className = 'route-banner';
-  if (LAST_TOPO) renderTopologyGraph(LAST_TOPO.topology);
-}
+  async function loadRankMembers(rank) {
+    SELECTED_RANK = Number(rank);
+    if (LAST_CLUSTER) renderShards(LAST_CLUSTER.servers || []);
+    $('memberTitle').textContent = `小服务器 #${SELECTED_RANK} 脱敏成员（零凭证）`;
+    try {
+      const d = await adminFetch(`/admin/server/${SELECTED_RANK}?limit=50`);
+      const rows = d.accounts || [];
+      const tbody = $('memberBody');
+      tbody.innerHTML = rows.length ? rows.map(a => `<tr>
+        <td class="mono">${esc(a.code)}</td>
+        <td>${esc(a.nick || '—')}</td>
+        <td class="mono" style="font-size:11px">${esc(a.fp || '—')}</td>
+        <td>${a.listed ? '<span class="pill active">已自举</span>' : '<span class="pill muted">私密</span>'}</td>
+        <td class="mono">${esc(a.deviceCount ?? 0)}</td>
+      </tr>`).join('') : '<tr><td colspan="5" class="muted">该小台暂无账号</td></tr>';
+    } catch (err) {
+      toast('读取成员失败：' + err.message, 'err');
+    }
+  }
 
-async function probeAndSyncTopology() {
-  try {
-    const d = await adminFetch('/admin/topology/probe', { method: 'POST', body: '{}' });
-    const okCount = (d.results || []).filter(r => r.ok && r.synced).length;
-    toast(`探活完成：${okCount}/${d.probed} 个远程核在线并已同步最新路由表`);
-    await loadTopology();
-  } catch (err) { toast('探活同步失败：' + err.message); }
-}
+  function renderAudit(items) {
+    const tbody = $('auditBody');
+    tbody.innerHTML = items.length ? items.map(it => `<tr>
+      <td class="mono" style="font-size:11px">${esc(fmtTime(it.ts))}</td>
+      <td class="mono">${esc(it.action)}</td>
+      <td class="mono">${esc(it.targetRank ?? '—')}</td>
+      <td><span class="pill ${Number(it.status) < 400 ? 'active' : 'danger'}">${esc(it.status)}</span></td>
+    </tr>`).join('') : '<tr><td colspan="4" class="muted">暂无审计记录</td></tr>';
+  }
 
-refreshAll();
+  async function joinNextRank() {
+    const ranks = ((LAST_CLUSTER && LAST_CLUSTER.servers) || []).map(s => Number(s.rank)).filter(Number.isFinite);
+    const next = ranks.length ? Math.max(...ranks) + 1 : 1;
+    try {
+      await adminFetch('/admin/cluster', { method: 'POST', body: JSON.stringify({ action: 'join', rank: next }) });
+      toast(`已扩容新小台 #${next}`, 'ok');
+      await refreshAll();
+    } catch (err) { toast('扩容失败：' + err.message, 'err'); }
+  }
+
+  async function sealRank(rank) {
+    try {
+      await adminFetch('/admin/cluster', { method: 'POST', body: JSON.stringify({ action: 'seal', rank: Number(rank) }) });
+      toast(`已封存小台 #${rank}`, 'ok');
+      await refreshAll();
+    } catch (err) { toast('封存失败：' + err.message, 'err'); }
+  }
+
+  async function toggleLock() {
+    const next = !(LAST_CLUSTER && LAST_CLUSTER.locked);
+    try {
+      await adminFetch('/admin/lock', { method: 'POST', body: JSON.stringify({ locked: next }) });
+      toast(next ? '已开启紧急锁库' : '已解除锁库', 'ok');
+      await refreshAll();
+    } catch (err) { toast('操作失败：' + err.message, 'err'); }
+  }
+
+  async function applyQuota() {
+    const raw = $('quotaInput').value.trim();
+    const daily = raw === '' ? null : Number(raw);
+    if (daily !== null && (!Number.isFinite(daily) || daily < 0)) {
+      return toast('请输入非负整数日配额，留空代表不限', 'err');
+    }
+    try {
+      await adminFetch('/admin/quota', { method: 'POST', body: JSON.stringify({ daily }) });
+      toast(daily === null ? '已取消日配额限制' : `日配额已设为 ${daily}`, 'ok');
+      await refreshAll();
+    } catch (err) { toast('设置配额失败：' + err.message, 'err'); }
+  }
+
+  async function seedLabUsers(count) {
+    try {
+      const res = await rawFetchJson('/lab/seed?count=' + encodeURIComponent(count), { method: 'POST' }, true);
+      if (!res.ok) throw new Error((res.body && res.body.error) || ('HTTP ' + res.status));
+      const d = res.body || {};
+      const ranksTxt = Array.isArray(d.ranks) ? d.ranks.join(', ') : '';
+      toast(`已通过本地实验服模拟注册 ${d.created ?? count} 人（分片 ${ranksTxt}）`, 'ok');
+      await refreshAll();
+    } catch (err) { toast('模拟注册失败（仅本地 lab 支持）：' + err.message, 'err'); }
+  }
+
+  /* ── TAB 2: Multi-Core Topology & Shared Highway ────── */
+  async function loadTopology() {
+    try {
+      const d = await adminFetch('/admin/topology');
+      LAST_TOPO = d;
+
+      const modDisabled = d.modEnabled === false || d.enabled === false || d.topologyEnabled === false || isModSoftDisabled('cluster-topology');
+      $('topoDisabledBanner').style.display = modDisabled ? '' : 'none';
+
+      const pol = (d.topology && d.topology.policy) || {};
+      $('polTreeFirst').checked = pol.mode !== 'weighted-graph';
+      $('polStrict').checked = pol.strictTopology !== false;
+      $('polNoShortcut').checked = pol.allowLeafShortcut !== true;
+      $('polInternal').checked = pol.preferInternalLink !== false;
+
+      const cap = d.capacity || {};
+      const effCores = cap.effectiveCores || 1;
+      $('tcTopo').textContent = modDisabled ? '已停用' : `${effCores}核`;
+      const bigTag = cap.bigNodeEligible ? '✅ 满足 ≥10 核大服评分墙资格' : `未达 10 核大服门槛（当前有效 ${effCores} 核）`;
+      $('topoCapLine').textContent =
+        `单机声明 ${cap.localDeclaredCores || 1} 核 · 纳管活跃核 ${cap.managedCores || 0}（远程健康 ${cap.remoteHealthy || 0}/${cap.remoteTotal || 0}）· 有效核数 ${effCores} · ${bigTag} · 拓扑版本 v${(d.topology && d.topology.version) || 1}`;
+
+      renderHighwayStats(d.highwayStats || (d.topology && d.topology.highwayStats) || d.stats || {});
+      renderTopologyGraph(d.topology || { nodes: {}, edges: [] });
+      populateSimSelectors((d.topology && d.topology.nodes) || {});
+    } catch (err) {
+      if (err.status === 403 || err.status === 503 || isModSoftDisabled('cluster-topology')) {
+        $('topoDisabledBanner').style.display = '';
+      }
+      $('topoCapLine').textContent = '拓扑未加载：' + err.message;
+    }
+  }
+
+  function renderHighwayStats(hs) {
+    const total = Number(hs.totalForwards ?? hs.total ?? hs.forwarded ?? hs.forwards ?? 0) || 0;
+    const internal = Number(hs.internalHits ?? hs.internal ?? hs.internalCount ?? hs.vpcHits ?? 0) || 0;
+    const pubFallback = Number(hs.publicFallbacks ?? hs.publicFallback ?? hs.publicHits ?? hs.public ?? hs.fallbackCount ?? 0) || 0;
+    const errors = Number(hs.failedHops ?? hs.errors ?? hs.failed ?? hs.failures ?? 0) || 0;
+    let avgMs = hs.avgRttMs ?? hs.avgLatencyMs ?? hs.avgMs;
+    if (avgMs === undefined || avgMs === null) {
+      const denom = (internal + pubFallback) || total;
+      const totRtt = hs.totalRttMs ?? hs.totalLatencyMs;
+      avgMs = (totRtt && denom > 0) ? Math.round(Number(totRtt) / denom) : 0;
+    }
+    avgMs = Number.isFinite(Number(avgMs)) ? Math.round(Number(avgMs) * 10) / 10 : 0;
+
+    $('hwTotal').textContent = String(total);
+    $('hwInternal').textContent = String(internal);
+    $('hwInternalRate').textContent = (internal + pubFallback) > 0
+      ? `内网命中率 ${Math.round((internal / (internal + pubFallback)) * 100)}%`
+      : '暂无跨核转发';
+    $('hwPublic').textContent = String(pubFallback);
+    $('hwAvgMs').textContent = `${avgMs} ms`;
+    $('hwErrSub').textContent = `异常失败 ${errors} 次`;
+  }
+
+  function populateSimSelectors(nodesMap) {
+    const list = Object.values(nodesMap || {}).sort((a, b) => a.rank - b.rank);
+    const fromEl = $('simFrom');
+    const toEl = $('simTo');
+    const prevFrom = fromEl.value;
+    const prevTo = toEl.value;
+    const opts = list.map(n =>
+      `<option value="${Number(n.rank)}">#${Number(n.rank)} ${esc(n.label || n.nodeId)} [${esc(n.tier)}/${esc(n.region)}]</option>`
+    ).join('');
+    fromEl.innerHTML = opts;
+    toEl.innerHTML = opts;
+    if (prevFrom && nodesMap[prevFrom]) fromEl.value = prevFrom;
+    if (prevTo && nodesMap[prevTo]) toEl.value = prevTo;
+    else if (list.length >= 2) toEl.value = String(list[list.length - 1].rank);
+  }
+
+  function autoLayoutNodes(nodesList) {
+    const roots = nodesList.filter(n => n.tier === 'root').sort((a, b) => a.rank - b.rank);
+    const hubs = nodesList.filter(n => n.tier === 'hub').sort((a, b) => a.rank - b.rank);
+    const leaves = nodesList.filter(n => n.tier !== 'root' && n.tier !== 'hub').sort((a, b) => a.rank - b.rank);
+    const pos = {};
+    const placeRow = (arr, y) => {
+      const gap = 720 / (arr.length + 1);
+      arr.forEach((n, i) => {
+        pos[n.rank] = {
+          x: Number.isFinite(n.x) ? n.x : Math.round(gap * (i + 1)),
+          y: Number.isFinite(n.y) ? n.y : y
+        };
+      });
+    };
+    placeRow(roots, 76);
+    placeRow(hubs, 195);
+    placeRow(leaves, 316);
+    return pos;
+  }
+
+  function isHighlightedHop(a, b) {
+    for (let i = 0; i + 1 < HIGHLIGHT_PATH.length; i++) {
+      if ((HIGHLIGHT_PATH[i] === a && HIGHLIGHT_PATH[i + 1] === b) || (HIGHLIGHT_PATH[i] === b && HIGHLIGHT_PATH[i + 1] === a)) return true;
+    }
+    return false;
+  }
+
+  function renderTopologyGraph(topo) {
+    const svg = $('topoSvg');
+    const nodesList = Object.values((topo && topo.nodes) || {}).sort((a, b) => a.rank - b.rank);
+    if (!nodesList.length) {
+      svg.innerHTML = '<text x="360" y="195" text-anchor="middle" fill="#64748b" font-size="14">暂无拓扑节点，请先扩容或纳管子核</text>';
+      return;
+    }
+    const pos = autoLayoutNodes(nodesList);
+    const parts = [];
+    parts.push(`<defs>
+      <marker id="arr-tree" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
+      </marker>
+      <marker id="arr-hi" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+      </marker>
+    </defs>`);
+
+    // 1. 逻辑树上下级边
+    for (const n of nodesList) {
+      if (!n.parentRank || !pos[n.parentRank]) continue;
+      const p1 = pos[n.rank], p2 = pos[n.parentRank];
+      const hi = isHighlightedHop(n.rank, n.parentRank);
+      parts.push(`<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${hi ? '#f59e0b' : '#10b981'}" stroke-width="${hi ? 4.5 : 2.2}" marker-end="url(#${hi ? 'arr-hi' : 'arr-tree'})" opacity="${hi ? 1 : 0.85}" />`);
+    }
+
+    // 2. 骨干共用高速路连边
+    for (const e of (topo.edges || [])) {
+      if (!e || e.enabled === false || !pos[e.from] || !pos[e.to]) continue;
+      const p1 = pos[e.from], p2 = pos[e.to];
+      const hi = isHighlightedHop(e.from, e.to);
+      const stroke = hi ? '#f59e0b' : (e.kind === 'fallback' ? '#94a3b8' : '#6366f1');
+      const dash = e.kind === 'fallback' ? 'stroke-dasharray="6 4"' : '';
+      const mx = Math.round((p1.x + p2.x) / 2), my = Math.round((p1.y + p2.y) / 2) - 6;
+      parts.push(`<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${stroke}" stroke-width="${hi ? 5 : 3}" ${dash} opacity="0.92" />`);
+      parts.push(`<text x="${mx}" y="${my}" text-anchor="middle" fill="${hi ? '#b45309' : '#4338ca'}" font-size="10.5" font-weight="700">${esc(e.kind)} (w=${esc(e.weight)})</text>`);
+    }
+
+    // 3. 节点渲染
+    for (const n of nodesList) {
+      const p = pos[n.rank];
+      const inPath = HIGHLIGHT_PATH.includes(n.rank);
+      const fill = n.tier === 'root' ? '#0284c7' : n.tier === 'hub' ? '#0891b2' : '#10b981';
+      const ring = inPath ? '#f59e0b' : (n.tier === 'root' ? '#0369a1' : '#ffffff');
+      const r = n.tier === 'root' ? 24 : n.tier === 'hub' ? 21 : 18;
+      const healthColor = n.kind === 'local' ? '#94a3b8' : (n.health && n.health.ok ? '#22c55e' : (n.health ? '#ef4444' : '#f59e0b'));
+      parts.push(`<g style="cursor:pointer" data-topo-rank="${Number(n.rank)}">
+        <circle cx="${p.x}" cy="${p.y}" r="${r + (inPath ? 4 : 0)}" fill="${fill}" stroke="${ring}" stroke-width="${inPath ? 4 : 2.5}" />
+        <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">#${Number(n.rank)}</text>
+        <circle cx="${p.x + r - 3}" cy="${p.y - r + 3}" r="5" fill="${healthColor}" stroke="#fff" stroke-width="1.5" />
+        <text x="${p.x}" y="${p.y + r + 15}" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="700">${esc(n.label || n.nodeId)}</text>
+        <text x="${p.x}" y="${p.y + r + 28}" text-anchor="middle" fill="#64748b" font-size="10">${esc(n.tier)} · ${esc(n.region)}${n.kind === 'remote' ? ' · 远程' : ''}</text>
+      </g>`);
+    }
+    svg.innerHTML = parts.join('');
+  }
+
+  function fillNodeForm(rank) {
+    const n = LAST_TOPO && LAST_TOPO.topology && LAST_TOPO.topology.nodes && LAST_TOPO.topology.nodes[String(rank)];
+    if (!n) return;
+    $('tnRank').value = n.rank;
+    $('tnNodeId').value = n.nodeId || '';
+    $('tnLabel').value = n.label || '';
+    $('tnRegion').value = n.region || 'default';
+    $('tnKind').value = n.kind || 'local';
+    $('tnTier').value = n.tier || 'leaf';
+    $('tnParent').value = n.parentRank || '';
+    $('tnPub').value = n.publicEndpoint || '';
+    $('tnInt').value = n.internalEndpoint || '';
+    $('tnSecret').value = '';
+    toast(`已载入核 #${rank} (${n.label || n.nodeId}) 配置`);
+  }
+
+  async function saveTopoNode() {
+    const rank = Number($('tnRank').value);
+    if (!Number.isInteger(rank) || rank < 1) return toast('请填写有效正整数 rank', 'err');
+    const parentRaw = $('tnParent').value.trim();
+    const body = {
+      rank,
+      nodeId: $('tnNodeId').value.trim() || undefined,
+      label: $('tnLabel').value.trim() || undefined,
+      region: $('tnRegion').value.trim() || 'default',
+      kind: $('tnKind').value,
+      tier: $('tnTier').value,
+      parentRank: parentRaw === '' || parentRaw === '0' ? null : Number(parentRaw),
+      publicEndpoint: $('tnPub').value.trim(),
+      internalEndpoint: $('tnInt').value.trim()
+    };
+    const secret = $('tnSecret').value.trim();
+    if (secret) body.workerSecret = secret;
+    try {
+      await adminFetch('/admin/topology/node', { method: 'POST', body: JSON.stringify(body) });
+      toast(`核 #${rank} 已保存进集群拓扑`, 'ok');
+      await refreshAll();
+    } catch (err) { toast('保存核失败：' + err.message, 'err'); }
+  }
+
+  async function removeTopoNode() {
+    const rank = Number($('tnRank').value);
+    if (!Number.isInteger(rank) || rank < 1) return toast('请先选择或填写要移除的 rank', 'err');
+    try {
+      await adminFetch('/admin/topology/node/remove', { method: 'POST', body: JSON.stringify({ rank }) });
+      toast(`已移除并封存核 #${rank}`, 'ok');
+      await refreshAll();
+    } catch (err) { toast('移除失败：' + err.message, 'err'); }
+  }
+
+  async function saveTopoEdge() {
+    const from = Number($('teFrom').value);
+    const to = Number($('teTo').value);
+    const weightRaw = $('teWeight').value.trim();
+    try {
+      await adminFetch('/admin/topology/edge', {
+        method: 'POST',
+        body: JSON.stringify({
+          from, to,
+          kind: $('teKind').value,
+          ...(weightRaw ? { weight: Number(weightRaw) } : {})
+        })
+      });
+      toast(`已添加/更新骨干连边 #${from} ↔ #${to}`, 'ok');
+      await loadTopology();
+    } catch (err) { toast('连边失败：' + err.message, 'err'); }
+  }
+
+  async function removeTopoEdge() {
+    const from = Number($('teFrom').value);
+    const to = Number($('teTo').value);
+    try {
+      await adminFetch('/admin/topology/edge/remove', { method: 'POST', body: JSON.stringify({ from, to }) });
+      toast(`已删除连边 #${from} ↔ #${to}`, 'ok');
+      await loadTopology();
+    } catch (err) { toast('删边失败：' + err.message, 'err'); }
+  }
+
+  async function saveTopologyPolicy() {
+    try {
+      await adminFetch('/admin/topology/policy', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: $('polTreeFirst').checked ? 'tree-first' : 'weighted-graph',
+          strictTopology: $('polStrict').checked,
+          allowLeafShortcut: !$('polNoShortcut').checked,
+          preferInternalLink: $('polInternal').checked
+        })
+      });
+      toast('多核路由策略已更新', 'ok');
+      await loadTopology();
+    } catch (err) { toast('策略更新失败：' + err.message, 'err'); }
+  }
+
+  async function previewTopologyRoute() {
+    const fromRank = Number($('simFrom').value);
+    const toRank = Number($('simTo').value);
+    const banner = $('routeBanner');
+    try {
+      const res = await rawFetchJson('/admin/topology/route-preview', {
+        method: 'POST',
+        body: JSON.stringify({ fromRank, toRank })
+      }, true);
+      const d = res.body || {};
+      if (!d.ok) {
+        HIGHLIGHT_PATH = [];
+        banner.className = 'route-banner show err';
+        banner.textContent = `⛔ 拓扑拦截不可达（#${fromRank} → #${toRank}）：${d.reason || d.error || ('HTTP ' + res.status)}`;
+      } else {
+        HIGHLIGHT_PATH = d.path || [];
+        const nodes = (LAST_TOPO && LAST_TOPO.topology && LAST_TOPO.topology.nodes) || {};
+        const pretty = HIGHLIGHT_PATH.map(r => `#${r}(${(nodes[r] && (nodes[r].label || nodes[r].nodeId)) || r})`).join(' → ');
+        banner.className = 'route-banner show ok';
+        banner.textContent = `✅ 强制路径：${pretty} ｜ 总代价 ${d.totalWeight} ｜ 裁决依据：${d.enforcedBy}`;
+      }
+      if (LAST_TOPO && LAST_TOPO.topology) renderTopologyGraph(LAST_TOPO.topology);
+    } catch (err) { toast('算路失败：' + err.message, 'err'); }
+  }
+
+  function clearRouteHighlight() {
+    HIGHLIGHT_PATH = [];
+    $('routeBanner').className = 'route-banner';
+    if (LAST_TOPO && LAST_TOPO.topology) renderTopologyGraph(LAST_TOPO.topology);
+  }
+
+  async function probeAndSyncTopology() {
+    try {
+      const d = await adminFetch('/admin/topology/probe', { method: 'POST', body: '{}' });
+      const okCount = (d.results || []).filter(r => r.ok && r.synced).length;
+      toast(`探活完成：${okCount}/${d.probed} 个远程核在线并已同步最新路由表`, 'ok');
+      await loadTopology();
+    } catch (err) { toast('探活同步失败：' + err.message, 'err'); }
+  }
+
+  /* ── TAB 3: Mods Hot-Load Workbench (3 Tiers) ───────── */
+  function inferModLevel(m) {
+    if (m.level === 0 || m.level === 1 || m.level === 2) return m.level;
+    const raw = String(m.level ?? m.tier ?? '').toLowerCase();
+    if (raw === '0' || raw === 'level0' || raw === 'l0' || raw === 'core') return 0;
+    if (raw === '1' || raw === 'level1' || raw === 'l1' || raw === 'system' || raw === 'protected') return 1;
+    if (raw === '2' || raw === 'level2' || raw === 'l2' || raw === 'extension' || raw === 'plugin') return 2;
+    const id = String(m.id || '').toLowerCase();
+    if (id === 'core-im') return 0;
+    if (['cluster-topology', 'server-cluster', 'federation', 'trust-wall'].includes(id)) return 1;
+    return 2;
+  }
+
+  function normalizeSource(src) {
+    const s = String(src || 'builtin').toLowerCase();
+    if (s === 'core') return 'core';
+    if (s === 'system') return 'system';
+    if (s.includes('linux') || s === 'local' || s === 'fs') return 'linux-local';
+    if (s.includes('remote') || s === 'http' || s === 'webhook') return 'remote-interface';
+    return 'builtin';
+  }
+
+  function normalizeModsResponse(data) {
+    let rawList = [];
+    if (Array.isArray(data.mods)) {
+      rawList = data.mods;
+    } else if (data.tiers && typeof data.tiers === 'object') {
+      for (const [k, arr] of Object.entries(data.tiers)) {
+        if (Array.isArray(arr)) rawList.push(...arr.map(x => ({ ...x, level: x.level ?? x.tier ?? k })));
+      }
+    } else if (data.levels && typeof data.levels === 'object') {
+      for (const [k, arr] of Object.entries(data.levels)) {
+        if (Array.isArray(arr)) rawList.push(...arr.map(x => ({ ...x, level: x.level ?? x.tier ?? k })));
+      }
+    } else if (Array.isArray(data.plugins)) {
+      // Fallback for older /admin/plugins response
+      rawList = data.plugins.map(p => ({ ...p, level: 2, source: 'builtin' }));
+    }
+
+    const list = rawList.filter(Boolean).map(m => {
+      const level = inferModLevel(m);
+      const source = normalizeSource(m.source || (m.endpoint ? 'remote-interface' : 'builtin'));
+      const errCount = Array.isArray(m.errors) ? m.errors.length : Number(m.errors ?? m.errorCount ?? (m.lastError || m.error ? 1 : 0)) || 0;
+      const lastError = m.lastError || m.loadError || (typeof m.error === 'string' ? m.error : '') || (Array.isArray(m.errors) && m.errors.length ? String(m.errors[m.errors.length - 1]) : '');
+      return {
+        ...m,
+        id: String(m.id || ''),
+        name: String(m.name || m.id || '未命名 Mod'),
+        level,
+        source,
+        version: String(m.version || '1.0.0'),
+        trustLevel: String(m.trustLevel || 'green').toLowerCase() === 'yellow' ? 'yellow' : 'green',
+        enabled: level === 0 ? true : m.enabled !== false,
+        locked: level === 0 || m.locked === true || m.removable === false,
+        sha256: String(m.sha256 || m.hash || ''),
+        backend: String(m.backend || m.adapter || ''),
+        endpoint: String(m.endpoint || ''),
+        errorCount: errCount,
+        lastError: String(lastError || ''),
+        config: (m.config && typeof m.config === 'object') ? m.config : {}
+      };
+    });
+
+    const loader = data.loader || data.scan || {};
+    const platform = data.platform || (LAST_HEALTH && LAST_HEALTH.platform) || 'cloudflare-worker';
+    return {
+      platform,
+      adapters: data.adapters || (LAST_HEALTH && LAST_HEALTH.adapters) || {},
+      supportsLocalReload: Boolean(loader.supportsLocalReload),
+      modsDir: loader.modsDir || loader.dir || data.modsDir || '',
+      lastReloadMs: loader.reloadDurationMs ?? loader.lastReloadMs ?? loader.durationMs ?? loader.lastScanMs ?? data.lastReloadMs ?? null,
+      loaderErrors: Array.isArray(loader.errors) ? loader.errors : [],
+      loaderMode: loader.mode || loader.type || (platform === 'linux-node' ? 'linux-local' : 'cloudflare-remote'),
+      list
+    };
+  }
+
+  async function loadMods() {
+    try {
+      let data = null;
+      try {
+        data = await adminFetch('/admin/mods');
+      } catch (err) {
+        if (err.status === 404) {
+          data = await adminFetch('/admin/plugins');
+        } else {
+          throw err;
+        }
+      }
+      const norm = normalizeModsResponse(data || {});
+      LAST_MODS = norm;
+      renderModsWorkbench(norm);
+    } catch (err) {
+      $('modsLevel0').innerHTML = `<div class="muted" style="font-size:12.5px">加载 Mods 失败：${esc(err.message)}</div>`;
+      $('modsLevel1').innerHTML = '';
+      $('modsLevel2').innerHTML = '';
+    }
+  }
+
+  function sourcePillHtml(source) {
+    if (source === 'core') return '<span class="pill slate">🔒 core</span>';
+    if (source === 'system') return '<span class="pill warn">🛡️ system</span>';
+    if (source === 'linux-local') return '<span class="pill indigo">🐧 linux-local</span>';
+    if (source === 'remote-interface') return '<span class="pill sky">🌐 remote-interface</span>';
+    return '<span class="pill muted">📦 builtin</span>';
+  }
+
+  function trustPillHtml(trustLevel) {
+    if (trustLevel === 'yellow') return '<span class="pill yellow">🟡 黄件 · 评分墙披露</span>';
+    return '<span class="pill green">🟢 绿件</span>';
+  }
+
+  function renderModsWorkbench(norm) {
+    const isLinux = norm.supportsLocalReload || String(norm.platform || '').includes('linux') || norm.loaderMode === 'linux-local' || !!norm.modsDir;
+    $('modsPlatformBadge').textContent = isLinux
+      ? '🐧 Linux 本地 mods/ 高速扫描'
+      : '☁️ Cloudflare 静态内置 + 远程接口热加载';
+    $('modsPlatformBadge').className = isLinux ? 'pill indigo' : 'pill sky';
+
+    const dirEl = $('modsDirBadge');
+    if (norm.modsDir) {
+      dirEl.style.display = '';
+      dirEl.textContent = `目录: ${norm.modsDir}`;
+    } else {
+      dirEl.style.display = 'none';
+    }
+
+    const msEl = $('modsReloadMsBadge');
+    if (norm.lastReloadMs !== null && norm.lastReloadMs !== undefined) {
+      msEl.style.display = '';
+      msEl.textContent = `上次刷新耗时: ${norm.lastReloadMs} ms`;
+    } else {
+      msEl.style.display = 'none';
+    }
+
+    const errBox = $('modsLoaderErrors');
+    if (Array.isArray(norm.loaderErrors) && norm.loaderErrors.length) {
+      errBox.style.display = '';
+      errBox.textContent = '本地扫描异常：' + norm.loaderErrors.map(e => (typeof e === 'string' ? e : `${e.file || e.id || ''}: ${e.error || e.message || JSON.stringify(e)}`)).join(' | ');
+    } else {
+      errBox.style.display = 'none';
+    }
+
+    const enabledCount = norm.list.filter(m => m.enabled).length;
+    $('tcMods').textContent = `${enabledCount}/${norm.list.length}`;
+
+    const l0 = norm.list.filter(m => m.level === 0);
+    const l1 = norm.list.filter(m => m.level === 1);
+    const l2All = norm.list.filter(m => m.level === 2);
+
+    // Level 0
+    $('modsLevel0').innerHTML = l0.length ? l0.map(m => `
+      <div class="mod-card l0">
+        <div class="mod-top">
+          <div>
+            <div class="mod-title">${esc(m.name)} <span class="pill active">运行中</span></div>
+            <div class="mod-id">${esc(m.id)} · v${esc(m.version)}</div>
+          </div>
+          <span class="pill slate">🔒 锁定不可卸载</span>
+        </div>
+        <div class="mod-desc">${esc(m.description || '核心端到端通信底座（Registry / Signal / Relay / Auth）')}</div>
+        <div class="mod-pills">
+          ${sourcePillHtml(m.source)}
+          ${trustPillHtml(m.trustLevel)}
+        </div>
+      </div>
+    `).join('') : '<div class="muted" style="font-size:12.5px">核心底座 core-im 已锁定运行</div>';
+
+    // Level 1
+    $('modsLevel1').innerHTML = l1.length ? l1.map(m => {
+      const disabledCls = m.enabled ? '' : ' disabled-card';
+      return `<div class="mod-card l1${disabledCls}">
+        <div class="mod-top">
+          <div>
+            <div class="mod-title">${esc(m.name)} ${m.enabled ? '<span class="pill active">运行中</span>' : '<span class="pill warn">已软停用 · 快照保留</span>'}</div>
+            <div class="mod-id">${esc(m.id)} · v${esc(m.version)}</div>
+          </div>
+          <span class="pill warn">🛡️ 受保护 L1</span>
+        </div>
+        <div class="mod-desc">${esc(m.description || '受保护系统功能模块')}</div>
+        <div class="mod-pills">
+          ${sourcePillHtml(m.source)}
+          ${trustPillHtml(m.trustLevel)}
+          ${m.errorCount > 0 ? `<span class="pill danger" title="${esc(m.lastError)}">⚠️ 异常 ${m.errorCount}</span>` : ''}
+        </div>
+        ${m.lastError ? `<div class="mod-err-note">${esc(m.lastError)}</div>` : ''}
+        <div class="mod-foot">
+          <span class="muted" style="font-size:11.5px">${m.enabled ? '停用前将执行 Dry-Run 影响核验' : '重新启用即恢复原快照'}</span>
+          <div class="mod-actions">
+            ${m.enabled
+              ? `<button class="sm danger-outline" data-action="l1-disable" data-mod-id="${esc(m.id)}">⚠️ 停用</button>`
+              : `<button class="sm ok" data-action="l1-enable" data-mod-id="${esc(m.id)}">▶ 重新启用</button>`
+            }
+          </div>
+        </div>
+      </div>`;
+    }).join('') : '<div class="muted" style="font-size:12.5px">暂无 Level 1 系统件</div>';
+
+    // Level 2 (with filter)
+    const l2 = l2All.filter(m => {
+      if (L2_FILTER === 'all') return true;
+      if (L2_FILTER === 'green' || L2_FILTER === 'yellow') return m.trustLevel === L2_FILTER;
+      return m.source === L2_FILTER;
+    });
+
+    $('modsLevel2').innerHTML = l2.length ? l2.map(m => {
+      const shortSha = m.sha256 ? m.sha256.slice(0, 12) + '…' : '';
+      const adapterInfo = m.backend || (m.endpoint ? m.endpoint : '');
+      const isRemote = m.source === 'remote-interface';
+      return `<div class="mod-card${m.enabled ? '' : ' disabled-card'}">
+        <div class="mod-top">
+          <div>
+            <div class="mod-title">${esc(m.name)} ${m.enabled ? '<span class="pill active">已启用</span>' : '<span class="pill muted">已停用</span>'}</div>
+            <div class="mod-id">${esc(m.id)} · v${esc(m.version)}</div>
+          </div>
+          ${m.errorCount > 0 ? `<span class="pill danger" title="${esc(m.lastError)}">⚠️ 错误 ${m.errorCount}</span>` : ''}
+        </div>
+        <div class="mod-pills">
+          ${sourcePillHtml(m.source)}
+          ${trustPillHtml(m.trustLevel)}
+        </div>
+        <div class="mod-desc">${esc(m.description || '扩展功能件')}</div>
+        ${m.trustLevel === 'yellow' && m.yellowReason ? `<div class="mod-warn-note">🟡 评分墙披露：${esc(m.yellowReason)}</div>` : ''}
+        ${(shortSha || adapterInfo) ? `<div class="mod-meta">
+          ${adapterInfo ? `<span>适配/接口: ${esc(adapterInfo)}</span>` : ''}
+          ${shortSha ? `<span title="SHA-256: ${esc(m.sha256)}">sha256: ${esc(shortSha)}</span>` : ''}
+        </div>` : ''}
+        ${m.lastError ? `<div class="mod-err-note">${esc(m.lastError)}</div>` : ''}
+        <div class="mod-foot">
+          <div class="mod-actions">
+            <button class="sm ${m.enabled ? 'danger-outline' : 'ok'}" data-action="l2-toggle" data-mod-id="${esc(m.id)}" data-next="${m.enabled ? '0' : '1'}">${m.enabled ? '停用' : '启用'}</button>
+            <button class="sm" data-action="mod-config" data-mod-id="${esc(m.id)}">配置 JSON</button>
+          </div>
+          ${isRemote ? `<button class="sm danger-outline" data-action="remote-remove" data-mod-id="${esc(m.id)}">删除</button>` : ''}
+        </div>
+      </div>`;
+    }).join('') : '<div class="muted" style="font-size:12.5px">当前筛选条件下暂无 Level 2 Mods</div>';
+
+    const topoMod = norm.list.find(m => m.id === 'cluster-topology');
+    if (topoMod) $('topoDisabledBanner').style.display = topoMod.enabled === false ? '' : 'none';
+    const clusterMod = norm.list.find(m => m.id === 'server-cluster');
+    if (clusterMod) $('clusterDisabledBanner').style.display = clusterMod.enabled === false ? '' : 'none';
+  }
+
+  async function reloadModsFast() {
+    const btn = $('btnReloadMods');
+    btn.disabled = true;
+    btn.textContent = '⚡ 刷新中...';
+    const countOf = v => Array.isArray(v) ? v.length : (Number(v) || 0);
+    try {
+      const d = await adminFetch('/admin/mods/reload', { method: 'POST', body: '{}' });
+      const s = d.summary || d.result || d;
+      const scanned = countOf(s.scanned ?? s.total ?? 0);
+      const added = countOf(s.added);
+      const updated = countOf(s.updated);
+      const removed = countOf(s.removed);
+      const errors = countOf(s.errors);
+      const ms = s.durationMs ?? s.elapsedMs ?? d.durationMs ?? null;
+      const msPart = ms !== null && ms !== undefined ? ` (${ms} ms)` : '';
+      toast(`Mods 刷新完成${msPart}：扫描 ${scanned} · 新增 ${added} · 更新 ${updated} · 移除 ${removed} · 错误 ${errors}`, errors > 0 ? 'err' : 'ok');
+      await Promise.all([loadMods(), loadHealth()]);
+    } catch (err) {
+      toast('刷新 Mods 失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⚡ 高速刷新 Mods';
+    }
+  }
+
+  /* ── Level 1 Dry-Run Impact Verification Flow ───────── */
+  const METRIC_LABELS = {
+    totalNodes: '拓扑总核数',
+    localNodes: '本机分片核',
+    remoteNodes: '已纳管远程核',
+    remoteHealthy: '在线健康远程核',
+    affectedRemoteCores: '受影响远程核',
+    mountedRemoteCores: '已纳管远程核',
+    remoteCores: '远程核数',
+    managedNodes: '已纳管节点',
+    treeEdges: '逻辑树上下级边',
+    backboneEdges: '骨干共用高速路边',
+    edgesCount: '连边数量',
+    links: '链路数',
+    edges: '骨干连边',
+    currentEffectiveCores: '当前有效核数',
+    afterDisableEffectiveCores: '停用后有效核数',
+    effectiveCoresBefore: '停用前有效核数',
+    effectiveCoresAfter: '停用后有效核数',
+    effectiveCores: '有效核数变化',
+    losesBigServerQualification: '影响 ≥10 核大服资格',
+    orphanedLeafRanks: '暂停编排的子叶核',
+    orphanedLeaves: '孤立子叶核',
+    totalPeers: '已登记友邻/上联总数',
+    connectedPeers: '已连友邻数',
+    enabledPeers: '活跃直连节点',
+    peerRoleCount: '1v1 友邻数',
+    upstreamRoleCount: '上联多核大服数',
+    upstreams: '上联大核数',
+    upstreamCount: '上联大核数',
+    peers: '直连友邻数',
+    reachableRoutes: '受影响跨服路由',
+    routesCount: '可达路由数',
+    clusterMode: '当前集群模式',
+    trackedServers: '评分墙追踪服务器',
+    blacklistEntries: '活跃黑名单条目',
+    activeBlacklists: '活跃黑名单条目',
+    activeRules: '活跃规则数',
+    affectedShards: '受影响分片'
+  };
+
+  function collectImpactMetrics(d) {
+    const items = [];
+    const seen = new Set();
+    const pushItem = (k, val) => {
+      if (val === undefined || val === null || seen.has(k)) return;
+      seen.add(k);
+      const label = METRIC_LABELS[k] || k;
+      if (typeof val === 'boolean') {
+        items.push({ label, value: val ? '⚠️ 是' : '否' });
+      } else if (typeof val === 'object' && !Array.isArray(val) && ('before' in val || 'after' in val)) {
+        items.push({ label, value: `${val.before ?? '—'} → ${val.after ?? '—'}` });
+      } else if (Array.isArray(val)) {
+        if (k === 'orphanedLeafRanks' && val.length) {
+          const preview = val.slice(0, 6).map(r => '#' + r).join(', ') + (val.length > 6 ? '…' : '');
+          items.push({ label, value: `${val.length} 个 (${preview})` });
+        } else {
+          items.push({ label, value: String(val.length) });
+        }
+      } else if (typeof val !== 'object') {
+        items.push({ label, value: String(val) });
+      }
+    };
+
+    const src = (d.metrics && typeof d.metrics === 'object') ? d.metrics
+      : (d.impact && typeof d.impact === 'object' ? d.impact
+      : (d.details && typeof d.details === 'object' ? d.details : {}));
+
+    // Special pair formatting for effectiveCores before -> after
+    const beforeCores = src.currentEffectiveCores ?? src.effectiveCoresBefore ?? d.currentEffectiveCores ?? d.effectiveCoresBefore;
+    const afterCores = src.afterDisableEffectiveCores ?? src.effectiveCoresAfter ?? d.afterDisableEffectiveCores ?? d.effectiveCoresAfter;
+    if (beforeCores !== undefined || afterCores !== undefined) {
+      ['currentEffectiveCores', 'afterDisableEffectiveCores', 'effectiveCoresBefore', 'effectiveCoresAfter'].forEach(k => seen.add(k));
+      items.push({ label: '有效核数变化', value: `${beforeCores ?? '—'} 核 → ${afterCores ?? '—'} 核` });
+    }
+
+    for (const [k, v] of Object.entries(src)) {
+      if (['severity', 'warnings', 'ok', 'id', 'modId', 'name', 'reassurance', 'snapshotPreserved', 'preservesSnapshot', 'canDisable'].includes(k)) continue;
+      pushItem(k, v);
+    }
+    for (const k of Object.keys(METRIC_LABELS)) {
+      if (d[k] !== undefined) pushItem(k, d[k]);
+    }
+    return items;
+  }
+
+  async function startLevel1Disable(modId) {
+    const mod = LAST_MODS && LAST_MODS.list.find(m => m.id === modId);
+    try {
+      const impact = await adminFetch('/admin/mods/impact', {
+        method: 'POST',
+        body: JSON.stringify({ id: modId })
+      });
+      PENDING_IMPACT_MOD = { id: modId, name: (mod && mod.name) || impact.name || modId };
+
+      const sev = String(impact.severity || (impact.impact && impact.impact.severity) || 'medium').toLowerCase();
+      const sevBadge = $('impactSeverityBadge');
+      if (sev === 'high' || sev === 'critical') {
+        sevBadge.textContent = `高影响 · ${sev.toUpperCase()}`;
+        sevBadge.className = 'pill danger';
+      } else if (sev === 'low') {
+        sevBadge.textContent = `低影响 · ${sev.toUpperCase()}`;
+        sevBadge.className = 'pill active';
+      } else {
+        sevBadge.textContent = `中影响 · ${sev.toUpperCase()}`;
+        sevBadge.className = 'pill warn';
+      }
+
+      $('impactModName').textContent = PENDING_IMPACT_MOD.name;
+      $('impactModId').textContent = modId;
+
+      const metrics = collectImpactMetrics(impact);
+      $('impactMetrics').innerHTML = metrics.length ? metrics.map(m =>
+        `<div class="impact-kv"><small>${esc(m.label)}</small><b>${esc(m.value)}</b></div>`
+      ).join('') : '<div class="impact-kv"><small>核验状态</small><b>无额外受影响指标</b></div>';
+
+      const warnings = Array.isArray(impact.warnings) ? impact.warnings
+        : (impact.impact && Array.isArray(impact.impact.warnings) ? impact.impact.warnings : []);
+      $('impactWarningsWrap').innerHTML = warnings.length
+        ? `<ul class="warn-list${sev === 'high' ? ' high' : ''}">${warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>`
+        : '<div class="muted" style="font-size:12.5px">无额外高危告警项。</div>';
+
+      $('impactModal').classList.add('open');
+    } catch (err) {
+      toast('影响核验失败：' + err.message, 'err');
+    }
+  }
+
+  async function confirmLevel1Disable() {
+    if (!PENDING_IMPACT_MOD) return;
+    const modId = PENDING_IMPACT_MOD.id;
+    const btn = $('btnConfirmDisable');
+    btn.disabled = true;
+    btn.textContent = '停用中...';
+    try {
+      await adminFetch('/admin/mods/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ id: modId, enabled: false, confirm: true })
+      });
+      closeImpactModal();
+      toast(`已软停用 ${modId}（AdminDO 快照已保留）`, 'ok');
+      await Promise.all([loadMods(), loadHealth(), loadTopology().catch(() => {}), loadClusterTab().catch(() => {})]);
+    } catch (err) {
+      toast('软停用失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '确认软停用';
+    }
+  }
+
+  function closeImpactModal() {
+    PENDING_IMPACT_MOD = null;
+    $('impactModal').classList.remove('open');
+  }
+
+  async function toggleModDirect(modId, enabled) {
+    try {
+      await adminFetch('/admin/mods/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ id: modId, enabled: !!enabled })
+      });
+      toast(`已${enabled ? '启用' : '停用'} Mod：${modId}`, 'ok');
+      await Promise.all([loadMods(), loadHealth(), loadTopology().catch(() => {}), loadClusterTab().catch(() => {})]);
+    } catch (err) {
+      toast(`操作 ${modId} 失败：` + err.message, 'err');
+    }
+  }
+
+  /* ── Mod JSON Config Modal ──────────────────────────── */
+  function openConfigModal(modId) {
+    const mod = LAST_MODS && LAST_MODS.list.find(m => m.id === modId);
+    PENDING_CONFIG_MOD_ID = modId;
+    $('configModIdBadge').textContent = modId;
+    $('configJsonInput').value = JSON.stringify((mod && mod.config) || {}, null, 2);
+    $('configJsonErr').style.display = 'none';
+    $('configModal').classList.add('open');
+  }
+
+  function closeConfigModal() {
+    PENDING_CONFIG_MOD_ID = null;
+    $('configModal').classList.remove('open');
+  }
+
+  async function saveModConfigJson() {
+    if (!PENDING_CONFIG_MOD_ID) return;
+    const raw = $('configJsonInput').value.trim() || '{}';
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('顶层必须是 JSON 对象 { ... }');
+      }
+    } catch (err) {
+      $('configJsonErr').textContent = 'JSON 格式错误：' + err.message;
+      $('configJsonErr').style.display = '';
+      return;
+    }
+    const modId = PENDING_CONFIG_MOD_ID;
+    try {
+      await adminFetch('/admin/mods/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ id: modId, config: parsed })
+      });
+      closeConfigModal();
+      toast(`已保存 ${modId} 配置`, 'ok');
+      await loadMods();
+    } catch (err) {
+      $('configJsonErr').textContent = '保存失败：' + err.message;
+      $('configJsonErr').style.display = '';
+    }
+  }
+
+  /* ── Remote Interface Mod Registration ──────────────── */
+  async function saveRemoteMod() {
+    const id = $('rmId').value.trim();
+    const name = $('rmName').value.trim();
+    const endpoint = $('rmEndpoint').value.trim();
+    const secret = $('rmSecret').value.trim();
+    const trustLevel = $('rmTrust').value;
+    const description = $('rmDesc').value.trim();
+    if (!id || !endpoint) {
+      return toast('请填写 Mod ID 与远程接口地址 endpoint', 'err');
+    }
+    try {
+      await adminFetch('/admin/mods/remote', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'upsert', id, name: name || id, endpoint, secret, trustLevel, description })
+      });
+      toast(`远程接口 Mod「${id}」已注册（默认停用，可在 Level 2 列表中启用）`, 'ok');
+      $('rmSecret').value = '';
+      $('remoteModForm').classList.remove('open');
+      await Promise.all([loadMods(), loadHealth()]);
+    } catch (err) {
+      toast('注册远程 Mod 失败：' + err.message, 'err');
+    }
+  }
+
+  async function removeRemoteMod(id) {
+    try {
+      await adminFetch('/admin/mods/remote', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'remove', id })
+      });
+      toast(`已删除远程接口 Mod：${id}`, 'ok');
+      await Promise.all([loadMods(), loadHealth()]);
+    } catch (err) {
+      toast('删除远程 Mod 失败：' + err.message, 'err');
+    }
+  }
+
+  /* ── TAB 4: Server Cluster (1v1 Peers & Multi-Upstream) ─ */
+  async function loadClusterTab() {
+    try {
+      const [peersRes, routesRes] = await Promise.all([
+        rawFetchJson('/federation/peers', { method: 'GET' }, true),
+        rawFetchJson('/federation/routes', { method: 'GET' }, true)
+      ]);
+
+      const modOff = isModSoftDisabled('server-cluster')
+        || (peersRes.body && (peersRes.body.modEnabled === false || peersRes.body.clusterMode === 'disabled'))
+        || peersRes.status === 404 || peersRes.status === 403;
+
+      $('clusterDisabledBanner').style.display = modOff ? '' : 'none';
+
+      if (!peersRes.ok) {
+        if (modOff) {
+          renderClusterDisabled();
+          return;
+        }
+        throw new Error((peersRes.body && peersRes.body.error) || ('HTTP ' + peersRes.status));
+      }
+
+      LAST_FED_PEERS = peersRes.body || {};
+      LAST_FED_ROUTES = routesRes.ok ? (routesRes.body || {}) : { routes: [] };
+      renderClusterTab(LAST_FED_PEERS, LAST_FED_ROUTES);
+    } catch (err) {
+      $('clPeersBody').innerHTML = `<tr><td colspan="7" class="muted">集群状态加载失败：${esc(err.message)}</td></tr>`;
+    }
+  }
+
+  function renderClusterDisabled() {
+    const mm = clusterModeMeta('disabled');
+    $('clStatMode').innerHTML = `<span class="pill ${mm.cls}">${esc(mm.short)}</span>`;
+    $('clStatModeSub').textContent = mm.desc;
+    $('hdrClusterMode').textContent = `集群: ${mm.short}`;
+    $('hdrClusterMode').className = `pill ${mm.cls}`;
+    $('tcCluster').textContent = mm.short;
+    $('clPeersBody').innerHTML = '<tr><td colspan="7" class="muted">server-cluster 当前已软停用（AdminDO 快照已保留，前往 Mods 装卸台重新启用即可恢复）</td></tr>';
+    $('clRoutesBody').innerHTML = '<tr><td colspan="6" class="muted">server-cluster 当前已软停用</td></tr>';
+  }
+
+  function handshakeBadgeHtml(p) {
+    const raw = String(p.handshakeState || p.handshakeStatus || (p.handshake && p.handshake.status) || 'manual').toLowerCase();
+    if (['confirmed', 'accepted', 'established', 'verified', 'mutual'].includes(raw)) {
+      return '<span class="pill active">✅ 已互认</span>';
+    }
+    if (raw.includes('pending') || ['requested', 'outbound', 'inbound', 'waiting'].includes(raw)) {
+      return `<span class="pill warn">⏳ 待确认 (${esc(raw)})</span>`;
+    }
+    if (['rejected', 'denied', 'failed', 'expired'].includes(raw)) {
+      return `<span class="pill danger">⛔ ${esc(raw)}</span>`;
+    }
+    return '<span class="pill muted">🔧 手动直连</span>';
+  }
+
+  function roleBadgeHtml(role) {
+    const r = String(role || 'peer').toLowerCase();
+    if (r === 'upstream') return '<span class="pill indigo">🛰️ upstream · 上联大核</span>';
+    return '<span class="pill active">🤝 peer · 1v1 友邻</span>';
+  }
+
+  function renderClusterTab(peersData, routesData) {
+    const peers = Array.isArray(peersData.peers) ? peersData.peers : [];
+    const routes = Array.isArray(routesData.routes) ? routesData.routes : [];
+    const stats = peersData.stats || routesData.stats || {};
+
+    const mode = inferClusterMode(peersData, LAST_HEALTH);
+    const mm = clusterModeMeta(mode);
+    $('clStatMode').innerHTML = `<span class="pill ${mm.cls}">${esc(mm.text)}</span>`;
+    $('clStatModeSub').textContent = mm.desc;
+    $('hdrClusterMode').textContent = `集群: ${mm.short}`;
+    $('hdrClusterMode').className = `pill ${mm.cls}`;
+    $('tcCluster').textContent = mm.short;
+
+    const peerItems = peers.filter(p => String(p.role || 'peer').toLowerCase() !== 'upstream');
+    const upstreamItems = peers.filter(p => String(p.role || 'peer').toLowerCase() === 'upstream');
+    const enabledPeerCount = peerItems.filter(p => p.enabled !== false).length;
+    const enabledUpstreamCount = upstreamItems.filter(p => p.enabled !== false).length;
+
+    $('clStatPeers').textContent = `${enabledPeerCount} / ${peerItems.length}`;
+    $('clStatUpstreams').textContent = `${enabledUpstreamCount} / ${upstreamItems.length}`;
+    $('clStatReachable').textContent = String(routesData.reachableCount ?? peersData.reachableCount ?? routes.length);
+    const vfDrops = Number(stats.droppedValleyFree ?? stats.valleyFreeBlocked ?? stats.valleyFreeDrops ?? stats.blockedValleyFree ?? 0) || 0;
+    $('clStatValleyFree').textContent = String(vfDrops);
+
+    $('clPeersBadge').textContent = `${peers.length} 个直连节点`;
+
+    const peerRoleMap = {};
+    for (const p of peers) peerRoleMap[p.peerId] = String(p.role || 'peer').toLowerCase();
+
+    $('clPeersBody').innerHTML = peers.length ? peers.map(p => {
+      const enabled = p.enabled !== false;
+      const role = String(p.role || 'peer').toLowerCase();
+      return `<tr>
+        <td>
+          <strong class="mono">${esc(p.peerId)}</strong>
+          ${p.label && p.label !== p.peerId ? `<div class="muted" style="font-size:11.5px">${esc(p.label)}</div>` : ''}
+        </td>
+        <td>${roleBadgeHtml(role)}</td>
+        <td>${handshakeBadgeHtml(p)}</td>
+        <td class="mono" style="font-size:11.5px">${esc(p.endpoint)}</td>
+        <td class="mono" style="font-size:11.5px">${esc(p.rx ?? 0)} / ${esc(p.tx ?? 0)} / <span style="color:${Number(p.errors) > 0 ? 'var(--danger)' : 'var(--muted)'}">${esc(p.errors ?? 0)}</span></td>
+        <td><span class="pill ${enabled ? 'active' : 'muted'}">${enabled ? '启用' : '停用'}</span></td>
+        <td>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <button class="sm" data-action="peer-toggle" data-peer-id="${esc(p.peerId)}" data-next="${enabled ? '0' : '1'}">${enabled ? '停用' : '启用'}</button>
+            <button class="sm danger-outline" data-action="peer-remove" data-peer-id="${esc(p.peerId)}">移除</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="7" class="muted">当前处于孤岛静默态，暂无直连友邻或上联大核；可在上方表单添加直连或发起 1v1 互认握手。</td></tr>';
+
+    $('clRoutesBody').innerHTML = routes.length ? routes.map(r => {
+      const srcRole = String(r.learnedFromRole || r.viaRole || r.sourceRole || r.nextHopRole || (r.viaUpstream ? 'upstream' : '') || peerRoleMap[r.nextHop] || 'peer').toLowerCase();
+      const altsRaw = r.backupNextHops || r.alternatives || r.alternateNextHops || r.secondaryNextHops || [];
+      const altsHtml = Array.isArray(altsRaw) && altsRaw.length
+        ? altsRaw.map(a => {
+            if (typeof a === 'string') return `<span class="pill indigo mono">${esc(a)}</span>`;
+            const hop = a.nextHop || a.peerId || '?';
+            const h = a.hops !== undefined ? `(${a.hops}跳)` : '';
+            return `<span class="pill indigo mono">${esc(hop)}${esc(h)}</span>`;
+          }).join(' ')
+        : '<span class="muted">—</span>';
+
+      const attrs = [];
+      if (r.direct || Number(r.hops) === 1) attrs.push('<span class="pill active">直连</span>');
+      if (Array.isArray(altsRaw) && altsRaw.length > 0) attrs.push('<span class="pill indigo">多上联冗余</span>');
+      if (r.valleyFreeProtected !== false && (srcRole === 'upstream' || r.viaUpstream)) attrs.push('<span class="pill sky">Valley-Free 受控</span>');
+      if (r.exportable === false || r.localOnly === true) attrs.push('<span class="pill warn">禁止转播</span>');
+      if (!attrs.length) attrs.push('<span class="pill muted">多跳转发</span>');
+
+      return `<tr>
+        <td><strong class="mono">${esc(r.targetNode)}</strong></td>
+        <td class="mono">${esc(r.nextHop)}</td>
+        <td class="mono">${esc(r.hops)} 跳</td>
+        <td>${roleBadgeHtml(srcRole)}</td>
+        <td>${altsHtml}</td>
+        <td><div style="display:flex;gap:4px;flex-wrap:wrap">${attrs.join('')}</div></td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="6" class="muted">暂无可达路由（连接友邻或上联大核后，点击「📡 同步距离矢量路由」）</td></tr>';
+  }
+
+  async function saveDirectPeer() {
+    const peerId = $('clPeerId').value.trim();
+    const endpoint = $('clEndpoint').value.trim();
+    const role = $('clRole').value;
+    const label = $('clLabel').value.trim();
+    if (!peerId || !endpoint) return toast('请填写对端节点 ID 与 http(s) 地址', 'err');
+    try {
+      await adminFetch('/federation/peers', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'upsert', peerId, endpoint, role, label: label || peerId })
+      });
+      toast(`已保存${role === 'upstream' ? '上联大核' : ' 1v1 友邻'}：${peerId}`, 'ok');
+      $('clActionHint').textContent = `已写入 ${peerId} (${role})`;
+      await Promise.all([loadClusterTab(), loadHealth()]);
+    } catch (err) {
+      toast('保存直连关系失败：' + err.message, 'err');
+    }
+  }
+
+  async function requestPeerHandshake() {
+    const peerId = $('clPeerId').value.trim();
+    const endpoint = $('clEndpoint').value.trim();
+    const role = $('clRole').value;
+    const label = $('clLabel').value.trim();
+    if (!peerId || !endpoint) return toast('发起握手前请填写对端节点 ID 与地址', 'err');
+    try {
+      const d = await adminFetch('/federation/handshake/request', {
+        method: 'POST',
+        body: JSON.stringify({ peerId, endpoint, role, label: label || peerId })
+      });
+      const st = d.status || d.handshakeState || (d.peer && d.peer.handshakeState) || 'requested';
+      toast(`已向 ${peerId} 发起 1v1 互认握手（状态：${st}）`, 'ok');
+      $('clActionHint').textContent = `握手响应：${peerId} → ${st}`;
+      await Promise.all([loadClusterTab(), loadHealth()]);
+    } catch (err) {
+      toast('发起 1v1 互认握手失败：' + err.message, 'err');
+    }
+  }
+
+  async function togglePeer(peerId, enabled) {
+    try {
+      await adminFetch('/federation/peers', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'toggle', peerId, enabled })
+      });
+      toast(`已${enabled ? '启用' : '停用'}节点 ${peerId}`, 'ok');
+      await Promise.all([loadClusterTab(), loadHealth()]);
+    } catch (err) {
+      toast('切换节点状态失败：' + err.message, 'err');
+    }
+  }
+
+  async function removePeer(peerId) {
+    try {
+      await adminFetch('/federation/peers', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'remove', peerId })
+      });
+      toast(`已移除节点 ${peerId}`, 'ok');
+      await Promise.all([loadClusterTab(), loadHealth()]);
+    } catch (err) {
+      toast('移除节点失败：' + err.message, 'err');
+    }
+  }
+
+  async function syncFederationRoutes() {
+    const btn = $('btnSyncRoutes');
+    btn.disabled = true;
+    try {
+      const d = await adminFetch('/federation/sync-routes', { method: 'POST', body: '{}' });
+      toast(`距离矢量同步完成：通知 ${d.notifiedPeers ?? 0} 个直连节点，当前可达 ${d.reachableCount ?? 0} 台服务器`, 'ok');
+      await loadClusterTab();
+    } catch (err) {
+      toast('同步距离矢量失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function lookupFederationRoute() {
+    const target = $('routeLookupTarget').value.trim();
+    const banner = $('clLookupBanner');
+    if (!target) {
+      banner.className = 'route-banner';
+      return;
+    }
+    try {
+      const d = await adminFetch('/federation/routes?target=' + encodeURIComponent(target));
+      const vfText = d.valleyFreeProtected === false
+        ? '⚠️ Valley-Free 未启用'
+        : '🛡️ Valley-Free 保护已生效（大核流量不穿小服）';
+      if (d.reachable) {
+        const alts = d.backupNextHops || d.alternatives || d.alternateNextHops || [];
+        const altStr = Array.isArray(alts) && alts.length
+          ? ` ｜ 备选下一跳：${alts.map(a => typeof a === 'string' ? a : `${a.nextHop || a.peerId}(${a.hops ?? '?'}跳)`).join(', ')}`
+          : '';
+        banner.className = 'route-banner show ok';
+        banner.textContent = `✅ 可达目标「${d.targetNode || target}」｜ 下一跳：${d.nextHop} ｜ 跳数：${d.hops}${altStr} ｜ ${vfText}`;
+      } else {
+        banner.className = 'route-banner show err';
+        banner.textContent = `⛔ 目标「${d.targetNode || target}」当前不可达（无有效距离矢量路径）｜ ${vfText}`;
+      }
+    } catch (err) {
+      banner.className = 'route-banner show err';
+      banner.textContent = `查询路由失败：${err.message}`;
+    }
+  }
+
+  /* ── Event Wiring (Zero Inline Untrusted Handlers) ──── */
+  function bindEvents() {
+    // Top bar
+    $('btnConnect').addEventListener('click', refreshAll);
+    $('rememberToken').addEventListener('change', syncSessionTokenStorage);
+    $('adminToken').addEventListener('input', () => {
+      if ($('rememberToken').checked) syncSessionTokenStorage();
+    });
+    $('adminToken').addEventListener('keydown', e => { if (e.key === 'Enter') refreshAll(); });
+    $('apiUrl').addEventListener('keydown', e => { if (e.key === 'Enter') refreshAll(); });
+    $('btnFocusToken').addEventListener('click', () => $('adminToken').focus());
+
+    // Tabs
+    $('tabsBar').addEventListener('click', e => {
+      const btn = e.target.closest('.tab-btn');
+      if (!btn || !btn.dataset.tab) return;
+      switchTab(btn.dataset.tab, true);
+    });
+
+    // Tab 1: Shards
+    $('btnJoinShard').addEventListener('click', joinNextRank);
+    $('lockBtn').addEventListener('click', toggleLock);
+    $('btnApplyQuota').addEventListener('click', applyQuota);
+    $('seedBtn').addEventListener('click', () => seedLabUsers(10));
+    $('shardGrid').addEventListener('click', e => {
+      const actBtn = e.target.closest('[data-action]');
+      if (actBtn) {
+        e.stopPropagation();
+        const rank = Number(actBtn.dataset.rank);
+        if (actBtn.dataset.action === 'seal-shard') sealRank(rank);
+        else if (actBtn.dataset.action === 'view-shard') loadRankMembers(rank);
+        return;
+      }
+      const card = e.target.closest('[data-shard-card]');
+      if (card) loadRankMembers(Number(card.dataset.shardCard));
+    });
+
+    // Tab 2: Topology
+    $('btnJumpModsFromTopo').addEventListener('click', () => {
+      switchTab('mods', true);
+      $('modsLevel1Section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    $('btnProbeTopo').addEventListener('click', probeAndSyncTopology);
+    $('btnRefreshTopo').addEventListener('click', loadTopology);
+    ['polTreeFirst', 'polStrict', 'polNoShortcut', 'polInternal'].forEach(id => {
+      $(id).addEventListener('change', saveTopologyPolicy);
+    });
+    $('btnPreviewRoute').addEventListener('click', previewTopologyRoute);
+    $('btnClearRoute').addEventListener('click', clearRouteHighlight);
+    $('btnSaveTopoNode').addEventListener('click', saveTopoNode);
+    $('btnRemoveTopoNode').addEventListener('click', removeTopoNode);
+    $('btnSaveTopoEdge').addEventListener('click', saveTopoEdge);
+    $('btnRemoveTopoEdge').addEventListener('click', removeTopoEdge);
+    $('topoSvg').addEventListener('click', e => {
+      const g = e.target.closest('[data-topo-rank]');
+      if (g) fillNodeForm(Number(g.dataset.topoRank));
+    });
+
+    // Tab 3: Mods
+    $('btnReloadMods').addEventListener('click', reloadModsFast);
+    $('btnToggleRemoteForm').addEventListener('click', () => $('remoteModForm').classList.toggle('open'));
+    $('btnCloseRemoteForm').addEventListener('click', () => $('remoteModForm').classList.remove('open'));
+    $('btnResetRemoteForm').addEventListener('click', () => {
+      ['rmId', 'rmName', 'rmEndpoint', 'rmSecret', 'rmDesc'].forEach(id => { $(id).value = ''; });
+      $('rmTrust').value = 'green';
+    });
+    $('btnSaveRemoteMod').addEventListener('click', saveRemoteMod);
+
+    $('l2FilterBar').addEventListener('click', e => {
+      const btn = e.target.closest('.filter-pill');
+      if (!btn || !btn.dataset.filter) return;
+      L2_FILTER = btn.dataset.filter;
+      $('l2FilterBar').querySelectorAll('.filter-pill').forEach(p => p.classList.toggle('active', p === btn));
+      if (LAST_MODS) renderModsWorkbench(LAST_MODS);
+    });
+
+    $('pane-mods').addEventListener('click', e => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const modId = btn.dataset.modId;
+      if (!modId) return;
+      if (action === 'l1-disable') startLevel1Disable(modId);
+      else if (action === 'l1-enable') toggleModDirect(modId, true);
+      else if (action === 'l2-toggle') toggleModDirect(modId, btn.dataset.next === '1');
+      else if (action === 'mod-config') openConfigModal(modId);
+      else if (action === 'remote-remove') removeRemoteMod(modId);
+    });
+
+    // Tab 4: Cluster
+    $('btnJumpModsFromCluster').addEventListener('click', () => {
+      switchTab('mods', true);
+      $('modsLevel1Section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    $('btnSyncRoutes').addEventListener('click', syncFederationRoutes);
+    $('btnRefreshCluster').addEventListener('click', loadClusterTab);
+    $('btnSavePeer').addEventListener('click', saveDirectPeer);
+    $('btnRequestHandshake').addEventListener('click', requestPeerHandshake);
+    $('btnLookupRoute').addEventListener('click', lookupFederationRoute);
+    $('routeLookupTarget').addEventListener('keydown', e => { if (e.key === 'Enter') lookupFederationRoute(); });
+    $('btnClearLookup').addEventListener('click', () => {
+      $('routeLookupTarget').value = '';
+      $('clLookupBanner').className = 'route-banner';
+    });
+    $('clPeersBody').addEventListener('click', e => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const peerId = btn.dataset.peerId;
+      if (!peerId) return;
+      if (btn.dataset.action === 'peer-toggle') togglePeer(peerId, btn.dataset.next === '1');
+      else if (btn.dataset.action === 'peer-remove') removePeer(peerId);
+    });
+
+    // Modals
+    $('btnCancelImpact').addEventListener('click', closeImpactModal);
+    $('btnConfirmDisable').addEventListener('click', confirmLevel1Disable);
+    $('impactModal').addEventListener('click', e => { if (e.target === $('impactModal')) closeImpactModal(); });
+
+    $('btnCancelConfig').addEventListener('click', closeConfigModal);
+    $('btnSaveConfig').addEventListener('click', saveModConfigJson);
+    $('configModal').addEventListener('click', e => { if (e.target === $('configModal')) closeConfigModal(); });
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        closeImpactModal();
+        closeConfigModal();
+      }
+    });
+  }
+
+  /* ── Boot ───────────────────────────────────────────── */
+  bindEvents();
+  const hasSavedToken = restoreSessionState();
+  if (hasSavedToken) {
+    refreshAll();
+  } else {
+    loadHealth();
+  }
+})();
 </script>
 </body>
 </html>

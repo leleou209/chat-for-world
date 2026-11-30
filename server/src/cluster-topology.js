@@ -1,11 +1,11 @@
-// chat for world · 集群服务器可调图拓扑与严格逻辑树优先算路引擎（Build 172）
+// chat for world · 多核服务器（集群大服）可调图拓扑、同级隔离与严格逻辑树优先算路引擎
 //
-// 核心原则：
-// 1. 集群服务器由 1 个中心控制面 + N 个核（本地分片或远程 CFW_ROLE=worker 子服务器）组成；
+// 核心原则（严格区分「多核服务器（集群大服）」与外部「服务器集群」）：
+// 1. 多核服务器由单一运营者的 1 个 Center 控制面 + N 个内部子核（root / hub / leaf）组成，内部不存在「友邻（peer）」；
 // 2. 支持固定数个核共同担当区域关键骨干核（root / hub），地区小核（leaf）就近挂载在区域骨干核下；
-// 3. 【硬铁律 · 逻辑分支树优先服从】：
-//    只要存在逻辑分支树（parentRank 树边 + 骨干核间显式边），集群内部转发一律优先严格遵循树逻辑——
-//    即便两个小核物理紧挨、延迟极低，只要拓扑上分属不同关键核，也必须遵命走关键核路径，绝不私自抄近道；
+// 3. 【硬铁律 · 同级子核互不直连 & 逻辑分支树优先服从】：
+//    子核之间仅有父子与同级关系，同级子核绝不私自直连（allowLeafShortcut: false，杜绝内容串流）；
+//    只要存在逻辑分支树（parentRank 树边 + 骨干核间显式边），跨核转发一律通过主干共用高速路（Root/Hub）严格遵循树逻辑；
 // 4. 双链路调度：每个核支持 publicEndpoint（用户就近公网入口）与 internalEndpoint（阿里云内网/BGP 高速专线），
 //    跨核转发默认优先走 internalEndpoint，失败时自动降级到同一跳的 publicEndpoint（绝不破坏拓扑跳序）。
 
@@ -607,5 +607,120 @@ export function summarizeClusterCapacity(topology, localDeclaredCores = 1) {
     qualificationBasis: (Number(localDeclaredCores) || 1) >= 10
       ? (managedCores >= 10 ? 'dual-qualified' : 'vertical-high-throughput')
       : (managedCores >= 10 ? 'horizontal-cluster-cores' : 'below-threshold')
+  };
+}
+
+/**
+ * 校验多核服务器内部「同级子核互不直连」铁律：
+ * 检查 topology.nodes 与 topology.edges 在当前 policy 下的合规性；
+ * 当 allowLeafShortcut === false 时，标记所有启用的非 override leaf↔leaf 边（算路引擎会自动屏蔽之）。
+ */
+export function validateNoSiblingInterconnect(topology) {
+  const nodes = (topology && topology.nodes) || {};
+  const edges = Array.isArray(topology && topology.edges) ? topology.edges : [];
+  const policy = normalizePolicy(topology && topology.policy);
+  const allowLeafShortcut = !!policy.allowLeafShortcut;
+  const directLeafEdges = [];
+  const violations = [];
+
+  for (const edge of edges) {
+    if (!edge || edge.enabled === false) continue;
+    const from = Number(edge.from);
+    const to = Number(edge.to);
+    const nu = nodes[String(from)];
+    const nv = nodes[String(to)];
+    if (!nu || !nv) continue;
+    if (nu.tier === 'leaf' && nv.tier === 'leaf') {
+      const kind = String(edge.kind || 'backbone');
+      directLeafEdges.push({ from, to, kind });
+      if (!allowLeafShortcut && kind !== 'override') {
+        violations.push(
+          `检测到启用的同级叶核直连边 #${from}↔#${to}（${kind}），当前策略 allowLeafShortcut=false 已由算路引擎强制屏蔽，跨核流量将走主干共用高速路`
+        );
+      }
+    }
+  }
+
+  if (allowLeafShortcut) {
+    violations.push('当前策略 allowLeafShortcut=true 允许同级叶核直连，存在同级子核内容串流风险，建议保持 false');
+  }
+
+  return {
+    ok: !allowLeafShortcut && violations.length === 0,
+    allowLeafShortcut,
+    directLeafEdges,
+    violations
+  };
+}
+
+/**
+ * Level 1 受保护系统件 `cluster-topology` 软停用前的干跑影响分析（Dry-Run Impact Engine）。
+ * 停用仅暂停跨核骨干共用高速路转发，完整保留 AdminDO 中的拓扑图谱与挂载快照，随时可一键恢复。
+ */
+export function computeTopologyDisableImpact(topology, localDeclaredCores = 1) {
+  const nodesMap = (topology && topology.nodes) || {};
+  const nodesList = Object.values(nodesMap).filter(Boolean);
+  const edgesList = Array.isArray(topology && topology.edges) ? topology.edges : [];
+
+  let localNodes = 0;
+  let remoteNodes = 0;
+  let remoteHealthy = 0;
+  let treeEdges = 0;
+  const orphanedLeafRanks = [];
+
+  for (const n of nodesList) {
+    if (n.kind === 'remote') {
+      remoteNodes++;
+      if (!n.health || n.health.ok !== false) remoteHealthy++;
+    } else {
+      localNodes++;
+    }
+    if (Number.isInteger(Number(n.parentRank)) && Number(n.parentRank) >= 1) {
+      treeEdges++;
+    }
+    if (n.kind === 'remote' || n.tier !== 'root') {
+      if (Number.isInteger(Number(n.rank))) orphanedLeafRanks.push(Number(n.rank));
+    }
+  }
+  orphanedLeafRanks.sort((a, b) => a - b);
+
+  const totalNodes = nodesList.length;
+  const backboneEdges = edgesList.filter(e => e && e.enabled !== false).length;
+  const cap = summarizeClusterCapacity(topology, localDeclaredCores);
+  const currentEffectiveCores = cap.effectiveCores;
+  const afterDisableEffectiveCores = Number(localDeclaredCores) || 1;
+  const losesBigServerQualification = currentEffectiveCores >= 10 && afterDisableEffectiveCores < 10;
+
+  const warnings = [];
+  if (remoteNodes > 0) {
+    warnings.push(`停用后将暂停 ${remoteNodes} 个远程子核（其中健康 ${remoteHealthy} 个）的跨核骨干共用高速路转发`);
+  } else if (orphanedLeafRanks.length > 0) {
+    warnings.push(`停用后将暂停 ${orphanedLeafRanks.length} 个非主干子核的跨核拓扑编排，仅保留本机直连分片`);
+  }
+  warnings.push(
+    `拓扑图谱与节点挂载快照（${totalNodes} 节点 / ${treeEdges} 条树边 / ${backboneEdges} 条骨干边）将保留在 AdminDO，重新启用后立即恢复`
+  );
+  if (losesBigServerQualification) {
+    warnings.push(
+      `警告：有效核数将从 ${currentEffectiveCores} 核降至 ${afterDisableEffectiveCores} 核，可能丧失 ≥10 核大服评分墙资格！`
+    );
+  }
+
+  return {
+    severity: (remoteNodes > 0 || losesBigServerQualification) ? 'high' : 'medium',
+    preservesSnapshot: true,
+    metrics: {
+      totalNodes,
+      localNodes,
+      remoteNodes,
+      remoteHealthy,
+      treeEdges,
+      backboneEdges,
+      orphanedLeafRanks,
+      currentEffectiveCores,
+      afterDisableEffectiveCores,
+      losesBigServerQualification
+    },
+    warnings
   };
 }

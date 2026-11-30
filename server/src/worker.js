@@ -8,16 +8,25 @@ import {
   validateCredentialCode, checkAuthCooldown, recordAuthFailure, clearAuthFailures,
   verifySessionToken, extractSessionToken, timingSafeEqualStr
 } from './auth.js';
-import { hasModule, nodeCapabilities } from './modules.js';
-import { handleFederation, listFederationPeers, upsertFederationPeer, expelFederationPeer } from './federation.js';
+import { hasModule, nodeCapabilities, isSystemModEnabled } from './modules.js';
+import {
+  handleFederation,
+  listFederationPeers,
+  upsertFederationPeer,
+  expelFederationPeer,
+  getServerClusterDisableImpact,
+  getHealthClusterSummary
+} from './federation.js';
 import { handleTrustWall, runScheduledTrustProbes } from './trust-wall.js';
 import {
   handleAdminTopology,
   handleClusterInternal,
   maybeForwardClusterDelivery,
-  getHealthTopologySummary
+  getHealthTopologySummary,
+  getTopologyDisableImpact
 } from './cluster-runtime.js';
 import { handlePlugins, getPublicPluginsManifest } from './plugin-host.js';
+import { CONSOLE_HTML } from './console-html.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -1648,21 +1657,41 @@ export default {
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from,x-cluster-token,x-cfw-region',
+        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from,x-cluster-token,x-federation-token,x-cfw-region',
         'access-control-expose-headers': 'retry-after,x-cfw-cluster-path'
       }
     });
 
-    // 节点能力自报：声明角色（center/worker）、外挂块、功能插件与集群可调图拓扑容量摘要（向后兼容老客户端）。
+    // 中心服务器内置 Web 控制台（仅 center 节点开放；CFW_ROLE=worker 纯运作器严格返回 404）
+    if ((path === '/console' || path === '/console/') && request.method === 'GET') {
+      if (!hasModule(env, 'center')) {
+        return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+      }
+      return new Response(CONSOLE_HTML, {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'x-frame-options': 'DENY',
+          'referrer-policy': 'no-referrer',
+          'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src *"
+        }
+      });
+    }
+
+    // 节点能力自报：声明角色（center/worker）、外挂块、三级 Mod 清单、多核拓扑与服务器集群摘要（向后兼容老客户端）。
     if (path === '/health' && request.method === 'GET') {
       const caps = nodeCapabilities(env);
       caps.capabilities = {
         ...(caps.capabilities && typeof caps.capabilities === 'object' ? caps.capabilities : {}),
-        muxWs: Boolean(env && env.NODE_MUX_SUPPORTED === '1')
+        muxWs: Boolean(env && env.NODE_MUX_SUPPORTED === '1'),
+        console: hasModule(env, 'center')
       };
-      const [topoSummary, pluginManifest] = await Promise.all([
+      const [topoSummary, pluginManifest, clusterSummary] = await Promise.all([
         getHealthTopologySummary(env).catch(() => null),
-        getPublicPluginsManifest(env).catch(() => null)
+        getPublicPluginsManifest(env).catch(() => null),
+        hasModule(env, 'federation') ? getHealthClusterSummary(env).catch(() => null) : Promise.resolve(null)
       ]);
       if (topoSummary) {
         caps.topology = topoSummary;
@@ -1670,27 +1699,43 @@ export default {
           caps.effectiveCores = topoSummary.effectiveCores;
         }
       }
+      if (clusterSummary) {
+        caps.cluster = clusterSummary;
+      }
       if (pluginManifest && pluginManifest.ok) {
         caps.platform = pluginManifest.platform;
         caps.plugins = pluginManifest.enabledIds;
         caps.yellowPlugins = pluginManifest.yellowPlugins;
         caps.adapters = pluginManifest.adapters;
+        caps.activeCustomMods = pluginManifest.activeCustomMods || [];
+        caps.disabledSystemMods = pluginManifest.disabledSystemMods || [];
         caps.modules = [...new Set([...(caps.modules || []), ...(pluginManifest.enabledIds || [])])];
       }
       return json(caps, 200);
     }
 
-    // 统一双底座功能插件入口（/plugins/* 业务件 + /admin/plugins* 中心热开关）
-    if (path.startsWith('/plugins/') || path === '/admin/plugins' || path.startsWith('/admin/plugins/')) {
+    // 统一双底座三级 Mod 与功能插件入口（/plugins/* 业务件 + /admin/plugins* + /admin/mods* 中心热装卸台）
+    if (
+      path.startsWith('/plugins/')
+      || path === '/admin/plugins'
+      || path.startsWith('/admin/plugins/')
+      || path === '/admin/mods'
+      || path.startsWith('/admin/mods/')
+    ) {
       return await handlePlugins(request, env, {
         requireSessionAuth,
         requireExternalAdmin,
         recordAdminAudit,
-        handleRelayIce
+        handleRelayIce,
+        computeSystemModImpact: async (modId, envRef) => {
+          if (modId === 'cluster-topology') return await getTopologyDisableImpact(envRef);
+          if (modId === 'server-cluster') return await getServerClusterDisableImpact(envRef);
+          return null;
+        }
       });
     }
 
-    // 集群内部控制与跨核严格树转发入口（Center 与纯 Worker 运作器均支持，严格 x-cluster-token 鉴权）
+    // 多核服务器内部控制与跨核骨干共用高速路入口（Center 与纯 Worker 运作器均支持，严格 x-cluster-token 鉴权）
     if (path.startsWith('/cluster/')) {
       return await handleClusterInternal(request, env);
     }
@@ -1700,13 +1745,16 @@ export default {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
 
-    // 集群服务器可调图拓扑管理面（仅 center 节点开放）
+    // 多核服务器可调图拓扑管理面（仅 center 节点开放）
     if (path === '/admin/topology' || path.startsWith('/admin/topology/')) {
       return await handleAdminTopology(request, env, { requireExternalAdmin, recordAdminAudit });
     }
 
-    // 外挂块：trust-wall（>=10核大服联合制评分墙、普通用户预警降档、高危全网广播与30天黑名单、逐服复核转绿）
+    // Level 1 系统件：trust-wall（>=10核大服联合制评分墙、普通用户预警降档、高危全网广播与30天黑名单、逐服复核转绿）
     if (path.startsWith('/trust/') || path.startsWith('/admin/trust/') || path === '/federation/trust-sync') {
+      if (hasModule(env, 'trust-wall') && !(await isSystemModEnabled(env, 'trust-wall'))) {
+        return json({ ok: false, error: 'trust-wall-mod-disabled', snapshotPreserved: true }, 503);
+      }
       return await handleTrustWall(request, env, {
         requireExternalAdmin,
         requireSessionAuth,
@@ -1716,7 +1764,8 @@ export default {
       });
     }
 
-    // 外挂块：federation（去中心化服务器集群 · 本地邻居交接与多跳转发）
+    // 底层核心能力 / Level 1 系统件：服务器集群（1v1 友邻直连、灰色地带距离矢量、多大核上联与 Valley-Free 转发）
+    // 严格隔离：多核服务器内部子核（CFW_ROLE=worker）彻底关闭 /federation/*（返回 404），友邻仅存在于服务器集群！
     if (path.startsWith('/federation/')) {
       if (!hasModule(env, 'federation')) {
         return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
@@ -2125,7 +2174,10 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    const task = runScheduledTrustProbes(env).catch(() => null);
+    const task = (async () => {
+      if (hasModule(env, 'trust-wall') && !(await isSystemModEnabled(env, 'trust-wall'))) return null;
+      return await runScheduledTrustProbes(env);
+    })().catch(() => null);
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
     else await task;
   }
