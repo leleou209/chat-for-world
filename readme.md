@@ -7,7 +7,7 @@
 > 本地优先、端到端加密、可热插拔 Mod 的隐私即时通讯与联邦微服务器体系（Linux Node 22+ / Cloudflare Workers · Windows / Android / 无痕 Web App）。
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
-[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg)](docs/ci.workflow.yml.example)
+[![CI](https://github.com/leleou209/chat-for-world/actions/workflows/ci.yml/badge.svg)](https://github.com/leleou209/chat-for-world/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933.svg)](server/node-server.mjs)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20DO-F38020.svg)](server/wrangler.toml.example)
 
