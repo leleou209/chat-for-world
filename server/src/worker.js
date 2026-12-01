@@ -27,6 +27,7 @@ import {
 } from './cluster-runtime.js';
 import {
   handlePlugins,
+  getEnabledPluginsState,
   getPublicPluginsManifest,
   evaluateRegistrationGates,
   finalizeRegistrationGates,
@@ -2006,6 +2007,32 @@ export default {
           'x-frame-options': 'DENY',
           'referrer-policy': 'no-referrer',
           'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src *"
+        }
+      });
+    }
+
+    // 无痕临时云 App 快捷入口别名（仅 center 节点且 web-app Mod 启用时开放；worker 或未启用严格返 404）
+    if ((path === '/app' || path === '/app/') && request.method === 'GET') {
+      if (!hasModule(env, 'center')) {
+        return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+      }
+      const pluginState = await getEnabledPluginsState(env);
+      if (!pluginState.enabled.includes('web-app')) {
+        return json({ ok: false, error: 'web-app mod is not enabled on this server' }, 404);
+      }
+      const appUrl = new URL(request.url);
+      appUrl.pathname = '/plugins/web-app/';
+      const delegated = new Request(appUrl.toString(), { method: 'GET', headers: request.headers });
+      return await handlePlugins(delegated, env, {
+        requireSessionAuth,
+        requireExternalAdmin,
+        recordAdminAudit,
+        handleRelayIce,
+        adminOps: createAdminOps(env),
+        computeSystemModImpact: async (modId, envRef) => {
+          if (modId === 'cluster-topology') return await getTopologyDisableImpact(envRef);
+          if (modId === 'server-cluster') return await getServerClusterDisableImpact(envRef);
+          return null;
         }
       });
     }

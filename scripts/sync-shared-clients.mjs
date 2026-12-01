@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sync shared/group-protocol.js & shared/mod-client.js -> client/renderer/js/ & mobile/
+// Sync shared client modules -> client/renderer/js/ & mobile/
 // Usage:
 //   node scripts/sync-shared-clients.mjs          # copy shared modules to Desktop & Mobile
 //   node scripts/sync-shared-clients.mjs --check  # exit non-zero if any synced copy drifts
@@ -11,9 +11,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const checkOnly = process.argv.includes('--check');
 
-const FILES = [
+const SHARED_FILES = [
   'group-protocol.js',
-  'mod-client.js'
+  'mod-client.js',
+  'invite-link.js',
+  'qr-svg.js',
+  'i18n.js'
 ];
 
 const TARGET_DIRS = [
@@ -28,7 +31,7 @@ function readNormalized(filePath) {
 const drifted = [];
 const synced = [];
 
-for (const fileName of FILES) {
+for (const fileName of SHARED_FILES) {
   const srcPath = path.join(rootDir, 'shared', fileName);
   if (!fs.existsSync(srcPath)) {
     console.error(`[sync-shared-clients] Missing source file: ${path.relative(rootDir, srcPath)}`);
@@ -61,7 +64,7 @@ if (checkOnly) {
     console.error('Run `node scripts/sync-shared-clients.mjs` to update.');
     process.exit(1);
   }
-  console.log(`[sync-shared-clients] OK: all ${FILES.length * TARGET_DIRS.length} synced client copies match shared/.`);
+  console.log(`[sync-shared-clients] OK: all ${SHARED_FILES.length * TARGET_DIRS.length} synced client copies match shared/.`);
   process.exit(0);
 }
 

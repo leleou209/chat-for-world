@@ -160,7 +160,7 @@ h1,h2,h3,.serif{font-family:var(--serif)}
 .chrome-control.close:hover{background:var(--danger-bg);color:var(--danger)}
 body:not(.app-ready) .chrome-tabs{display:none}
 body:not(.app-ready) .chrome-actions{margin-left:auto}
-body:not(.app-ready) #chromeAcctBtn,body:not(.app-ready) #chromeGlobalSettings{display:none}
+body:not(.app-ready) #chromeAcctBtn,body:not(.app-ready) #chromeGlobalSettings,body:not(.app-ready) .chrome-qr-btn{display:none}
 .btn-mini{white-space:nowrap;flex-shrink:0}
 .mbub.media-only{padding:3px !important;border-radius:16px !important;overflow:hidden}
 .mbub.media-only .msg-img{max-width:270px;max-height:260px;margin:0;border-radius:13px}
@@ -1251,3 +1251,104 @@ body[data-theme="deep"] .cj-email-badge.hash,body[data-theme="graphite"] .cj-ema
 }
 body[data-theme="deep"] .cj-email-verified,body[data-theme="graphite"] .cj-email-verified{color:#4ade80}
 @media (prefers-reduced-motion:reduce){.msg.msg-ledger-sync,.msg.msg-ledger-sync .mbub,.ledger-sync-pill{animation:none!important}}
+
+/* ===== Step-2 UX Upgrades: Burn Timer / Windowed Pagination / QR Share & Import / Bilingual ===== */
+.burn-timer-sel{
+  height:30px;padding:0 8px;border-radius:999px;font-family:inherit;font-size:11.5px;font-weight:600;
+  color:var(--muted);background:var(--card2);border:1px solid var(--line2);cursor:pointer;outline:none;
+  flex:none;transition:border-color var(--d1),background var(--d1),color var(--d1),box-shadow var(--d1);
+}
+.burn-timer-sel:hover{border-color:var(--accent);color:var(--ink)}
+.burn-timer-sel.active{
+  color:#b45309;background:rgba(245,158,11,.16);border-color:rgba(245,158,11,.62);
+  box-shadow:0 0 0 3px rgba(245,158,11,.18),0 2px 10px rgba(245,158,11,.22);
+}
+body[data-theme="deep"] .burn-timer-sel.active,body[data-theme="graphite"] .burn-timer-sel.active{
+  color:#fcd34d;background:rgba(245,158,11,.22);border-color:rgba(251,191,36,.58);
+  box-shadow:0 0 0 3px rgba(245,158,11,.20),0 2px 12px rgba(245,158,11,.25);
+}
+
+.msg-burn-badge{
+  display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:999px;
+  font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.4;
+  background:rgba(245,158,11,.16);color:#b45309;border:1px solid rgba(245,158,11,.36);
+  margin-right:4px;white-space:nowrap;
+}
+.msg.me .msg-burn-badge{
+  background:rgba(254,243,199,.22);color:#fef08a;border-color:rgba(253,224,71,.42);
+}
+body[data-theme="deep"] .msg.them .msg-burn-badge,body[data-theme="graphite"] .msg.them .msg-burn-badge{
+  color:#fbbf24;background:rgba(245,158,11,.2);border-color:rgba(251,191,36,.38);
+}
+
+.msg-burned{
+  display:inline-flex;align-items:center;gap:5px;font-style:italic;opacity:.68;font-size:13px;
+  letter-spacing:.15px;user-select:none;
+}
+
+.load-earlier-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  align-self:center;margin:4px auto 12px;padding:6px 16px;border-radius:999px;
+  font-size:12px;font-weight:600;color:var(--accent-ink);
+  background:var(--card);border:1px solid var(--line2);
+  box-shadow:0 3px 12px rgba(15,23,42,.08);
+  transition:background var(--d1),border-color var(--d1),transform var(--d1),box-shadow var(--d1);
+}
+.load-earlier-btn:hover{
+  background:var(--accent-dim);border-color:var(--accent);
+  transform:translateY(-1px);box-shadow:0 6px 16px rgba(15,23,42,.12);
+}
+.load-earlier-btn:active{transform:translateY(0)}
+
+.qr-dialog{max-height:90vh;overflow-y:auto}
+.qr-mode-tabs{display:flex;gap:6px;margin:10px 0 14px;padding:4px;border-radius:12px;background:var(--card2);border:1px solid var(--line)}
+.qr-mode-tab{
+  flex:1;padding:7px 8px;border-radius:9px;font-size:12px;font-weight:600;color:var(--muted);
+  transition:background var(--d1),color var(--d1),box-shadow var(--d1);text-align:center;white-space:nowrap;
+}
+.qr-mode-tab:hover{color:var(--ink)}
+.qr-mode-tab.sel{background:var(--card);color:var(--accent-ink);box-shadow:0 2px 8px rgba(15,23,42,.08)}
+
+.qr-stage{display:flex;flex-direction:column;align-items:center;gap:10px;margin:6px 0 14px}
+.qr-svg-box{
+  display:flex;align-items:center;justify-content:center;
+  min-width:244px;min-height:244px;padding:14px;border-radius:18px;
+  background:#ffffff;border:1px solid rgba(15,23,42,.08);
+  box-shadow:0 12px 32px rgba(15,23,42,.14),0 2px 6px rgba(15,23,42,.06);
+}
+.qr-svg-box svg{display:block;width:220px;height:220px;border-radius:6px}
+.qr-svg-box.empty{
+  background:var(--card2);color:var(--muted);font-size:12.5px;text-align:center;
+  padding:20px;box-shadow:none;border:1px dashed var(--line2);
+}
+.qr-share-meta{font-size:12px;color:var(--muted);text-align:center;line-height:1.55;max-width:380px}
+
+.qr-import-preview{
+  padding:11px 13px;border-radius:12px;font-size:12.5px;line-height:1.6;
+  background:var(--card2);border:1px solid var(--line2);
+}
+.qr-import-preview.valid{background:var(--accent-dim);border-color:rgba(36,129,204,.35);color:var(--ink)}
+.qr-import-preview.invalid{background:var(--danger-bg);border-color:var(--danger-line);color:var(--danger)}
+.qr-import-preview-title{font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:6px}
+.qr-import-preview-kv{font-size:11.5px;color:var(--muted);font-family:var(--mono);word-break:break-all}
+
+.lang-row{display:flex;gap:8px;margin-top:6px}
+.lang-btn{
+  flex:1;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:600;
+  background:var(--card2);color:var(--muted);border:1.5px solid var(--line);
+  transition:all var(--d1);
+}
+.lang-btn:hover{border-color:var(--accent);color:var(--ink)}
+.lang-btn.sel{background:var(--accent-dim);border-color:var(--accent);color:var(--accent-ink)}
+
+.acct-menu-quick{
+  display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px 10px 4px;
+}
+.acct-menu-quick-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  padding:7px 8px;border-radius:9px;font-size:11.5px;font-weight:600;
+  background:var(--card2);color:var(--ink);border:1px solid var(--line);
+  transition:background var(--d1),border-color var(--d1),color var(--d1);
+}
+.acct-menu-quick-btn:hover{background:var(--accent-dim);border-color:var(--accent);color:var(--accent-ink)}
+.acct-menu-quick-btn .ic{width:13px;height:13px}

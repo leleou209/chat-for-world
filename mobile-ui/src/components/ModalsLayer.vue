@@ -45,14 +45,45 @@
         <!-- 1. 统一设置中枢（严格三大权威域：云端服务器管理 / 本地数据与安全 / 外观与通用） -->
         <template v-if="modal.type === 'settings'">
           <div class="cfw-sheet-head">
-            <h3>设置中心</h3>
+            <h3>{{ i18nT('nav.settings') === 'Settings' ? 'Settings' : '设置中心' }}</h3>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+
+          <!-- 快捷入口：我的二维码名片 & 扫码 / 粘贴邀请链接 -->
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+            <button class="cfw-btn sm" style="padding:10px 8px" type="button" data-action="open-qr-share" @click="openQrShare('friend')">
+              <QrCode :size="15" /> {{ i18nT('qr.myCard') }}
+            </button>
+            <button class="cfw-btn primary sm" style="padding:10px 8px" type="button" data-action="open-qr-import" @click="openQrImport()">
+              <ScanLine :size="15" /> {{ i18nT('qr.scanOrPaste') }}
+            </button>
+          </div>
+
+          <!-- 界面语言 / Language 切换 -->
+          <div class="cfw-section-title" style="margin:2px 2px 6px">{{ i18nT('lang.label') }} / Language</div>
+          <div class="lang-seg" role="radiogroup" aria-label="界面语言">
+            <button
+              class="lang-seg-btn"
+              :class="{ active: uiLang === 'zh-CN' }"
+              type="button"
+              data-action="set-lang"
+              data-lang="zh-CN"
+              @click="setLang('zh-CN')"
+            >{{ i18nT('lang.zh') }}</button>
+            <button
+              class="lang-seg-btn"
+              :class="{ active: uiLang === 'en' }"
+              type="button"
+              data-action="set-lang"
+              data-lang="en"
+              @click="setLang('en')"
+            >{{ i18nT('lang.en') }}</button>
           </div>
 
           <template v-for="domain in settingsDomains" :key="domain.id">
             <!-- 域 1：云端服务器管理 -->
             <section v-if="domain.id === 'servers'" class="cfw-settings-domain">
-              <div class="cfw-section-title" style="margin:2px 2px 8px">{{ domain.title }}</div>
+              <div class="cfw-section-title" style="margin:2px 2px 8px">{{ uiLang === 'en' ? 'Cloud Servers' : domain.title }}</div>
               <div v-if="joinedServers.length" class="cfw-inset-list" style="margin-bottom:10px">
                 <div
                   v-for="s in joinedServers"
@@ -65,10 +96,10 @@
                     <div class="cfw-provider-name">
                       <span class="cfw-ellipsis">{{ s.cloudNick }}</span>
                       <span class="cfw-pill-tag" :class="{ neutral: !isCurServer(s.url) }">
-                        {{ isCurServer(s.url) ? '当前' : '已接入' }}
+                        {{ isCurServer(s.url) ? (uiLang === 'en' ? 'Active' : '当前') : (uiLang === 'en' ? 'Joined' : '已接入') }}
                       </span>
                     </div>
-                    <div class="cfw-provider-sub cfw-ellipsis">{{ srvLabel(s.url) }}{{ s.bootstrapped ? ' · 已自举' : '' }}</div>
+                    <div class="cfw-provider-sub cfw-ellipsis">{{ srvLabel(s.url) }}{{ s.bootstrapped ? (uiLang === 'en' ? ' · Discoverable' : ' · 公开可搜') : '' }}</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;flex:none">
                     <button
@@ -409,7 +440,7 @@
                   </span>
                 </div>
                 <div class="cfw-provider-sub cfw-ellipsis">
-                  {{ detailServer.code ? '路由号 ' + formatRoute(detailServer.code) : srvLabel(detailServer.url) }}
+                  {{ detailServer.code ? (i18nT('term.accountAddr') + ' ' + formatRoute(detailServer.code)) : srvLabel(detailServer.url) }}
                 </div>
               </div>
             </div>
@@ -436,8 +467,16 @@
             <button class="cfw-list-row" type="button" data-action="edit-server-provider" :data-server-url="detailServer.url" @click="editProviderBootstrap(detailServer.url)">
               <Radio :size="17" style="color:var(--tg-accent-ink);flex:none" />
               <div class="cfw-row-main">
-                <div class="cfw-row-title" style="font-size:14.5px">云端名片与公开自举</div>
-                <div class="cfw-row-sub" style="font-size:12px">{{ detailServer.bootstrapped ? '已公开自举 · 可改昵称与验证码' : '未公开自举 · 点击配置' }}</div>
+                <div class="cfw-row-title" style="font-size:14.5px">{{ uiLang === 'en' ? 'Publicly Discoverable Card' : '公开可搜名片' }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ detailServer.bootstrapped ? (uiLang === 'en' ? 'Discoverable · Edit nick & verification code' : '已公开可被搜索 · 可改昵称与验证码') : (uiLang === 'en' ? 'Private · Tap to enable' : '私密状态 · 点击公开名片') }}</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+            <button class="cfw-list-row" type="button" data-action="share-server-qr" @click="openQrShare('server', { server: detailServer.url })">
+              <QrCode :size="17" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">{{ i18nT('qr.shareServer') }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ uiLang === 'en' ? 'Generate QR & cfw://join link' : '生成二维码与一键加入链接' }}</div>
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
@@ -593,18 +632,23 @@
               <input id="apiInput" v-model="joinApiUrl" placeholder="https://..." inputmode="url" required @input="onJoinApiInput" />
             </div>
 
+            <!-- 来自 cfw://join 链接的预填服务器提示 -->
+            <div v-if="modal.payload?.prefillName" class="cfw-gate-notice info">
+              <strong>🔗 {{ uiLang === 'en' ? 'Server Invite Pre-filled' : '已从邀请链接自动填入服务器' }}：{{ modal.payload.prefillName }}</strong>
+            </div>
+
             <!-- 降半档提醒（黄色数据扩展 Mod） -->
             <div v-if="joinGates && joinGates.halfTierNotice && joinGates.halfTierNotice.hasYellowMods" class="cfw-gate-notice warn">
               <strong>⚠️ 降半档提醒 · 含云端存储/隐私边界扩展</strong>
               <p>{{ joinGates.halfTierNotice.message || ('该服务器启用了：' + (joinGates.halfTierNotice.yellowPlugins || []).join('、')) }}</p>
             </div>
 
-            <!-- 动态邀请码准入（quota-guard.inviteOnly） -->
-            <div v-if="joinGates && joinGates.inviteOnly" class="cfw-gate-card">
-              <div class="cfw-gate-title">🎟️ 邀请制注册（Quota Guard）</div>
+            <!-- 动态邀请码准入（quota-guard.inviteOnly 或 cfw://join 预填 invite） -->
+            <div v-if="(joinGates && joinGates.inviteOnly) || joinInviteCode" class="cfw-gate-card">
+              <div class="cfw-gate-title">🎟️ {{ i18nT('mod.inviteCode') }}</div>
               <div class="cfw-field" style="margin-bottom:0">
-                <label for="cloudJoinInviteCode">服务器邀请码（必填）</label>
-                <input id="cloudJoinInviteCode" v-model="joinInviteCode" placeholder="请输入服主发放的邀请码" required />
+                <label for="cloudJoinInviteCode">{{ joinGates && joinGates.inviteOnly ? '服务器邀请码（必填）' : '服务器邀请码（已从链接预填）' }}</label>
+                <input id="cloudJoinInviteCode" v-model="joinInviteCode" placeholder="请输入服主发放的邀请码" :required="!!(joinGates && joinGates.inviteOnly)" />
               </div>
             </div>
 
@@ -727,8 +771,24 @@
             <button class="cfw-list-row" type="button" data-action="add-contact" @click="openAddContact">
               <UserPlus :size="18" style="color:var(--tg-accent-ink);flex:none" />
               <div class="cfw-row-main">
-                <div class="cfw-row-title" style="font-size:14.5px">添加联系人</div>
-                <div class="cfw-row-sub" style="font-size:12px">{{ isLocal ? '查看本地 P2P 好友说明或接入云服' : '云端自举或搜索服务器成员' }}</div>
+                <div class="cfw-row-title" style="font-size:14.5px">{{ uiLang === 'en' ? 'Add Contact' : '添加联系人' }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ isLocal ? '查看本地直连好友说明或接入云服' : '公开可搜名片或搜索服务器成员' }}</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+            <button class="cfw-list-row" type="button" data-action="open-qr-share" @click="openQrShare('friend')">
+              <QrCode :size="18" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">{{ i18nT('qr.myCard') }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ uiLang === 'en' ? 'Share friend, server, or group QR' : '分享我的名片、服务器或群聊二维码' }}</div>
+              </div>
+              <ChevronRight :size="16" style="color:var(--tg-muted)" />
+            </button>
+            <button class="cfw-list-row" type="button" data-action="open-qr-import" @click="openQrImport()">
+              <ScanLine :size="18" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">{{ i18nT('qr.scanOrPaste') }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ uiLang === 'en' ? 'Paste cfw:// link or scan QR photo' : '一键识别 cfw:// 邀请链接或扫码图片' }}</div>
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
@@ -754,12 +814,34 @@
         <!-- 2a. 添加联系人 -->
         <template v-else-if="modal.type === 'add-contact'">
           <div class="cfw-sheet-head">
-            <h3>{{ isLocal ? '本地账户联系人说明' : '添加联系人' }}</h3>
+            <h3>{{ isLocal ? (uiLang === 'en' ? 'Local Contacts Info' : '本地账户联系人说明') : (uiLang === 'en' ? 'Add Contact' : '添加联系人') }}</h3>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
           </div>
+
+          <!-- 来自 cfw://friend 邀请链接的预填好友名片 -->
+          <div v-if="modal.payload && (modal.payload.prefillNick || modal.payload.prefillCode)" class="cfw-gate-card" style="margin-bottom:12px">
+            <div class="cfw-gate-title">
+              <span>🪪 {{ uiLang === 'en' ? 'Friend Invite Pre-filled' : '已解析好友邀请名片' }}</span>
+              <span v-if="modal.payload.prefillVc" class="cfw-pill-tag">{{ uiLang === 'en' ? 'Code included' : '含验证码' }}</span>
+            </div>
+            <div style="font-size:13px;color:var(--tg-ink);margin-bottom:8px;line-height:1.5">
+              <div v-if="modal.payload.prefillNick"><b>{{ uiLang === 'en' ? 'Nickname' : '昵称' }}：</b>{{ modal.payload.prefillNick }}</div>
+              <div v-if="modal.payload.prefillVc"><b>{{ uiLang === 'en' ? 'Verify Code' : '验证码' }}：</b><code>{{ modal.payload.prefillVc }}</code></div>
+              <div v-if="modal.payload.prefillServer" class="cfw-ellipsis"><b>{{ uiLang === 'en' ? 'Server' : '服务器' }}：</b>{{ srvLabel(modal.payload.prefillServer) }}</div>
+            </div>
+            <button
+              class="cfw-btn primary full"
+              type="button"
+              :disabled="prefillFriendBusy"
+              @click="applyPrefilledFriendInvite"
+            >
+              {{ prefillFriendBusy ? (uiLang === 'en' ? 'Searching…' : '正在查找好友…') : (isLocal && modal.payload.prefillServer ? (uiLang === 'en' ? 'Join Server to Add Friend' : '先接入该服务器再加好友') : (uiLang === 'en' ? 'Search & Add Friend' : '一键查找并添加好友')) }}
+            </button>
+          </div>
+
           <template v-if="isLocal">
             <p style="font-size:13.5px;color:var(--tg-muted);line-height:1.6;margin:0 0 14px">
-              本地账户不连接任何云端注册表，也不会把您的本地昵称上传到服务器。如需添加新联系人：请先切换或接入一个云端服务器，在云端通过验证码加为好友，随后在好友资料页点击<b>「加入本地」</b>即可升级为本地 P2P 直连好友。
+              本地账户不连接任何云端注册表，也不会把您的本地昵称上传到服务器。如需添加新联系人：请先切换或接入一个云端服务器，在云端通过验证码加为好友，随后在好友资料页点击<b>「{{ i18nT('term.promoteLocal') }}」</b>即可升级为本地 P2P 直连好友。
             </p>
             <button class="cfw-btn primary full" type="button" data-action="open-settings" @click="openSettings">前往云端服务器管理</button>
           </template>
@@ -795,7 +877,7 @@
                 </svg>
               </div>
               <div class="cfw-boot-dark-info">
-                <div class="cfw-boot-dark-title">已开启自举</div>
+                <div class="cfw-boot-dark-title">{{ i18nT('term.publicSearch') }}</div>
                 <div class="cfw-boot-dark-sub cfw-ellipsis">当前马甲「{{ state.me.name || '当前账户' }}」公开可被搜索</div>
               </div>
               <button
@@ -803,13 +885,13 @@
                 type="button"
                 data-action="cancel-bootstrap"
                 @click="onCancelBootstrap"
-              >一键解除</button>
+              >{{ i18nT('term.setPrivate') }}</button>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
               <button class="cfw-card" style="text-align:left;cursor:pointer" type="button" data-action="open-bootstrap" @click="openBootstrap">
                 <Radio :size="20" style="color:var(--tg-accent-ink);margin-bottom:6px" />
-                <b style="display:block;font-size:15px;margin-bottom:3px">{{ state.me.bootstrapped ? '修改自举' : '云端自举' }}</b>
-                <small style="color:var(--tg-muted)">{{ state.me.bootstrapped ? '修改昵称或验证码' : '公开云端昵称' }}</small>
+                <b style="display:block;font-size:15px;margin-bottom:3px">{{ state.me.bootstrapped ? (uiLang === 'en' ? 'Manage Public Card' : '管理公开名片') : (uiLang === 'en' ? 'Publicly Discoverable' : '公开可搜名片') }}</b>
+                <small style="color:var(--tg-muted)">{{ state.me.bootstrapped ? '修改昵称或验证码' : '允许他人通过昵称找到我' }}</small>
               </button>
               <button class="cfw-card" style="text-align:left;cursor:pointer" type="button" data-action="open-search" @click="openSearch">
                 <Search :size="20" style="color:var(--tg-accent-ink);margin-bottom:6px" />
@@ -957,19 +1039,19 @@
           </p>
           <form id="friendAddForm" :data-search-index="modal.payload.index" @submit.prevent="onSubmitFriendAdd">
             <div class="cfw-field">
-              <input id="friendVc" placeholder="对方提供的验证码（可留空）" autocomplete="one-time-code" />
+              <input id="friendVc" v-model="friendVcDraft" placeholder="对方提供的验证码（可留空）" autocomplete="one-time-code" />
             </div>
             <button class="cfw-btn primary full" type="submit" style="padding:12px">
-              {{ modal.payload.isRefresh ? '验证并刷新路由' : '验证并添加' }}
+              {{ modal.payload.isRefresh ? '验证并刷新账号地址' : '验证并添加' }}
             </button>
           </form>
           <div id="friendAddStatus" style="margin-top:8px;text-align:center;font-size:12.5px;color:var(--tg-muted)" hidden></div>
         </template>
 
-        <!-- 5. 云端自举 -->
+        <!-- 5. 公开可搜名片（原云端自举） -->
         <template v-else-if="modal.type === 'bootstrap'">
           <div class="cfw-sheet-head">
-            <h3>{{ state.me.bootstrapped ? '管理自举' : '云端自举' }}</h3>
+            <h3>{{ state.me.bootstrapped ? (uiLang === 'en' ? 'Manage Public Card' : '管理公开名片') : (uiLang === 'en' ? 'Publicly Discoverable Card' : '公开可搜名片') }}</h3>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
           </div>
           <form id="bootstrapForm" @submit.prevent="onSaveBootstrap">
@@ -982,10 +1064,10 @@
               <input id="bootstrapVc" v-model="bootVc" placeholder="留空表示公开可添加" />
             </div>
             <button class="cfw-btn primary full" type="submit" style="padding:12px">
-              {{ state.me.bootstrapped ? '更新公开资料' : '保存自举状态' }}
+              {{ state.me.bootstrapped ? '更新公开名片' : '开启公开可搜' }}
             </button>
             <button v-if="state.me.bootstrapped" class="cfw-btn full" type="button" style="margin-top:8px" data-action="cancel-bootstrap" @click="onCancelBootstrap">
-              取消自举
+              {{ i18nT('term.setPrivate') }}
             </button>
           </form>
         </template>
@@ -1258,39 +1340,59 @@
         <!-- 9. 消息操作面板 -->
         <template v-else-if="modal.type === 'msg-sheet' && sheetMsg">
           <div class="cfw-sheet-head">
-            <h3>消息操作</h3>
+            <h3>{{ msgEditingMode ? (uiLang === 'en' ? 'Edit Message' : '编辑消息') : (uiLang === 'en' ? 'Message Actions' : '消息操作') }}</h3>
             <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
           </div>
-          <div style="padding:10px 12px;border-radius:12px;background:var(--tg-surface-soft);font-size:13px;color:var(--tg-muted);margin-bottom:12px;word-break:break-word">
-            {{ sheetMsgPreview }}
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:14px">
-            <button
-              v-for="em in safeReactions"
-              :key="em"
-              class="cfw-btn"
-              style="font-size:21px;padding:7px 0"
-              type="button"
-              data-action="mob-react-em"
-              :data-idx="modal.payload.idx"
-              :data-emoji="em"
-              @click="reactMsg(modal.payload.idx, em)"
-            >{{ em }}</button>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:8px">
-            <button class="cfw-btn full" type="button" data-action="mob-reply" :data-idx="modal.payload.idx" @click="replyMsg(modal.payload.idx)">
-              <Reply :size="16" /> 引用回复
-            </button>
-            <button v-if="canCopySheetMsg" class="cfw-btn full" type="button" data-action="mob-copy" :data-idx="modal.payload.idx" @click="copyMsg(modal.payload.idx)">
-              <Copy :size="16" /> 复制文字
-            </button>
-            <button v-if="canEditSheetMsg" class="cfw-btn full" type="button" data-action="mob-edit" :data-idx="modal.payload.idx" @click="editMsg(modal.payload.idx)">
-              <Pencil :size="16" /> 编辑消息
-            </button>
-            <button v-if="canRecallSheetMsg" class="cfw-btn danger full" type="button" data-action="mob-recall" :data-idx="modal.payload.idx" @click="recallMsg(modal.payload.idx)">
-              <Undo2 :size="16" /> 撤回消息
-            </button>
-          </div>
+          <template v-if="msgEditingMode">
+            <form @submit.prevent="submitInlineMsgEdit">
+              <div class="cfw-field" style="margin-bottom:12px">
+                <textarea
+                  ref="msgEditInputEl"
+                  v-model="msgEditDraft"
+                  rows="3"
+                  maxlength="4000"
+                  :placeholder="uiLang === 'en' ? 'Enter updated message…' : '输入修改后的消息内容…'"
+                  required
+                ></textarea>
+              </div>
+              <div style="display:flex;gap:8px">
+                <button class="cfw-btn" style="flex:1" type="button" @click="msgEditingMode = false">{{ i18nT('msg.editCancel') }}</button>
+                <button class="cfw-btn primary" style="flex:1.4" type="submit" data-action="mob-edit-save">{{ i18nT('msg.editSave') }}</button>
+              </div>
+            </form>
+          </template>
+          <template v-else>
+            <div style="padding:10px 12px;border-radius:12px;background:var(--tg-surface-soft);font-size:13px;color:var(--tg-muted);margin-bottom:12px;word-break:break-word">
+              {{ sheetMsgPreview }}
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:14px">
+              <button
+                v-for="em in safeReactions"
+                :key="em"
+                class="cfw-btn"
+                style="font-size:21px;padding:7px 0"
+                type="button"
+                data-action="mob-react-em"
+                :data-idx="modal.payload.idx"
+                :data-emoji="em"
+                @click="reactMsg(modal.payload.idx, em)"
+              >{{ em }}</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <button class="cfw-btn full" type="button" data-action="mob-reply" :data-idx="modal.payload.idx" @click="replyMsg(modal.payload.idx)">
+                <Reply :size="16" /> {{ uiLang === 'en' ? 'Reply' : '引用回复' }}
+              </button>
+              <button v-if="canCopySheetMsg" class="cfw-btn full" type="button" data-action="mob-copy" :data-idx="modal.payload.idx" @click="copyMsg(modal.payload.idx)">
+                <Copy :size="16" /> {{ uiLang === 'en' ? 'Copy Text' : '复制文字' }}
+              </button>
+              <button v-if="canEditSheetMsg" class="cfw-btn full" type="button" data-action="mob-edit" :data-idx="modal.payload.idx" @click="startInlineMsgEdit">
+                <Pencil :size="16" /> ✏️ {{ uiLang === 'en' ? 'Edit Message' : '编辑消息' }}
+              </button>
+              <button v-if="canRecallSheetMsg" class="cfw-btn danger full" type="button" data-action="mob-recall" :data-idx="modal.payload.idx" @click="recallMsg(modal.payload.idx)">
+                <Undo2 :size="16" /> {{ uiLang === 'en' ? 'Recall' : '撤回消息' }}
+              </button>
+            </div>
+          </template>
         </template>
 
         <!-- 10. 会话信息面板（点查看联系人档案打开独立弹窗，不销毁 state.chatId！） -->
@@ -1303,6 +1405,9 @@
           <div style="display:flex;flex-direction:column;gap:8px">
             <button v-if="activeChatFriend.group" class="cfw-btn primary full" type="button" @click="openGroupManageFromInfo(activeChatFriend)">
               <Settings :size="16" /> 群设置与梁山角色治理
+            </button>
+            <button v-if="activeChatFriend.group" class="cfw-btn full" type="button" data-action="share-group-qr" @click="openQrShare('group', { gid: activeChatFriend.groupId || activeChatFriend.id })">
+              <QrCode :size="16" /> {{ i18nT('qr.shareGroup') }}
             </button>
             <button v-if="activeChatFriend.group && hasCloudDriveMod" class="cfw-btn full" type="button" @click="openGroupDriveFromInfo(activeChatFriend)">
               <Cloud :size="16" /> 群加密云盘
@@ -1593,6 +1698,110 @@
           <div v-else style="text-align:center;padding:12px;color:var(--tg-muted);font-size:12.5px;margin-bottom:12px">还没有建立联系人连接</div>
           <button class="cfw-btn primary full" type="button" @click="resumeNet">重新连接</button>
         </template>
+
+        <!-- 15. 分享二维码名片 / 服务器 / 群聊 -->
+        <template v-else-if="modal.type === 'qr-share'">
+          <div class="cfw-sheet-head">
+            <h3>{{ uiLang === 'en' ? 'Share QR & Invite Link' : '分享二维码与邀请链接' }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+
+          <div class="cfw-segmented" style="margin-bottom:12px">
+            <button class="cfw-seg-btn" :class="{ active: qrShareMode === 'friend' }" type="button" data-qr-mode="friend" @click="qrShareMode = 'friend'">
+              {{ uiLang === 'en' ? 'My Card' : '我的名片' }}
+            </button>
+            <button class="cfw-seg-btn" :class="{ active: qrShareMode === 'server' }" type="button" data-qr-mode="server" @click="qrShareMode = 'server'">
+              {{ uiLang === 'en' ? 'Server' : '当前服务器' }}
+            </button>
+            <button class="cfw-seg-btn" :class="{ active: qrShareMode === 'group' }" type="button" data-qr-mode="group" @click="qrShareMode = 'group'">
+              {{ uiLang === 'en' ? 'Group' : '当前群聊' }}
+            </button>
+          </div>
+
+          <template v-if="qrShareData && qrShareData.ok">
+            <div class="qr-card-stage">
+              <!-- SVG 仅来自本机纯 JS CFWQrSvg.renderQrSvg，无任何外部或用户原始 HTML -->
+              <div class="qr-svg-frame" v-html="qrShareData.svg"></div>
+              <strong class="qr-card-title">{{ qrShareData.title }}</strong>
+              <small v-if="qrShareData.subtitle" class="qr-card-sub cfw-ellipsis">{{ qrShareData.subtitle }}</small>
+            </div>
+
+            <div class="cfw-field" style="margin-top:12px;margin-bottom:10px">
+              <label>cfw:// {{ uiLang === 'en' ? 'One-Tap Link' : '一键直达链接' }}</label>
+              <input :value="qrShareData.uri" readonly @focus="$event.target.select()" />
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <button class="cfw-btn primary full" type="button" data-action="copy-qr-cfw" @click="copyQrText(qrShareData.uri)">
+                <Copy :size="15" /> {{ i18nT('qr.copyLink') }}
+              </button>
+              <button v-if="qrShareData.webLink" class="cfw-btn full" type="button" data-action="copy-qr-web" @click="copyQrText(qrShareData.webLink)">
+                <Globe :size="15" /> {{ uiLang === 'en' ? 'Copy Web Fallback Link' : '复制网页版回退链接' }}
+              </button>
+            </div>
+          </template>
+          <div v-else class="cfw-empty-state" style="padding:20px 10px">
+            <p style="margin:0;color:var(--tg-muted);font-size:13.5px">{{ (qrShareData && qrShareData.error) || (uiLang === 'en' ? 'Unavailable in current workspace' : '当前工作区暂不可生成此二维码') }}</p>
+          </div>
+        </template>
+
+        <!-- 16. 扫码 / 粘贴邀请链接导入 -->
+        <template v-else-if="modal.type === 'qr-import'">
+          <div class="cfw-sheet-head">
+            <h3>{{ i18nT('qr.scanOrPaste') }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+
+          <div class="cfw-field" style="margin-bottom:10px">
+            <label for="qrImportTextarea">{{ uiLang === 'en' ? 'Paste cfw:// or #cfw= link' : '粘贴 cfw:// 邀请链接或网页分享链接' }}</label>
+            <textarea
+              id="qrImportTextarea"
+              v-model="qrImportInput"
+              rows="3"
+              placeholder="cfw://join?server=https://... 或 cfw://friend?... 或 cfw://group?..."
+            ></textarea>
+          </div>
+
+          <div style="display:flex;gap:8px;margin-bottom:12px">
+            <button class="cfw-btn" style="flex:1" type="button" data-action="pick-qr-photo" :disabled="qrScanBusy" @click="openQrPhotoPicker">
+              <ImagePlus :size="15" /> {{ qrScanBusy ? (uiLang === 'en' ? 'Scanning…' : '识别中…') : i18nT('qr.scanPhoto') }}
+            </button>
+          </div>
+
+          <div v-if="qrScanMessage" class="cfw-gate-notice warn" style="margin-bottom:10px">
+            <p>{{ qrScanMessage }}</p>
+          </div>
+
+          <div v-if="qrImportPreview" class="cfw-gate-card" style="margin-bottom:12px">
+            <template v-if="qrImportPreview.ok">
+              <div class="cfw-gate-title">
+                <span>✅ {{ qrKindLabel(qrImportPreview.kind) }}</span>
+                <span class="cfw-pill-tag">{{ qrImportPreview.kind }}</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--tg-muted);line-height:1.55;word-break:break-all">
+                <div v-if="qrImportPreview.server"><b>{{ uiLang === 'en' ? 'Server' : '服务器' }}：</b>{{ qrImportPreview.server }}</div>
+                <div v-if="qrImportPreview.name"><b>{{ uiLang === 'en' ? 'Name' : '名称' }}：</b>{{ qrImportPreview.name }}</div>
+                <div v-if="qrImportPreview.nick"><b>{{ uiLang === 'en' ? 'Nickname' : '昵称' }}：</b>{{ qrImportPreview.nick }}</div>
+                <div v-if="qrImportPreview.gid"><b>{{ uiLang === 'en' ? 'Group ID' : '群标识' }}：</b>{{ qrImportPreview.gid }}</div>
+                <div v-if="qrImportPreview.vc"><b>{{ uiLang === 'en' ? 'Code' : '验证码' }}：</b>{{ qrImportPreview.vc }}</div>
+                <div v-if="qrImportPreview.invite"><b>{{ uiLang === 'en' ? 'Invite' : '邀请码' }}：</b>{{ qrImportPreview.invite }}</div>
+              </div>
+            </template>
+            <div v-else style="font-size:12.5px;color:var(--tg-danger)">
+              {{ qrImportPreview.error || i18nT('qr.invalidLink') }}
+            </div>
+          </div>
+
+          <button
+            class="cfw-btn primary full"
+            type="button"
+            data-action="apply-qr-import"
+            :disabled="!qrImportPreview || !qrImportPreview.ok"
+            @click="applyQrImportNow"
+          >
+            {{ uiLang === 'en' ? 'Apply Now' : '立即执行' }}
+          </button>
+        </template>
       </div>
     </Transition>
   </div>
@@ -1644,6 +1853,7 @@
   <input ref="mobileWpInputRef" type="file" accept="image/*" style="display:none" @change="onMobileWallpaperPicked" />
   <input ref="mobileAvInputRef" type="file" accept="image/*" style="display:none" @change="onMobileAvatarPicked" />
   <input ref="driveFileInputRef" type="file" style="display:none" @change="onDriveFilePicked" />
+  <input ref="qrScanInputRef" type="file" accept="image/*" style="display:none" @change="onQrImagePicked" />
 </template>
 
 <script setup>
@@ -1651,7 +1861,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import {
   Activity, BatteryCharging, Bell, Check, ChevronLeft, ChevronRight, Cloud, Copy, Download, Eye, EyeOff, Folder, FolderInput,
   FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, KeyRound, MessageCircle,
-  Moon, Pencil, Pin, Plus, Radio, RefreshCw, Reply, Search, Send, Server, Settings, Share2, Shield,
+  Moon, Pencil, Pin, Plus, QrCode, Radio, RefreshCw, Reply, ScanLine, Search, Send, Server, Settings, Share2, Shield,
   Smartphone, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
 } from 'lucide-vue-next';
 import { CONTACT_ACTION_TIERS, SETTINGS_DOMAINS } from '../config/uiSchema';
@@ -1660,6 +1870,17 @@ import ContactDetailContent from './ContactDetailContent.vue';
 
 const modal = computed(() => uiStore.modal);
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
+const uiLang = computed(() => {
+  void uiStore.tick;
+  return state.value.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
+});
+function i18nT(key, params = {}) {
+  return window.CFWi18n?.t ? window.CFWi18n.t(key, params, uiLang.value) : key;
+}
+function setLang(lang) {
+  eng()?.setMobileLang?.(lang);
+  bumpUI();
+}
 const isLocal = computed(() => state.value.activeWsId === 'local');
 const detailBlacklist = computed(() => {
   void uiStore.tick;
@@ -1880,6 +2101,36 @@ const driveFiles = ref([]);
 const driveLoading = ref(false);
 const driveUploading = ref(false);
 
+// Step-2 UX: QR Share / QR Import / Prefilled Friend / Inline Msg Edit 状态
+const qrShareMode = ref('friend');
+const qrImportInput = ref('');
+const qrScanInputRef = ref(null);
+const qrScanBusy = ref(false);
+const qrScanMessage = ref('');
+const friendVcDraft = ref('');
+const prefillFriendBusy = ref(false);
+const msgEditingMode = ref(false);
+const msgEditDraft = ref('');
+const msgEditInputEl = ref(null);
+
+const qrShareData = computed(() => {
+  void uiStore.tick;
+  if (modal.value?.type !== 'qr-share') return null;
+  const opts = {};
+  if (modal.value?.payload?.server) opts.server = modal.value.payload.server;
+  if (modal.value?.payload?.gid) opts.gid = modal.value.payload.gid;
+  return eng()?.buildShareQr?.(qrShareMode.value, opts) || null;
+});
+
+const qrImportPreview = computed(() => {
+  const raw = String(qrImportInput.value || '').trim();
+  if (!raw) return null;
+  if (window.CFWInviteLink && typeof window.CFWInviteLink.parseInviteLink === 'function') {
+    return window.CFWInviteLink.parseInviteLink(raw);
+  }
+  return { ok: false, error: i18nT('qr.invalidLink') };
+});
+
 const dialogInputEl = ref(null);
 const dialogInputVal = ref('');
 watch(() => uiStore.dialog, (d) => {
@@ -1904,7 +2155,18 @@ watch(() => modal.value, (m) => {
     groupNameDraft.value = '';
     groupMemberIds.value = [];
   } else if (t === 'group-invite') {
-    groupInviteCode.value = '';
+    groupInviteCode.value = String(m?.payload?.vc || m?.payload?.group?.vc || state.value.pendingGroupInvite?.group?.vc || '');
+  } else if (t === 'friend-request') {
+    friendVcDraft.value = String(m?.payload?.prefillVc || '');
+  } else if (t === 'msg-sheet') {
+    msgEditingMode.value = false;
+    msgEditDraft.value = '';
+  } else if (t === 'qr-share') {
+    const reqMode = String(m?.payload?.mode || 'friend');
+    qrShareMode.value = (reqMode === 'server' || reqMode === 'group') ? reqMode : 'friend';
+  } else if (t === 'qr-import') {
+    qrImportInput.value = String(m?.payload?.prefillText || '');
+    qrScanMessage.value = '';
   } else if (t === 'space-compose') {
     spacePostDraft.value = '';
   } else if (t === 'space-profile') {
@@ -1913,7 +2175,7 @@ watch(() => modal.value, (m) => {
   } else if (t === 'cloud-join') {
     joinApiUrl.value = String(m?.payload?.prefillUrl || '');
     joinGates.value = null;
-    joinInviteCode.value = '';
+    joinInviteCode.value = String(m?.payload?.prefillInvite || '');
     joinEmail.value = '';
     joinEmailOtp.value = '';
     joinEmailTicket.value = '';
@@ -1977,7 +2239,7 @@ const canCopySheetMsg = computed(() => {
 });
 const canEditSheetMsg = computed(() => {
   const m = sheetMsg.value;
-  return !!(m && m.who === 'me' && canCopySheetMsg.value && !m.img && !m.audio && !m.file);
+  return !!(m && m.who === 'me' && !m.recall && !m.burned && canCopySheetMsg.value && !m.img && !m.audio && !m.file);
 });
 const canRecallSheetMsg = computed(() => {
   const m = sheetMsg.value;
@@ -2753,7 +3015,114 @@ function reactMsg(idx, em) { eng()?.reactMsg(idx, em); }
 function replyMsg(idx) { eng()?.replyMsg(idx); }
 function copyMsg(idx) { eng()?.copyMsg(idx); }
 function editMsg(idx) { eng()?.editMsg(idx); }
+function startInlineMsgEdit() {
+  const m = sheetMsg.value;
+  if (!m || m.who !== 'me' || m.recall || m.burned) return;
+  msgEditDraft.value = String(m.text || '');
+  msgEditingMode.value = true;
+  nextTick(() => {
+    const el = msgEditInputEl.value;
+    if (el) {
+      el.focus();
+      try { el.setSelectionRange(msgEditDraft.value.length, msgEditDraft.value.length); } catch {}
+    }
+  });
+}
+async function submitInlineMsgEdit() {
+  const m = sheetMsg.value;
+  const chatId = state.value.chatId;
+  const clean = String(msgEditDraft.value || '').trim();
+  if (!m || !chatId || !clean) return;
+  if (m.mid && typeof eng()?.editMobileMessage === 'function') {
+    await eng().editMobileMessage(chatId, m.mid, clean);
+  }
+  msgEditingMode.value = false;
+  close();
+}
 function recallMsg(idx) { eng()?.recallMsg(idx); }
+
+// Step-2 UX: QR Share / Import & Prefilled Friend Helpers
+function openQrShare(mode = 'friend', opts = {}) {
+  eng()?.openQrShareModal?.(mode, opts);
+}
+function openQrImport(prefill = '') {
+  eng()?.openQrImportModal?.(prefill);
+}
+function copyQrText(text) {
+  if (!text) return;
+  navigator.clipboard?.writeText?.(String(text)).catch(() => {});
+  eng()?.showToast?.(i18nT('qr.copied'));
+}
+function openQrPhotoPicker() {
+  const el = qrScanInputRef.value;
+  if (el && typeof el.click === 'function') {
+    el.value = '';
+    el.click();
+  }
+}
+async function onQrImagePicked(ev) {
+  const inp = ev?.target;
+  const file = inp?.files?.[0];
+  if (inp) inp.value = '';
+  if (!file) return;
+  qrScanBusy.value = true;
+  qrScanMessage.value = '';
+  try {
+    const res = await eng()?.scanQrImageFile?.(file);
+    if (res && res.ok && res.value) {
+      qrImportInput.value = res.value;
+      qrScanMessage.value = '';
+    } else {
+      qrScanMessage.value = (res && res.error) || i18nT('qr.scanUnsupported');
+    }
+  } finally {
+    qrScanBusy.value = false;
+  }
+}
+function qrKindLabel(kind) {
+  if (kind === 'join') return uiLang.value === 'en' ? 'Join Cloud Server' : '加入云服务器';
+  if (kind === 'friend') return uiLang.value === 'en' ? 'Add Friend' : '添加好友';
+  if (kind === 'group') return uiLang.value === 'en' ? 'Join Encrypted Group' : '加入加密群聊';
+  return kind || '';
+}
+function applyQrImportNow() {
+  const raw = String(qrImportInput.value || '').trim();
+  if (!raw) return;
+  eng()?.parseAndApplyInviteLink?.(raw);
+}
+async function applyPrefilledFriendInvite() {
+  const p = modal.value?.payload || {};
+  const nick = String(p.prefillNick || '').trim();
+  const vc = String(p.prefillVc || '').trim();
+  const srv = String(p.prefillServer || '').trim();
+  if (isLocal.value) {
+    if (srv) {
+      eng()?.openCloudJoin?.(srv, null);
+    } else {
+      openSettings();
+    }
+    return;
+  }
+  if (!nick) {
+    openSearch();
+    return;
+  }
+  prefillFriendBusy.value = true;
+  try {
+    const matches = await eng()?.searchServerData?.(nick);
+    if (Array.isArray(matches) && matches.length) {
+      const idx = p.prefillFp ? Math.max(0, matches.findIndex(m => m && m.fp === p.prefillFp)) : 0;
+      eng()?.openFriendRequest?.(idx, { prefillVc: vc });
+    } else {
+      eng()?.showToast?.(uiLang.value === 'en' ? `No discoverable user "${nick}" on this server` : `当前服务器未找到公开名片「${nick}」`, true);
+      openSearch();
+    }
+  } catch (err) {
+    eng()?.showToast?.(err?.message || '查询好友失败', true);
+  } finally {
+    prefillFriendBusy.value = false;
+  }
+}
 function peekChatContact(id) { openUiModal('contact-profile', { contactId: id, returnTo: 'chat-info' }); }
 function backToChatInfo() { eng()?.openMobileChatInfoSheet(); }
 function togglePin(id) { close(); eng()?.toggleMobilePin(id); }

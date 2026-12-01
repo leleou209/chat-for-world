@@ -21,12 +21,14 @@
     <div class="chrome-status"><span class="chrome-status-dot"></span><span id="chromeMeta">本地账户 · 仅 P2P</span><span id="chromeCautionPill" class="caution-pill hidden" title=""></span></div>
   </div>
   <nav class="chrome-tabs" aria-label="主导航">
-    <button class="chrome-tab active" type="button" data-page="chat"><svg class="ic"><use href="#i-chat"/></svg>聊天</button>
-    <button class="chrome-tab" type="button" data-page="contacts"><svg class="ic"><use href="#i-contacts"/></svg>通讯录</button>
-    <button class="chrome-tab" type="button" data-page="space"><svg class="ic"><use href="#i-card"/></svg>空间</button>
-    <button class="chrome-tab" type="button" data-page="files"><svg class="ic"><use href="#i-folder"/></svg>文件管理</button>
+    <button class="chrome-tab active" type="button" data-page="chat"><svg class="ic"><use href="#i-chat"/></svg><span data-i18n="nav.chat">聊天</span></button>
+    <button class="chrome-tab" type="button" data-page="contacts"><svg class="ic"><use href="#i-contacts"/></svg><span data-i18n="nav.contacts">联系人</span></button>
+    <button class="chrome-tab" type="button" data-page="space"><svg class="ic"><use href="#i-card"/></svg><span data-i18n="nav.space">空间</span></button>
+    <button class="chrome-tab" type="button" data-page="files"><svg class="ic"><use href="#i-folder"/></svg><span data-i18n="nav.files">文件</span></button>
   </nav>
   <div class="chrome-actions">
+    <button type="button" class="chrome-control chrome-qr-btn" id="chromeQrShareBtn" onclick="openQrShareModal()" title="我的二维码" data-i18n-title="qr.myCard" aria-label="我的二维码"><svg class="ic"><use href="#i-qr"/></svg></button>
+    <button type="button" class="chrome-control chrome-qr-btn" id="chromeQrImportBtn" onclick="openQrImportModal()" title="扫码 / 粘贴邀请链接" data-i18n-title="qr.scanOrPaste" aria-label="扫码或粘贴邀请链接"><svg class="ic"><use href="#i-scan"/></svg></button>
     <button type="button" class="chrome-control chrome-global-gear" id="chromeGlobalSettings" onclick="openGlobalSettings()" title="全局设置（不论账号）" aria-label="全局设置"><svg class="ic"><use href="#i-sliders"/></svg></button>
     <button type="button" class="chrome-control" data-window-action="minimize" aria-label="最小化"><svg class="ic"><use href="#i-minimize"/></svg></button>
     <button type="button" class="chrome-control" data-window-action="maximize" aria-label="最大化"><svg class="ic"><use href="#i-maximize"/></svg></button>
@@ -83,6 +85,8 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.8-3 8.5-7 10-4-1.5-7-5.2-7-10V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.6-3.8"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM21 14h-1M14 20v1"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M4 12h16"/></symbol>
   <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-logo" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#0E1E33" stroke="none"/><circle cx="32" cy="30" r="14" fill="none" stroke="#0EA5E9" stroke-width="2.6"/><path d="M18 30h28M32 16c-6 5-6 23 0 28M32 16c6 5 6 23 0 28" stroke="#0EA5E9" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M25 42l-7 10 13-5z" fill="#0EA5E9" stroke="none"/><circle cx="47" cy="14" r="2.6" fill="#7DD3FC" stroke="none"/></symbol>
   <symbol id="i-whale" viewBox="0 0 120 96">
@@ -220,6 +224,13 @@
           <label class="at-btn" title="发送图片"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
           <label class="at-btn" title="发送文件"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
           <label class="at-btn hidden" id="btnBurnMedia" title="发送阅后即焚加密媒体 (AES-256-GCM)"><span class="burn-ic-emoji" aria-hidden="true">🔥</span><input type="file" accept="audio/*,video/*" hidden onchange="attachBurnMedia(this)"></label>
+          <select id="burnTimerSel" class="burn-timer-sel" onchange="onDesktopBurnTimerChange(this.value)" title="阅后即焚定时销毁" aria-label="阅后即焚定时销毁">
+            <option value="0">🔥 关闭</option>
+            <option value="10">🔥 10 秒</option>
+            <option value="30">🔥 30 秒</option>
+            <option value="300">🔥 5 分钟</option>
+            <option value="3600">🔥 1 小时</option>
+          </select>
           <textarea id="msgInput" rows="1" placeholder="输入消息，Enter 发送，Shift+Enter 换行（支持 Ctrl+V 贴图）…" oninput="onDesktopMsgInput()" onkeydown="onDesktopMsgKeydown(event)"></textarea>
           <div id="voiceRecBar" class="voice-rec-bar hidden" aria-live="polite">
             <span class="vrec-dot" aria-hidden="true"></span>
@@ -283,7 +294,7 @@
     <span class="dev-tag">联系人 · 选择公开或查找方式</span>
     <button class="close" onclick="closeModal('m-add-contact')"><svg class="ic"><use href="#i-x"/></svg></button>
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-contacts"/></svg>添加联系人</h3>
-    <div class="sub">你可以公开自己让朋友找到，也可以搜索当前服务器中已经自举的成员。</div>
+    <div class="sub">你可以公开名片让朋友找到，也可以搜索当前服务器中已公开的成员，或通过二维码 / 邀请链接一步添加。</div>
     <div id="addBootActiveBanner" class="desk-boot-dark-banner hidden">
       <div class="desk-boot-dark-emblem" aria-hidden="true">
         <span class="desk-water-ripple r1"></span>
@@ -314,25 +325,27 @@
         </svg>
       </div>
       <div class="desk-boot-dark-info">
-        <div class="desk-boot-dark-title">已开启自举</div>
+        <div class="desk-boot-dark-title">已开启公开可被搜索</div>
         <div class="desk-boot-dark-sub" id="addBootActiveSub">当前马甲公开可被搜索</div>
       </div>
-      <button class="desk-boot-dark-off" type="button" onclick="cancelBootstrap()">一键解除</button>
+      <button class="desk-boot-dark-off" type="button" onclick="cancelBootstrap()">设为私密</button>
     </div>
     <div class="add-mode-grid">
-      <button class="add-mode-card" type="button" onclick="chooseAddMode('boot')"><svg class="ic"><use href="#i-radio"/></svg><span><b id="addBootTitle">自举</b><small>公开自我，让更多人找到你</small></span><svg class="ic arrow"><use href="#i-back"/></svg></button>
-      <button class="add-mode-card" type="button" onclick="chooseAddMode('search')"><svg class="ic"><use href="#i-search"/></svg><span><b>搜索</b><small>搜索当前服务器中的自举成员</small></span><svg class="ic arrow"><use href="#i-back"/></svg></button>
+      <button class="add-mode-card" type="button" onclick="chooseAddMode('boot')"><svg class="ic"><use href="#i-radio"/></svg><span><b id="addBootTitle">公开名片</b><small>公开可被搜索，让朋友按昵称找到你</small></span><svg class="ic arrow"><use href="#i-back"/></svg></button>
+      <button class="add-mode-card" type="button" onclick="chooseAddMode('search')"><svg class="ic"><use href="#i-search"/></svg><span><b>搜索好友</b><small>按完整昵称查找当前服务器中已公开成员</small></span><svg class="ic arrow"><use href="#i-back"/></svg></button>
+      <button class="add-mode-card" type="button" onclick="closeModal('m-add-contact');openQrShareModal('friend')"><svg class="ic"><use href="#i-qr"/></svg><span><b data-i18n="qr.myCard">我的名片二维码</b><small>生成好友名片二维码或 cfw:// 邀请链接</small></span><svg class="ic arrow"><use href="#i-back"/></svg></button>
+      <button class="add-mode-card" type="button" onclick="closeModal('m-add-contact');openQrImportModal()"><svg class="ic"><use href="#i-scan"/></svg><span><b data-i18n="qr.scanOrPaste">扫码或粘贴邀请链接</b><small>识别二维码图片或粘贴 cfw:// 一键加入</small></span><svg class="ic arrow"><use href="#i-back"/></svg></button>
     </div>
   </div>
 </div>
 
-<!-- 自举弹窗 -->
+<!-- 公开名片弹窗 -->
 <div class="modal hidden" id="m-boot">
   <div class="dialog anchor">
     <span class="dev-tag">服务端 · 注册表 DO：发布 昵称+验证码哈希</span>
     <button class="close" onclick="closeModal('m-boot')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>自举</h3>
-    <div class="sub">把昵称发布到当前服务器，让别人能搜到你。已经公开时可在本窗口取消或更新。验证码只出现在本弹窗、不公示在界面上——发给朋友，泄露了就换个码重新自举。</div>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>公开可被搜索名片</h3>
+    <div class="sub">把昵称发布到当前服务器，让朋友能按完整昵称搜到你。已经公开时可随时设为私密或更新。验证码只出现在本弹窗、不公示在界面上——发给朋友，泄露了就换个码重新发布。</div>
     <div class="field">
       <label>本服公开云端昵称（独立马甲，勿与本地自称一致）</label>
       <input id="bootNick" maxlength="16" placeholder="为该服务器填写独立昵称">
@@ -344,9 +357,9 @@
         <button class="btn-mini" onclick="$('bootVc').value=genCode()">换一个</button>
         <button class="btn-mini" onclick="$('bootVc').value=''">清空</button>
       </div>
-      <div class="hint mut">只把它发给想加你的朋友；泄露了就换一个。验证码与路由号相互独立——路由号只面向服务器。</div>
+      <div class="hint mut">只把它发给想加你的朋友；泄露了就换一个。验证码与账号地址（路由号）相互独立。</div>
     </div>
-    <div class="dialog-actions"><button class="btn-ghost hidden" id="bootCancel" type="button" onclick="cancelBootstrap()">取消自举</button><button class="btn-primary" style="width:100%" id="bootPublish" onclick="doBootstrap()"><svg class="ic"><use href="#i-radio"/></svg>发布到服务器</button></div>
+    <div class="dialog-actions"><button class="btn-ghost hidden" id="bootCancel" type="button" onclick="cancelBootstrap()">设为私密</button><button class="btn-primary" style="width:100%" id="bootPublish" onclick="doBootstrap()"><svg class="ic"><use href="#i-radio"/></svg>发布公开名片</button></div>
   </div>
 </div>
 
@@ -402,6 +415,7 @@
       <span id="gmMeetingStatus" class="grp-meeting-pill"></span>
       <span class="gm-code-chip" title="点击复制群验证码" onclick="copyCurrentGroupVc()">群验证码：<code id="gmVcText">—</code></span>
       <span class="gm-gid-chip" title="点击复制不可变群 ID" onclick="copyCurrentGroupId()">ID：<code id="gmGidText">—</code></span>
+      <button class="btn-mini" type="button" onclick="closeModal('m-group-manage');openQrShareModal('group')" title="生成群聊二维码邀请"><svg class="ic"><use href="#i-qr"/></svg>群二维码</button>
     </div>
     <div class="field">
       <label>群名称（1–32 字，群主/管理员可修改）</label>
@@ -598,6 +612,12 @@
           </div>
           <input type="file" id="customAvatarInput" accept="image/*" class="hidden" onchange="handleCustomAvatarFile(this)">
 
+          <label style="margin-top:14px" data-i18n="lang.label">界面语言 / Language</label>
+          <div class="lang-row">
+            <button type="button" class="lang-btn" id="langBtnZh" data-lang="zh-CN" onclick="setDesktopLang('zh-CN')">中文 (简体)</button>
+            <button type="button" class="lang-btn" id="langBtnEn" data-lang="en" onclick="setDesktopLang('en')">English</button>
+          </div>
+
           <label style="margin-top:14px">界面缩放</label>
           <div class="zoom-row">
             <button class="zoom-btn" data-z="90" onclick="setZoom(90)">90%</button>
@@ -781,6 +801,64 @@
   </div>
 </div>
 
+<!-- 二维码名片与 cfw:// 邀请链接分享弹窗 -->
+<div class="modal hidden" id="m-qr-share">
+  <div class="dialog anchor qr-dialog" style="width:470px">
+    <button class="close" onclick="closeModal('m-qr-share')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-qr"/></svg><span data-i18n="qr.myCard">我的名片二维码</span></h3>
+    <div class="sub">使用标准离线 SVG 二维码与 cfw:// 邀请链接，一步分享好友名片、服务器或加密群聊。</div>
+    <div class="qr-mode-tabs" id="qrShareTabs" role="tablist">
+      <button type="button" class="qr-mode-tab sel" data-qr-mode="friend" onclick="renderQrShareModal('friend')">我的好友名片</button>
+      <button type="button" class="qr-mode-tab" data-qr-mode="server" onclick="renderQrShareModal('server')">分享当前服务器</button>
+      <button type="button" class="qr-mode-tab" data-qr-mode="group" onclick="renderQrShareModal('group')">当前群聊邀请</button>
+    </div>
+    <div class="qr-stage">
+      <div class="qr-svg-box" id="qrShareSvg" aria-label="QR Code"></div>
+      <div class="qr-share-meta" id="qrShareMeta"></div>
+    </div>
+    <div class="field">
+      <label>cfw:// 深度邀请链接</label>
+      <div class="row">
+        <input id="qrShareLink" readonly style="font-family:var(--mono);font-size:12px" placeholder="暂无可用邀请链接">
+        <button class="btn-mini acc" type="button" onclick="copyQrShareLink()"><svg class="ic"><use href="#i-copy"/></svg><span data-i18n="qr.copyLink">复制邀请链接</span></button>
+      </div>
+    </div>
+    <div class="field hidden" id="qrShareWebWrap" style="margin-bottom:4px">
+      <label>网页版回退链接（/app#cfw=…）</label>
+      <div class="row">
+        <input id="qrShareWebLink" readonly style="font-family:var(--mono);font-size:11.5px">
+        <button class="btn-mini" type="button" onclick="copyQrShareWebLink()"><svg class="ic"><use href="#i-copy"/></svg>复制网页链接</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 扫码或粘贴 cfw:// 邀请链接弹窗 -->
+<div class="modal hidden" id="m-qr-import">
+  <div class="dialog anchor qr-dialog" style="width:470px">
+    <button class="close" onclick="closeModal('m-qr-import')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-scan"/></svg><span data-i18n="qr.scanOrPaste">扫码或粘贴邀请链接</span></h3>
+    <div class="sub">粘贴 <code>cfw://join</code>、<code>cfw://friend</code>、<code>cfw://group</code> 或 <code>/app#cfw=…</code> 链接，或上传二维码截图自动识别。</div>
+    <div class="field">
+      <label>邀请链接（支持整段聊天文字自动提取）</label>
+      <textarea id="qrImportInput" rows="3" placeholder="粘贴 cfw://join?... / cfw://friend?... / cfw://group?... 或 https://.../app#cfw=..." style="font-family:var(--mono);font-size:12px" oninput="previewImportedInviteLink()"></textarea>
+    </div>
+    <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
+      <label class="btn-mini" style="cursor:pointer">
+        <svg class="ic"><use href="#i-img"/></svg><span data-i18n="qr.scanPhoto">从图片识别二维码</span>
+        <input id="qrImportFile" type="file" accept="image/*" hidden onchange="handleQrImportImage(this)">
+      </label>
+      <button class="btn-mini" type="button" onclick="pasteFromClipboardToQrImport()">从剪贴板粘贴</button>
+      <span id="qrImportScanHint" class="hint mut" style="margin:0;flex:1"></span>
+    </div>
+    <div id="qrImportPreview" class="qr-import-preview hidden"></div>
+    <div class="dialog-actions" style="margin-top:14px">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-qr-import')">取消</button>
+      <button class="btn-primary" id="qrImportApplyBtn" type="button" style="flex:1" disabled onclick="applyImportedInviteLink()">立即执行</button>
+    </div>
+  </div>
+</div>
+
 <button id="devToggle" onclick="toggleDev()">🛠 开发标注</button>
 
 <div id="devPanel">
@@ -819,6 +897,9 @@
 <script src="js/ui-schema.js"></script>
 <script src="js/group-protocol.js"></script>
 <script src="js/mod-client.js"></script>
+<script src="js/invite-link.js"></script>
+<script src="js/qr-svg.js"></script>
+<script src="js/i18n.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

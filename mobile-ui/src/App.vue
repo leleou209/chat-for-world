@@ -154,6 +154,10 @@ watchEffect(() => {
     const isDark = uiStore.theme === 'deep' || uiStore.theme === 'graphite';
     document.body.classList.toggle('in-chat', isPhoneInChat.value);
     document.documentElement.classList.toggle('dark', isDark);
+    const curLang = state.value.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
+    if (document.documentElement.lang !== curLang) {
+      document.documentElement.lang = curLang;
+    }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', THEME_META_COLORS[uiStore.theme] || (isDark ? '#0b1220' : '#f2f5f9'));
   }

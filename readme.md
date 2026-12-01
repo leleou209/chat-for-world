@@ -59,9 +59,15 @@
 | **准入与治理** | `quota-guard` | `public` · 🟢 绿件 | 配额水位监控与真实 `/registry/identity` 邀请码门控 |
 | **准入与治理** | `email-gate` | `public` · 🟡 黄件 *(默认关闭)* | 可选邮箱/域名白名单表（默认加盐 SHA-256 零明文存储）+ 6 位邮箱 OTP 验证码 + 一邮限号，启用即向评分墙透明披露 |
 | **双底座用户件** | `media-relay` | `public` · 🟢 绿件 | TURN 穿透凭证（`coturn` ↔ CF Calls）+ 短时密文语音/视频阅后即焚中转 |
-| **双底座用户件** | `offline-mailbox` | `public` · 🟡 黄件 | 云端端到端密文离线托管与多端游标同步（严拒明文） |
-| **双底座用户件** | `cloud-drive` | `public` · 🟡 黄件 | 群文件/大媒体加密云盘（Linux 本地盘 ↔ Cloudflare R2） |
-| **双底座用户件** | `ai-bot` | `public` · 🟡 黄件 | 仅显式 `@Bot`/私聊触发的隐私边界 AI 助手（严禁全群旁听，Ollama/OpenAI ↔ CF Workers AI） |
+| **双底座用户件** | `offline-mailbox` | `public` · 🟡 降半档提醒 | 云端端到端密文离线托管 + **24h 群密文账本**（带 `ledgerToken` 踢人轮换、严拒明文） |
+| **双底座用户件** | `cloud-drive` | `public` · 🟡 降半档提醒 | 群文件/大媒体客户端 AES-GCM 加密云盘（Linux 本地盘 ↔ Cloudflare R2） |
+| **双底座用户件** | `ai-bot` | `public` · 🟡 降半档提醒 | 仅显式 `@Bot`/私聊触发的隐私边界 AI 助手（严禁全群旁听，Ollama/OpenAI ↔ CF Workers AI） |
+| **免安装云 App** | `web-app` | `public` · 🟡 降半档提醒 *(默认关闭)* | 浏览器 `/app` 无痕临时云 App（零 Cookie、零 `localStorage`、仅内存 + `sessionStorage`，关窗即毁） |
+
+### 关键客户端特性 / Key Client Capabilities
+- **梁山会议 + 云端账本双档加密群聊**：不可变 `groupId`、PGP 式单密文多信封（非好友群友互通、防坏主持篡改）、1 群主 / ≤3 管理员 / 不限人数主持人多方差集收敛与账本补录流光滑入动效；接入服务端核心盲扇出 `POST /relay/fanout`。
+- **二维码 & `cfw://` 一键拉新**：内置零依赖 ISO 标准二维码生成器与扫码/粘贴解析（`cfw://join` / `cfw://friend` / `cfw://group`）。
+- **阅后即焚、编辑消息与双语界面**：端到端定时自毁倒计时与永久抹除、双端消息对称编辑、桌面长会话 80 条窗口化分页、中英双语（`中文 / English`）与白话化引导。
 
 ---
 
@@ -102,9 +108,12 @@ npx wrangler deploy --config server/wrangler.toml --env production
 
 ```bash
 # 运行完整服务端自动化验收与安全门禁（与 GitHub Actions CI 完全一致）
+node scripts/sync-shared-clients.mjs --check
 node scripts/sync-console-html.mjs --check
 node scripts/check-terminology.mjs
 node scripts/check-resilience.mjs
+node scripts/test-step2-and-webapp.mjs
+node scripts/test-group-and-mods-e2e.mjs
 node scripts/test-phase1-mods.mjs
 node scripts/test-mod-platform-and-routing.mjs
 node scripts/test-plugins-e2e.mjs

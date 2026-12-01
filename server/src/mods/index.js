@@ -7,6 +7,7 @@ import aiBot from './ai-bot.js';
 import autoScaler from './auto-scaler.js';
 import accountReaper from './account-reaper.js';
 import emailGate from './email-gate.js';
+import webApp from './web-app.js';
 
 export const BUILTIN_MOD_LIST = Object.freeze([
   quotaGuard,
@@ -16,7 +17,8 @@ export const BUILTIN_MOD_LIST = Object.freeze([
   aiBot,
   autoScaler,
   accountReaper,
-  emailGate
+  emailGate,
+  webApp
 ]);
 
 export const BUILTIN_MODS = Object.freeze(

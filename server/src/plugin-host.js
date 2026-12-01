@@ -590,8 +590,11 @@ export async function getEnabledPluginsState(env) {
       if (PLUGIN_CATALOG[id]) enabled.add(id);
     }
   } else {
-    enabled.add('quota-guard');
-    enabled.add('media-relay');
+    for (const defaultId of ['quota-guard', 'media-relay']) {
+      if (BUILTIN_MODS[defaultId] && BUILTIN_MODS[defaultId].defaultEnabled !== false) {
+        enabled.add(defaultId);
+      }
+    }
   }
   for (const mod of cfg.modules || []) {
     if (PLUGIN_CATALOG[mod]) enabled.add(mod);
@@ -1268,8 +1271,11 @@ function resolveBuiltinEnabledSet(env, storedRegistry) {
       if (PLUGIN_CATALOG[id]) enabled.add(id);
     }
   } else {
-    enabled.add('quota-guard');
-    enabled.add('media-relay');
+    for (const defaultId of ['quota-guard', 'media-relay']) {
+      if (BUILTIN_MODS[defaultId] && BUILTIN_MODS[defaultId].defaultEnabled !== false) {
+        enabled.add(defaultId);
+      }
+    }
   }
   for (const mod of cfg.modules || []) {
     if (PLUGIN_CATALOG[mod]) enabled.add(mod);

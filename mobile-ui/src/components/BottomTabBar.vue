@@ -10,7 +10,7 @@
       @click="goPage(nav.id)"
     >
       <component :is="iconMap[nav.icon] || MessageCircle" :size="compact ? 20 : 21" :stroke-width="activePage === nav.id ? 2.2 : 1.8" />
-      <span>{{ nav.label }}</span>
+      <span>{{ tabLabel(nav) }}</span>
       <span v-if="nav.id === 'chat' && totalUnread > 0" class="cfw-tab-badge nav-badge">
         {{ totalUnread > 99 ? '99+' : totalUnread }}
       </span>
@@ -19,9 +19,10 @@
 </template>
 
 <script setup>
+import { computed } from 'vue';
 import { Folder, MessageCircle, Sparkles, Users } from 'lucide-vue-next';
 import { NAV_PAGES } from '../config/uiSchema';
-import { eng } from '../store';
+import { eng, uiStore } from '../store';
 
 defineProps({
   activePage: { type: String, default: 'chat' },
@@ -35,6 +36,20 @@ const iconMap = {
   space: Sparkles,
   files: Folder
 };
+
+const uiLang = computed(() => {
+  void uiStore.tick;
+  return eng()?.state?.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
+});
+
+function tabLabel(nav) {
+  if (window.CFWi18n && typeof window.CFWi18n.t === 'function') {
+    const key = 'nav.' + nav.id;
+    const translated = window.CFWi18n.t(key, {}, uiLang.value);
+    if (translated && translated !== key) return translated;
+  }
+  return nav.label;
+}
 
 function goPage(p) { eng()?.setPage(p); }
 </script>

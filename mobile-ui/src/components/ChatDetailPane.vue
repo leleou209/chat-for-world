@@ -206,8 +206,8 @@
 
             <div
               class="cfw-bubble message-bubble"
-              :class="{ 'sticker-only': item.stickerOnly, 'media-only': item.mediaOnly, 'ai-bot-bubble': !!item.m.isAiBot }"
-              :data-msg-sheet="item.m.recall ? undefined : item.idx"
+              :class="{ 'sticker-only': item.stickerOnly, 'media-only': item.mediaOnly, 'ai-bot-bubble': !!item.m.isAiBot, 'msg-burned': !!item.m.burned }"
+              :data-msg-sheet="(item.m.recall || item.m.burned) ? undefined : item.idx"
               @click="onBubbleClick($event, item)"
             >
               <!-- Telegram 9x16 贝塞尔气泡尾巴 -->
@@ -216,7 +216,12 @@
               </svg>
 
               <template v-if="item.m.recall">
-                <i style="opacity:.7">此消息已撤回</i>
+                <i style="opacity:.7">{{ lang === 'en' ? 'This message was recalled' : '此消息已撤回' }}</i>
+                <span class="cfw-meta-spacer" aria-hidden="true"></span>
+              </template>
+
+              <template v-else-if="item.m.burned">
+                <span class="msg-burned-text">🔥 {{ i18nT('burn.burned') }}</span>
                 <span class="cfw-meta-spacer" aria-hidden="true"></span>
               </template>
 
@@ -303,8 +308,11 @@
 
                 <!-- 文本正文 + 内嵌时间占位 -->
                 <span v-if="item.showText">
-                  {{ item.m.text }}<small v-if="item.m.edited" style="opacity:.7;margin-left:4px">(已编辑)</small>
+                  {{ item.m.text }}<small v-if="item.m.edited" class="msg-edited-tag">({{ i18nT('msg.edited') }})</small>
                 </span>
+                <div v-if="item.burnBadgeText" class="msg-burn-badge" data-testid="msg-burn-badge">
+                  🔥 {{ item.burnBadgeText }}
+                </div>
                 <span v-if="!item.stickerOnly && !item.mediaOnly && !item.reactions.length" class="cfw-meta-spacer" aria-hidden="true"></span>
 
                 <!-- 反应胶囊 + 时间同行右贴 -->
@@ -411,11 +419,41 @@
       </button>
     </div>
 
-    <!-- Telegram 悬浮智能输入栏：左回形针 + 可选即焚媒体 + 中间宽胶囊（内嵌笑脸 / 录音脉冲条） + 右侧 Mic/Send 智能切换 -->
+    <!-- 阅后即焚定时选择器浮条 -->
+    <div v-if="burnPickerOpen && !isGroupComposerLocked" class="cfw-burn-picker-bar" role="radiogroup" :aria-label="i18nT('burn.label')">
+      <span class="cfw-burn-picker-label">🔥 {{ i18nT('burn.label') }}</span>
+      <div class="cfw-burn-picker-opts">
+        <button
+          v-for="opt in burnPresetOptions"
+          :key="opt.sec"
+          class="cfw-burn-opt-btn"
+          :class="{ active: composerBurnSec === opt.sec }"
+          type="button"
+          :data-burn-sec="opt.sec"
+          @click="selectBurnSec(opt.sec)"
+        >{{ opt.label }}</button>
+      </div>
+    </div>
+
+    <!-- Telegram 悬浮智能输入栏：左回形针 + 即焚定时胶囊 + 可选即焚媒体 + 中间宽胶囊（内嵌笑脸 / 录音脉冲条） + 右侧 Mic/Send 智能切换 -->
     <form id="composer" class="cfw-composer" :class="{ 'drawer-open': state.stickerOpen, locked: isGroupComposerLocked }" @submit.prevent="onSend">
       <div class="cfw-composer-pill" :class="{ recording: uiStore.voiceRecording }">
         <button v-show="!uiStore.voiceRecording" class="cfw-icon-btn" style="width:36px;height:36px" type="button" data-action="pick-file" aria-label="发送图片或文件" :disabled="isGroupComposerLocked" @click="pickFile">
           <Paperclip :size="20" :stroke-width="1.9" />
+        </button>
+        <button
+          v-show="!uiStore.voiceRecording"
+          class="burn-pill-btn"
+          :class="{ active: composerBurnSec > 0 }"
+          type="button"
+          data-action="toggle-burn-timer"
+          :aria-label="i18nT('burn.label')"
+          :title="composerBurnSec > 0 ? burnPillLabel : i18nT('burn.off')"
+          :disabled="isGroupComposerLocked"
+          @click="toggleBurnPicker"
+        >
+          <span>🔥</span>
+          <span>{{ burnPillLabel }}</span>
         </button>
         <button
           v-if="hasMediaRelay && !uiStore.voiceRecording"
@@ -568,6 +606,41 @@ const msgListEl = ref(null);
 const draftText = ref('');
 const hasDraft = computed(() => draftText.value.trim().length > 0);
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
+const lang = computed(() => {
+  void uiStore.tick;
+  return state.value.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
+});
+function i18nT(key, params = {}) {
+  return window.CFWi18n?.t ? window.CFWi18n.t(key, params, lang.value) : key;
+}
+const composerBurnSec = computed(() => {
+  void uiStore.tick;
+  return Number(state.value.composerBurnSec) || 0;
+});
+const burnPickerOpen = ref(false);
+const burnPresetOptions = computed(() => [
+  { sec: 0, label: lang.value === 'en' ? 'Off' : '关闭' },
+  { sec: 10, label: '10s' },
+  { sec: 30, label: '30s' },
+  { sec: 300, label: '5m' },
+  { sec: 3600, label: '1h' }
+]);
+function formatBurnShort(sec) {
+  const n = Number(sec) || 0;
+  if (n <= 0) return lang.value === 'en' ? 'Burn' : '即焚';
+  if (n >= 3600) return Math.round(n / 3600) + 'h';
+  if (n >= 60) return Math.round(n / 60) + 'm';
+  return n + 's';
+}
+const burnPillLabel = computed(() => formatBurnShort(composerBurnSec.value));
+function toggleBurnPicker() {
+  burnPickerOpen.value = !burnPickerOpen.value;
+}
+function selectBurnSec(sec) {
+  eng()?.setComposerBurnSec?.(sec);
+  burnPickerOpen.value = false;
+  bumpUI();
+}
 const isLocal = computed(() => state.value.activeWsId === 'local');
 const stickers = computed(() => { void uiStore.tick; return window.CFWStickers || null; });
 const customStickers = computed(() => { void uiStore.tick; return stickers.value ? stickers.value.listCustom() : []; });
@@ -685,6 +758,7 @@ const timelineResult = computed(() => {
   const s = state.value;
   const f = activeFriend.value;
   if (!f || !e) return { items: [], matched: 0 };
+  const nowTs = Math.max(Date.now(), Number(s.burnTick) || 0);
   const msgs = s.sessions[f.id]?.messages || [];
   const q = s.chatSearchOpen ? String(s.chatSearchQuery || '').trim().toLowerCase() : '';
   const filtered = [];
@@ -732,12 +806,23 @@ const timelineResult = computed(() => {
     const reactions = m.reactions
       ? Object.entries(m.reactions).filter(([, arr]) => Array.isArray(arr) && arr.length).map(([em, arr]) => ({ em, count: arr.length, mine: arr.includes(myFp) }))
       : [];
+    let burnBadgeText = '';
+    if (!m.burned && !m.recall) {
+      if (Number(m.burnAt) > 0) {
+        const remain = Math.max(1, Math.ceil((Number(m.burnAt) - nowTs) / 1000));
+        burnBadgeText = lang.value === 'en' ? `${remain}s left` : `${remain}s 后焚毁`;
+      } else if (Number(m.burnSec) > 0) {
+        burnBadgeText = lang.value === 'en'
+          ? `Burns in ${formatBurnShort(m.burnSec)}`
+          : `${formatBurnShort(m.burnSec)} 后焚毁`;
+      }
+    }
 
     items.push({
       type: 'msg',
       key: 'm:' + (m.mid || idx),
       m, idx, samePrev, pos, showTail,
-      whaleSticker, stickerOnly, mediaOnly, isVideo, displayImg, mediaPlaceholder, canCancelWait, fileStateLabel, showText, reactions, mediaAtt
+      whaleSticker, stickerOnly, mediaOnly, isVideo, displayImg, mediaPlaceholder, canCancelWait, fileStateLabel, showText, reactions, mediaAtt, burnBadgeText
     });
   });
   return { items, matched: filtered.length };
@@ -1007,7 +1092,7 @@ function startCall(mode) {
   return mode === 'video' ? window.CFWCall.startVideo(f.fp) : window.CFWCall.startVoice(f.fp);
 }
 function onBubbleClick(ev, item) {
-  if (item.m.recall) return;
+  if (item.m.recall || item.m.burned) return;
   if (ev.target.closest('img,video,audio,a,button')) return;
   eng()?.openMobileMsgSheet(item.idx);
 }

@@ -108,3 +108,6 @@ jobs:
 
       - name: Test group chat (Liangshan Meeting + cloud ledger), fanout & Mod socket
         run: node scripts/test-group-and-mods-e2e.mjs
+
+      - name: Test Step-2 UX SDKs (QR, cfw://, i18n) & ephemeral web-app Mod
+        run: node scripts/test-step2-and-webapp.mjs

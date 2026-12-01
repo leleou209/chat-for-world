@@ -26,6 +26,7 @@ export const YELLOW_PLUGINS = new Set([
   'cloud-drive',
   'ai-bot',
   'email-gate',
+  'web-app',
   'cloud-memory',
   'cloud-storage',
   'history-archive',

@@ -4,7 +4,7 @@
       <aside class="cfw-drawer" role="dialog" aria-modal="true" aria-label="账户与工作区侧边栏">
         <!-- 1. 顶部栏：标题 + 原地切换主题图标 + 关闭 -->
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-          <span style="font-size:12.5px;font-weight:700;color:var(--tg-muted)">工作区与账号</span>
+          <span style="font-size:12.5px;font-weight:700;color:var(--tg-muted)">{{ uiLang === 'en' ? 'Workspaces & Account' : '工作区与账号' }}</span>
           <div style="display:flex;align-items:center;gap:2px">
             <button
               class="cfw-icon-btn"
@@ -80,12 +80,26 @@
           </button>
 
           <button class="cfw-btn primary full" type="button" data-action="open-cloud-join" @click="openCloudJoin">
-            <Plus :size="15" /> 增加云服务器
+            <Plus :size="15" /> {{ uiLang === 'en' ? 'Add Cloud Server' : '增加云服务器' }}
           </button>
+
+          <!-- 二维码名片 & 扫码/粘贴邀请链接快捷入口 -->
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px">
+            <button class="cfw-btn sm" type="button" data-action="open-qr-share" @click="openQrCard">
+              <QrCode :size="14" /> {{ uiLang === 'en' ? 'My QR Card' : '我的二维码名片' }}
+            </button>
+            <button class="cfw-btn sm" type="button" data-action="open-qr-import" @click="openQrImport">
+              <ScanLine :size="14" /> {{ uiLang === 'en' ? 'Scan / Paste' : '扫码 / 粘贴链接' }}
+            </button>
+          </div>
         </div>
 
-        <!-- 4. 底部单一权威入口：设置中心 -->
-        <div style="border-top:0.5px solid var(--tg-sep);padding-top:10px">
+        <!-- 4. 底部语言快速切换 + 设置中心 -->
+        <div style="border-top:0.5px solid var(--tg-sep);padding-top:10px;display:flex;flex-direction:column;gap:8px">
+          <div class="lang-seg compact" role="radiogroup" aria-label="界面语言">
+            <button class="lang-seg-btn" :class="{ active: uiLang === 'zh-CN' }" type="button" data-action="set-lang" data-lang="zh-CN" @click="setLang('zh-CN')">中文</button>
+            <button class="lang-seg-btn" :class="{ active: uiLang === 'en' }" type="button" data-action="set-lang" data-lang="en" @click="setLang('en')">English</button>
+          </div>
           <button
             class="cfw-list-row cfw-card"
             style="padding:11px 13px;width:100%"
@@ -94,7 +108,7 @@
             @click="openSettingsHub"
           >
             <Settings :size="18" style="color:var(--tg-accent-ink);flex:none" />
-            <span class="cfw-row-main" style="font-size:14px;font-weight:600">设置中心</span>
+            <span class="cfw-row-main" style="font-size:14px;font-weight:600">{{ i18nT('nav.settings') === 'Settings' ? 'Settings' : '设置中心' }}</span>
             <ChevronRight :size="16" style="color:var(--tg-muted)" />
           </button>
         </div>
@@ -105,11 +119,13 @@
 
 <script setup>
 import { computed } from 'vue';
-import { ChevronRight, Moon, Plus, Settings, Sun, X } from 'lucide-vue-next';
-import { avatarGradient, closeUiModal, eng, uiStore } from '../store';
+import { ChevronRight, Moon, Plus, QrCode, ScanLine, Settings, Sun, X } from 'lucide-vue-next';
+import { avatarGradient, bumpUI, closeUiModal, eng, uiStore } from '../store';
 
 const isDark = computed(() => uiStore.theme === 'deep' || uiStore.theme === 'graphite');
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
+const uiLang = computed(() => { void uiStore.tick; return state.value.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN'; });
+function i18nT(key, params = {}) { return window.CFWi18n?.t ? window.CFWi18n.t(key, params, uiLang.value) : key; }
 const wss = computed(() => { void uiStore.tick; return eng()?.ensureMobileWorkspaces() || { local: { id: 'local', kind: 'local' } }; });
 const curWs = computed(() => wss.value[state.value.activeWsId] || wss.value.local);
 const curAvatar = computed(() => {
@@ -125,10 +141,10 @@ const curSub = computed(() => curWs.value.kind === 'local'
 
 const curMeta = computed(() => {
   if (curWs.value.kind === 'cloud' && state.value.me?.code) {
-    return `路由号 ${eng()?.displayRouteId(state.value.me.code) || state.value.me.code}`;
+    return `${i18nT('term.accountAddr')} ${eng()?.displayRouteId(state.value.me.code) || state.value.me.code}`;
   }
   const fp = state.value.me?.fp;
-  return fp ? `指纹 ${String(fp).slice(0, 14)}…` : '';
+  return fp ? `${uiLang.value === 'en' ? 'Fingerprint' : '指纹'} ${String(fp).slice(0, 14)}…` : '';
 });
 
 function wsName(w) {
@@ -148,6 +164,9 @@ function openCurSettings() { uiStore.panelOpen = false; eng()?.openCurrentAccoun
 function switchWs(id) { closeUiModal(); eng()?.switchMobileWorkspace(id); }
 function openCloudJoin() { uiStore.panelOpen = false; eng()?.openCloudJoin('', 'drawer'); }
 function openSettingsHub() { uiStore.panelOpen = false; eng()?.openSettings(); }
+function openQrCard() { uiStore.panelOpen = false; eng()?.openQrShareModal?.('friend'); }
+function openQrImport() { uiStore.panelOpen = false; eng()?.openQrImportModal?.(); }
+function setLang(l) { eng()?.setMobileLang?.(l); bumpUI(); }
 function toggleThemeInline() {
   eng()?.applyMobileTheme(isDark.value ? 'paper' : 'deep');
 }

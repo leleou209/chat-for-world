@@ -3429,3 +3429,187 @@ body[data-theme="graphite"] .cfw-gate-notice.info { color: #bae6fd; }
   color: var(--tg-success);
   margin-top: 4px;
 }
+
+/* ==================== Step-2 UX: Burn-After-Read, Edited Tag, QR Card, Bilingual Switcher ==================== */
+.burn-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-sep);
+  background: var(--tg-surface-soft);
+  color: var(--tg-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+.burn-pill-btn:active { transform: scale(0.95); }
+.burn-pill-btn.active {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.36);
+  color: #dc2626;
+}
+.dark .burn-pill-btn.active,
+body[data-theme="deep"] .burn-pill-btn.active,
+body[data-theme="graphite"] .burn-pill-btn.active {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fca5a5;
+}
+
+.cfw-burn-picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--tg-surface);
+  border-top: 0.5px solid var(--tg-sep);
+}
+.cfw-burn-picker-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tg-muted);
+  white-space: nowrap;
+}
+.cfw-burn-picker-opts {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.cfw-burn-opt-btn {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-sep);
+  background: var(--tg-surface-soft);
+  color: var(--tg-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cfw-burn-opt-btn.active {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.msg-burn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+.cfw-msg-row.me .msg-burn-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff7ed;
+}
+.dark .msg-burn-badge,
+body[data-theme="deep"] .msg-burn-badge,
+body[data-theme="graphite"] .msg-burn-badge {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fca5a5;
+}
+
+.cfw-bubble.msg-burned {
+  opacity: 0.62;
+  filter: grayscale(0.25);
+}
+.msg-burned-text {
+  font-style: italic;
+  font-size: 13px;
+  opacity: 0.85;
+}
+.msg-edited-tag {
+  font-size: 11px;
+  opacity: 0.72;
+  margin-left: 4px;
+  font-weight: 500;
+}
+
+.qr-card-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 18px 14px 16px;
+  border-radius: 18px;
+  background: var(--tg-surface-soft);
+  border: 0.5px solid var(--tg-sep);
+}
+.qr-svg-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  line-height: 0;
+}
+.qr-svg-frame svg {
+  display: block;
+  width: 220px;
+  height: 220px;
+  max-width: 100%;
+  height: auto;
+}
+.qr-card-title {
+  margin-top: 12px;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--tg-ink);
+}
+.qr-card-sub {
+  margin-top: 3px;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--tg-muted);
+}
+
+.lang-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--tg-surface-soft);
+  border: 0.5px solid var(--tg-sep);
+  margin-bottom: 12px;
+}
+.lang-seg.compact {
+  margin-bottom: 0;
+}
+.lang-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--tg-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.lang-seg.compact .lang-seg-btn {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.lang-seg-btn.active {
+  background: var(--tg-surface);
+  color: var(--tg-accent-ink);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+}

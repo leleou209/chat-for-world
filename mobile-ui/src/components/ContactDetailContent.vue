@@ -239,11 +239,14 @@ const isLocal = computed(() => {
 });
 
 const primaryLabels = computed(() => {
+  void uiStore.tick;
+  const lang = eng()?.state?.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
+  const t = (k, fallback) => (window.CFWi18n?.t ? window.CFWi18n.t(k, {}, lang) : fallback);
   const list = CONTACT_ACTION_TIERS.primary || [];
   return {
-    message: list.find(x => x.id === 'message')?.label || '发消息',
-    space: list.find(x => x.id === 'space')?.label || '空间',
-    promote: list.find(x => x.id === 'promote-local')?.label || '加入本地'
+    message: lang === 'en' ? 'Message' : (list.find(x => x.id === 'message')?.label || '发消息'),
+    space: t('nav.space', list.find(x => x.id === 'space')?.label || '空间'),
+    promote: t('term.promoteLocal', '加为直连好友')
   };
 });
 
