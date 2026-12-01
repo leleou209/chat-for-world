@@ -25,29 +25,77 @@
       <button class="cfw-icon-btn" type="button" data-action="toggle-chat-search" aria-label="搜索消息" title="搜索聊天记录" @click="toggleSearch">
         <Search :size="19" :stroke-width="1.9" />
       </button>
-      <button
-        class="cfw-icon-btn"
-        :class="{ dimmed: callDim }"
-        type="button"
-        data-action="call-voice"
-        aria-label="语音通话"
-        :title="callDim ? '请先在联系人档案「加入本地账户」开启 P2P 通话' : '语音通话'"
-        @click="startCall('voice')"
-      >
-        <Phone :size="19" :stroke-width="1.9" />
-      </button>
-      <button
-        class="cfw-icon-btn"
-        :class="{ dimmed: callDim }"
-        type="button"
-        data-action="call-video"
-        aria-label="视频通话"
-        :title="callDim ? '请先在联系人档案「加入本地账户」开启 P2P 通话' : '视频通话'"
-        @click="startCall('video')"
-      >
-        <Video :size="19" :stroke-width="1.9" />
-      </button>
+      <template v-if="activeFriend && activeFriend.group">
+        <button
+          v-if="hasCloudDrive"
+          class="cfw-icon-btn"
+          type="button"
+          data-action="open-group-drive"
+          aria-label="群云盘"
+          title="☁️ 群加密云盘"
+          @click="openGroupDrive"
+        >
+          <Cloud :size="19" :stroke-width="1.9" />
+        </button>
+        <button
+          class="cfw-icon-btn"
+          type="button"
+          data-action="open-group-manage"
+          aria-label="群设置"
+          title="⚙️ 群设置与角色治理"
+          @click="openGroupSettings"
+        >
+          <Settings :size="19" :stroke-width="1.9" />
+        </button>
+      </template>
+      <template v-else>
+        <button
+          class="cfw-icon-btn"
+          :class="{ dimmed: callDim }"
+          type="button"
+          data-action="call-voice"
+          aria-label="语音通话"
+          :title="callDim ? '请先在联系人档案「加入本地账户」开启 P2P 通话' : '语音通话'"
+          @click="startCall('voice')"
+        >
+          <Phone :size="19" :stroke-width="1.9" />
+        </button>
+        <button
+          class="cfw-icon-btn"
+          :class="{ dimmed: callDim }"
+          type="button"
+          data-action="call-video"
+          aria-label="视频通话"
+          :title="callDim ? '请先在联系人档案「加入本地账户」开启 P2P 通话' : '视频通话'"
+          @click="startCall('video')"
+        >
+          <Video :size="19" :stroke-width="1.9" />
+        </button>
+      </template>
     </header>
+
+    <!-- 梁山会议状态栏 + 一键同步账本 + 群公告速览（仅群聊） -->
+    <div v-if="activeFriend && activeFriend.group" class="cfw-group-meeting-bar">
+      <button
+        class="cfw-meeting-pill"
+        :class="'mode-' + groupMeeting.mode"
+        type="button"
+        data-action="sync-group-ledger"
+        :title="'点击手动同步加密账本 · ' + groupMeeting.label"
+        @click="manualSyncGroupLedger"
+      >
+        <span class="cfw-meeting-dot" aria-hidden="true"></span>
+        <span>{{ meetingPillText }}</span>
+        <RefreshCw :size="12" :class="{ 'cfw-spin': groupSyncing }" style="flex:none;opacity:.85" />
+      </button>
+      <div class="cfw-group-head-quick">
+        <button v-if="hasCloudDrive" class="cfw-group-mini-btn" type="button" @click="openGroupDrive">☁️ 云盘</button>
+        <button class="cfw-group-mini-btn" type="button" @click="openGroupSettings">⚙️ 群设置</button>
+      </div>
+    </div>
+    <div v-if="activeFriend && activeFriend.group && activeFriend.announcement" class="cfw-group-announce-bar">
+      <span class="cfw-ellipsis">📢 {{ activeFriend.announcement }}</span>
+    </div>
 
     <!-- 精简一键重连网络条（手机端进入会话详情后仍可见连接状态与一键重连，顺滑进退场） -->
     <Transition name="net-strip-slide">
@@ -126,6 +174,14 @@
 
     <!-- 消息时间线（连续分组、SVG 尾巴、内嵌时间与 SVG 双勾、1v1 去冗余头像） -->
     <div class="cfw-msg-stage">
+      <!-- 账本补录提示胶囊 -->
+      <Transition name="net-strip-slide">
+        <div v-if="ledgerSyncBanner" class="cfw-ledger-sync-pill" @click="dismissLedgerBanner">
+          <Sparkles :size="13" style="flex:none" />
+          <span>✨ 已从账本同步补录 +{{ ledgerSyncBanner.count }} 条记录</span>
+        </div>
+      </Transition>
+
       <div ref="msgListEl" class="cfw-msg-scroll message-list" @scroll.passive="onMsgScroll" @click="onMsgListClick">
       <template v-if="timeline.length">
         <template v-for="item in timeline" :key="item.key">
@@ -135,7 +191,7 @@
             v-else
             class="cfw-msg-row message"
             :class="[
-              { me: item.m.who === 'me', 'group-cont': item.samePrev, 'cfw-msg-new': newMsgKeys.has(item.key) },
+              { me: item.m.who === 'me', 'group-cont': item.samePrev, 'cfw-msg-new': newMsgKeys.has(item.key), 'msg-ledger-sync': !!item.m.ledgerSynced },
               'pos-' + item.pos
             ]"
           >
@@ -145,12 +201,12 @@
               class="cfw-avatar xs"
               :style="[friendAvatarStyle, { visibility: item.showTail ? 'visible' : 'hidden' }]"
             >
-              <span>{{ initialOf(displayName(activeFriend)) }}</span>
+              <span>{{ initialOf(item.m.from || displayName(activeFriend)) }}</span>
             </div>
 
             <div
               class="cfw-bubble message-bubble"
-              :class="{ 'sticker-only': item.stickerOnly, 'media-only': item.mediaOnly }"
+              :class="{ 'sticker-only': item.stickerOnly, 'media-only': item.mediaOnly, 'ai-bot-bubble': !!item.m.isAiBot }"
               :data-msg-sheet="item.m.recall ? undefined : item.idx"
               @click="onBubbleClick($event, item)"
             >
@@ -165,11 +221,48 @@
               </template>
 
               <template v-else>
+                <!-- 群聊发送者名称 / AI 徽标 -->
+                <div v-if="activeFriend.group && item.m.who !== 'me' && !item.samePrev && item.m.from" class="cfw-group-sender">
+                  <span>{{ item.m.from }}</span>
+                  <span v-if="item.m.isAiBot" class="cfw-ai-tag">AI 显式触发</span>
+                </div>
+
                 <!-- 引用块 -->
                 <div v-if="item.m.replyTo && item.m.replyTo.preview" class="cfw-quote-box">
                   <div class="cfw-quote-nick">{{ item.m.replyTo.nick || '回复' }}</div>
                   <div class="cfw-quote-text">{{ String(item.m.replyTo.preview).slice(0, 80) }}</div>
                 </div>
+
+                <!-- 阅后即焚媒体卡片（media-relay burn-on-fetch） -->
+                <button
+                  v-if="item.m.burnClip"
+                  class="cfw-burn-clip-card"
+                  :class="{ burned: !!item.m.burnClip.burned }"
+                  type="button"
+                  :disabled="!!item.m.burnClip.burned"
+                  @click.stop="onOpenBurnClip(item.m.burnClip)"
+                >
+                  <Flame :size="16" style="flex:none" />
+                  <span class="cfw-burn-clip-meta">
+                    <strong>{{ item.m.burnClip.burned ? '已焚毁 · 阅后即焚媒体' : '🔥 阅后即焚媒体 · 点击解密查看一次' }}</strong>
+                    <small>{{ item.m.burnClip.name || (item.m.burnClip.kind === 'video' ? '加密视频片段' : '加密语音片段') }}</small>
+                  </span>
+                </button>
+
+                <!-- 群加密云盘文件分享卡片 -->
+                <button
+                  v-if="item.m.driveFile"
+                  class="cfw-drive-share-card"
+                  type="button"
+                  @click.stop="onDownloadSharedDrive(item.m.driveFile)"
+                >
+                  <Cloud :size="16" style="flex:none" />
+                  <span class="cfw-burn-clip-meta">
+                    <strong>{{ item.m.driveFile.name || '云盘加密文件' }}</strong>
+                    <small>AES-256-GCM 端侧加密 · 点击解密下载</small>
+                  </span>
+                  <Download :size="14" style="flex:none" />
+                </button>
 
                 <!-- 语音消息（含未缓存降级占位） -->
                 <div v-if="item.m.audio" style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
@@ -273,6 +366,41 @@
       </Transition>
     </div>
 
+    <!-- 一次性阅后即焚解密播放浮层 -->
+    <div v-if="burnPreview" class="cfw-burn-player-bar">
+      <div class="cfw-burn-player-head">
+        <span>🔥 阅后即焚一次性播放（关闭后立即销毁）· {{ burnPreview.name }}</span>
+        <button class="cfw-icon-btn" style="width:28px;height:28px" type="button" aria-label="关闭并销毁" @click="closeBurnPreview"><X :size="15" /></button>
+      </div>
+      <video v-if="burnPreview.kind === 'video'" :src="burnPreview.blobUrl" controls autoplay playsinline class="cfw-burn-video"></video>
+      <audio v-else :src="burnPreview.blobUrl" controls autoplay style="width:100%;height:36px"></audio>
+    </div>
+
+    <!-- 显式 @Bot 隐私边界提示条 -->
+    <div v-if="showAiBotWarning" class="cfw-aibot-privacy-strip">
+      <span>⚠️ 显式 @Bot 触发：本条消息将离开端到端加密域交由服务端 AI 处理，绝不旁听全群</span>
+    </div>
+
+    <!-- @成员 / @Bot 提及浮层 -->
+    <div v-if="mentionCandidates.length" class="cfw-mention-popup">
+      <button
+        v-for="cand in mentionCandidates"
+        :key="cand.key"
+        class="cfw-mention-item"
+        :class="{ bot: cand.isBot }"
+        type="button"
+        @click="applyMention(cand)"
+      >
+        <span class="cfw-mention-name">{{ cand.label }}</span>
+        <span class="cfw-mention-sub">{{ cand.sub }}</span>
+      </button>
+    </div>
+
+    <!-- 梁山休会肃静锁定条 -->
+    <div v-if="isGroupComposerLocked" class="cfw-quiet-lock-bar">
+      <span>{{ groupMeeting.mode === 'disbanded' ? '🚫 该群聊已解散 · 仅可查阅历史消息' : '🔇 当前休会肃静 · 等待群主/管理员/主持人上线开会' }}</span>
+    </div>
+
     <!-- 引用回复条 -->
     <div v-if="uiStore.replyTo" class="cfw-reply-bar">
       <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
@@ -283,18 +411,32 @@
       </button>
     </div>
 
-    <!-- Telegram 悬浮智能输入栏：左回形针 + 中间宽胶囊（内嵌笑脸 / 录音脉冲条） + 右侧 Mic/Send 智能切换 -->
-    <form id="composer" class="cfw-composer" :class="{ 'drawer-open': state.stickerOpen }" @submit.prevent="onSend">
+    <!-- Telegram 悬浮智能输入栏：左回形针 + 可选即焚媒体 + 中间宽胶囊（内嵌笑脸 / 录音脉冲条） + 右侧 Mic/Send 智能切换 -->
+    <form id="composer" class="cfw-composer" :class="{ 'drawer-open': state.stickerOpen, locked: isGroupComposerLocked }" @submit.prevent="onSend">
       <div class="cfw-composer-pill" :class="{ recording: uiStore.voiceRecording }">
-        <button v-show="!uiStore.voiceRecording" class="cfw-icon-btn" style="width:36px;height:36px" type="button" data-action="pick-file" aria-label="发送图片或文件" @click="pickFile">
+        <button v-show="!uiStore.voiceRecording" class="cfw-icon-btn" style="width:36px;height:36px" type="button" data-action="pick-file" aria-label="发送图片或文件" :disabled="isGroupComposerLocked" @click="pickFile">
           <Paperclip :size="20" :stroke-width="1.9" />
+        </button>
+        <button
+          v-if="hasMediaRelay && !uiStore.voiceRecording"
+          class="cfw-icon-btn cfw-burn-btn"
+          style="width:34px;height:34px"
+          type="button"
+          data-action="pick-burn-media"
+          aria-label="发送阅后即焚媒体"
+          title="🔥 即焚媒体（拉取一次即毁）"
+          :disabled="isGroupComposerLocked"
+          @click="pickBurnMedia"
+        >
+          <Flame :size="18" :stroke-width="2" />
         </button>
         <input
           v-show="!uiStore.voiceRecording"
           id="messageInput"
           v-model="draftText"
           autocomplete="off"
-          placeholder="消息…"
+          :disabled="isGroupComposerLocked"
+          :placeholder="isGroupComposerLocked ? '休会肃静中…' : (activeFriend && activeFriend.group ? '输入加密群消息… 输入 @ 提及成员' : '消息…')"
           @input="onMsgInput"
           @click="dismissStickers"
         />
@@ -306,6 +448,7 @@
           type="button"
           data-action="toggle-stickers"
           aria-label="表情包"
+          :disabled="isGroupComposerLocked"
           @click="toggleStickers"
         >
           <Smile :size="20" :stroke-width="1.9" />
@@ -319,7 +462,7 @@
         </div>
       </div>
 
-      <button v-if="hasDraft && !uiStore.voiceRecording" class="cfw-send-orb" type="submit" aria-label="发送">
+      <button v-if="hasDraft && !uiStore.voiceRecording" class="cfw-send-orb" type="submit" aria-label="发送" :disabled="isGroupComposerLocked">
         <ArrowUp :size="20" :stroke-width="2.4" />
       </button>
       <button
@@ -330,12 +473,14 @@
         type="button"
         data-action="mob-voice-rec"
         :aria-label="uiStore.voiceRecording ? '停止并发送语音' : '语音消息'"
+        :disabled="isGroupComposerLocked"
         @click="toggleVoice"
       >
         <Square v-if="uiStore.voiceRecording" :size="16" fill="currentColor" />
         <Mic v-else :size="20" :stroke-width="1.9" />
       </button>
     </form>
+    <input ref="burnFileInputRef" type="file" accept="audio/*,video/*" style="display:none" @change="onBurnFilePicked" />
 
     <!-- Telegram 无框贴纸与 Emoji 抽屉（纯 Lucide Tab 图标） -->
     <div v-if="state.stickerOpen && stickers" class="cfw-sticker-drawer sticker-drawer">
@@ -412,7 +557,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronLeft, Clock, FileText, Mic, Paperclip, Phone, Plus, RefreshCw, Search, Smile, Sparkles, Square, Star, Video, WifiOff, X } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronLeft, Clock, Cloud, Download, FileText, Flame, Mic, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Video, WifiOff, X } from 'lucide-vue-next';
 import { avatarGradient, bumpUI, eng, uiStore } from '../store';
 
 const props = defineProps({
@@ -458,9 +603,81 @@ const subText = computed(() => {
   const f = activeFriend.value;
   if (!f) return '';
   if (f.typing) return '正在输入…';
-  if (f.group) return `群聊 · ${(f.members || []).length + 1} 人`;
+  if (f.group) {
+    const cnt = f.roster ? Object.keys(f.roster).length : ((f.members || []).length + 1);
+    return `加密群聊 · ${cnt} 人`;
+  }
   return f.mode || '端到端加密';
 });
+
+const hasCloudDrive = computed(() => { void uiStore.tick; return !!eng()?.hasActiveMod?.('cloud-drive'); });
+const hasAiBot = computed(() => { void uiStore.tick; return !!eng()?.hasActiveMod?.('ai-bot'); });
+const hasMediaRelay = computed(() => { void uiStore.tick; return !!eng()?.hasActiveMod?.('media-relay'); });
+
+const groupMeeting = computed(() => {
+  void uiStore.tick;
+  const f = activeFriend.value;
+  if (!f || !f.group) return { active: true, mode: 'meeting', canSend: true, onlineHosts: [], label: '' };
+  return eng()?.getGroupMeetingState?.(f) || { active: true, mode: 'meeting', canSend: true, onlineHosts: [], label: '开会中' };
+});
+
+const meetingPillText = computed(() => {
+  const m = groupMeeting.value;
+  if (m.mode === 'cloud') return '☁️ 云端账本常驻 · 24h 在线';
+  if (m.mode === 'meeting') return `🟢 开会中 · ${(m.onlineHosts || []).length || 1} 位主持在线`;
+  if (m.mode === 'disbanded') return '🚫 群聊已解散';
+  return '🔇 休会肃静 · 等待主持人上线';
+});
+
+const isGroupComposerLocked = computed(() => !!(activeFriend.value?.group && !groupMeeting.value.canSend));
+
+const ledgerSyncBanner = computed(() => {
+  void uiStore.tick;
+  const f = activeFriend.value;
+  const b = state.value.lastLedgerSyncBanner;
+  if (!f || !f.group || !b || !b.count) return null;
+  const gid = f.groupId || f.id;
+  if (b.gid !== gid) return null;
+  return b;
+});
+
+const showAiBotWarning = computed(() => {
+  if (!hasAiBot.value) return false;
+  return /^@(?:bot|ai|助手)\b/i.test(draftText.value.trim());
+});
+
+const mentionCandidates = computed(() => {
+  void uiStore.tick;
+  const f = activeFriend.value;
+  if (!f || isGroupComposerLocked.value) return [];
+  const raw = draftText.value || '';
+  const match = raw.match(/(?:^|\s)@([^\s@]{0,20})$/);
+  if (!match) return [];
+  const kw = String(match[1] || '').toLowerCase();
+  const out = [];
+  if (hasAiBot.value) {
+    if (!kw || 'bot'.includes(kw) || 'ai'.includes(kw) || '助手'.includes(kw) || '泡泡鲸助手'.includes(kw)) {
+      out.push({ key: '__bot__', insert: '@bot ', label: '🤖 @bot 泡泡鲸助手', sub: '显式触发 AI（离开 E2E 域）', isBot: true });
+    }
+  }
+  if (f.group && f.roster && typeof f.roster === 'object') {
+    const myFp = state.value.me?.fp;
+    const GP = window.CFWGroupProtocol;
+    Object.values(f.roster).forEach((rec) => {
+      if (!rec || !rec.fp || rec.fp === myFp) return;
+      const nick = String(rec.nick || rec.fp.slice(0, 8));
+      if (kw && !nick.toLowerCase().includes(kw)) return;
+      const role = GP ? GP.getMemberRole(f, rec.fp) : 'member';
+      const roleTag = role === 'owner' ? '群主' : role === 'admin' ? '管理员' : role === 'host' ? '主持人' : '成员';
+      out.push({ key: rec.fp, insert: `@${nick} `, label: `@${nick}`, sub: roleTag, isBot: false });
+    });
+  }
+  return out.slice(0, 8);
+});
+
+const groupSyncing = ref(false);
+const burnFileInputRef = ref(null);
+const burnPreview = ref(null);
 
 const timelineResult = computed(() => {
   void uiStore.tick;
@@ -506,7 +723,7 @@ const timelineResult = computed(() => {
     const displayImg = !stickerOnly && !isVideo ? (m.img || thumb || null) : (!m.fileData && thumb ? thumb : null);
     const mediaOnly = !stickerOnly && !m.recall && !m.replyTo && !m.file && !!(displayImg || (isVideo && m.fileData)) && (!m.text || m.text === '[图片]' || m.text === '[表情包]' || String(m.text).startsWith('[视频]'));
     const txt = String(m.text || '');
-    const showText = !!txt && !whaleSticker && !(m.sticker && txt === '[表情包]') && !((m.img || (mediaAtt && mediaAtt.kind === 'img')) && txt === '[图片]') && !(isVideo && txt.startsWith('[视频]')) && !(m.file && txt.startsWith('[文件]')) && txt !== '[语音]';
+    const showText = !!txt && !m.burnClip && !m.driveFile && !whaleSticker && !(m.sticker && txt === '[表情包]') && !((m.img || (mediaAtt && mediaAtt.kind === 'img')) && txt === '[图片]') && !(isVideo && txt.startsWith('[视频]')) && !(m.file && txt.startsWith('[文件]')) && txt !== '[语音]';
     const mediaPlaceholder = !displayImg && !m.fileData && mediaAtt
       ? (tx === 'failed' ? '媒体传输失败 · 点击重试' : tx === 'waiting' ? '等待对方上线后自动下载 · 点击重试' : tx === 'paused' ? `传输已暂停${pct}` : tx === 'pulling' ? `下载中${pct}…` : (m.who === 'me' ? `发送中${pct}…` : (isVideo ? '视频 · 点击加载' : '图片 · 点击查看原图')))
       : '';
@@ -737,6 +954,7 @@ onBeforeUnmount(() => {
   }
   newMsgTimers.forEach(t => clearTimeout(t));
   newMsgTimers.clear();
+  closeBurnPreview();
 });
 
 function displayName(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }
@@ -840,6 +1058,10 @@ function triggerSendHaptic() {
   } catch {}
 }
 function onSend(ev) {
+  if (isGroupComposerLocked.value) {
+    eng()?.showToast?.(groupMeeting.value.mode === 'disbanded' ? '该群聊已解散，无法发送消息' : '当前休会肃静，等待群主/管理员/主持人上线开会', true);
+    return;
+  }
   const inp = document.getElementById('messageInput');
   if (inp && !inp.value && draftText.value) inp.value = draftText.value;
   if ((inp?.value || draftText.value || '').trim()) triggerSendHaptic();
@@ -903,5 +1125,78 @@ function trustChangedKey() {
 function dismissChangedKey() {
   if (activeFriend.value?.fp) eng()?.dismissMobileChangedPeerKey?.(activeFriend.value.fp);
   bumpUI();
+}
+function openGroupSettings() {
+  const f = activeFriend.value;
+  if (f?.group) eng()?.openGroupManage?.(f.groupId || f.id);
+}
+function openGroupDrive() {
+  const f = activeFriend.value;
+  if (f?.group) eng()?.openGroupCloudDrive?.(f.groupId || f.id);
+}
+async function manualSyncGroupLedger() {
+  const f = activeFriend.value;
+  if (!f?.group || groupSyncing.value) return;
+  groupSyncing.value = true;
+  try {
+    await eng()?.syncGroupLedgerNow?.(f.groupId || f.id);
+  } finally {
+    groupSyncing.value = false;
+    bumpUI();
+  }
+}
+function dismissLedgerBanner() {
+  const e = eng();
+  if (e && e.state) e.state.lastLedgerSyncBanner = null;
+  bumpUI();
+}
+function applyMention(cand) {
+  if (!cand) return;
+  const raw = draftText.value || '';
+  const next = raw.replace(/(^|\s)@([^\s@]{0,20})$/, `$1${cand.insert}`);
+  draftText.value = next;
+  saveDraft(state.value.activeWsId || 'local', activeFriend.value?.id, next);
+  nextTick(() => {
+    const inp = document.getElementById('messageInput');
+    if (inp) {
+      inp.focus();
+      try { inp.setSelectionRange(next.length, next.length); } catch {}
+    }
+  });
+}
+function pickBurnMedia() {
+  const el = burnFileInputRef.value;
+  if (el && typeof el.click === 'function') {
+    el.value = '';
+    el.click();
+  }
+}
+async function onBurnFilePicked(ev) {
+  const inp = ev?.target;
+  const file = inp?.files?.[0];
+  if (inp) inp.value = '';
+  if (!file || !activeFriend.value) return;
+  const kind = String(file.type || '').startsWith('video/') ? 'video' : 'audio';
+  await eng()?.sendBurnMediaClip?.(activeFriend.value.id, file, kind);
+  bumpUI();
+}
+async function onOpenBurnClip(clipMeta) {
+  if (!clipMeta || clipMeta.burned) return;
+  closeBurnPreview();
+  const res = await eng()?.openBurnMediaClip?.(clipMeta);
+  if (res && res.ok && res.blobUrl) {
+    burnPreview.value = res;
+  }
+  bumpUI();
+}
+function closeBurnPreview() {
+  if (burnPreview.value?.blobUrl) {
+    try { URL.revokeObjectURL(burnPreview.value.blobUrl); } catch {}
+  }
+  burnPreview.value = null;
+}
+async function onDownloadSharedDrive(driveFile) {
+  if (!driveFile || !driveFile.fileId) return;
+  await eng()?.downloadGroupDriveFile?.(driveFile.fileId, driveFile.keyB64 || '', driveFile.ivB64 || '', driveFile.name || '');
 }
 </script>

@@ -39,6 +39,16 @@ export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 const edgeRateBuckets = new Map();
 const authFailureBuckets = new Map();
 
+const DEFAULT_MAX_FANOUT_TARGETS = 100;
+const HARD_MAX_FANOUT_TARGETS = 200;
+const MAX_FANOUT_BODY_BYTES = 64 * 1024;
+
+function maxFanoutFor(env) {
+  const raw = Number(env && env.CFW_MAX_FANOUT);
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_MAX_FANOUT_TARGETS;
+  return Math.max(10, Math.min(HARD_MAX_FANOUT_TARGETS, Math.floor(raw)));
+}
+
 /**
  * 信令与中继按台分片（K04a）。这两个 namespace 的**每一个**对外端点都以路由号寻址
  * （`/ws?code=`、`/send {to}`、notify-add 用解析出的 toCode），所以不需要任何目录就能分片——
@@ -1483,6 +1493,165 @@ async function handleRelayIce(request, env) {
   return json({ ok: true, ttlSec, hasTurn, iceServers }, 200);
 }
 
+/**
+ * 核心无状态盲扇出（POST /relay/fanout & POST /signal/fanout）：
+ * - 零落盘、不解析密文内容、严格 Session 鉴权与防放大限流；
+ * - 并行按目标路由号解析换号别名、跨核高速路转发或投递到对应分片 DO。
+ */
+async function handleFanout(kind, request, env) {
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).byteLength > MAX_FANOUT_BODY_BYTES) {
+    return json({ ok: false, error: 'fanout payload exceeds 64KB limit' }, 413);
+  }
+  let parsed = null;
+  try { parsed = JSON.parse(raw); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return json({ ok: false, error: 'invalid json body' }, 400);
+  }
+
+  const hasExplicitFrom = typeof parsed.from === 'string' && parsed.from.trim().length > 0;
+  const auth = await requireSessionAuth(request, env, {
+    expectSender: hasExplicitFrom ? parsed.from : null
+  });
+  if (auth.error) return auth.error;
+  const senderFrom = hasExplicitFrom
+    ? parsed.from
+    : String((auth.session && (auth.session.code || auth.session.fp)) || '');
+
+  if (!Array.isArray(parsed.targets)) {
+    return json({ ok: false, error: 'targets array required' }, 400);
+  }
+  const seen = new Set();
+  const uniqueTargets = [];
+  for (const item of parsed.targets) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    uniqueTargets.push(trimmed);
+  }
+  if (!uniqueTargets.length) {
+    return json({ ok: false, error: 'targets must contain at least one route code' }, 400);
+  }
+  const maxTargets = maxFanoutFor(env);
+  if (uniqueTargets.length > maxTargets) {
+    return json({ ok: false, error: 'too many fanout targets', maxTargets }, 400);
+  }
+
+  const perTargetData = (parsed.perTargetData && typeof parsed.perTargetData === 'object' && !Array.isArray(parsed.perTargetData))
+    ? parsed.perTargetData
+    : null;
+  if (parsed.data === undefined && !perTargetData) {
+    return json({ ok: false, error: 'data or perTargetData required' }, 400);
+  }
+
+  const guarded = edgeGuard(
+    request,
+    `${kind}-fanout`,
+    [`id:${(auth.session && auth.session.code) || senderFrom || 'anon'}|${kind}-fanout`],
+    30
+  );
+  if (guarded) return guarded;
+
+  const ns = kind === 'signal' ? env.SIGNAL : env.RELAY;
+  const fwdHeaders = forwardClientHeaders(request);
+
+  const results = await Promise.all(uniqueTargets.map(async rawTarget => {
+    try {
+      const target = await aliasTarget(env, rawTarget);
+      if (target.expired) {
+        return { to: rawTarget, resolvedTo: rawTarget, ok: false, status: 410, delivered: false, queued: false, error: 'recipient-renumbered' };
+      }
+      if (target.error) {
+        return { to: rawTarget, resolvedTo: rawTarget, ok: false, status: 503, delivered: false, queued: false, error: target.error };
+      }
+      const shardId = routingInstanceFor(target.code);
+      if (shardId === null) {
+        return { to: rawTarget, resolvedTo: target.code, ok: false, status: 400, delivered: false, queued: false, error: 'unroutable target' };
+      }
+
+      let targetData;
+      if (perTargetData && Object.prototype.hasOwnProperty.call(perTargetData, rawTarget) && perTargetData[rawTarget] !== undefined) {
+        targetData = perTargetData[rawTarget];
+      } else if (perTargetData && Object.prototype.hasOwnProperty.call(perTargetData, target.code) && perTargetData[target.code] !== undefined) {
+        targetData = perTargetData[target.code];
+      } else {
+        targetData = parsed.data;
+      }
+      if (targetData === undefined || targetData === null || typeof targetData !== 'object') {
+        return { to: rawTarget, resolvedTo: target.code, ok: false, status: 400, delivered: false, queued: false, error: 'missing target data' };
+      }
+
+      const itemPayload = {
+        to: target.code,
+        from: senderFrom,
+        ...(parsed.fromDeviceId !== undefined ? { fromDeviceId: parsed.fromDeviceId } : {}),
+        data: targetData
+      };
+
+      let res = await maybeForwardClusterDelivery(env, {
+        kind,
+        subPath: '/send',
+        targetCode: target.code,
+        payload: itemPayload
+      });
+      if (!res) {
+        if (!ns) {
+          return { to: rawTarget, resolvedTo: target.code, ok: false, status: 503, delivered: false, queued: false, error: `${kind} namespace unavailable` };
+        }
+        res = await ns.get(ns.idFromName(shardId)).fetch(new Request(`https://internal/${kind}/send`, {
+          method: 'POST',
+          headers: fwdHeaders,
+          body: JSON.stringify(itemPayload)
+        }));
+      }
+
+      const body = await res.json().catch(() => null);
+      const ok = res.ok && (!body || body.ok !== false);
+      const delivered = Boolean(body && body.delivered);
+      const queued = Boolean(body && (body.queued || body.pendingCount > 0 || (body.stashed && !delivered)));
+      return {
+        to: rawTarget,
+        resolvedTo: target.code,
+        ok,
+        status: res.status,
+        delivered,
+        queued,
+        ...(ok ? {} : { error: (body && body.error) || `HTTP ${res.status}` })
+      };
+    } catch (err) {
+      return {
+        to: rawTarget,
+        resolvedTo: rawTarget,
+        ok: false,
+        status: 500,
+        delivered: false,
+        queued: false,
+        error: String((err && err.message) || err)
+      };
+    }
+  }));
+
+  let delivered = 0;
+  let queued = 0;
+  let failed = 0;
+  for (const r of results) {
+    if (!r.ok) failed++;
+    else if (r.delivered) delivered++;
+    else if (r.queued) queued++;
+  }
+
+  return json({
+    ok: true,
+    kind,
+    totalTargets: uniqueTargets.length,
+    delivered,
+    queued,
+    failed,
+    results
+  }, 200);
+}
+
 async function handleResolvePeers(request, env) {
   const auth = await requireSessionAuth(request, env);
   if (auth.error) return auth.error;
@@ -1818,7 +1987,7 @@ export default {
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from,x-cluster-token,x-federation-token,x-cfw-region,x-cfw-invite-code,x-cfw-email-ticket',
+        'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from,x-cluster-token,x-federation-token,x-cfw-region,x-cfw-invite-code,x-cfw-email-ticket,x-group-token',
         'access-control-expose-headers': 'retry-after,x-cfw-cluster-path'
       }
     });
@@ -1847,7 +2016,9 @@ export default {
       caps.capabilities = {
         ...(caps.capabilities && typeof caps.capabilities === 'object' ? caps.capabilities : {}),
         muxWs: Boolean(env && env.NODE_MUX_SUPPORTED === '1'),
-        console: hasModule(env, 'center')
+        console: hasModule(env, 'center'),
+        fanout: true,
+        maxFanoutTargets: maxFanoutFor(env)
       };
       const [topoSummary, pluginManifest, clusterSummary] = await Promise.all([
         getHealthTopologySummary(env).catch(() => null),
@@ -1867,6 +2038,7 @@ export default {
         caps.platform = pluginManifest.platform;
         caps.plugins = pluginManifest.enabledIds;
         caps.yellowPlugins = pluginManifest.yellowPlugins;
+        if (pluginManifest.halfTierNotice) caps.halfTierNotice = pluginManifest.halfTierNotice;
         caps.adapters = pluginManifest.adapters;
         caps.activeCustomMods = pluginManifest.activeCustomMods || [];
         caps.disabledSystemMods = pluginManifest.disabledSystemMods || [];
@@ -2283,6 +2455,12 @@ export default {
     // 鉴权后的动态 ICE / TURN 凭证下发（支持 4G/5G 对称 NAT 穿透）
     if (path === '/relay/ice' && request.method === 'GET') {
       return await handleRelayIce(request, env);
+    }
+
+    // 核心无状态盲扇出（POST /relay/fanout & POST /signal/fanout，在通用路由器前精确拦截）
+    if ((path === '/relay/fanout' || path === '/signal/fanout') && request.method === 'POST') {
+      const kind = path.startsWith('/signal/') ? 'signal' : 'relay';
+      return await handleFanout(kind, request, env);
     }
 
     // 单连接双通道复用 WebSocket（Linux Node 专属，Cloudflare Workers 自动返回 501 触发客户端回退）

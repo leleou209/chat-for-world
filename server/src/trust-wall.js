@@ -44,6 +44,34 @@ export function detectYellowPlugins(modules = []) {
   return modules.map(m => String(m || '').trim().toLowerCase()).filter(m => YELLOW_PLUGINS.has(m));
 }
 
+export function buildHalfTierNotice(yellowPlugins = []) {
+  const list = Array.isArray(yellowPlugins)
+    ? [...new Set(yellowPlugins.map(p => String(p || '').trim().toLowerCase()).filter(Boolean))]
+    : [];
+  if (!list.length) {
+    return {
+      active: false,
+      badge: 'verified-clean',
+      severity: 'none',
+      label: '纯绿零留存核心',
+      plugins: []
+    };
+  }
+  return {
+    active: true,
+    badge: 'verified-caution',
+    severity: 'half-tier',
+    label: '降半档提醒 · 含云端存储或隐私边界扩展（用户知情自选）',
+    plugins: list
+  };
+}
+
+function randomHex(bytes = 4) {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, b => b.toString(16).padStart(2, '0')).join('');
+}
+
 // 常见双段公共后缀，用于准确区分「二级主域（整域封锁）」与「三级及以上子域（精确子域封锁，防误伤公共平台邻居）」
 const MULTI_PART_PUBLIC_SUFFIXES = new Set([
   'co.uk', 'org.uk', 'ac.uk', 'gov.uk',
@@ -348,6 +376,7 @@ export async function probeTargetServer(endpoint, expectedNodeId = '') {
       unitType: String(hData.unitType || 'cluster'),
       modules,
       yellowPlugins,
+      halfTierNotice: buildHalfTierNotice(yellowPlugins),
       avgRttMs,
       p95RttMs,
       burstOk,
@@ -503,6 +532,7 @@ export async function handleTrustWall(request, env, helpers = {}) {
       })
       .map(s => {
         const greens = Object.keys(s.greenAttestations || {});
+        const yellowPlugins = Array.isArray(s.yellowPlugins) ? s.yellowPlugins : detectYellowPlugins(s.modules);
         return {
           nodeId: s.nodeId,
           name: s.name || s.nodeId,
@@ -519,7 +549,8 @@ export async function handleTrustWall(request, env, helpers = {}) {
           totalBigNodes: bigNodeCount,
           sponsoredBy: s.sponsoredBy || null,
           introducedBy: s.introducedBy || null,
-          yellowPlugins: Array.isArray(s.yellowPlugins) ? s.yellowPlugins : detectYellowPlugins(s.modules),
+          yellowPlugins,
+          halfTierNotice: buildHalfTierNotice(yellowPlugins),
           approvalState: s.approvalState || null,
           probeSummary: s.probeSummary || null,
           warningCount: Number(s.warningCount || 0),
@@ -866,7 +897,7 @@ export async function handleTrustWall(request, env, helpers = {}) {
     if (!body || (!body.targetNodeId && !body.endpoint)) {
       return json({ ok: false, error: 'targetNodeId or endpoint required' }, 400);
     }
-    const alertId = 'hr:' + cfg.nodeId + ':' + now + ':' + Math.random().toString(36).slice(2, 8);
+    const alertId = 'hr:' + cfg.nodeId + ':' + now + ':' + randomHex(4);
     const { record, blacklistEntry } = applyHighRiskLocal(st, {
       alertId,
       targetNodeId: body.targetNodeId,

@@ -577,9 +577,77 @@
 
           <form id="settingsForm" @submit.prevent="onJoinCloud">
             <div class="cfw-field">
-              <label for="apiInput">服务器地址</label>
-              <input id="apiInput" :value="modal.payload?.prefillUrl || ''" placeholder="https://..." inputmode="url" required />
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <label for="apiInput">服务器地址</label>
+                <button
+                  v-if="joinApiUrl && /^https?:\/\//i.test(joinApiUrl)"
+                  class="cfw-btn ghost sm"
+                  style="padding:2px 6px;font-size:11.5px"
+                  type="button"
+                  :disabled="joinGatesLoading"
+                  @click="inspectJoinServerGates(joinApiUrl)"
+                >
+                  <RefreshCw :size="12" :class="{ 'cfw-spin': joinGatesLoading }" /> 检测准入规则
+                </button>
+              </div>
+              <input id="apiInput" v-model="joinApiUrl" placeholder="https://..." inputmode="url" required @input="onJoinApiInput" />
             </div>
+
+            <!-- 降半档提醒（黄色数据扩展 Mod） -->
+            <div v-if="joinGates && joinGates.halfTierNotice && joinGates.halfTierNotice.hasYellowMods" class="cfw-gate-notice warn">
+              <strong>⚠️ 降半档提醒 · 含云端存储/隐私边界扩展</strong>
+              <p>{{ joinGates.halfTierNotice.message || ('该服务器启用了：' + (joinGates.halfTierNotice.yellowPlugins || []).join('、')) }}</p>
+            </div>
+
+            <!-- 动态邀请码准入（quota-guard.inviteOnly） -->
+            <div v-if="joinGates && joinGates.inviteOnly" class="cfw-gate-card">
+              <div class="cfw-gate-title">🎟️ 邀请制注册（Quota Guard）</div>
+              <div class="cfw-field" style="margin-bottom:0">
+                <label for="cloudJoinInviteCode">服务器邀请码（必填）</label>
+                <input id="cloudJoinInviteCode" v-model="joinInviteCode" placeholder="请输入服主发放的邀请码" required />
+              </div>
+            </div>
+
+            <!-- 动态邮箱准入 / OTP 验证码（email-gate） -->
+            <div v-if="joinGates && joinGates.emailGate && joinGates.emailGate.enabled" class="cfw-gate-card">
+              <div class="cfw-gate-title">
+                <span>📧 邮箱准入门控</span>
+                <span v-if="joinGates.emailGate.hashOnly" class="cfw-pill-tag">🔒 仅存单向哈希 · 零明文</span>
+              </div>
+              <p v-if="(joinGates.emailGate.allowedDomains || []).length" style="margin:0 0 8px;font-size:11.5px;color:var(--tg-muted)">
+                允许域名：{{ joinGates.emailGate.allowedDomains.join(' / ') }}
+              </p>
+              <div class="cfw-field" style="margin-bottom:8px">
+                <label for="cloudJoinEmail">准入邮箱</label>
+                <div style="display:flex;gap:6px">
+                  <input id="cloudJoinEmail" v-model="joinEmail" type="email" placeholder="name@example.com" style="flex:1" />
+                  <button
+                    class="cfw-btn sm"
+                    type="button"
+                    :disabled="joinEmailBusy || !joinEmail.trim()"
+                    @click="onRequestEmailOtp"
+                  >
+                    {{ joinEmailBusy ? '处理中…' : (joinGates.emailGate.requiresOtp ? '发验证码' : '验证白名单') }}
+                  </button>
+                </div>
+              </div>
+              <div v-if="joinGates.emailGate.requiresOtp" class="cfw-field" style="margin-bottom:6px">
+                <label for="cloudJoinEmailOtp">邮箱 OTP 验证码</label>
+                <div style="display:flex;gap:6px">
+                  <input id="cloudJoinEmailOtp" v-model="joinEmailOtp" placeholder="输入 6 位验证码" inputmode="numeric" style="flex:1" />
+                  <button
+                    class="cfw-btn primary sm"
+                    type="button"
+                    :disabled="joinEmailBusy || !joinEmailOtp.trim()"
+                    @click="onVerifyEmailOtp"
+                  >验证获取票据</button>
+                </div>
+              </div>
+              <input id="cloudJoinEmailTicket" type="hidden" :value="joinEmailTicket" />
+              <div v-if="joinEmailTicket" class="cfw-gate-verified">✅ 邮箱准入票据已验证就绪</div>
+              <div v-else-if="joinEmailStatus" style="font-size:11.5px;color:var(--tg-muted);margin-top:4px">{{ joinEmailStatus }}</div>
+            </div>
+
             <div class="cfw-field">
               <label for="cloudJoinNick">云端昵称（本服独立马甲）</label>
               <input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="2–16 字符，不复用本地自称" required />
@@ -1219,7 +1287,7 @@
             <button v-if="canEditSheetMsg" class="cfw-btn full" type="button" data-action="mob-edit" :data-idx="modal.payload.idx" @click="editMsg(modal.payload.idx)">
               <Pencil :size="16" /> 编辑消息
             </button>
-            <button v-if="sheetMsg.who === 'me'" class="cfw-btn danger full" type="button" data-action="mob-recall" :data-idx="modal.payload.idx" @click="recallMsg(modal.payload.idx)">
+            <button v-if="canRecallSheetMsg" class="cfw-btn danger full" type="button" data-action="mob-recall" :data-idx="modal.payload.idx" @click="recallMsg(modal.payload.idx)">
               <Undo2 :size="16" /> 撤回消息
             </button>
           </div>
@@ -1233,7 +1301,13 @@
           </div>
           <p style="margin:0 0 12px;font-size:13px;color:var(--tg-muted)">{{ activeChatFriend.online ? (activeChatFriend.mode || '在线') : '离线' }} · 端到端加密会话</p>
           <div style="display:flex;flex-direction:column;gap:8px">
-            <button class="cfw-btn full" type="button" data-action="open-chat-contact" :data-contact-id="activeChatFriend.id" @click="peekChatContact(activeChatFriend.id)">
+            <button v-if="activeChatFriend.group" class="cfw-btn primary full" type="button" @click="openGroupManageFromInfo(activeChatFriend)">
+              <Settings :size="16" /> 群设置与梁山角色治理
+            </button>
+            <button v-if="activeChatFriend.group && hasCloudDriveMod" class="cfw-btn full" type="button" @click="openGroupDriveFromInfo(activeChatFriend)">
+              <Cloud :size="16" /> 群加密云盘
+            </button>
+            <button v-if="!activeChatFriend.group" class="cfw-btn full" type="button" data-action="open-chat-contact" :data-contact-id="activeChatFriend.id" @click="peekChatContact(activeChatFriend.id)">
               <User :size="16" /> 查看联系人档案
             </button>
             <button class="cfw-btn full" type="button" data-action="toggle-pin" :data-chat-id="activeChatFriend.id" @click="togglePin(activeChatFriend.id)">
@@ -1242,6 +1316,178 @@
             <button class="cfw-btn danger full" type="button" data-action="clear-chat-msgs" :data-chat-id="activeChatFriend.id" @click="clearMsgs(activeChatFriend.id)">
               <Trash2 :size="16" /> 清空本机聊天记录
             </button>
+          </div>
+        </template>
+
+        <!-- 10b. 群治理与梁山会议角色管理弹窗 -->
+        <template v-else-if="modal.type === 'group-manage' && managedGroup">
+          <div class="cfw-sheet-head">
+            <h3>群设置与梁山角色治理</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+
+          <!-- 会议状态 & 云端账本卡片 -->
+          <div class="cfw-gm-status-card" :class="'mode-' + managedGroupMeeting.mode">
+            <div class="cfw-gm-status-top">
+              <strong>{{ managedGroupMeeting.label }}</strong>
+              <button class="cfw-btn sm" type="button" @click="syncManagedGroupNow">
+                <RefreshCw :size="13" /> 同步账本
+              </button>
+            </div>
+            <div class="cfw-gm-status-sub">
+              <span>账本模式：{{ managedGroup.ledgerMode === 'cloud' ? '☁️ 云端密文账本常驻（服务端零明文）' : '🏔️ 纯端到端梁山会议（多主持离线收敛）' }}</span>
+            </div>
+            <div class="cfw-gm-vc-row">
+              <span>入群验证码：<b style="font-family:monospace;letter-spacing:1px">{{ managedGroup.vc || '—' }}</b></span>
+              <button class="cfw-btn ghost sm" style="padding:3px 8px" type="button" @click="copyGroupVc(managedGroup.vc)">
+                <Copy :size="13" /> 复制
+              </button>
+            </div>
+          </div>
+
+          <!-- 主持人端侧披露提示 -->
+          <div v-if="isSelfManagedHost" class="cfw-gate-notice info" style="margin-bottom:12px">
+            <strong>🎙️ 主持人责任与网络提示</strong>
+            <p>你当前具有本群主持身份（{{ managedSelfRoleLabel }}）。本机在线时将参与开会主持与加密账本同步；本地 P2P 模式下直连端点仅对群内受信任成员可见。非群主/管理员的主持人可随时点击下方「退出主持」。</p>
+          </div>
+
+          <!-- 群名与公告编辑（群主/管理员可编辑，普通成员只读） -->
+          <form v-if="canManageTargetGroup && !managedGroup.disbanded" class="cfw-gm-form" @submit.prevent="saveManagedGroupInfo">
+            <div class="cfw-field">
+              <label for="gmGroupName">群聊名称</label>
+              <input id="gmGroupName" v-model="gmNameDraft" maxlength="32" required />
+            </div>
+            <div class="cfw-field">
+              <label for="gmGroupAnn">群公告（最多 300 字）</label>
+              <textarea id="gmGroupAnn" v-model="gmAnnDraft" rows="2" maxlength="300" placeholder="写一句群公告…"></textarea>
+            </div>
+            <button class="cfw-btn primary full" type="submit" style="margin-bottom:12px">保存群资料并同步全群</button>
+          </form>
+          <div v-else class="cfw-info-list" style="margin-bottom:12px">
+            <div class="cfw-info-row"><span>群名称</span><span>{{ managedGroup.name }}</span></div>
+            <div class="cfw-info-row"><span>群公告</span><span>{{ managedGroup.announcement || '暂无群公告' }}</span></div>
+          </div>
+
+          <!-- 邀请更多好友（群主/管理员） -->
+          <div v-if="canManageTargetGroup && !managedGroup.disbanded && invitableGroupFriends.length" style="margin-bottom:14px">
+            <div class="cfw-section-title" style="margin-top:0">
+              <span>邀请更多好友加入（{{ gmInviteFps.length }} 已选）</span>
+              <button class="cfw-btn primary sm" type="button" :disabled="!gmInviteFps.length" @click="submitGroupExtraInvites">发送邀请</button>
+            </div>
+            <div class="cfw-inset-list" style="max-height:130px;overflow-y:auto">
+              <label v-for="fr in invitableGroupFriends" :key="fr.fp" class="cfw-list-row" style="cursor:pointer;padding:8px 12px">
+                <input type="checkbox" :value="fr.fp" v-model="gmInviteFps" style="width:17px;height:17px;accent-color:var(--tg-accent);flex:none" />
+                <span class="cfw-ellipsis" style="font-size:13.5px;flex:1">{{ isLocal ? (fr.localNick || fr.name) : (fr.cloudNick || fr.name) }}</span>
+                <small style="color:var(--tg-muted)">{{ fr.online ? '在线' : '离线' }}</small>
+              </label>
+            </div>
+          </div>
+
+          <!-- 完整成员名册与梁山角色管理 -->
+          <div class="cfw-section-title" style="margin-top:4px">
+            <span>群成员名册（{{ managedGroupRoster.length }} 人）</span>
+            <span style="font-size:11.5px;font-weight:500">🛡️ 管理员 {{ managedAdminCount }}/3 · 🎙️ 主持不限</span>
+          </div>
+          <div class="cfw-inset-list" style="margin-bottom:14px">
+            <div v-for="mem in managedGroupRoster" :key="mem.fp" class="cfw-gm-member-row">
+              <div class="cfw-gm-member-top">
+                <div class="cfw-row-main">
+                  <div class="cfw-row-title-wrap">
+                    <span class="cfw-row-title cfw-ellipsis" style="font-size:14px">
+                      {{ mem.nick || mem.fp.slice(0, 10) }}{{ mem.isMe ? '（我）' : '' }}
+                    </span>
+                    <span class="cfw-role-pill" :class="'role-' + mem.role">{{ mem.roleLabel }}</span>
+                  </div>
+                  <div class="cfw-row-sub" style="font-size:11.5px">
+                    <span class="cfw-status-dot" :class="{ online: mem.online }" style="margin-right:4px"></span>
+                    {{ mem.online ? '在线' : '离线' }} · {{ mem.fp.slice(0, 11) }}…
+                  </div>
+                </div>
+              </div>
+              <div v-if="!managedGroup.disbanded && (mem.canToggleAdmin || mem.canToggleHost || mem.canStepDownHost || mem.canKick)" class="cfw-gm-member-acts">
+                <button
+                  v-if="mem.canToggleAdmin"
+                  class="cfw-btn sm"
+                  type="button"
+                  :disabled="mem.role !== 'admin' && managedAdminCount >= 3"
+                  @click="toggleMemberAdmin(mem)"
+                >{{ mem.role === 'admin' ? '撤管理员' : (managedAdminCount >= 3 ? '管理员已满(3/3)' : '设管理员') }}</button>
+                <button
+                  v-if="mem.canToggleHost"
+                  class="cfw-btn sm"
+                  type="button"
+                  @click="toggleMemberHost(mem)"
+                >{{ mem.role === 'host' ? '撤主持人' : '设主持人' }}</button>
+                <button
+                  v-if="mem.canStepDownHost"
+                  class="cfw-btn sm"
+                  type="button"
+                  @click="stepDownSelfHost"
+                >退出主持</button>
+                <button
+                  v-if="mem.canKick"
+                  class="cfw-btn danger sm"
+                  type="button"
+                  @click="kickTargetMember(mem)"
+                >踢出群聊</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 群底部危险动作 -->
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <button v-if="isSelfManagedOwner && !managedGroup.disbanded" class="cfw-btn danger full" type="button" @click="onDisbandManagedGroup">
+              <Trash2 :size="15" /> 解散群聊
+            </button>
+            <button v-else class="cfw-btn danger full" type="button" @click="onLeaveManagedGroup">
+              <Trash2 :size="15" /> 退出并删除群聊
+            </button>
+          </div>
+        </template>
+
+        <!-- 10c. 群文件加密云盘弹窗（cloud-drive · AES-256-GCM 端侧加密） -->
+        <template v-else-if="modal.type === 'cloud-drive'">
+          <div class="cfw-sheet-head">
+            <h3 class="cfw-ellipsis">☁️ {{ modal.payload?.title || '群加密云盘' }}</h3>
+            <div style="display:flex;align-items:center;gap:4px">
+              <button class="cfw-icon-btn" style="width:32px;height:32px" type="button" aria-label="刷新云盘" @click="loadDriveFiles">
+                <RefreshCw :size="15" :class="{ 'cfw-spin': driveLoading }" />
+              </button>
+              <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+            </div>
+          </div>
+          <p style="margin:0 0 12px;font-size:12.5px;color:var(--tg-muted);line-height:1.5">
+            所有文件均在上传前于本机完成 Web Crypto AES-256-GCM 加密，服务器仅存密文与摘要，绝不接触明文与密钥。
+          </p>
+          <button class="cfw-btn primary full" style="margin-bottom:12px" type="button" :disabled="driveUploading" @click="openDriveFilePicker">
+            <Plus :size="16" /> {{ driveUploading ? '正在端侧加密并上传…' : '上传加密文件至云盘' }}
+          </button>
+          <div v-if="driveLoading" style="text-align:center;padding:18px;color:var(--tg-muted);font-size:13px">正在加载加密云盘文件…</div>
+          <div v-else-if="driveFiles.length" class="cfw-inset-list">
+            <div v-for="df in driveFiles" :key="df.id" class="cfw-gm-member-row">
+              <div class="cfw-gm-member-top">
+                <div class="cfw-row-main">
+                  <div class="cfw-row-title-wrap">
+                    <span class="cfw-row-title cfw-ellipsis" style="font-size:14px">{{ df.name || '未命名加密文件' }}</span>
+                    <span v-if="df.hasLocalKey" class="cfw-pill-tag">本机有密钥</span>
+                  </div>
+                  <div class="cfw-row-sub" style="font-size:11.5px">
+                    {{ formatBytes(df.size || df.cipherBytesLength || 0) }} · {{ seenText(df.uploadedAt || df.createdAt) }}
+                  </div>
+                </div>
+              </div>
+              <div class="cfw-gm-member-acts">
+                <button class="cfw-btn primary sm" type="button" @click="onDownloadDriveItem(df)">
+                  <Download :size="13" /> 解密下载
+                </button>
+                <button class="cfw-btn danger sm" type="button" @click="onDeleteDriveItem(df)">
+                  <Trash2 :size="13" /> 删除
+                </button>
+              </div>
+            </div>
+          </div>
+          <div v-else style="text-align:center;padding:22px 12px;color:var(--tg-muted);font-size:13px">
+            当前云盘暂无文件，点击上方按钮端侧加密上传。
           </div>
         </template>
 
@@ -1397,12 +1643,13 @@
   <!-- 持久化顶层文件选择器（常驻根部，独立于 v-if="modal" 与 v-for，避免 Vue3 ref 数组崩溃及跨弹窗生命周期销毁） -->
   <input ref="mobileWpInputRef" type="file" accept="image/*" style="display:none" @change="onMobileWallpaperPicked" />
   <input ref="mobileAvInputRef" type="file" accept="image/*" style="display:none" @change="onMobileAvatarPicked" />
+  <input ref="driveFileInputRef" type="file" style="display:none" @change="onDriveFilePicked" />
 </template>
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import {
-  Activity, BatteryCharging, Bell, Check, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, Folder, FolderInput,
+  Activity, BatteryCharging, Bell, Check, ChevronLeft, ChevronRight, Cloud, Copy, Download, Eye, EyeOff, Folder, FolderInput,
   FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, KeyRound, MessageCircle,
   Moon, Pencil, Pin, Plus, Radio, RefreshCw, Reply, Search, Send, Server, Settings, Share2, Shield,
   Smartphone, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
@@ -1610,6 +1857,29 @@ const spaceEditNick = ref('');
 const spaceEditSign = ref('');
 const revealCred = ref(false);
 
+// Cloud Join 动态准入门控状态
+const joinApiUrl = ref('');
+const joinGates = ref(null);
+const joinGatesLoading = ref(false);
+const joinInviteCode = ref('');
+const joinEmail = ref('');
+const joinEmailOtp = ref('');
+const joinEmailTicket = ref('');
+const joinEmailBusy = ref(false);
+const joinEmailStatus = ref('');
+let joinGatesTimer = null;
+
+// Group Governance 表单状态
+const gmNameDraft = ref('');
+const gmAnnDraft = ref('');
+const gmInviteFps = ref([]);
+
+// Cloud Drive 状态
+const driveFileInputRef = ref(null);
+const driveFiles = ref([]);
+const driveLoading = ref(false);
+const driveUploading = ref(false);
+
 const dialogInputEl = ref(null);
 const dialogInputVal = ref('');
 watch(() => uiStore.dialog, (d) => {
@@ -1640,6 +1910,24 @@ watch(() => modal.value, (m) => {
   } else if (t === 'space-profile') {
     spaceEditNick.value = state.value.me?.name || '';
     spaceEditSign.value = state.value.me?.sign || '';
+  } else if (t === 'cloud-join') {
+    joinApiUrl.value = String(m?.payload?.prefillUrl || '');
+    joinGates.value = null;
+    joinInviteCode.value = '';
+    joinEmail.value = '';
+    joinEmailOtp.value = '';
+    joinEmailTicket.value = '';
+    joinEmailStatus.value = '';
+    if (/^https?:\/\//i.test(joinApiUrl.value.trim())) {
+      inspectJoinServerGates(joinApiUrl.value.trim());
+    }
+  } else if (t === 'group-manage') {
+    const g = (state.value.friends || []).find(f => f && f.group && (f.groupId === m?.payload?.gid || f.id === m?.payload?.gid));
+    gmNameDraft.value = g?.name || '';
+    gmAnnDraft.value = g?.announcement || '';
+    gmInviteFps.value = [];
+  } else if (t === 'cloud-drive') {
+    loadDriveFiles();
   }
 });
 
@@ -1690,6 +1978,83 @@ const canCopySheetMsg = computed(() => {
 const canEditSheetMsg = computed(() => {
   const m = sheetMsg.value;
   return !!(m && m.who === 'me' && canCopySheetMsg.value && !m.img && !m.audio && !m.file);
+});
+const canRecallSheetMsg = computed(() => {
+  const m = sheetMsg.value;
+  if (!m || m.recall) return false;
+  if (m.who === 'me') return true;
+  const f = activeChatFriend.value;
+  const GP = window.CFWGroupProtocol;
+  return !!(f && f.group && GP && GP.canManageGroup(f, state.value.me?.fp));
+});
+const hasCloudDriveMod = computed(() => { void uiStore.tick; return !!eng()?.hasActiveMod?.('cloud-drive'); });
+
+const managedGroup = computed(() => {
+  void uiStore.tick;
+  if (modal.value?.type !== 'group-manage') return null;
+  const gid = modal.value?.payload?.gid || state.value.chatId;
+  const hit = (state.value.friends || []).find(f => f && f.group && (f.groupId === gid || f.id === gid)) || null;
+  return hit ? { ...hit } : null;
+});
+const managedGroupMeeting = computed(() => {
+  void uiStore.tick;
+  const g = managedGroup.value;
+  if (!g) return { mode: 'quiet', canSend: false, onlineHosts: [], label: '' };
+  return eng()?.getGroupMeetingState?.(g) || { mode: 'meeting', canSend: true, onlineHosts: [], label: '开会中' };
+});
+const managedSelfRole = computed(() => {
+  const g = managedGroup.value;
+  const GP = window.CFWGroupProtocol;
+  if (!g || !GP) return g?.ownerFp === state.value.me?.fp ? 'owner' : 'member';
+  return GP.getMemberRole(g, state.value.me?.fp) || 'member';
+});
+const isSelfManagedOwner = computed(() => managedSelfRole.value === 'owner');
+const isSelfManagedHost = computed(() => ['owner', 'admin', 'host'].includes(managedSelfRole.value));
+const canManageTargetGroup = computed(() => managedSelfRole.value === 'owner' || managedSelfRole.value === 'admin');
+const managedSelfRoleLabel = computed(() => {
+  if (managedSelfRole.value === 'owner') return '群主';
+  if (managedSelfRole.value === 'admin') return '管理员';
+  if (managedSelfRole.value === 'host') return '主持人';
+  return '成员';
+});
+const managedAdminCount = computed(() => Array.isArray(managedGroup.value?.admins) ? managedGroup.value.admins.length : 0);
+const managedGroupRoster = computed(() => {
+  void uiStore.tick;
+  const g = managedGroup.value;
+  if (!g || !g.roster) return [];
+  const GP = window.CFWGroupProtocol;
+  const myFp = state.value.me?.fp;
+  const myRole = managedSelfRole.value;
+  const onlineCodes = state.value.onlineRosterCodes || {};
+  const roleOrder = { owner: 0, admin: 1, host: 2, member: 3 };
+  return Object.values(g.roster)
+    .filter(rec => rec && rec.fp)
+    .map(rec => {
+      const role = GP ? (GP.getMemberRole(g, rec.fp) || 'member') : (rec.fp === g.ownerFp ? 'owner' : 'member');
+      const roleLabel = role === 'owner' ? '👑 群主' : role === 'admin' ? '🛡️ 管理员' : role === 'host' ? '🎙️ 主持人' : '成员';
+      const isMe = rec.fp === myFp;
+      const fHit = (state.value.friends || []).find(x => x && !x.group && x.fp === rec.fp);
+      const online = isMe || !!(fHit && fHit.online) || !!(rec.code && onlineCodes[String(rec.code).trim()]);
+      return {
+        fp: rec.fp,
+        nick: rec.nick || (fHit && (isLocal.value ? (fHit.localNick || fHit.name) : (fHit.cloudNick || fHit.name))) || rec.fp.slice(0, 10),
+        role,
+        roleLabel,
+        isMe,
+        online,
+        canToggleAdmin: myRole === 'owner' && !isMe && role !== 'owner',
+        canToggleHost: (myRole === 'owner' || myRole === 'admin') && !isMe && role !== 'owner' && role !== 'admin',
+        canStepDownHost: isMe && role === 'host',
+        canKick: !isMe && (myRole === 'owner' || (myRole === 'admin' && role !== 'owner' && role !== 'admin'))
+      };
+    })
+    .sort((a, b) => (roleOrder[a.role] ?? 9) - (roleOrder[b.role] ?? 9));
+});
+const invitableGroupFriends = computed(() => {
+  const g = managedGroup.value;
+  if (!g) return [];
+  const roster = g.roster || {};
+  return (state.value.friends || []).filter(f => f && !f.group && f.real && f.fp && !roster[f.fp]);
 });
 const moveTargetFile = computed(() => {
   if (!modal.value || modal.value.type !== 'move-file-folder') return null;
@@ -2086,15 +2451,221 @@ function openProviderDevices(u) { eng()?.openCloudProviderDevices(u); }
 function openProviderDiag(u) { eng()?.openCloudProviderDiagnostics(u); }
 function removeProviderWs(u) { eng()?.removeMobileCloudWorkspace('cloud:' + normKey(u)); }
 function fillPreset(u) {
+  joinApiUrl.value = u || '';
   const inp = document.getElementById('apiInput');
   const nick = document.getElementById('cloudJoinNick');
   if (inp) inp.value = u;
+  if (u && /^https?:\/\//i.test(u)) inspectJoinServerGates(u);
   if (nick) {
     nick.focus();
     setTimeout(() => nick.scrollIntoView({ block: 'center', behavior: 'smooth' }), 120);
   }
 }
-function onJoinCloud(ev) { eng()?.joinMobileCloudServer(ev); }
+function onJoinApiInput() {
+  clearTimeout(joinGatesTimer);
+  joinEmailTicket.value = '';
+  joinEmailStatus.value = '';
+  const u = joinApiUrl.value.trim();
+  if (!/^https?:\/\/[^/\s]+/i.test(u)) {
+    joinGates.value = null;
+    return;
+  }
+  joinGatesTimer = setTimeout(() => inspectJoinServerGates(u), 500);
+}
+async function inspectJoinServerGates(rawUrl) {
+  const u = String(rawUrl || joinApiUrl.value || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(u)) return;
+  joinGatesLoading.value = true;
+  try {
+    const res = await eng()?.inspectServerGates?.(u);
+    if (joinApiUrl.value.trim().replace(/\/+$/, '') === u) {
+      joinGates.value = res || null;
+    }
+  } catch {
+    joinGates.value = null;
+  } finally {
+    joinGatesLoading.value = false;
+  }
+}
+async function onRequestEmailOtp() {
+  const u = joinApiUrl.value.trim().replace(/\/+$/, '');
+  const email = joinEmail.value.trim();
+  if (!u || !email) return;
+  joinEmailBusy.value = true;
+  joinEmailStatus.value = '';
+  try {
+    const gate = joinGates.value?.emailGate;
+    if (gate && gate.requiresOtp) {
+      const res = await eng()?.requestEmailGateOtp?.(u, email);
+      if (res && res.ok) {
+        joinEmailStatus.value = res.devOtp ? `验证码已发送（测试码：${res.devOtp}）` : '验证码已发送至邮箱，请查收并输入';
+        eng()?.showToast?.('邮箱验证码已发送');
+      } else {
+        joinEmailStatus.value = (res && res.error) || '发送验证码失败';
+        eng()?.showToast?.(joinEmailStatus.value, true);
+      }
+    } else {
+      const res = await eng()?.checkEmailGateAllowlist?.(u, email);
+      if (res && res.ok && (res.allowed !== false)) {
+        if (res.regTicket || res.emailTicket) joinEmailTicket.value = String(res.regTicket || res.emailTicket);
+        joinEmailStatus.value = '邮箱已通过白名单校验';
+        eng()?.showToast?.('邮箱白名单校验通过');
+      } else {
+        joinEmailStatus.value = (res && res.error) || '该邮箱不在服务器白名单内';
+        eng()?.showToast?.(joinEmailStatus.value, true);
+      }
+    }
+  } finally {
+    joinEmailBusy.value = false;
+  }
+}
+async function onVerifyEmailOtp() {
+  const u = joinApiUrl.value.trim().replace(/\/+$/, '');
+  const email = joinEmail.value.trim();
+  const otp = joinEmailOtp.value.trim();
+  if (!u || !email || !otp) return;
+  joinEmailBusy.value = true;
+  try {
+    const res = await eng()?.verifyEmailGateOtp?.(u, email, otp);
+    const ticket = res && (res.regTicket || res.emailTicket || res.ticket);
+    if (res && res.ok && ticket) {
+      joinEmailTicket.value = String(ticket);
+      joinEmailStatus.value = '';
+      eng()?.showToast?.('邮箱准入验证成功');
+    } else {
+      joinEmailStatus.value = (res && res.error) || '验证码校验失败';
+      eng()?.showToast?.(joinEmailStatus.value, true);
+    }
+  } finally {
+    joinEmailBusy.value = false;
+  }
+}
+function onJoinCloud(ev) {
+  eng()?.joinMobileCloudServer(ev, {
+    inviteCode: joinInviteCode.value.trim(),
+    emailTicket: joinEmailTicket.value.trim()
+  });
+}
+
+// 群治理与梁山角色方法
+function openGroupManageFromInfo(g) {
+  if (g) eng()?.openGroupManage?.(g.groupId || g.id);
+}
+function openGroupDriveFromInfo(g) {
+  if (g) eng()?.openGroupCloudDrive?.(g.groupId || g.id);
+}
+function saveManagedGroupInfo() {
+  const g = managedGroup.value;
+  if (!g) return;
+  eng()?.updateGroupInfo?.(g.groupId || g.id, { name: gmNameDraft.value, announcement: gmAnnDraft.value });
+  bumpUI();
+}
+function submitGroupExtraInvites() {
+  const g = managedGroup.value;
+  if (!g || !gmInviteFps.value.length) return;
+  eng()?.inviteToExistingGroup?.(g.groupId || g.id, gmInviteFps.value);
+  gmInviteFps.value = [];
+  bumpUI();
+}
+function toggleMemberAdmin(mem) {
+  const g = managedGroup.value;
+  if (!g || !mem) return;
+  eng()?.setGroupMemberRole?.(g.groupId || g.id, mem.fp, { admin: mem.role !== 'admin' });
+  bumpUI();
+}
+function toggleMemberHost(mem) {
+  const g = managedGroup.value;
+  if (!g || !mem) return;
+  eng()?.setGroupMemberRole?.(g.groupId || g.id, mem.fp, { host: mem.role !== 'host' });
+  bumpUI();
+}
+function stepDownSelfHost() {
+  const g = managedGroup.value;
+  if (!g || !state.value.me?.fp) return;
+  eng()?.setGroupMemberRole?.(g.groupId || g.id, state.value.me.fp, { host: false });
+  bumpUI();
+}
+async function kickTargetMember(mem) {
+  const g = managedGroup.value;
+  if (!g || !mem) return;
+  const ok = await eng()?.askMobileConfirm?.(`确定将「${mem.nick}」移出群聊？`, { title: '移出群成员', confirmText: '移出', danger: true });
+  if (!ok) return;
+  await eng()?.kickGroupMember?.(g.groupId || g.id, mem.fp);
+  bumpUI();
+}
+async function onDisbandManagedGroup() {
+  const g = managedGroup.value;
+  if (!g) return;
+  await eng()?.disbandMobileGroup?.(g.groupId || g.id);
+  bumpUI();
+}
+async function onLeaveManagedGroup() {
+  const g = managedGroup.value;
+  if (!g) return;
+  await eng()?.removeMobileContact?.(g.id);
+  close();
+}
+async function syncManagedGroupNow() {
+  const g = managedGroup.value;
+  if (!g) return;
+  await eng()?.syncGroupLedgerNow?.(g.groupId || g.id);
+  bumpUI();
+}
+function copyGroupVc(vc) {
+  if (!vc) return;
+  navigator.clipboard?.writeText?.(String(vc)).catch(() => {});
+  eng()?.showToast?.('已复制入群验证码');
+}
+
+// 群加密云盘方法
+function formatBytes(n) {
+  const b = Number(n) || 0;
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+  return (b / (1024 * 1024)).toFixed(2) + ' MB';
+}
+async function loadDriveFiles() {
+  const roomId = modal.value?.payload?.roomId || state.value.chatId || 'default';
+  driveLoading.value = true;
+  try {
+    const res = await eng()?.listGroupDriveFiles?.(roomId);
+    driveFiles.value = Array.isArray(res?.files) ? res.files : [];
+  } finally {
+    driveLoading.value = false;
+  }
+}
+function openDriveFilePicker() {
+  const el = driveFileInputRef.value;
+  if (el && typeof el.click === 'function') {
+    el.value = '';
+    el.click();
+  }
+}
+async function onDriveFilePicked(ev) {
+  const inp = ev?.target;
+  const file = inp?.files?.[0];
+  if (inp) inp.value = '';
+  if (!file) return;
+  const roomId = modal.value?.payload?.roomId || state.value.chatId || 'default';
+  driveUploading.value = true;
+  try {
+    const res = await eng()?.uploadGroupDriveFile?.(roomId, file);
+    if (res && res.ok) await loadDriveFiles();
+  } finally {
+    driveUploading.value = false;
+  }
+}
+async function onDownloadDriveItem(df) {
+  if (!df || !df.id) return;
+  await eng()?.downloadGroupDriveFile?.(df.id, '', df.iv || '', df.name || '');
+}
+async function onDeleteDriveItem(df) {
+  if (!df || !df.id) return;
+  const ok = await eng()?.askMobileConfirm?.(`确定从云盘删除加密文件「${df.name || df.id}」？`, { title: '删除云盘文件', confirmText: '删除', danger: true });
+  if (!ok) return;
+  const res = await eng()?.deleteGroupDriveFile?.(df.id);
+  if (res && res.ok) await loadDriveFiles();
+}
 function openBackup(tab = 'export') { eng()?.openLocalBackup(tab); }
 function openAcctSwitch() { eng()?.openAccountSwitch(); }
 function openSettings() { eng()?.openSettings(); }

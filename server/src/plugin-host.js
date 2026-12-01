@@ -20,6 +20,7 @@ import {
 } from './modules.js';
 import { BUILTIN_MODS, BUILTIN_MOD_LIST } from './mods/index.js';
 import { verifyEmailGateTicket, commitEmailGateBinding } from './mods/email-gate.js';
+import { buildHalfTierNotice } from './trust-wall.js';
 
 export const CORE_MOD_CATALOG = Object.freeze({
   'core-im': Object.freeze({
@@ -131,7 +132,7 @@ function json(obj, status = 200) {
       'content-type': 'application/json; charset=utf-8',
       'access-control-allow-origin': '*',
       'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-cluster-token,x-cfw-invite-code,x-cfw-email-ticket',
+      'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-cluster-token,x-cfw-invite-code,x-cfw-email-ticket,x-group-token',
       'access-control-expose-headers': 'retry-after'
     }
   });
@@ -732,6 +733,7 @@ export async function getPublicPluginsManifest(env) {
     },
     enabledIds: publicEnabledIds,
     yellowPlugins,
+    halfTierNotice: buildHalfTierNotice(yellowPlugins),
     activeCustomMods,
     disabledSystemMods,
     plugins: allItems

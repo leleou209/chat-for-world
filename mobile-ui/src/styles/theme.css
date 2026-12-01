@@ -3022,3 +3022,410 @@ body[data-theme="graphite"] .cfw-bg-opt-btn.primary {
   justify-content: center;
   cursor: pointer;
 }
+
+/* ===== 升级版 E2E 群聊（梁山会议 + 多主持账本补录滑入流光）& 统一 6-Mod UI ===== */
+@keyframes cfw-ledger-slide-in {
+  0% { opacity: 0; transform: translate3d(-14px, 6px, 0) scale(0.97); }
+  65% { opacity: 1; transform: translate3d(2px, 0, 0) scale(1); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes cfw-ledger-shimmer {
+  0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.45), var(--tg-bubble-shadow); }
+  50% { box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.22), var(--tg-bubble-shadow); }
+  100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0), var(--tg-bubble-shadow); }
+}
+.cfw-msg-row.msg-ledger-sync {
+  animation: cfw-ledger-slide-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.cfw-msg-row.msg-ledger-sync .cfw-bubble {
+  animation: cfw-ledger-shimmer 1.4s ease-out 0.15s 1 both;
+}
+
+.cfw-group-meeting-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--tg-surface);
+  border-bottom: 0.5px solid var(--tg-sep);
+  z-index: 7;
+}
+.cfw-meeting-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0.5px solid transparent;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cfw-meeting-pill.mode-meeting {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.28);
+}
+.cfw-meeting-pill.mode-cloud {
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+  border-color: rgba(14, 165, 233, 0.28);
+}
+.cfw-meeting-pill.mode-quiet {
+  background: rgba(100, 116, 139, 0.14);
+  color: #475569;
+  border-color: rgba(100, 116, 139, 0.28);
+}
+.cfw-meeting-pill.mode-disbanded {
+  background: var(--tg-danger-soft);
+  color: var(--tg-danger);
+}
+.dark .cfw-meeting-pill.mode-meeting,
+body[data-theme="deep"] .cfw-meeting-pill.mode-meeting,
+body[data-theme="graphite"] .cfw-meeting-pill.mode-meeting {
+  color: #6ee7b7;
+}
+.dark .cfw-meeting-pill.mode-cloud,
+body[data-theme="deep"] .cfw-meeting-pill.mode-cloud,
+body[data-theme="graphite"] .cfw-meeting-pill.mode-cloud {
+  color: #7dd3fc;
+}
+.dark .cfw-meeting-pill.mode-quiet,
+body[data-theme="deep"] .cfw-meeting-pill.mode-quiet,
+body[data-theme="graphite"] .cfw-meeting-pill.mode-quiet {
+  color: #cbd5e1;
+}
+.cfw-meeting-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.cfw-group-head-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.cfw-group-mini-btn {
+  border: 0.5px solid var(--tg-sep);
+  background: var(--tg-surface-soft);
+  color: var(--tg-ink);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cfw-group-announce-bar {
+  flex: none;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: var(--tg-muted);
+  background: var(--tg-surface-soft);
+  border-bottom: 0.5px solid var(--tg-sep);
+}
+
+.cfw-ledger-sync-pill {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.92);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cfw-group-sender {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--tg-accent-ink);
+  margin-bottom: 2px;
+}
+.cfw-ai-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+.dark .cfw-ai-tag,
+body[data-theme="deep"] .cfw-ai-tag,
+body[data-theme="graphite"] .cfw-ai-tag {
+  color: #fcd34d;
+}
+.cfw-bubble.ai-bot-bubble {
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.cfw-burn-clip-card,
+.cfw-drive-share-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 190px;
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  border-radius: 11px;
+  border: 1px solid rgba(249, 115, 22, 0.32);
+  background: rgba(249, 115, 22, 0.12);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cfw-burn-clip-card.burned {
+  opacity: 0.62;
+  border-color: var(--tg-sep);
+  background: rgba(148, 163, 184, 0.12);
+  cursor: default;
+}
+.cfw-drive-share-card {
+  border-color: rgba(14, 165, 233, 0.32);
+  background: rgba(14, 165, 233, 0.12);
+}
+.cfw-burn-clip-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.cfw-burn-clip-meta strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.cfw-burn-clip-meta small {
+  font-size: 11px;
+  opacity: 0.8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cfw-burn-player-bar {
+  flex: none;
+  padding: 8px 12px;
+  background: var(--tg-surface);
+  border-top: 1px solid rgba(249, 115, 22, 0.35);
+  z-index: 9;
+}
+.cfw-burn-player-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ea580c;
+  margin-bottom: 6px;
+}
+.cfw-burn-video {
+  width: 100%;
+  max-height: 220px;
+  border-radius: 10px;
+  background: #000;
+}
+
+.cfw-aibot-privacy-strip {
+  flex: none;
+  padding: 6px 12px;
+  background: rgba(245, 158, 11, 0.14);
+  border-top: 0.5px solid rgba(217, 119, 6, 0.3);
+  color: #92400e;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  z-index: 8;
+}
+.dark .cfw-aibot-privacy-strip,
+body[data-theme="deep"] .cfw-aibot-privacy-strip,
+body[data-theme="graphite"] .cfw-aibot-privacy-strip {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+.cfw-quiet-lock-bar {
+  flex: none;
+  padding: 7px 12px;
+  background: var(--tg-surface-soft);
+  border-top: 0.5px solid var(--tg-sep);
+  color: var(--tg-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  z-index: 8;
+}
+.cfw-composer.locked {
+  opacity: 0.6;
+}
+.cfw-burn-btn {
+  color: #ea580c;
+}
+
+.cfw-mention-popup {
+  flex: none;
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 0 10px 4px;
+  background: var(--tg-surface);
+  border: 0.5px solid var(--tg-sep);
+  border-radius: 14px;
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.14);
+  z-index: 10;
+}
+.cfw-mention-item {
+  width: 100%;
+  border: 0;
+  border-bottom: 0.5px solid var(--tg-sep);
+  background: transparent;
+  color: var(--tg-ink);
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+.cfw-mention-item:last-child { border-bottom: 0; }
+.cfw-mention-item:active { background: var(--tg-accent-soft); }
+.cfw-mention-item.bot .cfw-mention-name { color: #d97706; font-weight: 700; }
+.cfw-mention-sub { font-size: 11px; color: var(--tg-muted); flex: none; }
+
+/* 群治理弹窗 + 云端门控样式 */
+.cfw-gm-status-card {
+  padding: 12px;
+  border-radius: 14px;
+  border: 0.5px solid var(--tg-sep);
+  background: var(--tg-surface-soft);
+  margin-bottom: 12px;
+}
+.cfw-gm-status-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.cfw-gm-status-sub {
+  font-size: 12px;
+  color: var(--tg-muted);
+  margin-bottom: 6px;
+}
+.cfw-gm-vc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--tg-sep);
+}
+.cfw-gm-member-row {
+  padding: 10px 12px;
+  border-bottom: 0.5px solid var(--tg-sep);
+}
+.cfw-gm-member-row:last-child { border-bottom: 0; }
+.cfw-gm-member-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cfw-gm-member-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cfw-role-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  flex: none;
+}
+.cfw-role-pill.role-owner { background: rgba(245, 158, 11, 0.16); color: #b45309; }
+.cfw-role-pill.role-admin { background: rgba(59, 130, 246, 0.15); color: #1d4ed8; }
+.cfw-role-pill.role-host { background: rgba(16, 185, 129, 0.15); color: #047857; }
+.cfw-role-pill.role-member { background: rgba(148, 163, 184, 0.16); color: var(--tg-muted); }
+.dark .cfw-role-pill.role-owner,
+body[data-theme="deep"] .cfw-role-pill.role-owner,
+body[data-theme="graphite"] .cfw-role-pill.role-owner { color: #fcd34d; }
+.dark .cfw-role-pill.role-admin,
+body[data-theme="deep"] .cfw-role-pill.role-admin,
+body[data-theme="graphite"] .cfw-role-pill.role-admin { color: #93c5fd; }
+.dark .cfw-role-pill.role-host,
+body[data-theme="deep"] .cfw-role-pill.role-host,
+body[data-theme="graphite"] .cfw-role-pill.role-host { color: #6ee7b7; }
+
+.cfw-gate-notice {
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  margin-bottom: 10px;
+}
+.cfw-gate-notice strong { display: block; margin-bottom: 3px; font-size: 12.5px; }
+.cfw-gate-notice p { margin: 0; }
+.cfw-gate-notice.warn {
+  background: rgba(245, 158, 11, 0.14);
+  border: 0.5px solid rgba(217, 119, 6, 0.3);
+  color: #92400e;
+}
+.cfw-gate-notice.info {
+  background: rgba(14, 165, 233, 0.12);
+  border: 0.5px solid rgba(14, 165, 233, 0.28);
+  color: #0369a1;
+}
+.dark .cfw-gate-notice.warn,
+body[data-theme="deep"] .cfw-gate-notice.warn,
+body[data-theme="graphite"] .cfw-gate-notice.warn { color: #fde68a; }
+.dark .cfw-gate-notice.info,
+body[data-theme="deep"] .cfw-gate-notice.info,
+body[data-theme="graphite"] .cfw-gate-notice.info { color: #bae6fd; }
+
+.cfw-gate-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--tg-surface-soft);
+  border: 0.5px solid var(--tg-sep);
+  margin-bottom: 10px;
+}
+.cfw-gate-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.cfw-gate-verified {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tg-success);
+  margin-top: 4px;
+}

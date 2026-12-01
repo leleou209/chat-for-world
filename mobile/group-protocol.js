@@ -1,0 +1,1329 @@
+// chat for world · 双端共享纯 JS 加密群聊与梁山会议多主持账本协议（Web Crypto ONLY）
+// 兼容：Electron Desktop / Android WebView (<script> -> globalThis.CFWGroupProtocol) & Node 22+ (CJS/ESM)
+// 零 Node.js 内置模块依赖、零第三方依赖；内置 RFC 7748 纯 JS X25519 兜底以兼容老 WebView。
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.CFWGroupProtocol = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  /* ==================== 协议常量 ==================== */
+  const MAX_ADMINS = 3;
+  const DEFAULT_LEDGER_WINDOW = 200;
+  const MAX_LEDGER_EVENTS = 500;
+  const HOST_SYNC_COOLDOWN_MS = 3000;
+  const MAX_SYNC_BATCH = 50;
+
+  const TEXT_ENC = new TextEncoder();
+  const TEXT_DEC = new TextDecoder();
+
+  /* ==================== 基础编解码与密码学工具 ==================== */
+  function getCrypto() {
+    const c = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+    if (!c || !c.getRandomValues || !c.subtle) {
+      throw new Error('Web Crypto API (crypto.subtle & crypto.getRandomValues) is required');
+    }
+    return c;
+  }
+
+  function randomBytes(len) {
+    const out = new Uint8Array(len);
+    getCrypto().getRandomValues(out);
+    return out;
+  }
+
+  function randomHex(byteLen) {
+    const bytes = randomBytes(byteLen);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) {
+      hex += bytes[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+  }
+
+  function bufToB64(input) {
+    const bytes = input instanceof Uint8Array
+      ? input
+      : (input instanceof ArrayBuffer ? new Uint8Array(input) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
+    const CHUNK = 0x8000;
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      const sub = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+      bin += String.fromCharCode.apply(null, sub);
+    }
+    return btoa(bin);
+  }
+
+  function bufToB64url(input) {
+    return bufToB64(input).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function b64ToBuf(str) {
+    const normalized = String(str || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+    if (!normalized) return new Uint8Array(0);
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const bin = atob(padded);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  /* ---------- 纯 JS RFC 7748 X25519 兜底（仅当老 WebView 不支持 WebCrypto X25519 时触发） ---------- */
+  const XJS_P = (1n << 255n) - 19n;
+
+  function xjsDecodeU(bytes) {
+    let v = 0n;
+    for (let i = 31; i >= 0; i--) v = (v << 8n) | BigInt(bytes[i] & 255);
+    return v & ((1n << 255n) - 1n);
+  }
+
+  function xjsClampScalar(bytes) {
+    const k = new Uint8Array(bytes.slice(0, 32));
+    k[0] &= 248;
+    k[31] &= 127;
+    k[31] |= 64;
+    let v = 0n;
+    for (let i = 31; i >= 0; i--) v = (v << 8n) | BigInt(k[i]);
+    return v;
+  }
+
+  function xjsEncodeLE(value) {
+    const out = new Uint8Array(32);
+    let v = ((value % XJS_P) + XJS_P) % XJS_P;
+    for (let i = 0; i < 32; i++) {
+      out[i] = Number(v & 255n);
+      v >>= 8n;
+    }
+    return out;
+  }
+
+  function xjsMul(a, b) { return (a * b) % XJS_P; }
+  function xjsSub(a, b) { return (a - b + XJS_P) % XJS_P; }
+
+  function xjsInv(v) {
+    let r = 1n, b = v % XJS_P, e = XJS_P - 2n;
+    while (e > 0n) {
+      if (e & 1n) r = (r * b) % XJS_P;
+      b = (b * b) % XJS_P;
+      e >>= 1n;
+    }
+    return r;
+  }
+
+  function xjsCswap(swap, a, b) {
+    const d = (0n - swap) & (a - b);
+    return [a - d, b + d];
+  }
+
+  function xjsScalarMult(scalarBytes, uBytes) {
+    const k = xjsClampScalar(scalarBytes);
+    const x1 = xjsDecodeU(uBytes) % XJS_P;
+    let x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n, swap = 0n;
+    for (let t = 254; t >= 0; t--) {
+      const kt = (k >> BigInt(t)) & 1n;
+      swap ^= kt;
+      [x2, x3] = xjsCswap(swap, x2, x3);
+      [z2, z3] = xjsCswap(swap, z2, z3);
+      swap = kt;
+      const A = (x2 + z2) % XJS_P;
+      const AA = xjsMul(A, A);
+      const B = xjsSub(x2, z2);
+      const BB = xjsMul(B, B);
+      const E = xjsSub(AA, BB);
+      const C = (x3 + z3) % XJS_P;
+      const D = xjsSub(x3, z3);
+      const DA = xjsMul(D, A);
+      const CB = xjsMul(C, B);
+      const sum = (DA + CB) % XJS_P;
+      const diff = xjsSub(DA, CB);
+      x3 = xjsMul(sum, sum);
+      z3 = xjsMul(xjsMul(diff, diff), x1);
+      x2 = xjsMul(AA, BB);
+      z2 = xjsMul(E, (AA + 121665n * E) % XJS_P);
+    }
+    [x2, x3] = xjsCswap(swap, x2, x3);
+    [z2, z3] = xjsCswap(swap, z2, z3);
+    return xjsEncodeLE(xjsMul(x2, xjsInv(z2)));
+  }
+
+  let _x25519SubtleSupported = null;
+  async function supportsWebCryptoX25519() {
+    if (_x25519SubtleSupported !== null) return _x25519SubtleSupported;
+    const c = getCrypto();
+    try {
+      const probe = new Uint8Array(32);
+      probe[0] = 9;
+      await c.subtle.importKey('jwk', { kty: 'OKP', crv: 'X25519', x: bufToB64url(probe) }, { name: 'X25519' }, false, []);
+      _x25519SubtleSupported = true;
+    } catch {
+      _x25519SubtleSupported = false;
+    }
+    return _x25519SubtleSupported;
+  }
+
+  function extractX25519Pub(pubLike) {
+    if (!pubLike) return '';
+    if (typeof pubLike === 'string') return pubLike.trim();
+    if (typeof pubLike === 'object') {
+      if (typeof pubLike.x25519 === 'string' && pubLike.x25519.trim()) return pubLike.x25519.trim();
+      if (typeof pubLike.x === 'string' && pubLike.x.trim()) return pubLike.x.trim();
+      if (pubLike.pub) return extractX25519Pub(pubLike.pub);
+    }
+    return '';
+  }
+
+  function isCryptoKey(val) {
+    return typeof CryptoKey !== 'undefined' && val instanceof CryptoKey;
+  }
+
+  function normalizePrivJwk(myPrivJwk) {
+    if (!myPrivJwk || typeof myPrivJwk !== 'object') return null;
+    if (isCryptoKey(myPrivJwk)) return myPrivJwk;
+    const d = myPrivJwk.d || myPrivJwk.priv || '';
+    const x = myPrivJwk.x || myPrivJwk.pub || '';
+    if (!d) return null;
+    const jwk = { kty: 'OKP', crv: 'X25519', d: String(d) };
+    if (x) jwk.x = String(x);
+    return jwk;
+  }
+
+  function assertNonZeroBytes(bytes) {
+    let acc = 0;
+    for (let i = 0; i < bytes.length; i++) acc |= bytes[i];
+    if (acc === 0) throw new Error('rejected all-zero X25519 shared secret');
+  }
+
+  /**
+   * 派生与对端 X25519 公钥的 32 字节 AES-256-GCM 包装密钥（SHA-256(ECDH(myPriv, peerPub))）。
+   * 同时支持：
+   *  1. deriveWrapKey 回调（兼容 Electron Desktop 主进程 IPC `window.cfw.crypto.shared(peerPub)`，直接返回 base64/Uint8Array 的 SHA-256(shared)）；
+   *  2. WebCrypto CryptoKey / JWK（现代 Electron / Android WebView / Node 22+）；
+   *  3. RFC 7748 纯 JS X25519 兜底（老 Android WebView）。
+   */
+  async function derivePairwiseWrapKey({ myPrivJwk, peerPubX, deriveWrapKey, cachedPrivKey }) {
+    const cleanPeerX = extractX25519Pub(peerPubX);
+    if (!cleanPeerX) throw new Error('missing peer X25519 public key');
+    const c = getCrypto();
+
+    // 路径 A：调用方提供外部共享密钥派生回调（例如 Desktop `window.cfw.crypto.shared`）
+    const providerFn = typeof deriveWrapKey === 'function'
+      ? deriveWrapKey
+      : (typeof myPrivJwk === 'function' ? myPrivJwk : null);
+    if (providerFn) {
+      const rawOut = await providerFn(cleanPeerX);
+      let keyBytes;
+      if (typeof rawOut === 'string') keyBytes = b64ToBuf(rawOut);
+      else if (rawOut instanceof Uint8Array) keyBytes = rawOut;
+      else if (rawOut instanceof ArrayBuffer) keyBytes = new Uint8Array(rawOut);
+      else throw new Error('deriveWrapKey returned unsupported key format');
+      if (keyBytes.length !== 32) throw new Error('derived wrap key must be 32 bytes');
+      return c.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    }
+
+    const priv = cachedPrivKey || normalizePrivJwk(myPrivJwk);
+    if (!priv) throw new Error('missing myPrivJwk (X25519 private key or deriveWrapKey callback)');
+
+    let sharedBytes;
+    if (isCryptoKey(priv) || await supportsWebCryptoX25519()) {
+      const privKey = isCryptoKey(priv)
+        ? priv
+        : await c.subtle.importKey('jwk', priv, { name: 'X25519' }, false, ['deriveBits']);
+      const pubKey = await c.subtle.importKey(
+        'jwk',
+        { kty: 'OKP', crv: 'X25519', x: cleanPeerX },
+        { name: 'X25519' },
+        false,
+        []
+      );
+      const bits = await c.subtle.deriveBits({ name: 'X25519', public: pubKey }, privKey, 256);
+      sharedBytes = new Uint8Array(bits);
+    } else {
+      if (!priv.d) throw new Error('X25519 fallback requires JWK private scalar d');
+      sharedBytes = xjsScalarMult(b64ToBuf(priv.d), b64ToBuf(cleanPeerX));
+    }
+
+    assertNonZeroBytes(sharedBytes);
+    const wrapRaw = await c.subtle.digest('SHA-256', sharedBytes);
+    return c.subtle.importKey('raw', wrapRaw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  }
+
+  /* ==================== ID 与随机令牌生成（拒绝采样，绝不用 Math.random） ==================== */
+  function generateGroupId() {
+    return 'grp_' + randomHex(8);
+  }
+
+  function generateEventId() {
+    return 'gev_' + Date.now().toString(36) + '_' + randomHex(5);
+  }
+
+  function generateGroupVc() {
+    // 拒绝采样消除模偏差：floor(2^32 / 1_000_000) * 1_000_000 = 4294000000
+    const CEILING = 4294000000;
+    const buf = new Uint32Array(1);
+    const c = getCrypto();
+    for (let i = 0; i < 64; i++) {
+      c.getRandomValues(buf);
+      if (buf[0] < CEILING) {
+        return String(buf[0] % 1000000).padStart(6, '0');
+      }
+    }
+    c.getRandomValues(buf);
+    return String(buf[0] % 1000000).padStart(6, '0');
+  }
+
+  function generateLedgerToken() {
+    return randomHex(24);
+  }
+
+  /* ==================== 群档案结构与角色辅助 ==================== */
+  function cleanStr(val, maxLen) {
+    const s = String(val == null ? '' : val).trim();
+    return typeof maxLen === 'number' ? s.slice(0, maxLen) : s;
+  }
+
+  function normalizePub(pub) {
+    if (!pub) return null;
+    if (typeof pub === 'string') {
+      const x = pub.trim();
+      return x ? { x25519: x } : null;
+    }
+    if (typeof pub === 'object') {
+      const x = extractX25519Pub(pub);
+      if (!x) return null;
+      const out = { x25519: x };
+      if (typeof pub.ed25519 === 'string' && pub.ed25519.trim()) out.ed25519 = pub.ed25519.trim();
+      return out;
+    }
+    return null;
+  }
+
+  function normalizeRosterEntry(entry, fallbackFp, now) {
+    if (typeof entry === 'string') {
+      const fp = entry.trim();
+      if (!fp) return null;
+      return { fp, code: '', nick: '', pub: null, joinedAt: now };
+    }
+    if (!entry || typeof entry !== 'object') return null;
+    const fp = cleanStr(entry.fp || fallbackFp, 128);
+    if (!fp) return null;
+    return {
+      fp,
+      code: cleanStr(entry.code, 48),
+      nick: cleanStr(entry.nick || entry.name, 64),
+      pub: normalizePub(entry.pub || entry.x25519),
+      joinedAt: Number(entry.joinedAt) > 0 ? Number(entry.joinedAt) : now
+    };
+  }
+
+  function cloneGroup(group) {
+    if (!group || typeof group !== 'object') return null;
+    const roster = {};
+    if (group.roster && typeof group.roster === 'object') {
+      for (const [fp, rec] of Object.entries(group.roster)) {
+        if (!rec || typeof rec !== 'object') continue;
+        roster[fp] = {
+          fp: rec.fp || fp,
+          code: rec.code || '',
+          nick: rec.nick || '',
+          pub: rec.pub ? { ...rec.pub } : null,
+          joinedAt: Number(rec.joinedAt) || 0
+        };
+      }
+    }
+    return {
+      ...group,
+      admins: Array.isArray(group.admins) ? [...group.admins] : [],
+      hosts: Array.isArray(group.hosts) ? [...group.hosts] : [],
+      roster
+    };
+  }
+
+  function sanitizeRoleLists(ownerFp, rawAdmins, rawHosts, roster) {
+    const active = new Set(Object.keys(roster || {}));
+    const admins = [];
+    const seenAdmins = new Set();
+    for (const raw of (Array.isArray(rawAdmins) ? rawAdmins : [])) {
+      const fp = cleanStr(raw, 128);
+      if (!fp || fp === ownerFp || !active.has(fp) || seenAdmins.has(fp)) continue;
+      if (admins.length >= MAX_ADMINS) break;
+      seenAdmins.add(fp);
+      admins.push(fp);
+    }
+    const hosts = [];
+    const seenHosts = new Set();
+    for (const raw of (Array.isArray(rawHosts) ? rawHosts : [])) {
+      const fp = cleanStr(raw, 128);
+      if (!fp || fp === ownerFp || seenAdmins.has(fp) || !active.has(fp) || seenHosts.has(fp)) continue;
+      seenHosts.add(fp);
+      hosts.push(fp);
+    }
+    return { admins, hosts };
+  }
+
+  function createGroupRecord({
+    name,
+    ownerFp,
+    ownerCode = '',
+    ownerNick = '群主',
+    ownerPub = null,
+    announcement = '',
+    vc,
+    groupId,
+    ledgerMode = 'meeting',
+    ledgerToken = ''
+  } = {}) {
+    const now = Date.now();
+    const cleanOwnerFp = cleanStr(ownerFp, 128);
+    const mode = ledgerMode === 'cloud' ? 'cloud' : 'meeting';
+    const token = cleanStr(ledgerToken, 128) || (mode === 'cloud' ? generateLedgerToken() : '');
+    const roster = {};
+    if (cleanOwnerFp) {
+      roster[cleanOwnerFp] = {
+        fp: cleanOwnerFp,
+        code: cleanStr(ownerCode, 48),
+        nick: cleanStr(ownerNick, 64) || '群主',
+        pub: normalizePub(ownerPub),
+        joinedAt: now
+      };
+    }
+    return {
+      groupId: cleanStr(groupId, 64) || generateGroupId(),
+      name: cleanStr(name, 32) || '未命名群聊',
+      announcement: cleanStr(announcement, 300),
+      vc: cleanStr(vc, 16) || generateGroupVc(),
+      rev: 1,
+      ownerFp: cleanOwnerFp,
+      admins: [],
+      hosts: [],
+      roster,
+      ledgerMode: mode,
+      ledgerToken: token,
+      cloudSeq: 0,
+      disbanded: false,
+      updatedAt: now
+    };
+  }
+
+  /**
+   * 原地安全升级旧版按名称索引的群聊对象（如 { name, group: true, members, memberFps, ownerFp, vc }），
+   * 不丢弃既有字段，并补齐标准 v1 群聊协议结构。
+   */
+  function normalizeGroupRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const now = Date.now();
+    const roster = {};
+
+    // 1. 保留现有 roster
+    if (raw.roster && typeof raw.roster === 'object' && !Array.isArray(raw.roster)) {
+      for (const [k, v] of Object.entries(raw.roster)) {
+        const entry = normalizeRosterEntry(v, k, now);
+        if (entry) roster[entry.fp] = entry;
+      }
+    }
+
+    // 2. 兼容旧版 members 数组（对象或 fp 字符串）
+    if (Array.isArray(raw.members)) {
+      for (const m of raw.members) {
+        const entry = normalizeRosterEntry(m, '', now);
+        if (entry) {
+          const prev = roster[entry.fp];
+          roster[entry.fp] = prev
+            ? {
+                fp: entry.fp,
+                code: prev.code || entry.code,
+                nick: prev.nick || entry.nick,
+                pub: prev.pub || entry.pub,
+                joinedAt: prev.joinedAt || entry.joinedAt
+              }
+            : entry;
+        }
+      }
+    }
+
+    // 3. 兼容旧版 memberFps 字符串数组
+    if (Array.isArray(raw.memberFps)) {
+      for (const mfp of raw.memberFps) {
+        const fp = cleanStr(mfp, 128);
+        if (fp && !roster[fp]) {
+          roster[fp] = { fp, code: '', nick: '', pub: null, joinedAt: now };
+        }
+      }
+    }
+
+    const ownerFp = cleanStr(raw.ownerFp, 128) || Object.keys(roster)[0] || '';
+    if (ownerFp && !roster[ownerFp]) {
+      roster[ownerFp] = {
+        fp: ownerFp,
+        code: cleanStr(raw.ownerCode, 48),
+        nick: cleanStr(raw.ownerNick, 64) || '群主',
+        pub: normalizePub(raw.ownerPub),
+        joinedAt: now
+      };
+    }
+
+    const { admins, hosts } = sanitizeRoleLists(ownerFp, raw.admins, raw.hosts, roster);
+    const ledgerMode = raw.ledgerMode === 'cloud' ? 'cloud' : 'meeting';
+
+    raw.groupId = cleanStr(raw.groupId || raw.gid, 64) || generateGroupId();
+    raw.name = cleanStr(raw.name, 32) || '未命名群聊';
+    raw.announcement = cleanStr(raw.announcement, 300);
+    raw.vc = cleanStr(raw.vc, 16) || generateGroupVc();
+    raw.rev = Number.isInteger(Number(raw.rev)) && Number(raw.rev) >= 1 ? Number(raw.rev) : 1;
+    raw.ownerFp = ownerFp;
+    raw.admins = admins;
+    raw.hosts = hosts;
+    raw.roster = roster;
+    raw.ledgerMode = ledgerMode;
+    raw.ledgerToken = cleanStr(raw.ledgerToken, 128);
+    raw.cloudSeq = Number(raw.cloudSeq) >= 0 ? Number(raw.cloudSeq) : 0;
+    raw.disbanded = Boolean(raw.disbanded);
+    raw.updatedAt = Number(raw.updatedAt) > 0 ? Number(raw.updatedAt) : now;
+    return raw;
+  }
+
+  function getMemberRole(group, fp) {
+    if (!group || typeof group !== 'object') return null;
+    const cleanFp = cleanStr(fp, 128);
+    if (!cleanFp) return null;
+    if (!group.roster || !Object.prototype.hasOwnProperty.call(group.roster, cleanFp)) return null;
+    if (cleanFp === group.ownerFp) return 'owner';
+    if (Array.isArray(group.admins) && group.admins.includes(cleanFp)) return 'admin';
+    if (Array.isArray(group.hosts) && group.hosts.includes(cleanFp)) return 'host';
+    return 'member';
+  }
+
+  function isHostRole(group, fp) {
+    const role = getMemberRole(group, fp);
+    return role === 'owner' || role === 'admin' || role === 'host';
+  }
+
+  function canManageGroup(group, fp) {
+    const role = getMemberRole(group, fp);
+    return role === 'owner' || role === 'admin';
+  }
+
+  function listAllHostFps(group) {
+    if (!group || typeof group !== 'object' || !group.roster) return [];
+    const active = group.roster;
+    const seen = new Set();
+    const out = [];
+    const candidates = [
+      group.ownerFp,
+      ...(Array.isArray(group.admins) ? group.admins : []),
+      ...(Array.isArray(group.hosts) ? group.hosts : [])
+    ];
+    for (const rawFp of candidates) {
+      const fp = cleanStr(rawFp, 128);
+      if (!fp || seen.has(fp) || !Object.prototype.hasOwnProperty.call(active, fp)) continue;
+      seen.add(fp);
+      out.push(fp);
+    }
+    return out;
+  }
+
+  function listRecipientMembers(group, excludeFp = null) {
+    if (!group || typeof group !== 'object' || !group.roster) return [];
+    const skip = excludeFp ? cleanStr(excludeFp, 128) : '';
+    const out = [];
+    for (const [fp, rec] of Object.entries(group.roster)) {
+      if (!rec || !fp || (skip && fp === skip)) continue;
+      out.push({
+        fp: rec.fp || fp,
+        code: rec.code || '',
+        nick: rec.nick || '',
+        pub: rec.pub ? { ...rec.pub } : null
+      });
+    }
+    return out;
+  }
+
+  /* ==================== 权限守卫与成员/角色变更 ==================== */
+  function setGroupAdmin(group, actorFp, targetFp, isAdmin) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    if (getMemberRole(group, actorFp) !== 'owner') {
+      return { ok: false, error: 'owner_only' };
+    }
+    const tFp = cleanStr(targetFp, 128);
+    if (!tFp || !group.roster || !group.roster[tFp]) {
+      return { ok: false, error: 'member_not_found' };
+    }
+    if (tFp === group.ownerFp) {
+      return { ok: false, error: 'cannot_modify_owner' };
+    }
+
+    const next = cloneGroup(group);
+    const wantAdmin = Boolean(isAdmin);
+    const exists = next.admins.includes(tFp);
+
+    if (wantAdmin) {
+      if (exists) return { ok: true, group: next, changed: false };
+      if (next.admins.length >= MAX_ADMINS) {
+        return { ok: false, error: 'max_admins_reached', max: MAX_ADMINS };
+      }
+      next.admins.push(tFp);
+      // 升任管理员后从普通主持列表移出（管理员天然具备主持身份）
+      next.hosts = next.hosts.filter(f => f !== tFp);
+    } else {
+      if (!exists) return { ok: true, group: next, changed: false };
+      next.admins = next.admins.filter(f => f !== tFp);
+    }
+
+    next.rev = Number(next.rev || 1) + 1;
+    next.updatedAt = Date.now();
+    return { ok: true, group: next, changed: true };
+  }
+
+  function setGroupHost(group, actorFp, targetFp, isHost) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    const aFp = cleanStr(actorFp, 128);
+    const tFp = cleanStr(targetFp, 128);
+    const wantHost = Boolean(isHost);
+
+    if (!tFp || !group.roster || !group.roster[tFp]) {
+      return { ok: false, error: 'member_not_found' };
+    }
+    const targetRole = getMemberRole(group, tFp);
+    if (targetRole === 'owner' || targetRole === 'admin') {
+      return { ok: false, error: 'already_privileged_host' };
+    }
+
+    const actorRole = getMemberRole(group, aFp);
+    const isVoluntaryStepDown = (aFp === tFp && wantHost === false && targetRole === 'host');
+    if (!isVoluntaryStepDown && actorRole !== 'owner' && actorRole !== 'admin') {
+      return { ok: false, error: 'forbidden' };
+    }
+
+    const next = cloneGroup(group);
+    const exists = next.hosts.includes(tFp);
+    if (wantHost) {
+      if (exists) return { ok: true, group: next, changed: false };
+      next.hosts.push(tFp);
+    } else {
+      if (!exists) return { ok: true, group: next, changed: false };
+      next.hosts = next.hosts.filter(f => f !== tFp);
+    }
+
+    next.rev = Number(next.rev || 1) + 1;
+    next.updatedAt = Date.now();
+    return { ok: true, group: next, changed: true };
+  }
+
+  function addGroupMember(group, actorFp, member) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    if (!canManageGroup(group, actorFp)) {
+      return { ok: false, error: 'forbidden' };
+    }
+    const now = Date.now();
+    const entry = normalizeRosterEntry(member, '', now);
+    if (!entry) return { ok: false, error: 'invalid_member' };
+
+    const next = cloneGroup(group);
+    const existed = Boolean(next.roster[entry.fp]);
+    const prev = next.roster[entry.fp];
+    next.roster[entry.fp] = prev
+      ? {
+          fp: entry.fp,
+          code: entry.code || prev.code,
+          nick: entry.nick || prev.nick,
+          pub: entry.pub || prev.pub,
+          joinedAt: prev.joinedAt || now
+        }
+      : entry;
+
+    next.rev = Number(next.rev || 1) + 1;
+    next.updatedAt = now;
+    return { ok: true, group: next, added: !existed };
+  }
+
+  function removeGroupMember(group, actorFp, targetFp) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    const aFp = cleanStr(actorFp, 128);
+    const tFp = cleanStr(targetFp, 128);
+
+    const targetRole = getMemberRole(group, tFp);
+    if (!targetRole) return { ok: false, error: 'member_not_found' };
+
+    const actorRole = getMemberRole(group, aFp);
+    const isSelfLeave = aFp === tFp;
+
+    if (isSelfLeave) {
+      if (targetRole === 'owner') {
+        return { ok: false, error: 'owner_must_disband' };
+      }
+    } else if (actorRole === 'owner') {
+      // 群主可移除除自己外的任何人
+    } else if (actorRole === 'admin') {
+      // 管理员只能踢出 host / member，绝不能踢 owner 或其他 admin
+      if (targetRole === 'owner' || targetRole === 'admin') {
+        return { ok: false, error: 'cannot_remove_privileged' };
+      }
+    } else {
+      return { ok: false, error: 'forbidden' };
+    }
+
+    const next = cloneGroup(group);
+    delete next.roster[tFp];
+    next.admins = next.admins.filter(f => f !== tFp);
+    next.hosts = next.hosts.filter(f => f !== tFp);
+
+    let tokenRotated = false;
+    if (next.ledgerMode === 'cloud') {
+      next.ledgerToken = generateLedgerToken();
+      tokenRotated = true;
+    }
+
+    next.rev = Number(next.rev || 1) + 1;
+    next.updatedAt = Date.now();
+    return {
+      ok: true,
+      group: next,
+      removedFp: tFp,
+      selfLeave: isSelfLeave,
+      tokenRotated
+    };
+  }
+
+  function updateGroupMetaInfo(group, actorFp, patch = {}) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    const actorRole = getMemberRole(group, actorFp);
+    if (actorRole !== 'owner' && actorRole !== 'admin') {
+      return { ok: false, error: 'forbidden' };
+    }
+
+    const next = cloneGroup(group);
+    let changed = false;
+
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'name')) {
+      const cleanName = String(patch.name == null ? '' : patch.name).trim();
+      if (cleanName.length < 1 || cleanName.length > 32) {
+        return { ok: false, error: 'invalid_group_name' };
+      }
+      if (cleanName !== next.name) {
+        next.name = cleanName;
+        changed = true;
+      }
+    }
+
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'announcement')) {
+      const cleanAnn = String(patch.announcement == null ? '' : patch.announcement).trim();
+      if (cleanAnn.length > 300) {
+        return { ok: false, error: 'invalid_announcement' };
+      }
+      if (cleanAnn !== next.announcement) {
+        next.announcement = cleanAnn;
+        changed = true;
+      }
+    }
+
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'ledgerMode')) {
+      if (actorRole !== 'owner') return { ok: false, error: 'owner_only' };
+      const mode = patch.ledgerMode === 'cloud' ? 'cloud' : 'meeting';
+      if (mode !== next.ledgerMode) {
+        next.ledgerMode = mode;
+        if (mode === 'cloud' && !next.ledgerToken) {
+          next.ledgerToken = generateLedgerToken();
+        }
+        changed = true;
+      }
+    }
+
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'ledgerToken')) {
+      if (actorRole !== 'owner') return { ok: false, error: 'owner_only' };
+      const tok = cleanStr(patch.ledgerToken, 128);
+      if (tok !== next.ledgerToken) {
+        next.ledgerToken = tok;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      next.rev = Number(next.rev || 1) + 1;
+      next.updatedAt = Date.now();
+    }
+    return { ok: true, group: next, changed };
+  }
+
+  function disbandGroup(group, actorFp) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (getMemberRole(group, actorFp) !== 'owner') {
+      return { ok: false, error: 'owner_only' };
+    }
+    const next = cloneGroup(group);
+    next.disbanded = true;
+    next.rev = Number(next.rev || 1) + 1;
+    next.updatedAt = Date.now();
+    return { ok: true, group: next, disbanded: true };
+  }
+
+  function buildMetaSnapshot(group) {
+    if (!group || typeof group !== 'object') throw new Error('invalid group');
+    const copy = cloneGroup(group);
+    return {
+      t: 'g-meta',
+      gid: copy.groupId,
+      rev: Number(copy.rev || 1),
+      name: copy.name,
+      announcement: copy.announcement || '',
+      ownerFp: copy.ownerFp,
+      admins: copy.admins,
+      hosts: copy.hosts,
+      roster: copy.roster,
+      ledgerMode: copy.ledgerMode === 'cloud' ? 'cloud' : 'meeting',
+      ledgerToken: copy.ledgerToken || '',
+      disbanded: Boolean(copy.disbanded),
+      updatedAt: Number(copy.updatedAt) || Date.now()
+    };
+  }
+
+  function sameSortedList(a, b) {
+    const sa = [...new Set(a || [])].sort();
+    const sb = [...new Set(b || [])].sort();
+    if (sa.length !== sb.length) return false;
+    for (let i = 0; i < sa.length; i++) if (sa[i] !== sb[i]) return false;
+    return true;
+  }
+
+  function applyGroupMeta(localGroup, metaPayload, senderFp, myFp = '') {
+    if (!metaPayload || typeof metaPayload !== 'object' || !metaPayload.gid) {
+      return { applied: false, reason: 'invalid_meta' };
+    }
+    const sFp = cleanStr(senderFp, 128);
+    const mFp = cleanStr(myFp, 128);
+    const incomingRev = Number(metaPayload.rev || 0);
+    if (!Number.isFinite(incomingRev) || incomingRev < 1) {
+      return { applied: false, reason: 'invalid_rev' };
+    }
+
+    // 校验 incoming admins 数量上限（绝不接受超限快照）
+    const rawIncomingAdmins = Array.isArray(metaPayload.admins)
+      ? [...new Set(metaPayload.admins.map(f => cleanStr(f, 128)).filter(f => f && f !== metaPayload.ownerFp))]
+      : [];
+    if (rawIncomingAdmins.length > MAX_ADMINS) {
+      return { applied: false, reason: 'max_admins_exceeded' };
+    }
+
+    // 规范化传入 roster
+    const now = Date.now();
+    const incomingRoster = {};
+    if (metaPayload.roster && typeof metaPayload.roster === 'object' && !Array.isArray(metaPayload.roster)) {
+      for (const [k, v] of Object.entries(metaPayload.roster)) {
+        const entry = normalizeRosterEntry(v, k, now);
+        if (entry) incomingRoster[entry.fp] = entry;
+      }
+    }
+
+    // 首次拉群自举场景：本地尚无此群档案
+    if (!localGroup) {
+      const ownerFp = cleanStr(metaPayload.ownerFp, 128);
+      if (!ownerFp || !incomingRoster[ownerFp]) {
+        return { applied: false, reason: 'invalid_owner' };
+      }
+      if (sFp !== ownerFp && !rawIncomingAdmins.includes(sFp)) {
+        return { applied: false, reason: 'unauthorized_sender' };
+      }
+      const { admins, hosts } = sanitizeRoleLists(ownerFp, rawIncomingAdmins, metaPayload.hosts, incomingRoster);
+      const nextGroup = {
+        groupId: cleanStr(metaPayload.gid, 64),
+        name: cleanStr(metaPayload.name, 32) || '未命名群聊',
+        announcement: cleanStr(metaPayload.announcement, 300),
+        vc: cleanStr(metaPayload.vc, 16) || generateGroupVc(),
+        rev: incomingRev,
+        ownerFp,
+        admins,
+        hosts,
+        roster: incomingRoster,
+        ledgerMode: metaPayload.ledgerMode === 'cloud' ? 'cloud' : 'meeting',
+        ledgerToken: cleanStr(metaPayload.ledgerToken, 128),
+        cloudSeq: 0,
+        disbanded: Boolean(metaPayload.disbanded),
+        updatedAt: Number(metaPayload.updatedAt) || now
+      };
+      const nextRole = getMemberRole(nextGroup, mFp);
+      return {
+        applied: true,
+        group: nextGroup,
+        kickedSelf: Boolean(mFp && !nextGroup.roster[mFp]),
+        disbanded: Boolean(nextGroup.disbanded),
+        becameHost: isHostRole(nextGroup, mFp),
+        roleChanged: nextRole !== null,
+        prevRole: null,
+        nextRole
+      };
+    }
+
+    if (String(metaPayload.gid) !== String(localGroup.groupId)) {
+      return { applied: false, reason: 'group_id_mismatch' };
+    }
+    if (incomingRev <= Number(localGroup.rev || 0)) {
+      return { applied: false, reason: 'stale_rev' };
+    }
+
+    // 严格基于本地可信状态验证发送者权限（严禁采信来帧自称的管理员身份）
+    const senderRole = getMemberRole(localGroup, sFp);
+    if (senderRole !== 'owner' && senderRole !== 'admin') {
+      return { applied: false, reason: 'unauthorized_sender' };
+    }
+
+    const incomingOwnerFp = cleanStr(metaPayload.ownerFp, 128);
+    const incomingDisbanded = Boolean(metaPayload.disbanded);
+    const incomingLedgerMode = metaPayload.ledgerMode === 'cloud' ? 'cloud' : 'meeting';
+    const incomingLedgerToken = cleanStr(metaPayload.ledgerToken, 128);
+
+    if (senderRole !== 'owner') {
+      // 仅群主可变更：ownerFp / admins / disbanded / ledgerToken / ledgerMode
+      if (incomingOwnerFp !== localGroup.ownerFp) {
+        return { applied: false, reason: 'owner_only_field' };
+      }
+      if (incomingDisbanded !== Boolean(localGroup.disbanded)) {
+        return { applied: false, reason: 'owner_only_field' };
+      }
+      if (!sameSortedList(rawIncomingAdmins, localGroup.admins)) {
+        return { applied: false, reason: 'owner_only_field' };
+      }
+      if (incomingLedgerToken !== cleanStr(localGroup.ledgerToken, 128)) {
+        return { applied: false, reason: 'owner_only_field' };
+      }
+      if (incomingLedgerMode !== (localGroup.ledgerMode === 'cloud' ? 'cloud' : 'meeting')) {
+        return { applied: false, reason: 'owner_only_field' };
+      }
+      // 管理员不能把群主或其他管理员从名册移除
+      if (!incomingRoster[localGroup.ownerFp]) {
+        return { applied: false, reason: 'cannot_remove_privileged' };
+      }
+      for (const admFp of (localGroup.admins || [])) {
+        if (admFp !== sFp && !incomingRoster[admFp]) {
+          return { applied: false, reason: 'cannot_remove_privileged' };
+        }
+      }
+    }
+
+    const wasHost = isHostRole(localGroup, mFp);
+    const prevRole = getMemberRole(localGroup, mFp);
+
+    const { admins, hosts } = sanitizeRoleLists(incomingOwnerFp, rawIncomingAdmins, metaPayload.hosts, incomingRoster);
+    const nextGroup = {
+      ...cloneGroup(localGroup),
+      groupId: localGroup.groupId,
+      rev: incomingRev,
+      name: cleanStr(metaPayload.name, 32) || localGroup.name,
+      announcement: cleanStr(metaPayload.announcement, 300),
+      ownerFp: incomingOwnerFp || localGroup.ownerFp,
+      admins,
+      hosts,
+      roster: incomingRoster,
+      ledgerMode: incomingLedgerMode,
+      ledgerToken: incomingLedgerToken,
+      disbanded: incomingDisbanded,
+      updatedAt: Number(metaPayload.updatedAt) || now
+    };
+
+    const nowHost = isHostRole(nextGroup, mFp);
+    const nextRole = getMemberRole(nextGroup, mFp);
+
+    return {
+      applied: true,
+      group: nextGroup,
+      kickedSelf: Boolean(mFp && !nextGroup.roster[mFp]),
+      disbanded: Boolean(nextGroup.disbanded),
+      becameHost: !wasHost && nowHost,
+      roleChanged: prevRole !== nextRole,
+      prevRole,
+      nextRole
+    };
+  }
+
+  /* ==================== PGP 风格单密文多信封群加密 ==================== */
+  async function sealGroupPayload({
+    groupId,
+    authorFp,
+    myPrivJwk,
+    deriveWrapKey,
+    recipients = [],
+    plaintextObj,
+    kind = 'msg',
+    mid,
+    ts
+  } = {}) {
+    const c = getCrypto();
+    const cleanGid = cleanStr(groupId, 64);
+    const cleanAuthor = cleanStr(authorFp, 128);
+    if (!cleanGid || !cleanAuthor) {
+      throw new Error('groupId and authorFp are required');
+    }
+
+    const eventMid = cleanStr(mid, 96) || generateEventId();
+    const eventTs = Number(ts) > 0 ? Number(ts) : Date.now();
+    const eventKind = cleanStr(kind, 32) || 'msg';
+
+    // 1. 生成一次性 32B 会话内容密钥 msgKey + 12B 正文 IV，仅加密正文一次
+    const rawMsgKey = randomBytes(32);
+    const bodyIv = randomBytes(12);
+    const bodyAesKey = await c.subtle.importKey('raw', rawMsgKey, { name: 'AES-GCM' }, false, ['encrypt']);
+    const bodyAad = TEXT_ENC.encode(`cfw-grp-body:${cleanGid}:${cleanAuthor}:${eventMid}`);
+    const plaintextBytes = TEXT_ENC.encode(JSON.stringify(plaintextObj === undefined ? null : plaintextObj));
+    const bodyCipherBuf = await c.subtle.encrypt(
+      { name: 'AES-GCM', iv: bodyIv, additionalData: bodyAad },
+      bodyAesKey,
+      plaintextBytes
+    );
+
+    // 预导入本地私钥一次（避免 N 个成员重复 importKey）
+    let cachedPrivKey = null;
+    if (typeof deriveWrapKey !== 'function' && typeof myPrivJwk !== 'function') {
+      const normPriv = normalizePrivJwk(myPrivJwk);
+      if (!normPriv) throw new Error('missing myPrivJwk or deriveWrapKey');
+      if (isCryptoKey(normPriv)) {
+        cachedPrivKey = normPriv;
+      } else if (await supportsWebCryptoX25519()) {
+        cachedPrivKey = await c.subtle.importKey('jwk', normPriv, { name: 'X25519' }, false, ['deriveBits']);
+      } else {
+        cachedPrivKey = normPriv;
+      }
+    }
+
+    // 2. 为每个去重且持有有效 X25519 公钥的成员独立包裹 32B msgKey
+    const heads = {};
+    const seenFps = new Set();
+    for (const r of (Array.isArray(recipients) ? recipients : [])) {
+      if (!r || typeof r !== 'object') continue;
+      const fp = cleanStr(r.fp, 128);
+      const peerPubX = extractX25519Pub(r.pub || r.x25519);
+      if (!fp || !peerPubX || seenFps.has(fp)) continue;
+      seenFps.add(fp);
+
+      const wrapKey = await derivePairwiseWrapKey({
+        myPrivJwk,
+        peerPubX,
+        deriveWrapKey,
+        cachedPrivKey
+      });
+      const headIv = randomBytes(12);
+      const headAad = TEXT_ENC.encode(`cfw-grp-head:${cleanGid}:${cleanAuthor}:${fp}:${eventMid}`);
+      const wrappedBuf = await c.subtle.encrypt(
+        { name: 'AES-GCM', iv: headIv, additionalData: headAad },
+        wrapKey,
+        rawMsgKey
+      );
+      heads[fp] = {
+        k: bufToB64(wrappedBuf),
+        iv: bufToB64(headIv)
+      };
+    }
+
+    return {
+      v: 1,
+      gid: cleanGid,
+      mid: eventMid,
+      authorFp: cleanAuthor,
+      ts: eventTs,
+      kind: eventKind,
+      cipher: bufToB64(bodyCipherBuf),
+      iv: bufToB64(bodyIv),
+      heads
+    };
+  }
+
+  async function openGroupPayload({
+    envelope,
+    myFp,
+    myPrivJwk,
+    deriveWrapKey,
+    authorPub
+  } = {}) {
+    const cleanMyFp = cleanStr(myFp, 128);
+    if (!envelope || typeof envelope !== 'object' || envelope.v !== 1) {
+      return { ok: false, reason: 'invalid-envelope' };
+    }
+    if (!envelope.heads || typeof envelope.heads !== 'object' || !cleanMyFp || !envelope.heads[cleanMyFp]) {
+      return { ok: false, reason: 'not-a-recipient' };
+    }
+
+    const head = envelope.heads[cleanMyFp];
+    if (!head || !head.k || !head.iv || !envelope.cipher || !envelope.iv) {
+      return { ok: false, reason: 'malformed-envelope' };
+    }
+
+    const cleanAuthorPub = extractX25519Pub(authorPub);
+    if (!cleanAuthorPub) {
+      return { ok: false, reason: 'missing-author-pub' };
+    }
+
+    const c = getCrypto();
+    let rawMsgKeyBuf;
+    try {
+      const wrapKey = await derivePairwiseWrapKey({
+        myPrivJwk,
+        peerPubX: cleanAuthorPub,
+        deriveWrapKey
+      });
+      const headAad = TEXT_ENC.encode(`cfw-grp-head:${envelope.gid}:${envelope.authorFp}:${cleanMyFp}:${envelope.mid}`);
+      rawMsgKeyBuf = await c.subtle.decrypt(
+        { name: 'AES-GCM', iv: b64ToBuf(head.iv), additionalData: headAad },
+        wrapKey,
+        b64ToBuf(head.k)
+      );
+    } catch {
+      return { ok: false, reason: 'auth-failed' };
+    }
+
+    try {
+      const bodyAesKey = await c.subtle.importKey('raw', rawMsgKeyBuf, { name: 'AES-GCM' }, false, ['decrypt']);
+      const bodyAad = TEXT_ENC.encode(`cfw-grp-body:${envelope.gid}:${envelope.authorFp}:${envelope.mid}`);
+      const plainBuf = await c.subtle.decrypt(
+        { name: 'AES-GCM', iv: b64ToBuf(envelope.iv), additionalData: bodyAad },
+        bodyAesKey,
+        b64ToBuf(envelope.cipher)
+      );
+      const payload = JSON.parse(TEXT_DEC.decode(plainBuf));
+      return { ok: true, payload };
+    } catch {
+      return { ok: false, reason: 'auth-failed' };
+    }
+  }
+
+  /* ==================== 梁山会议状态与多主持账本收敛 ==================== */
+  function isFpOnline(onlineFps, fp) {
+    if (!onlineFps || !fp) return false;
+    if (onlineFps instanceof Set) return onlineFps.has(fp);
+    if (Array.isArray(onlineFps)) return onlineFps.includes(fp);
+    if (typeof onlineFps === 'object') return Boolean(onlineFps[fp]);
+    return false;
+  }
+
+  function computeMeetingState(group, {
+    onlineFps = new Set(),
+    cloudLedgerAvailable = false,
+    myFp = '',
+    selfOnline = true
+  } = {}) {
+    if (!group || typeof group !== 'object' || group.disbanded) {
+      return {
+        active: false,
+        mode: 'disbanded',
+        canSend: false,
+        onlineHosts: [],
+        label: '群聊已解散'
+      };
+    }
+
+    const cleanMyFp = cleanStr(myFp, 128);
+    const allHosts = listAllHostFps(group);
+    const onlineHosts = allHosts.filter(fp => {
+      if (fp === cleanMyFp && selfOnline !== false) return true;
+      return isFpOnline(onlineFps, fp);
+    });
+
+    if (cloudLedgerAvailable && group.ledgerMode === 'cloud' && group.ledgerToken) {
+      return {
+        active: true,
+        mode: 'cloud',
+        canSend: true,
+        onlineHosts,
+        label: '云端账本常驻 · 24h 在线'
+      };
+    }
+
+    if (onlineHosts.length > 0) {
+      return {
+        active: true,
+        mode: 'meeting',
+        canSend: true,
+        onlineHosts,
+        label: `开会中 · ${onlineHosts.length} 位主持在线`
+      };
+    }
+
+    return {
+      active: false,
+      mode: 'quiet',
+      canSend: false,
+      onlineHosts: [],
+      label: '休会肃静 · 等待主持人上线'
+    };
+  }
+
+  function compareEvents(a, b) {
+    const ta = Number(a && a.ts) || 0;
+    const tb = Number(b && b.ts) || 0;
+    if (ta !== tb) return ta - tb;
+    const ma = String((a && a.mid) || '');
+    const mb = String((b && b.mid) || '');
+    return ma < mb ? -1 : (ma > mb ? 1 : 0);
+  }
+
+  function buildLedgerDigest(events, windowSize = DEFAULT_LEDGER_WINDOW) {
+    const limit = Math.max(1, Number(windowSize) || DEFAULT_LEDGER_WINDOW);
+    const valid = (Array.isArray(events) ? events : []).filter(e => e && typeof e === 'object' && e.mid);
+    const sorted = [...valid].sort(compareEvents);
+    const slice = sorted.length > limit ? sorted.slice(sorted.length - limit) : sorted;
+    return {
+      count: slice.length,
+      latestTs: slice.length ? (Number(slice[slice.length - 1].ts) || 0) : 0,
+      mids: slice.map(e => String(e.mid))
+    };
+  }
+
+  function computeMissingMids(myEvents, remoteMids) {
+    const have = new Set();
+    for (const e of (Array.isArray(myEvents) ? myEvents : [])) {
+      if (e && e.mid) have.add(String(e.mid));
+    }
+    const missing = [];
+    const seen = new Set();
+    for (const rawMid of (Array.isArray(remoteMids) ? remoteMids : [])) {
+      const mid = String(rawMid || '').trim();
+      if (!mid || have.has(mid) || seen.has(mid)) continue;
+      seen.add(mid);
+      missing.push(mid);
+    }
+    return missing;
+  }
+
+  function selectEventsByMids(myEvents, mids, maxBatch = MAX_SYNC_BATCH) {
+    const cap = Math.max(1, Number(maxBatch) || MAX_SYNC_BATCH);
+    const byMid = new Map();
+    for (const e of (Array.isArray(myEvents) ? myEvents : [])) {
+      if (e && e.mid) byMid.set(String(e.mid), e);
+    }
+    const out = [];
+    const seen = new Set();
+    for (const rawMid of (Array.isArray(mids) ? mids : [])) {
+      if (out.length >= cap) break;
+      const mid = String(rawMid || '').trim();
+      if (!mid || seen.has(mid)) continue;
+      const ev = byMid.get(mid);
+      if (ev) {
+        seen.add(mid);
+        out.push(ev);
+      }
+    }
+    return out;
+  }
+
+  function mergeLedgerEvents(existingEvents, incomingEvents, windowSize = MAX_LEDGER_EVENTS) {
+    const cap = Math.max(1, Number(windowSize) || MAX_LEDGER_EVENTS);
+    const map = new Map();
+    const existingMids = new Set();
+
+    for (const ev of (Array.isArray(existingEvents) ? existingEvents : [])) {
+      if (!ev || typeof ev !== 'object' || !ev.mid) continue;
+      const mid = String(ev.mid);
+      if (!map.has(mid)) {
+        map.set(mid, ev);
+        existingMids.add(mid);
+      }
+    }
+
+    const addedEvents = [];
+    for (const ev of (Array.isArray(incomingEvents) ? incomingEvents : [])) {
+      if (!ev || typeof ev !== 'object' || !ev.mid) continue;
+      const mid = String(ev.mid);
+      if (!map.has(mid)) {
+        map.set(mid, ev);
+        addedEvents.push(ev);
+      }
+    }
+
+    const allSorted = Array.from(map.values()).sort(compareEvents);
+    const merged = allSorted.length > cap ? allSorted.slice(allSorted.length - cap) : allSorted;
+
+    const recalledSet = new Set();
+    for (const ev of merged) {
+      if (ev && ev.kind === 'recall') {
+        const target = cleanStr(ev.targetMid || ev.recalledMid || (ev.meta && ev.meta.targetMid), 96);
+        if (target) recalledSet.add(target);
+      }
+    }
+
+    return {
+      merged,
+      addedEvents: addedEvents.sort(compareEvents),
+      addedCount: addedEvents.length,
+      recalledMids: Array.from(recalledSet)
+    };
+  }
+
+  function createHostSyncScheduler(cooldownMs = HOST_SYNC_COOLDOWN_MS) {
+    const cd = Math.max(0, Number(cooldownMs) || HOST_SYNC_COOLDOWN_MS);
+    const lastMap = new Map();
+
+    function keyOf(groupId, peerFp) {
+      return `${String(groupId || '')}::${String(peerFp || '')}`;
+    }
+
+    return {
+      canSync(groupId, peerFp, now = Date.now()) {
+        const k = keyOf(groupId, peerFp);
+        if (!lastMap.has(k)) return true;
+        return (now - lastMap.get(k)) >= cd;
+      },
+      markSynced(groupId, peerFp, now = Date.now()) {
+        const k = keyOf(groupId, peerFp);
+        lastMap.set(k, now);
+        return now;
+      },
+      reset(groupId) {
+        if (groupId == null || groupId === '') {
+          lastMap.clear();
+          return;
+        }
+        const prefix = `${String(groupId)}::`;
+        for (const k of Array.from(lastMap.keys())) {
+          if (k.startsWith(prefix)) lastMap.delete(k);
+        }
+      }
+    };
+  }
+
+  return Object.freeze({
+    // Constants
+    MAX_ADMINS,
+    DEFAULT_LEDGER_WINDOW,
+    MAX_LEDGER_EVENTS,
+    HOST_SYNC_COOLDOWN_MS,
+    MAX_SYNC_BATCH,
+
+    // Generators
+    generateGroupId,
+    generateEventId,
+    generateGroupVc,
+    generateLedgerToken,
+
+    // Record & Role Helpers
+    createGroupRecord,
+    normalizeGroupRecord,
+    getMemberRole,
+    isHostRole,
+    canManageGroup,
+    listAllHostFps,
+    listRecipientMembers,
+
+    // Role & Membership Mutations
+    setGroupAdmin,
+    setGroupHost,
+    addGroupMember,
+    removeGroupMember,
+    updateGroupMetaInfo,
+    disbandGroup,
+    buildMetaSnapshot,
+    applyGroupMeta,
+
+    // PGP-style Group Crypto
+    sealGroupPayload,
+    openGroupPayload,
+
+    // Meeting State & Multi-Host Ledger Sync
+    computeMeetingState,
+    buildLedgerDigest,
+    computeMissingMids,
+    selectEventsByMids,
+    mergeLedgerEvents,
+    createHostSyncScheduler
+  });
+});

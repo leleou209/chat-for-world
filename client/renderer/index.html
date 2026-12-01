@@ -18,7 +18,7 @@
       <span class="chrome-title" id="chromeAcctName">chat <em>for</em> world</span>
       <span class="chrome-acct-caret" aria-hidden="true">▾</span>
     </button>
-    <div class="chrome-status"><span class="chrome-status-dot"></span><span id="chromeMeta">本地账户 · 仅 P2P</span></div>
+    <div class="chrome-status"><span class="chrome-status-dot"></span><span id="chromeMeta">本地账户 · 仅 P2P</span><span id="chromeCautionPill" class="caution-pill hidden" title=""></span></div>
   </div>
   <nav class="chrome-tabs" aria-label="主导航">
     <button class="chrome-tab active" type="button" data-page="chat"><svg class="ic"><use href="#i-chat"/></svg>聊天</button>
@@ -177,10 +177,13 @@
           <div class="chat-head-row1">
             <div class="name" id="peerName" onclick="togglePeerCard(event)" style="cursor:pointer">—</div>
             <span class="badge" id="peerBadge">—</span>
+            <span class="grp-meeting-pill hidden" id="grpMeetingPill" onclick="openGroupManageModal()" title="梁山会议状态 · 点击管理群聊与主持人"></span>
           </div>
           <span class="ch-sign" id="peerSign"></span>
         </div>
         <div class="chat-head-actions">
+          <button class="at-btn hidden" type="button" id="btnGroupManage" onclick="openGroupManageModal()" title="群聊管理、公告与梁山角色"><svg class="ic"><use href="#i-sliders"/></svg></button>
+          <button class="at-btn hidden" type="button" id="btnCloudDrive" onclick="openCloudDriveModal()" title="加密云盘 (AES-256-GCM)"><svg class="ic"><use href="#i-folder"/></svg></button>
           <button class="at-btn" type="button" id="btnVoiceCall" onclick="startDesktopCall('audio')" title="P2P 加密语音通话"><svg class="ic"><use href="#i-phone"/></svg></button>
           <button class="at-btn" type="button" id="btnVideoCall" onclick="startDesktopCall('video')" title="P2P 加密视频通话"><svg class="ic"><use href="#i-video"/></svg></button>
           <button class="at-btn" type="button" id="btnChatSearch" onclick="toggleDesktopChatSearch()" title="搜索聊天记录 (Ctrl+F)"><svg class="ic"><use href="#i-search"/></svg></button>
@@ -196,6 +199,7 @@
       <div id="connLog" class="hidden"></div>
       <div id="chatStatusBanner" class="chat-status-banner hidden" role="status" aria-live="polite"></div>
       <div class="messages-stage">
+        <div id="ledgerSyncPill" class="ledger-sync-pill hidden" role="status" aria-live="polite"></div>
         <div id="messages"></div>
         <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn hidden" onclick="scrollDesktopMessagesToBottom()" title="回到底部" aria-label="回到底部">
           <span id="scrollBottomBadge" class="scroll-bottom-badge hidden"></span>
@@ -207,12 +211,15 @@
         <span id="replyStripText" class="chat-reply-text"></span>
         <button type="button" class="at-btn" onclick="clearDesktopReply()" title="取消回复"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
+      <div id="botPrivacyBanner" class="bot-privacy-banner hidden" role="status" aria-live="polite">⚠️ 显式 @Bot 触发：仅本条内容将离开端到端加密域交由服务端 AI 处理，绝不旁听群聊</div>
+      <div id="mentionPopup" class="mention-popup hidden" role="listbox" aria-label="提及群成员或 AI 助手"></div>
       <div id="deskStickerPop" class="desk-sticker-pop hidden"></div>
       <div class="composer anchor">
         <span class="dev-tag">L3 · 发送（加密后入通道）· 附件 · 回执 ✓/✓✓</span>
         <div class="composer-pill">
           <label class="at-btn" title="发送图片"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
           <label class="at-btn" title="发送文件"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
+          <label class="at-btn hidden" id="btnBurnMedia" title="发送阅后即焚加密媒体 (AES-256-GCM)"><span class="burn-ic-emoji" aria-hidden="true">🔥</span><input type="file" accept="audio/*,video/*" hidden onchange="attachBurnMedia(this)"></label>
           <textarea id="msgInput" rows="1" placeholder="输入消息，Enter 发送，Shift+Enter 换行（支持 Ctrl+V 贴图）…" oninput="onDesktopMsgInput()" onkeydown="onDesktopMsgKeydown(event)"></textarea>
           <div id="voiceRecBar" class="voice-rec-bar hidden" aria-live="polite">
             <span class="vrec-dot" aria-hidden="true"></span>
@@ -381,6 +388,72 @@
       <label>群验证码</label>
       <div class="row"><input id="groupInviteCode" placeholder="群主提供的验证码" style="font-family:var(--mono);letter-spacing:1px" onkeydown="if(event.key==='Enter')acceptGroupInvite()"><button class="btn-mini acc" onclick="acceptGroupInvite()">验证并加入</button></div>
       <div class="hint err hidden" id="groupInviteErr">验证码不正确，请核对后再试</div>
+    </div>
+  </div>
+</div>
+
+<!-- 群聊管理与梁山会议角色弹窗 -->
+<div class="modal hidden" id="m-group-manage">
+  <div class="dialog anchor gm-dialog" style="width:540px">
+    <button class="close" onclick="closeModal('m-group-manage')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg>群聊管理与梁山角色</h3>
+    <div class="sub" id="gmSubHeader">端到端单密文多信封加密 · 群主/管理员/主持人在线开会时自动多主持账本收敛。</div>
+    <div class="gm-meta-strip">
+      <span id="gmMeetingStatus" class="grp-meeting-pill"></span>
+      <span class="gm-code-chip" title="点击复制群验证码" onclick="copyCurrentGroupVc()">群验证码：<code id="gmVcText">—</code></span>
+      <span class="gm-gid-chip" title="点击复制不可变群 ID" onclick="copyCurrentGroupId()">ID：<code id="gmGidText">—</code></span>
+    </div>
+    <div class="field">
+      <label>群名称（1–32 字，群主/管理员可修改）</label>
+      <input id="gmNameInput" maxlength="32" placeholder="输入群名称">
+    </div>
+    <div class="field">
+      <label>群公告（最多 300 字）</label>
+      <textarea id="gmAnnouncementInput" rows="2" maxlength="300" placeholder="填写群公告或会议约定…"></textarea>
+    </div>
+    <div class="row gm-save-row" id="gmSaveRow">
+      <button class="btn-mini acc" type="button" onclick="saveGroupManageInfo()">保存群名称与公告</button>
+      <button class="btn-mini" type="button" onclick="triggerManualGroupSync()">立即同步账本</button>
+    </div>
+    <div id="gmCloudLedgerBox" class="gm-cloud-box hidden">
+      <div class="gm-cloud-info">
+        <div class="gm-cloud-title">☁️ 云端密文账本模式（offline-mailbox）</div>
+        <div class="gm-cloud-desc" id="gmCloudLedgerDesc">开启后本群 24h 可发言，离线成员自动从云端密文账本补录；服务器零明文，踢人自动轮换令牌。</div>
+      </div>
+      <button class="btn-mini acc" type="button" id="gmCloudLedgerToggleBtn" onclick="toggleGroupCloudLedger()">开启云端账本</button>
+    </div>
+    <div id="gmInviteBox" class="field gm-invite-box">
+      <label>邀请更多好友入群</label>
+      <div class="row">
+        <select id="gmInviteSelect" class="gm-select"></select>
+        <button class="btn-mini acc" type="button" onclick="inviteSelectedFriendToGroup()">发送邀请</button>
+      </div>
+    </div>
+    <div class="field" style="margin-bottom:8px">
+      <label id="gmRosterLabel">群成员与梁山角色</label>
+      <div id="gmRosterList" class="gm-roster-list"></div>
+    </div>
+    <div class="dialog-actions gm-footer-actions" id="gmFooterActions"></div>
+  </div>
+</div>
+
+<!-- 加密云盘弹窗（cloud-drive · 端侧 AES-256-GCM） -->
+<div class="modal hidden" id="m-cloud-drive">
+  <div class="dialog anchor cd-dialog" style="width:540px">
+    <button class="close" onclick="closeModal('m-cloud-drive')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-folder"/></svg>加密云盘</h3>
+    <div class="sub" id="cdRoomTitle">当前空间加密云盘</div>
+    <div class="cd-zero-notice">🔐 零明文加密云盘：文件在离开本机前使用随机 256-bit AES-GCM 密钥加密，密钥绝不上传服务器，仅保存在本机或通过端到端聊天分发给成员。</div>
+    <div class="cd-upload-row">
+      <label class="btn-primary cd-upload-btn" style="padding:9px 16px;font-size:13px;cursor:pointer">
+        <svg class="ic"><use href="#i-upload"/></svg>选择并加密上传文件
+        <input id="cdUploadInput" type="file" hidden onchange="uploadCloudDriveFile(this)">
+      </label>
+      <button class="btn-mini" type="button" onclick="refreshCloudDriveList()"><svg class="ic"><use href="#i-refresh"/></svg>刷新</button>
+      <span id="cdUploadStatus" class="hint mut" style="margin:0;flex:1"></span>
+    </div>
+    <div id="cdFileList" class="cd-file-list">
+      <div class="hint mut">正在加载云盘文件…</div>
     </div>
   </div>
 </div>
@@ -619,8 +692,9 @@
     </div>
     <div class="field">
       <label>服务器地址</label>
-      <input id="cjServerUrl" placeholder="https://… 或 wss://…" style="font-family:var(--mono);font-size:12px">
+      <input id="cjServerUrl" placeholder="https://… 或 wss://…" style="font-family:var(--mono);font-size:12px" oninput="scheduleInspectCloudJoinGates()" onchange="inspectCloudJoinGates(true)">
     </div>
+    <div id="cjGateArea" class="cj-gate-area hidden"></div>
     <div class="field">
       <label>本服独立云端昵称（必填，绝不复用本地昵称）</label>
       <input id="cjCloudNick" minlength="2" maxlength="16" placeholder="为该服务器另起一个独立昵称（2–16 字符）">
@@ -743,6 +817,8 @@
 <script src="js/net.js"></script>
 <script src="js/call.js"></script>
 <script src="js/ui-schema.js"></script>
+<script src="js/group-protocol.js"></script>
+<script src="js/mod-client.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

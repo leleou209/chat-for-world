@@ -100,11 +100,11 @@ jobs:
       - name: Test symmetric protocol & cross-client invariants
         run: node scripts/test-symmetric-protocol.mjs
 
-      - name: Test Phase 1 Mods (if present)
-        shell: bash
-        run: |
-          if [ -f scripts/test-phase1-mods.mjs ]; then
-            node scripts/test-phase1-mods.mjs
-          else
-            echo "scripts/test-phase1-mods.mjs not present; skipping."
-          fi
+      - name: Verify shared client SDK sync
+        run: node scripts/sync-shared-clients.mjs --check
+
+      - name: Test Phase 1 governance & email Mods
+        run: node scripts/test-phase1-mods.mjs
+
+      - name: Test group chat (Liangshan Meeting + cloud ledger), fanout & Mod socket
+        run: node scripts/test-group-and-mods-e2e.mjs
