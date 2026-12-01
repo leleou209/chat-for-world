@@ -7157,8 +7157,7 @@ async function checkMobileUpdates(){
     notifyF7('update');
     return state.updateState.result;
   }
-  state.updateState.checking=true;
-  state.updateState.progress=null;
+  state.updateState={...state.updateState,checking:true,progress:null};
   notifyF7('update');
   try{
     const res=await window.CFWUpdater.checkForUpdates({
@@ -7169,16 +7168,16 @@ async function checkMobileUpdates(){
       repo:info.repo,
       allowNetwork:true,
       fetchJson:fetchUpdateJson,
-      timeoutMs:9000
+      timeoutMs:6000
     });
-    state.updateState.result=res;
+    state.updateState={...state.updateState,result:res};
     return res;
   }catch(err){
     const fail={ok:false,verified:false,currentVersion:info.external,latestVersion:info.external,hasUpdate:false,error:String(err&&err.message||err||'check_failed')};
-    state.updateState.result=fail;
+    state.updateState={...state.updateState,result:fail};
     return fail;
   }finally{
-    state.updateState.checking=false;
+    state.updateState={...state.updateState,checking:false};
     notifyF7('update');
   }
 }
@@ -7222,7 +7221,7 @@ async function startMobileUpdateInstall(){
     }
   }
   if(window.CfwNative&&typeof window.CfwNative.downloadAndInstallApk==='function'){
-    state.updateState.progress={stage:'downloading',pct:0,received:0,total:Number(res.asset.size)||0,message:''};
+    state.updateState={...state.updateState,progress:{stage:'downloading',pct:0,received:0,total:Number(res.asset.size)||0,message:''}};
     notifyF7('update');
     const fname=String(res.asset.fileName||('chat-for-world-'+res.latestVersion+'.apk'));
     window.CfwNative.downloadAndInstallApk(String(res.asset.url),String(res.asset.sha256),fname);
@@ -7241,7 +7240,7 @@ function openAboutUpdates(returnTo='settings'){
 }
 
 function dismissCompatWarning(){
-  state.updateState.compatDismissed=true;
+  state.updateState={...state.updateState,compatDismissed:true};
   notifyF7('update');
 }
 
@@ -7252,7 +7251,7 @@ window.__cfwUpdateProgress=function(ev){
   const received=Math.max(0,Number(ev.received)||0);
   const total=Math.max(0,Number(ev.total)||0);
   const message=String(ev.message||'');
-  state.updateState.progress={stage,pct,received,total,message};
+  state.updateState={...state.updateState,progress:{stage,pct,received,total,message}};
   notifyF7('update');
   if(stage==='installing'){
     showToast(mobT('update.readyInstall'));

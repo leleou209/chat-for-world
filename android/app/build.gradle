@@ -16,7 +16,7 @@ android {
         applicationId 'com.chatforworld.mobile'
         minSdk 26
         targetSdk 34
-        versionCode 2000
+        versionCode 2001
         versionName '0.20'
     }
 

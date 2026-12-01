@@ -15,16 +15,16 @@
     gen: 0,
     feature: 2,
     patch: 0,
-    internal: 0,
+    internal: 1,
     // External public version (3 digits: G.FP, omits internal 4th digit)
     version: "0.20",
     external: "0.20",
     // Internal diagnostic version (4 digits: G.FPI, internal use only)
-    internalVersion: "0.200",
+    internalVersion: "0.201",
     // Strict SemVer mapping for npm / electron-builder
     semver: "0.2.0",
     // Monotonic Android versionCode (gen*10000 + feature*1000 + patch*100 + internal)
-    versionCode: 2000,
+    versionCode: 2001,
     protocol: 2,
     minClientVersion: "0.10",
     channel: "stable",

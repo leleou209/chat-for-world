@@ -60,7 +60,7 @@
           </div>
 
           <!-- 界面语言 / Language 切换 -->
-          <div class="cfw-section-title" style="margin:2px 2px 6px">{{ i18nT('lang.label') }} / Language</div>
+          <div class="cfw-section-title" style="margin:2px 2px 6px">{{ uiLang === 'en' ? 'Language' : '界面语言 / Language' }}</div>
           <div class="lang-seg" role="radiogroup" aria-label="界面语言">
             <button
               class="lang-seg-btn"
@@ -258,8 +258,8 @@
                   <div class="cfw-setting-row">
                     <Bell :size="17" style="color:var(--tg-accent-ink);flex:none" />
                     <div class="cfw-row-main">
-                      <div class="cfw-row-title" style="font-size:14px">系统通知权限</div>
-                      <div class="cfw-row-sub" style="font-size:12px">允许锁屏与后台弹出新消息横幅和提示音</div>
+                      <div class="cfw-row-title" style="font-size:14px">{{ tr('系统通知权限', 'System Notifications') }}</div>
+                      <div class="cfw-row-sub" style="font-size:12px">{{ tr('允许锁屏与后台弹出新消息横幅和提示音', 'Allow lock-screen banners and background message alerts') }}</div>
                     </div>
                     <button
                       v-if="!androidStatus.notifGranted"
@@ -267,25 +267,25 @@
                       type="button"
                       data-action="req-notif-perm"
                       @click="requestNotifPerm"
-                    >去开启</button>
+                    >{{ tr('去开启', 'Enable') }}</button>
                     <button
                       v-else
                       class="cfw-status-chip ok"
                       type="button"
                       @click="openNotifSettings"
-                    >已开启</button>
+                    >{{ tr('已开启', 'Enabled') }}</button>
                   </div>
 
                   <div class="cfw-setting-row">
                     <Radio :size="17" style="color:var(--tg-accent-ink);flex:none" />
                     <div class="cfw-row-main">
                       <div class="cfw-row-title" style="font-size:14px">
-                        后台常驻保活
+                        {{ tr('后台常驻保活', 'Background Keepalive') }}
                         <span class="cfw-status-chip" :class="androidStatus.keepAliveRunning ? 'ok' : 'warn'" style="margin-left:4px">
-                          {{ androidStatus.keepAliveRunning ? '运行中' : '未启动' }}
+                          {{ androidStatus.keepAliveRunning ? tr('运行中', 'Running') : tr('未启动', 'Stopped') }}
                         </span>
                       </div>
-                      <div class="cfw-row-sub" style="font-size:12px">前台服务 + 22s 心跳，切后台和息屏不掉线</div>
+                      <div class="cfw-row-sub" style="font-size:12px">{{ tr('前台服务 + 22s 心跳，切后台和息屏不掉线', 'Foreground service + 22s heartbeat to stay online in background') }}</div>
                     </div>
                     <button
                       class="cfw-switch"
@@ -301,7 +301,7 @@
                   <div class="cfw-setting-row">
                     <BatteryCharging :size="17" style="color:var(--tg-accent-ink);flex:none" />
                     <div class="cfw-row-main">
-                      <div class="cfw-row-title" style="font-size:14px">忽略电池优化白名单</div>
+                      <div class="cfw-row-title" style="font-size:14px">{{ tr('忽略电池优化白名单', 'Battery Optimization Whitelist') }}</div>
                       <div class="cfw-row-sub" style="font-size:12px">{{ oemBatteryHint }}</div>
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;flex:none">
@@ -311,27 +311,27 @@
                         type="button"
                         data-action="req-battery-whitelist"
                         @click="requestBatteryWhitelist"
-                      >一键放行</button>
+                      >{{ tr('一键放行', 'Allow') }}</button>
                       <button
                         v-else
                         class="cfw-status-chip ok"
                         type="button"
                         @click="openOemBgSettings"
-                      >已放行</button>
+                      >{{ tr('已放行', 'Allowed') }}</button>
                       <button
                         class="cfw-btn sm"
                         type="button"
                         data-action="open-oem-bg-settings"
                         @click="openOemBgSettings"
-                      >厂商管理</button>
+                      >{{ tr('厂商管理', 'OEM') }}</button>
                     </div>
                   </div>
 
                   <div class="cfw-setting-row">
                     <Smartphone :size="17" style="color:var(--tg-accent-ink);flex:none" />
                     <div class="cfw-row-main">
-                      <div class="cfw-row-title" style="font-size:14px">开机自动恢复保活</div>
-                      <div class="cfw-row-sub" style="font-size:12px">重启手机后自动拉起加密保活服务（可选）</div>
+                      <div class="cfw-row-title" style="font-size:14px">{{ tr('开机自动恢复保活', 'Auto-Start on Boot') }}</div>
+                      <div class="cfw-row-sub" style="font-size:12px">{{ tr('重启手机后自动拉起加密保活服务（可选）', 'Restore encrypted keepalive service after reboot (optional)') }}</div>
                     </div>
                     <button
                       class="cfw-switch"
@@ -348,8 +348,8 @@
                 <div class="cfw-setting-row">
                   <Bell :size="17" style="color:var(--tg-accent-ink);flex:none" />
                   <div class="cfw-row-main">
-                    <div class="cfw-row-title" style="font-size:14px">新消息提醒</div>
-                    <div class="cfw-row-sub" style="font-size:12px">前台悬浮横幅 + 后台系统通知提醒</div>
+                    <div class="cfw-row-title" style="font-size:14px">{{ tr('新消息提醒', 'Message Alerts') }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('前台悬浮横幅 + 后台系统通知提醒', 'In-app banners + background system notifications') }}</div>
                   </div>
                   <button
                     class="cfw-switch"
@@ -364,8 +364,8 @@
                 <div class="cfw-setting-row">
                   <Shield :size="17" style="color:var(--tg-accent-ink);flex:none" />
                   <div class="cfw-row-main">
-                    <div class="cfw-row-title" style="font-size:14px">通知显示消息内容</div>
-                    <div class="cfw-row-sub" style="font-size:12px">关闭后仅显示「收到一条新加密消息」</div>
+                    <div class="cfw-row-title" style="font-size:14px">{{ tr('通知显示消息内容', 'Show Message Preview') }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('关闭后仅显示「收到一条新加密消息」', 'When off, notifications only show "New encrypted message"') }}</div>
                   </div>
                   <button
                     class="cfw-switch"
@@ -380,8 +380,8 @@
                 <div class="cfw-setting-row">
                   <Volume2 :size="17" style="color:var(--tg-accent-ink);flex:none" />
                   <div class="cfw-row-main">
-                    <div class="cfw-row-title" style="font-size:14px">提示音与震动反馈</div>
-                    <div class="cfw-row-sub" style="font-size:12px">收到新消息时播放轻提示音与触感震动</div>
+                    <div class="cfw-row-title" style="font-size:14px">{{ tr('提示音与震动反馈', 'Sound & Vibration') }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('收到新消息时播放轻提示音与触感震动', 'Play alert tone and haptic feedback on new messages') }}</div>
                   </div>
                   <button
                     class="cfw-switch"
@@ -2916,13 +2916,14 @@ const androidStatus = computed(() => {
   return eng()?.getAndroidSystemStatus?.() || null;
 });
 const oemBatteryHint = computed(() => {
+  void uiStore.tick;
   const mfg = String(androidStatus.value?.manufacturer || '').toLowerCase();
-  if (mfg.includes('vivo') || mfg.includes('iqoo')) return 'vivo/OriginOS 建议同时在「厂商管理」允许后台高耗电';
-  if (mfg.includes('xiaomi') || mfg.includes('redmi') || mfg.includes('poco')) return '小米/澎湃 OS 建议在「厂商管理」开启自启动与无限制省电';
-  if (mfg.includes('oppo') || mfg.includes('oneplus') || mfg.includes('realme')) return 'ColorOS 建议在「厂商管理」允许完全后台行为与自启动';
-  if (mfg.includes('huawei') || mfg.includes('honor')) return '华为/荣耀建议在「厂商管理」设为手动并允许后台活动';
-  if (mfg.includes('samsung')) return '三星 One UI 建议在「厂商管理」将应用移出深度休眠列表';
-  return '全安卓通用：放行后可防止息屏休眠切断加密长连接';
+  if (mfg.includes('vivo') || mfg.includes('iqoo')) return tr('vivo/OriginOS 建议同时在「厂商管理」允许后台高耗电', 'vivo/OriginOS: also allow high background power in OEM settings');
+  if (mfg.includes('xiaomi') || mfg.includes('redmi') || mfg.includes('poco')) return tr('小米/澎湃 OS 建议在「厂商管理」开启自启动与无限制省电', 'Xiaomi/HyperOS: enable Autostart & No restrictions in OEM settings');
+  if (mfg.includes('oppo') || mfg.includes('oneplus') || mfg.includes('realme')) return tr('ColorOS 建议在「厂商管理」允许完全后台行为与自启动', 'ColorOS: allow background activity & Autostart in OEM settings');
+  if (mfg.includes('huawei') || mfg.includes('honor')) return tr('华为/荣耀建议在「厂商管理」设为手动并允许后台活动', 'Huawei/Honor: switch to Manual launch & allow background activity');
+  if (mfg.includes('samsung')) return tr('三星 One UI 建议在「厂商管理」将应用移出深度休眠列表', 'Samsung One UI: remove app from Deep Sleeping Apps in OEM settings');
+  return tr('全安卓通用：放行后可防止息屏休眠切断加密长连接', 'Prevents Doze mode from dropping your encrypted background connection');
 });
 function togglePref(key) {
   const cur = !!notifyPrefs.value[key];
@@ -2950,20 +2951,23 @@ function openOemBgSettings() {
   if (typeof window.CfwNative?.openOemBackgroundSettings === 'function') window.CfwNative.openOemBackgroundSettings();
   else openBatteryDetails();
 }
-const callQualityPresets = [
-  { key: 'sd', label: '省流 480p' },
-  { key: 'hd', label: '高清 720p' },
-  { key: 'fhd', label: '超清 1080p' },
-  { key: 'hfr', label: '高帧 60fps' }
-];
+const callQualityPresets = computed(() => {
+  void uiStore.tick;
+  return [
+    { key: 'sd', label: tr('省流 480p', 'SD 480p') },
+    { key: 'hd', label: tr('高清 720p', 'HD 720p') },
+    { key: 'fhd', label: tr('超清 1080p', 'FHD 1080p') },
+    { key: 'hfr', label: tr('高帧 60fps', '60fps') }
+  ];
+});
 const callVideoPreset = computed(() => {
   void uiStore.tick;
   return window.CFWCall?.getVideoPreset?.() || 'hd';
 });
 function setCallVideoPreset(k) {
   window.CFWCall?.setVideoPreset?.(k);
-  const hit = callQualityPresets.find(x => x.key === k);
-  eng()?.showToast?.(`默认视频画质已设为：${hit ? hit.label : k}`);
+  const hit = callQualityPresets.value.find(x => x.key === k);
+  eng()?.showToast?.(tr(`默认视频画质已设为：${hit ? hit.label : k}`, `Video quality set to: ${hit ? hit.label : k}`));
   bumpUI();
 }
 
@@ -3229,7 +3233,10 @@ const appVersionInfo = computed(() => {
 });
 const updateState = computed(() => {
   void uiStore.tick;
-  return state.value.updateState || { checking: false, result: null, progress: null, compatWarning: null, compatDismissed: false };
+  const raw = state.value.updateState;
+  return raw
+    ? { ...raw }
+    : { checking: false, result: null, progress: null, compatWarning: null, compatDismissed: false };
 });
 const updateResult = computed(() => updateState.value.result || null);
 const updateProgress = computed(() => updateState.value.progress || null);
