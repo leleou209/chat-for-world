@@ -1,7 +1,7 @@
 // chat for world · 移动端网络层：X25519/AES-GCM + WebRTC 优先 + Relay 兜底
 (function () {
   let ID_KEY = 'cfw-mobile-identity-v1';
-  const DEFAULT_API = 'https://chat-for-world-server.leleou209.workers.dev';
+  const DEFAULT_API = '';
   const NET = {
     api: DEFAULT_API,
     me: { code: null, fp: null, pub: null, nick: null },
@@ -690,7 +690,7 @@
   }
   NET.authenticate = async function (force = false) {
     NET.lastAuthStatus = 0;
-    if (!NET.me.code) return null;
+    if (!NET.api || !NET.me.code) return null;
     if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
     const reqApi = NET.api;
     const reqCode = NET.me.code;
@@ -917,6 +917,7 @@
     }
   }
   function connectAllSockets(attempt = 0, reason = 'connect') {
+    if (!NET.api || !NET.me.code) return;
     if (shouldUseMux(NET.api)) {
       NET.muxMode = true;
       connectSocket('mux', attempt, reason);
@@ -1348,6 +1349,11 @@
   NET.init = function (data) {
     console.log('[CFW-WS] NET.init code=' + (data && data.code) + ' api=' + NET.api);
     NET.setMe(data);
+    if (!NET.api || !NET.me.code) {
+      NET.started = false;
+      NET.stopServerOnly();
+      return;
+    }
     NET.started = true;
     NET.paused = false;
     _socketEpoch++;
@@ -1488,6 +1494,7 @@
   async function signalSend(fp, data, opts = {}) {
     const to = (opts && opts.code) || NET.peerCodes[fp] || (opts && opts.allowCloudLookup && NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].code) || null;
     if (!to) throw new Error('缺少对方路由号');
+    if (!NET.api) throw new Error('尚未配置服务器地址');
     await ensureAuthReady();
     const doPost = () => timedFetch(NET.api + '/signal/send', {
       method: 'POST',
@@ -2181,6 +2188,7 @@
     }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
+    if (!NET.api) throw new Error('尚未配置服务器地址');
     await ensureAuthReady();
     const doPost = () => timedFetch(NET.api + '/relay/send', {
       method: 'POST',

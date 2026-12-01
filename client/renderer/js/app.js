@@ -1,22 +1,18 @@
 /* chat for world · 渲染层逻辑 —— 自 demo.html（建构14 版）迁移；B6 起逐步接入真实数据 */
 /* ================= 预填数据（vc=加好友验证码；id 仅服务器内部使用，不出现在 UI） ================= */
-const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev'; // 正式服集群 Worker
-const OFFICIAL={name:'官方服务',url:DEFAULT_API};
-const LEGACY_SINGAPORE_URL='https://cfw-sg.47.79.233.21.sslip.io:5076';
-const SINGAPORE_SERVER={name:'新加坡 3 核',url:'https://cfw-sg.47.79.233.21.sslip.io'};
+const DEFAULT_API='';
+const OFFICIAL={name:'云端服务',url:''};
+const SINGAPORE_SERVER={name:'',url:''};
 function rewriteLegacySgUrl(u){
-  if(typeof u!=='string'||!u)return u;
-  return u.replace(/https?:\/\/cfw-sg\.47\.79\.233\.21\.sslip\.io:5076(?=\/|$)/ig,SINGAPORE_SERVER.url);
+  return typeof u==='string'?u:'';
 }
 function rewriteLegacySgWsId(id){
-  if(typeof id!=='string'||!id)return id;
-  return id.replace(/cfw-sg\.47\.79\.233\.21\.sslip\.io:5076/ig,'cfw-sg.47.79.233.21.sslip.io');
+  return typeof id==='string'?id:'';
 }
 function friendlyServerLabel(url){
   const u=normalizeApi(url).toLowerCase();
   if(!u)return '云端服务';
-  if(u===normalizeApi(OFFICIAL.url).toLowerCase())return OFFICIAL.name;
-  if(u.includes('cfw-sg.47.79.233.21.sslip.io'))return SINGAPORE_SERVER.name;
+  if(OFFICIAL.url&&u===normalizeApi(OFFICIAL.url).toLowerCase())return OFFICIAL.name;
   return String(url||'').replace(/^https?:\/\//i,'').replace(/\/.*$/,'').slice(0,22)||'云端服务';
 }
 const SAFE_REACTIONS=new Set(['👍','❤️','😂','🎉','😮','🙏','🔥','👏']);
@@ -55,16 +51,13 @@ function formatDesktopNetError(err,targetUrl){
   const isTimeout=err&&err.name==='AbortError';
   const isWorkers=String(targetUrl||API).includes('workers.dev');
   if(isTimeout||/Failed to fetch|NetworkError|Load failed/i.test(msg)){
-    if(isWorkers)return '连接超时：国内直连 *.workers.dev 常被阻断，请改选「新加坡 3核（国内直连）」或自建 HTTPS 节点';
+    if(isWorkers)return '连接超时：当前网络直连 *.workers.dev 可能受阻，请改用自建 HTTPS 服务器或自定义域名';
     return isTimeout?'连接服务器超时（12 秒），请检查网络或服务器地址':'无法连接到该服务器，请检查网络或地址';
   }
   return msg;
 }
 const DESK_TRUST_WALL_KEY='cfw-desktop-trust-wall-v1';
-const DESK_OFFICIAL_SEED_SERVERS=[
-  {nodeId:'cf-official',name:'官方核心集群（Cloudflare 全球）',endpoint:OFFICIAL.url,cores:10,unitType:'cf-cluster',modules:['center','federation','trust-wall','zero-retention'],status:'verified',safetyGrade:'A+',trustScore:96,verifiedStructure:true,greenBy:['cf-official'],greenCount:1,totalBigNodes:1,warningCount:0},
-  {nodeId:'sg-edge',name:'新加坡直连节点（国内友好）',endpoint:SINGAPORE_SERVER.url,cores:3,unitType:'linux-3core',modules:['center','federation','turn-relay','zero-retention'],status:'verified',safetyGrade:'A',trustScore:90,verifiedStructure:true,greenBy:['cf-official'],greenCount:1,totalBigNodes:1,warningCount:0}
-];
+const DESK_OFFICIAL_SEED_SERVERS=[];
 function extractDesktopHostInfo(rawUrl){
   let host='';
   try{
@@ -155,6 +148,7 @@ function reportDesktopTrustSighting(endpoint,action='search',nodeId=''){
   const ep=String(endpoint||'').trim().replace(/\/+$/,'');
   if(!ep)return;
   const authUrl=String(API||OFFICIAL.url).trim().replace(/\/+$/,'');
+  if(!authUrl)return;
   fetchWithTimeout(authUrl+'/trust/sighting',{
     method:'POST',scopeSignal:false,
     headers:{'content-type':'application/json'},
@@ -166,6 +160,7 @@ async function reportDesktopWallServer(nodeId,endpoint){
   const reason=await openInAppPrompt('提交危险预警（仅触发降档复检，不会直接拉红）','');
   if(reason===null)return;
   const authUrl=String(API||OFFICIAL.url).trim().replace(/\/+$/,'');
+  if(!authUrl){toast('尚未配置服务器地址','err');return;}
   try{
     const r=await fetchWithTimeout(authUrl+'/trust/report',{
       method:'POST',scopeSignal:false,
@@ -322,7 +317,7 @@ async function loginWithCredential(nick,credentialCode,targetUrl){
     if(!Array.isArray(me.servers))me.servers=[];
     let idx=me.servers.findIndex(x=>normalizeApi(x.url)===normTarget);
     if(idx<0){
-      const label=normTarget===normalizeApi(OFFICIAL.url)?OFFICIAL.name:(normTarget===normalizeApi(SINGAPORE_SERVER.url)?SINGAPORE_SERVER.name:'云端服务器 #'+(me.servers.length+1));
+      const label=(OFFICIAL.url&&normTarget===normalizeApi(OFFICIAL.url))?OFFICIAL.name:((SINGAPORE_SERVER.url&&normTarget===normalizeApi(SINGAPORE_SERVER.url))?SINGAPORE_SERVER.name:friendlyServerLabel(normTarget)||('云端服务器 #'+(me.servers.length+1)));
       me.servers.push({name:label,url:normTarget,code:d.code,credentialCode:cred,cloudNick,vc:'',bootstrapped:!!d.listed});
       idx=me.servers.length-1;
     }else{
@@ -4494,6 +4489,10 @@ function openCloudJoinModal(prefillUrl='',prefillName='',opts={}){
 }
 function fillCloudPreset(kind){
   const preset=kind==='singapore'?SINGAPORE_SERVER:OFFICIAL;
+  if(!preset||!preset.url){
+    if($('cjServerUrl'))$('cjServerUrl').focus();
+    return;
+  }
   if($('cjServerName'))$('cjServerName').value=preset.name;
   if($('cjServerUrl'))$('cjServerUrl').value=preset.url;
   if(typeof inspectCloudJoinGates==='function')inspectCloudJoinGates(true);
@@ -4519,7 +4518,7 @@ async function submitCloudJoin(){
   if(cloudNick.length<2||cloudNick.length>16){toast('请为该服务器起一个独立的云端昵称（2–16 个字符）','err');return}
   if(me&&me.localNick&&cloudNick===me.localNick){toast('提示：为防身份串联，建议云端马甲不要与本地自称相同');}
   const url=normalizeApi(rawUrl);
-  const srvName=customName||(url===normalizeApi(OFFICIAL.url)?OFFICIAL.name:(url===normalizeApi(SINGAPORE_SERVER.url)?SINGAPORE_SERVER.name:'云端服务器 #'+(me.servers.length+1)));
+  const srvName=customName||((OFFICIAL.url&&url===normalizeApi(OFFICIAL.url))?OFFICIAL.name:((SINGAPORE_SERVER.url&&url===normalizeApi(SINGAPORE_SERVER.url))?SINGAPORE_SERVER.name:friendlyServerLabel(url)||('云端服务器 #'+(me.servers.length+1))));
   const btn=$('cjSubmitBtn');
   if(btn){btn.disabled=true;btn.textContent='正在连接并验证…';}
   // 事务化接入：全部请求与自举成功前绝不污染当前工作区或产生僵尸云端账号
@@ -5145,7 +5144,7 @@ function seed(){
         me.servers = Array.isArray(me.servers) ? me.servers : [];
         me.servers.forEach(s => {
           const u = String(s.url || '');
-          if (s.name === OFFICIAL.name && (/^(https?:\/\/)?(localhost|127\.0\.0\.1):8787\/?$/i.test(u) || /cfw-mobile-gateway\.pages\.dev(\/)?$/i.test(u))) {
+          if (OFFICIAL.url && s.name === OFFICIAL.name && /^(https?:\/\/)?(localhost|127\.0\.0\.1):8787\/?$/i.test(u)) {
             s.url = OFFICIAL.url; s.code = null; s.bootstrapped = false;
           }
         });

@@ -171,13 +171,14 @@ Commands:
   new mod <id> [--external] [--server-only] [--yellow] [--dry-run]
                                           Scaffold ModContract v1 built-in or Linux hot-load mod
   new shared <name> [--dry-run]           Scaffold universal UMD module in shared/<name>.js
-  build [mobile|android|all]              Sync + build Mobile UI and/or Android debug APK
+  build [mobile|android|android-release|all]
+                                          Sync + build Mobile UI and/or Android Debug/Release APK
   deploy <cf|sg|all> [--skip-check]       Run check --fast safety gate then deploy CF and/or SG
 
 npm Shortcuts:
   npm run doctor | sync | check | check:fast
   npm run new:mod -- <id> [flags] | npm run new:shared -- <name>
-  npm run build:mobile | build:android | build:all
+  npm run build:mobile | build:android | build:android:release | build:all
   npm run deploy:cf | deploy:sg | deploy:all`);
   return 0;
 }
@@ -487,6 +488,81 @@ function checkWebAppZeroStorage() {
   return { ok: true, detail: 'zero document.cookie / localStorage / indexedDB' };
 }
 
+function checkZeroPersonalInfraLeaks() {
+  const forbiddenTokens = [
+    ['47', '79', '233', '21'].join('.'),
+    ['leleou209', 'workers', 'dev'].join('.'),
+    ['cfw-mobile-gateway', 'pages', 'dev'].join('.')
+  ];
+  const scanRoots = [
+    'server',
+    'client',
+    'mobile',
+    'mobile-ui/src',
+    'mobile-gateway',
+    'shared',
+    'scripts',
+    'admin-console',
+    'demo.html'
+  ];
+  const skipDirs = new Set(['node_modules', 'dist', '.wrangler', '.git', 'build', 'out', 'release']);
+  const skipRelPaths = new Set(['server/wrangler.toml']);
+  const textExts = new Set([
+    '.js', '.mjs', '.cjs', '.ts', '.mts', '.vue', '.html', '.htm', '.css',
+    '.json', '.toml', '.md', '.yml', '.yaml', '.txt', '.sh', '.ps1', '.bat', '.example'
+  ]);
+
+  const files = [];
+  const walkScan = dir => {
+    if (!fs.existsSync(dir)) return;
+    const stat = fs.statSync(dir);
+    if (stat.isFile()) {
+      files.push(dir);
+      return;
+    }
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      const rel = relPath(full);
+      if (entry.isDirectory()) {
+        if (skipDirs.has(entry.name)) continue;
+        walkScan(full);
+      } else if (entry.isFile()) {
+        if (skipRelPaths.has(rel)) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!textExts.has(ext)) continue;
+        files.push(full);
+      }
+    }
+  };
+
+  for (const r of scanRoots) {
+    walkScan(path.join(ROOT, r));
+  }
+
+  const hits = [];
+  for (const file of files) {
+    const content = fs.readFileSync(file, 'utf8');
+    const lower = content.toLowerCase();
+    if (!forbiddenTokens.some(tok => lower.includes(tok))) continue;
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const lineLower = lines[i].toLowerCase();
+      if (forbiddenTokens.some(tok => lineLower.includes(tok))) {
+        hits.push(`${relPath(file)}:${i + 1}: ${lines[i].trim().slice(0, 120)}`);
+      }
+    }
+  }
+
+  if (hits.length > 0) {
+    return {
+      ok: false,
+      detail: `Personal infrastructure leak(s) detected (${hits.length}):\n${hits.slice(0, 30).join('\n')}`
+    };
+  }
+  return { ok: true, detail: `${files.length} files clean (zero personal infra leaks)` };
+}
+
 function cmdCheck(args) {
   const fast = args.includes('--fast');
   const started = nowMs();
@@ -516,6 +592,7 @@ function cmdCheck(args) {
   runStep('syntax (node --check)', checkSyntax);
   runStep('zero node:* in server/src/**', checkZeroNodeImports);
   runStep('zero storage in web-app-html.js', checkWebAppZeroStorage);
+  runStep('zero personal infra leaks', checkZeroPersonalInfraLeaks);
   runScriptStep('sync-version --check', 'scripts/sync-version.mjs', ['--check']);
   runScriptStep('sync-shared-clients --check', 'scripts/sync-shared-clients.mjs', ['--check']);
   runScriptStep('sync-console-html --check', 'scripts/sync-console-html.mjs', ['--check']);
@@ -914,10 +991,52 @@ function buildAndroid() {
   return 0;
 }
 
+function buildAndroidRelease() {
+  const androidDir = path.join(ROOT, 'android');
+  const keystoreProps = path.join(androidDir, 'keystore.properties');
+  if (!fs.existsSync(keystoreProps)) {
+    console.error(`[cfw build android-release] Missing ${relPath(keystoreProps)}`);
+    console.error('Create android/keystore.properties (see android/keystore.properties.example) with your release signing keystore first.');
+    return 1;
+  }
+
+  const gradlewName = IS_WIN ? 'gradlew.bat' : './gradlew';
+  const gradlewFile = path.join(androidDir, IS_WIN ? 'gradlew.bat' : 'gradlew');
+  if (!fs.existsSync(gradlewFile)) {
+    console.error(`[cfw build android-release] Missing ${relPath(gradlewFile)}`);
+    return 1;
+  }
+
+  console.log(`[cfw build android-release] Running \`${gradlewName} assembleRelease\` in android/...`);
+  const res = spawnCommand(gradlewName, ['assembleRelease'], {
+    cwd: androidDir,
+    stdio: 'inherit',
+    useShell: IS_WIN
+  });
+  if (res.status !== 0) return res.status || 1;
+
+  const apkDir = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release');
+  const defaultApk = path.join(apkDir, 'app-release.apk');
+  let apkPath = fs.existsSync(defaultApk) ? defaultApk : null;
+  if (!apkPath && fs.existsSync(apkDir)) {
+    const apks = fs.readdirSync(apkDir).filter(f => f.endsWith('.apk')).sort();
+    const signed = apks.find(f => !f.includes('unsigned')) || apks[0];
+    if (signed) apkPath = path.join(apkDir, signed);
+  }
+
+  if (apkPath) {
+    const stat = fs.statSync(apkPath);
+    console.log(`\n[cfw build android-release] Signed Release APK built: ${apkPath} (${formatBytes(stat.size)}, ${stat.size} bytes)`);
+  } else {
+    console.log('\n[cfw build android-release] Build succeeded (no .apk found in app/build/outputs/apk/release/).');
+  }
+  return 0;
+}
+
 function cmdBuild(args) {
   const target = args[0] || 'all';
-  if (!['mobile', 'android', 'all'].includes(target)) {
-    console.error('Usage: node scripts/cfw.mjs build [mobile|android|all]');
+  if (!['mobile', 'android', 'android-release', 'all'].includes(target)) {
+    console.error('Usage: node scripts/cfw.mjs build [mobile|android|android-release|all]');
     return 1;
   }
   const started = nowMs();
@@ -927,6 +1046,10 @@ function cmdBuild(args) {
   }
   if (target === 'android' || target === 'all') {
     const code = buildAndroid();
+    if (code !== 0) return code;
+  }
+  if (target === 'android-release') {
+    const code = buildAndroidRelease();
     if (code !== 0) return code;
   }
   console.log(`\n[cfw build ${target}] Completed in ${formatMs(nowMs() - started)}`);
@@ -1296,9 +1419,16 @@ async function cmdRelease(args) {
     const outFile = path.join(outDir, 'release-manifest.json');
     fs.writeFileSync(outFile, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
     console.log(`  Manifest written    : ${relPath(outFile)}`);
+    const sumLines = Object.values(assets)
+      .filter(a => a && a.sha256 && a.fileName)
+      .sort((a, b) => a.fileName.localeCompare(b.fileName))
+      .map(a => `${a.sha256}  ${a.fileName}`);
+    const sumsFile = path.join(outDir, 'SHA256SUMS.txt');
+    fs.writeFileSync(sumsFile, sumLines.length ? sumLines.join('\n') + '\n' : '', 'utf8');
+    console.log(`  Checksums written   : ${relPath(sumsFile)} (${sumLines.length} asset(s))`);
     console.log(`\nNext steps:`);
     console.log(`  1. git tag v${v.external} && git push origin v${v.external}`);
-    console.log(`  2. Upload release-manifest.json + built artifacts to GitHub Release v${v.external}`);
+    console.log(`  2. Upload release-manifest.json + SHA256SUMS.txt + built artifacts to GitHub Release v${v.external}`);
     console.log(`  3. Optionally mirror manifest to server via POST /admin/release-manifest`);
   } else {
     console.log('\n(dry-run: manifest not written)');

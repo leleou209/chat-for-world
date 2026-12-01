@@ -129,7 +129,9 @@ try {
   assert.equal(step2.hasWelcome, false, '刷新后不得退回欢迎页');
   console.log('PASS  [Step 2 刷新持久恢复]', JSON.stringify(step2));
 
-  // 3) 打开云端服务器管理弹窗（Harness 厂商卡片中枢）：不直接裸露大表单，点「增加云服务器」弹出空白表单并注册新加坡服
+  // 3) 打开云端服务器管理弹窗（Harness 厂商卡片中枢）：不直接裸露大表单，点「增加云服务器」弹出空白表单并注册测试服 A
+  const testSgUrl = (process.env.CFW_TEST_SG_URL || 'https://staging.cfw.example.com').replace(/\/+$/, '');
+  const testCfUrl = (process.env.CFW_TEST_CF_URL || 'https://cfw.example.com').replace(/\/+$/, '');
   const step3 = await evalJs(`(async () => {
     document.getElementById('serverStatus').click();
     await new Promise(r => setTimeout(r, 150));
@@ -137,7 +139,7 @@ try {
     document.querySelector('[data-action="open-cloud-join"]').click();
     await new Promise(r => setTimeout(r, 150));
     const initialCloudNickValue = document.getElementById('cloudJoinNick').value;
-    document.getElementById('apiInput').value = 'https://cfw-sg.47.79.233.21.sslip.io:5076';
+    document.getElementById('apiInput').value = ${JSON.stringify(testSgUrl)};
     document.getElementById('cloudJoinNick').value = 'SgMaskOne';
     document.getElementById('cloudJoinVc').value = '123456';
     document.getElementById('settingsForm').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -161,12 +163,12 @@ try {
   })()`);
   assert.equal(step3.hubHasInlineForm, false, '建构 160：打开服务器管理中枢不得直接裸露 #settingsForm 表单');
   assert.equal(step3.initialCloudNickValue, '', '铁律 1+3：新增云端表单的昵称输入框必须为空白，绝不得预填 localNick');
-  assert.equal(step3.api, 'https://cfw-sg.47.79.233.21.sslip.io:5076');
-  assert.ok(step3.code && /^\d{7,}$/.test(step3.code), `应从新加坡服领取真实路由号，实际=${step3.code}`);
+  assert.equal(step3.api, testSgUrl);
+  assert.ok(step3.code && /^\d{7,}$/.test(step3.code), `应从测试服领取真实路由号，实际=${step3.code}`);
   assert.equal(step3.cred, true, '应签发 12 位身份码凭证');
-  assert.equal(step3.cloudNick, 'SgMaskOne', '新加坡云端马甲应独立生效');
+  assert.equal(step3.cloudNick, 'SgMaskOne', '云端马甲应独立生效');
   assert.equal(step3.localNick, 'LocalPrivateNick', '注册云端马甲绝不得覆盖 localNick');
-  assert.ok(step3.header.includes('新加坡 3 核'), `顶栏应显示友好名称新加坡 3 核，实际=${step3.header}`);
+  assert.ok(step3.header && step3.header.length > 0, `顶栏应显示友好服务器名，实际=${step3.header}`);
   console.log('PASS  [Step 3 独立空白表单注册新加坡服]', JSON.stringify(step3));
 
   // 3.5) 事务化回滚测试（P0-2 回归守卫）：连接无效域名必须报错、弹窗不关、绝不产生坏工作区或假成功 Toast
@@ -214,11 +216,11 @@ try {
     document.querySelector('[data-action="open-cloud-join"]').click();
     await new Promise(r => setTimeout(r, 150));
     const secondInitialNick = document.getElementById('cloudJoinNick').value;
-    document.querySelector('[data-action="preset-server"][data-server-url*="workers.dev"]').click();
+    document.getElementById('apiInput').value = ${JSON.stringify(testCfUrl)};
     document.getElementById('cloudJoinNick').value = 'CfMaskTwo';
     document.getElementById('settingsForm').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     for (let i = 0; i < 40; i++) {
-      if (state.me.code && API.includes('workers.dev') && state.me.bootstrapped) break;
+      if (state.me.code && API === ${JSON.stringify(testCfUrl)} && state.me.bootstrapped) break;
       await new Promise(r => setTimeout(r, 250));
     }
     return {

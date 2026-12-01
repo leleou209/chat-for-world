@@ -15,7 +15,7 @@
 - 网络层：已写 X25519/AES-GCM、WebRTC DataChannel、Signal/Relay WebSocket、ICE 合并、断线退避和前后台恢复；目前只完成接口/同机隔离/单机真机层面的局部验证。WebCrypto 不支持 X25519 算法名的老 WebView（如华为 Chromium 88 内核）自动启用 RFC 7748 纯 JS 兜底（`net.js` 内 `X25519-JS` 标记块，输出与 WebCrypto 逐字节互通，回归见 `scripts/test-mobile-x25519.mjs`）。
 - 设备与消息：每个账号最多 2 台 Windows + 2 台 Android；自有设备显示为“我的电脑 / 我的手机”，不需要邀请。无服务器文字离线消息，`✓×` 阻塞任务只保存在本地，等对端上线并建立通道后发送。
 - 附件边界：新图片和文件以 `fileId` 元数据关联 IndexedDB 本地缓存，经加密 envelope 分块传输，并在接收端校验 SHA-256，完成后回送 `attachment-ack`；文字与附件元数据会进入本地 outbox，按目标串行重试；旧历史仍兼容 Data URL。移动 WebView 新写入的附件与接收分块使用二进制 `Blob`/`ArrayBuffer` 暂存，恢复发送优先按 Blob slice 读取，完成时只在现有 UI 兼容层临时生成 Data URL；Windows 已有原生每块加密落盘路径。移动附件数据库级加密、双设备传输、断点和完整失败恢复尚未完成。
-- 服务器设置：默认走 `https://cfw-mobile-gateway.pages.dev`（边缘转发到官方 Worker，适配拦截 `workers.dev` 的移动网络），也可切换到自建 Worker 地址。
+- 服务器设置：默认纯本地模式，不预置任何个人服务器；可在设置中填写自建服务器或 Pages 网关地址（例如 `https://cfw.example.com`），或扫描 `cfw://join` 二维码一键接入。
 - PWA：支持添加到手机主屏，页面外壳可离线打开。
 
 ## 本地预览

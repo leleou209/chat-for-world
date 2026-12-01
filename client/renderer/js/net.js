@@ -2,7 +2,7 @@
    依赖：window.cfw.crypto.shared(peerPub) 由主进程 ECDH 派生对称密钥；
    app.js 通过 NET.hooks 注入回调，NET.registerPeer 登记好友的 code/pub。 */
 (function () {
-  let API = 'https://chat-for-world-server.leleou209.workers.dev'; // 正式服集群 Worker
+  let API = '';
   const DEFAULT_ICE_SERVERS = [
     { urls: 'stun:stun.chat.bilibili.com:3478' },
     { urls: 'stun:stun.hitv.com:3478' },
@@ -38,7 +38,7 @@
     let u = String(base || '').trim().replace(/\/+$/, '');
     if (u.startsWith('wss://')) u = 'https://' + u.slice(6);
     if (u.startsWith('ws://')) u = 'http://' + u.slice(5);
-    return u || 'https://chat-for-world-server.leleou209.workers.dev';
+    return u || '';
   }
   NET.setApi = function (base) {
     const next = normalizeApi(base);
@@ -86,7 +86,7 @@
   let _authInFlightKey = '';
   NET.authenticate = async function (force = false) {
     NET.lastAuthStatus = 0;
-    if (!NET.me.code || !(window.cfw && window.cfw.crypto && window.cfw.crypto.shared)) return null;
+    if (!API || !NET.me.code || !(window.cfw && window.cfw.crypto && window.cfw.crypto.shared)) return null;
     if (!force && NET.sessionToken && NET.sessionExpiresAt > Date.now() + 60000) return NET.sessionToken;
     const targetApi = API;
     const targetCode = NET.me.code;
@@ -132,7 +132,7 @@
   };
   NET.queryPresence = async function (codes) {
     const list = Array.from(new Set((Array.isArray(codes) ? codes : []).map(c => String(c || '').trim()).filter(Boolean)));
-    if (!list.length) return { ok: true, online: {} };
+    if (!API || !list.length) return { ok: true, online: {} };
     await ensureValidToken();
     const doPost = () => timedFetch(API + '/relay/presence', {
       method: 'POST',
@@ -154,7 +154,7 @@
       fp: String(p && p.fp || '').trim(),
       pubX25519: String(p && p.pubX25519 || '').trim()
     })).filter(p => p.fp && p.pubX25519).slice(0, 50);
-    if (!list.length) return { ok: true, peers: [] };
+    if (!API || !list.length) return { ok: true, peers: [] };
     await ensureValidToken();
     const doPost = () => timedFetch(API + '/registry/resolve-peers', {
       method: 'POST',
@@ -216,6 +216,7 @@
     try { ws.close(); } catch (e) { }
   }
   function wsConnect(kind, ondata, attempt = 0) {
+    if (!API) return null;
     let curAttempt = attempt;
     const reqApiKey = normalizeApi(API);
     const deviceQuery = NET.me.deviceId ? '&deviceId=' + encodeURIComponent(NET.me.deviceId) : '';
@@ -349,6 +350,11 @@
 
   NET.init = function ({ code, fp, deviceId }) {
     NET.me = Object.assign({}, NET.me, { code, fp, deviceId: deviceId || NET.me.deviceId || null });
+    if (!API || !code) {
+      NET.started = false;
+      NET.stopServerOnly();
+      return;
+    }
     NET.started = true;
     _hasDisconnectedSinceOpen = false;
     const previous = uniqueActiveSockets();
@@ -367,7 +373,7 @@
     });
   };
   NET.resume = function () {
-    if (!NET.started || !NET.me.code) return;
+    if (!NET.started || !NET.me.code || !API) return;
     const reconnectKind = async (kind, expectedWs) => {
       await ensureValidToken();
       if (!NET.started) return;
@@ -559,6 +565,7 @@
     const to = (opts && opts.toCode) || NET.peerCodes[toFp] || (NET.cloudPeerPubs[toFp] && NET.cloudPeerPubs[toFp].code);
     if (!to) throw new Error('缺少对方路由号（路由不可达）');
     const targetApi = (opts && opts.api) ? normalizeApi(opts.api) : API;
+    if (!targetApi) throw new Error('尚未配置服务器地址');
     await ensureValidToken();
     const doPost = () => timedFetch(targetApi + '/signal/send', {
       method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
@@ -1563,6 +1570,7 @@
     }
     const to = NET.peerCodes[fp];
     if (!to) throw new Error('路由不可达');
+    if (!API) throw new Error('尚未配置服务器地址');
     await ensureValidToken();
     const doPost = () => timedFetch(API + '/relay/send', {
       method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
@@ -1600,6 +1608,7 @@
       vc: vc != null ? String(vc) : ''
     });
     try {
+      if (!API) return { ok: false, delivered: false, status: 0, error: '尚未配置服务器地址' };
       await ensureValidToken();
       const doPost = () => timedFetch(API + '/signal/notify-add', {
         method: 'POST',

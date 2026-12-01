@@ -50,6 +50,33 @@
 
 ---
 
+## 界面一览 / Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/console-overview.png" alt="Center Web Console (/console)" width="100%" /><br />
+      <sub><b>中心管理台 <code>/console</code></b>（多核拓扑 · Mod 热装卸 · 版本与 Ed25519 发布镜像）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/web-app-ephemeral.png" alt="Ephemeral Cloud WebApp (/app)" width="100%" /><br />
+      <sub><b>无痕临时云 App <code>/app</code></b>（零 Cookie / 零持久化 · 降半档披露 · 关窗即毁）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/android-mobile.png" alt="Android Client (Local Direct Mode)" width="46%" /><br />
+      <sub><b>Android 客户端（深海暗色）</b>（本地直连账户 · 零默认外联 · AndroidKeyStore）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/android-workspaces.png" alt="Android Multi-Workspace Switcher" width="46%" /><br />
+      <sub><b>多工作区严格隔离</b>（1 本地身份 + N 个独立云服工作区 · 本地指纹隔离）</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 第一期官方 Mod 清单 / Phase-1 Official Mod Pack
 
 | 阵营 | Mod ID | 可见性 / 评分墙 | 核心能力 |

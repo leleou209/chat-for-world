@@ -55,7 +55,7 @@ await check('B-01', 'Desktop(Node) 导出 -> Mobile(WebCrypto) 离线导入逐�
     fp,
     localNick: 'AliceWin',
     friends: [{ name: 'Bob', fp: '11:22:33:44:55:66:77:88', code: '1234567', pub: { x25519: 'abc' }, sign: 'hi' }],
-    servers: [{ name: 'Staging', url: 'https://chat-for-world-server-staging.leleou209.workers.dev', code: '2345678', credentialCode: 'CFW7-3K9M-2QX4' }]
+    servers: [{ name: 'Staging', url: 'https://staging.cfw.example.com', code: '2345678', credentialCode: 'CFW7-3K9M-2QX4' }]
   }, 'MyLocalSecret#2026');
 
   assert.equal(pkg.format, 'cfw-local-backup-v1');

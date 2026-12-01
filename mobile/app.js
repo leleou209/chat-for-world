@@ -364,9 +364,8 @@ function triggerMobileIncomingAlert({chatId,title,preview,kind='msg',wsId=null})
 restoreAppearanceFromVaultIfNeeded();
 applyMobileTheme(getMobileTheme(),{silent:true});
 applyMobileWallpaper(getMobileWallpaper().id,{silent:true});
-// 移动网络可能拦截 workers.dev；Pages 网关在边缘转发到同一 Worker/DO。
-const DEFAULT_API='https://chat-for-world-server.leleou209.workers.dev';
-const LEGACY_API='https://cfw-mobile-gateway.pages.dev';
+const DEFAULT_API='';
+const LEGACY_API='';
 const mascot='assets/mascot-bubble-whale.png';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function safeMediaUrl(raw){
@@ -629,21 +628,15 @@ function markMobileAttachmentFailed(fileId){
   const file=state.files.find(item=>item.fileId===fileId);if(file)file.status='传输失败';
   persist();render();
 }
-const LEGACY_SINGAPORE_API='https://cfw-sg.47.79.233.21.sslip.io:5076';
-const SINGAPORE_API='https://cfw-sg.47.79.233.21.sslip.io';
+const SINGAPORE_API='';
 function rewriteLegacySgUrl(u){
-  if(typeof u!=='string'||!u)return u;
-  return u.replace(/https?:\/\/cfw-sg\.47\.79\.233\.21\.sslip\.io:5076(?=\/|$)/ig,SINGAPORE_API);
+  return typeof u==='string'?u:'';
 }
 function rewriteLegacySgWsId(id){
-  if(typeof id!=='string'||!id)return id;
-  return id.replace(/cfw-sg\.47\.79\.233\.21\.sslip\.io:5076/ig,'cfw-sg.47.79.233.21.sslip.io');
+  return typeof id==='string'?id:'';
 }
 const TRUST_WALL_CACHE_KEY='cfw-trust-wall-cache-v1';
-const OFFICIAL_SEED_SERVERS=[
-  {nodeId:'cf-official',name:'官方核心集群（Cloudflare 全球）',endpoint:DEFAULT_API,cores:10,unitType:'cf-cluster',modules:['center','federation','trust-wall','zero-retention'],status:'verified',safetyGrade:'A+',trustScore:96,verifiedStructure:true,greenBy:['cf-official'],greenCount:1,totalBigNodes:1,warningCount:0,sightingCount:0},
-  {nodeId:'sg-edge',name:'新加坡直连节点（国内友好）',endpoint:SINGAPORE_API,cores:3,unitType:'linux-3core',modules:['center','federation','turn-relay','zero-retention'],status:'verified',safetyGrade:'A',trustScore:90,verifiedStructure:true,greenBy:['cf-official'],greenCount:1,totalBigNodes:1,warningCount:0,sightingCount:0}
-];
+const OFFICIAL_SEED_SERVERS=[];
 function extractMobileHostInfo(rawUrl){
   let host='';
   try{
@@ -734,6 +727,7 @@ function reportMobileTrustSighting(endpoint,action='search',nodeId=''){
   const ep=String(endpoint||'').trim().replace(/\/+$/,'');
   if(!ep)return;
   const authUrl=String(API||DEFAULT_API).trim().replace(/\/+$/,'');
+  if(!authUrl)return;
   fetchWithTimeout(`${authUrl}/trust/sighting`,{
     method:'POST',
     scopeSignal:false,
@@ -747,6 +741,10 @@ async function submitMobileTrustWarning(targetNodeId,endpoint,reason=''){
     return {ok:false};
   }
   const authUrl=String(API||DEFAULT_API).trim().replace(/\/+$/,'');
+  if(!authUrl){
+    showToast('尚未配置服务器地址',true);
+    return {ok:false};
+  }
   try{
     const res=await fetchWithTimeout(`${authUrl}/trust/report`,{
       method:'POST',
@@ -859,9 +857,8 @@ async function fetchWithTimeout(url,opts={},timeoutMs=10000){
     if(scopeSignal)scopeSignal.removeEventListener('abort',onScopeAbort);
   }
 }
-let API=rewriteLegacySgUrl(localStorage.getItem(API_KEY)||SINGAPORE_API);
-if(API===LEGACY_API){API=SINGAPORE_API;}
-if(localStorage.getItem(API_KEY)&&localStorage.getItem(API_KEY)!==API){localStorage.setItem(API_KEY,API);}
+let API=localStorage.getItem(API_KEY)||'';
+if(LEGACY_API&&API===LEGACY_API){API='';}
 if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);
 async function mobFetch(url,opts={}){
   if(window.MobileNet&&MobileNet.setApi)MobileNet.setApi(API);
@@ -1589,8 +1586,7 @@ function setPage(page){
 function friendlyServerLabel(url){
   const u=normServerKey(url);
   if(!u)return '云端服务';
-  if(u===normServerKey(DEFAULT_API))return '官方 Cloudflare 服';
-  if(u.includes('cfw-sg.47.79.233.21.sslip.io'))return '新加坡 3 核';
+  if(DEFAULT_API&&u===normServerKey(DEFAULT_API))return '云端服务';
   return String(url||'').replace(/^https?:\/\//i,'').replace(/\/.*$/,'').slice(0,22)||'云端服务';
 }
 function ensureMobileWorkspaces(){
@@ -4000,8 +3996,8 @@ function openSettings(){
     return `<div class="info-row"><span><b>${esc(s.cloudNick)}</b><br><small>${esc(friendlyServerLabel(s.url))}${s.bootstrapped?' · 已自举':''}</small></span>${isCur?'<span>当前</span>':`<button class="modal-secondary" type="button" data-action="switch-ws" data-ws-id="${esc(cid)}" style="width:auto;padding:4px 10px">切换</button>`}</div>`;
   }).join('');
   const curTheme=getMobileTheme();
-  // 铁律 3：新增云端服务器表单必须空白独立，绝不预填 localNick；国内直连推荐的新加坡 3核置首
-  openModal(`<div class="modal-top"><h2>服务器与全局设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="theme-toggle-row"><button class="theme-pill-btn${curTheme==='paper'?' active':''}" type="button" data-action="set-theme" data-theme="paper">☀ 纸白 · 日间</button><button class="theme-pill-btn${curTheme==='deep'?' active':''}" type="button" data-action="set-theme" data-theme="deep">🌙 深海 · 夜航</button></div>${list?`<div class="info-list">${list}</div>`:''}<div style="display:flex;gap:6px;margin:10px 0 6px"><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(SINGAPORE_API)}" style="padding:7px 8px;font-size:11px;color:var(--accent-ink);font-weight:700">新加坡 3核（国内直连）</button><button class="modal-secondary" type="button" data-action="preset-server" data-server-url="${esc(DEFAULT_API)}" style="padding:7px 8px;font-size:11px">官方服（需海外网）</button></div><form class="modal-form" id="settingsForm"><label>服务器地址（仅支持 https://）</label><input id="apiInput" value="" placeholder="https://..." inputmode="url" required><label>本服独立云端昵称（必填，不复用本地自称）</label><input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="为该服务器另起一个云端马甲" required><label>加好友验证码（新注册选填）</label><input id="cloudJoinVc" value="" placeholder="留空表示公开可添加"><label>12 位身份码凭证（仅登录已有账号时填写）</label><input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..."><button class="modal-primary" type="submit">注册 / 登录并接入此云服</button></form><div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><button class="modal-secondary" type="button" data-action="open-local-backup" style="font-size:11px">📦 本地迁移包</button><button class="modal-secondary" type="button" data-action="account-switch" style="font-size:11px">⇄ 多本地账户</button></div>`);
+  // 铁律 3：新增云端服务器表单必须空白独立，绝不预填 localNick
+  openModal(`<div class="modal-top"><h2>服务器与全局设置</h2><button class="modal-close" type="button" data-action="close-modal">×</button></div><div class="theme-toggle-row"><button class="theme-pill-btn${curTheme==='paper'?' active':''}" type="button" data-action="set-theme" data-theme="paper">☀ 纸白 · 日间</button><button class="theme-pill-btn${curTheme==='deep'?' active':''}" type="button" data-action="set-theme" data-theme="deep">🌙 深海 · 夜航</button></div>${list?`<div class="info-list">${list}</div>`:''}<div style="margin:10px 0 6px;font-size:11.5px;color:var(--muted)">填写自建服务器 https:// 地址，或扫描 cfw://join 二维码一键接入</div><form class="modal-form" id="settingsForm"><label>服务器地址（仅支持 https://）</label><input id="apiInput" value="" placeholder="https://..." inputmode="url" required><label>本服独立云端昵称（必填，不复用本地自称）</label><input id="cloudJoinNick" value="" minlength="2" maxlength="16" placeholder="为该服务器另起一个云端马甲" required><label>加好友验证码（新注册选填）</label><input id="cloudJoinVc" value="" placeholder="留空表示公开可添加"><label>12 位身份码凭证（仅登录已有账号时填写）</label><input id="cloudJoinCred" value="" placeholder="新注册留空；登录已有号填 CFW..."><button class="modal-primary" type="submit">注册 / 登录并接入此云服</button></form><div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><button class="modal-secondary" type="button" data-action="open-local-backup" style="font-size:11px">📦 本地迁移包</button><button class="modal-secondary" type="button" data-action="account-switch" style="font-size:11px">⇄ 多本地账户</button></div>`);
 }
 function openCloudJoin(prefillUrl='',returnTo=null,extra=null){
   if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){
@@ -6143,7 +6139,7 @@ function handleAction(target){
   }
   if(action==='download-file'){return downloadMobileFile(target.dataset.fileId,target.dataset.fileName);}
   if(action==='switch-server'){try{switchMobileServer(target.dataset.serverUrl);closeModal();render();return showToast('已切换服务器')}catch(e){return showToast(e.message,true)}}
-  if(action==='reset-api'){try{switchMobileServer(DEFAULT_API);closeModal();render();return showToast('已切至官方服务')}catch(e){return showToast(e.message,true)}}
+  if(action==='reset-api'){if(!DEFAULT_API)return showToast('请手动输入服务器地址',true);try{switchMobileServer(DEFAULT_API);closeModal();render();return showToast('已切至默认服务')}catch(e){return showToast(e.message,true)}}
   if(action==='chat-back'){state.chatId=null;window.__mobileReplyTo=null;renderChat();return}
   if(action==='call-voice'||action==='call-video'){
     const f=friend(state.chatId); if(!f||!f.real||!f.fp)return showToast('仅真实联系人支持音视频通话',true);

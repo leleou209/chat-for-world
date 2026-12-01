@@ -10,6 +10,6 @@
 npx wrangler pages deploy . --project-name cfw-mobile-gateway --branch main
 ```
 
-网关默认转发到正式 Worker。开发或预发布 Pages 项目必须设置 `CFW_ORIGIN` 环境变量，分别指向 `chat-for-world-server-dev` 或 `chat-for-world-server-staging` 的 workers.dev 地址，禁止用同一个网关混写三套数据。
+网关必须配置 `CFW_ORIGIN` 环境变量（例如指向自建的 `https://cfw.example.com` 或对应环境的 Worker 地址）；若未配置 `CFW_ORIGIN`，API 请求会返回 HTTP 503 JSON 错误。开发或预发布 Pages 项目应指向各自独立环境（如 `https://staging.cfw.example.com`），禁止用同一个网关混写多套数据。
 
-生产地址：`https://cfw-mobile-gateway.pages.dev`
+示例地址：`https://cfw.example.com`

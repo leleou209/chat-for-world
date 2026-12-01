@@ -9,7 +9,7 @@ const WS = require(path.resolve(import.meta.dirname, '..', 'client', 'renderer',
 const store = WS.createStore({
   localNick: 'MeLocal',
   servers: [
-    { id: 'prod', name: '正式服', url: 'https://chat-for-world-server.leleou209.workers.dev', cloudNick: 'WorkNick', code: '1234567' },
+    { id: 'prod', name: '正式服', url: 'https://cfw.example.com', cloudNick: 'WorkNick', code: '1234567' },
     { id: 'guild', name: '自建服', url: 'https://guild.example.workers.dev', cloudNick: 'GameNick', code: '2345678' }
   ]
 });
@@ -24,7 +24,7 @@ store.workspaces['cloud:guild'].space.sign = '游戏马甲签名';
 
 store.workspaces['cloud:prod'].friends.push({
   sid: 'u:AA', fp: 'AA:BB:CC:DD:EE:FF:00:11', name: 'BossOnProd', localNick: 'BossReal',
-  cloudNick: 'BossOnProd', serverUrl: 'https://chat-for-world-server.leleou209.workers.dev', pub: { x25519: 'pubA' }
+  cloudNick: 'BossOnProd', serverUrl: 'https://cfw.example.com', pub: { x25519: 'pubA' }
 });
 store.workspaces['cloud:prod'].sessions['u:AA'] = { unread: 2, msgs: [{ who: 'them', text: '云端工作消息' }] };
 

@@ -224,12 +224,14 @@ try {
   assert.equal(step2.activeId, 'local');
   console.log('PASS  [Desktop Step 2 刷新持久恢复纯本地账户]', JSON.stringify(step2));
 
-  // 3) 点左侧「＋」打开独立云端接入弹窗：断言 #cjCloudNick 为空，并注册新加坡服独立马甲
+  // 3) 点左侧「＋」打开独立云端接入弹窗：断言 #cjCloudNick 为空，并注册测试服 A 独立马甲
+  const testSgUrl = (process.env.CFW_TEST_SG_URL || 'https://staging.cfw.example.com').replace(/\/+$/, '');
+  const testCfUrl = (process.env.CFW_TEST_CF_URL || 'https://cfw.example.com').replace(/\/+$/, '');
   const step3 = await evalJs(`(async () => {
     openCloudJoinModal();
     await new Promise(r => setTimeout(r, 100));
     const initialCloudNick = document.getElementById('cjCloudNick').value;
-    fillCloudPreset('singapore');
+    document.getElementById('cjServerUrl').value = ${JSON.stringify(testSgUrl)};
     document.getElementById('cjCloudNick').value = 'DeskSgMask';
     document.getElementById('cjCloudVc').value = '654321';
     await submitCloudJoin();
@@ -247,7 +249,7 @@ try {
     };
   })()`);
   assert.equal(step3.initialCloudNick, '', '铁律 1+3：桌面端新增云端弹窗昵称必须空白，绝不预填 localNick');
-  assert.equal(step3.api, 'https://cfw-sg.47.79.233.21.sslip.io:5076');
+  assert.equal(step3.api, testSgUrl);
   assert.ok(step3.code && /^\d{7,}$/.test(step3.code), `应从新加坡服领取真实路由号，实际=${step3.code} toasts=${JSON.stringify(step3.toasts)}`);
   assert.equal(step3.cred, true, '应签发 12 位身份码凭证');
   assert.equal(step3.bootstrapped, true, `桌面端接入云服后应完成 X25519 鉴权并自举成功，toasts=${JSON.stringify(step3.toasts)}`);
@@ -266,10 +268,10 @@ try {
     sessions['u:local-peer'] = { unread: 0, lastT: Date.now(), msgs: [{ who: 'me', t: '12:01', text: '', file: { name: 'local-only.txt', size: '2 KB' } }] };
     const allFilesInLocal = collectFileRows().map(r => r.name);
 
-    // 再用独立马甲接入官方 Cloudflare 服
+    // 再用独立马甲接入第二个测试云服
     openCloudJoinModal();
     const secondInitialNick = document.getElementById('cjCloudNick').value;
-    fillCloudPreset('official');
+    document.getElementById('cjServerUrl').value = ${JSON.stringify(testCfUrl)};
     document.getElementById('cjCloudNick').value = 'DeskCfMask';
     await submitCloudJoin();
     const filesInCf = collectFileRows().map(r => r.name);

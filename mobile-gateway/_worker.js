@@ -1,5 +1,3 @@
-const DEFAULT_ORIGIN = 'https://chat-for-world-server.leleou209.workers.dev';
-
 function cors(response) {
   const headers = new Headers(response.headers);
   headers.set('access-control-allow-origin', '*');
@@ -12,7 +10,7 @@ function cors(response) {
 
 export default {
   async fetch(request, env) {
-    const origin = String(env.CFW_ORIGIN || DEFAULT_ORIGIN).replace(/\/$/, '');
+    const origin = String(env.CFW_ORIGIN || '').trim().replace(/\/$/, '');
     const incoming = new URL(request.url);
     const apiPath = /^\/(health|registry|signal|relay|trust|federation|cluster|plugins)(\/|$)/.test(incoming.pathname);
     if (apiPath && request.method === 'OPTIONS') {
@@ -27,6 +25,12 @@ export default {
       });
     }
     if (apiPath) {
+      if (!origin) {
+        return cors(new Response(JSON.stringify({ ok: false, error: 'CFW_ORIGIN env var not configured' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json; charset=utf-8' }
+        }));
+      }
       const target = new URL(origin + incoming.pathname + incoming.search);
       // 101 WebSocket responses carry a live `webSocket` handle. Wrapping that
       // response in a new Response (as we do for normal HTTP) discards the

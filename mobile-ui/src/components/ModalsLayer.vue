@@ -770,14 +770,17 @@
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;margin-bottom:10px">
-            <button class="cfw-btn sm" style="flex:1;color:var(--tg-accent-ink);white-space:nowrap" type="button" data-action="preset-server" :data-server-url="singaporeApi" @click="fillPreset(singaporeApi)">
-              <Globe :size="14" /> 新加坡（国内直连）
+          <div v-if="singaporeApi || defaultApi" style="display:flex;gap:8px;margin-bottom:10px">
+            <button v-if="singaporeApi" class="cfw-btn sm" style="flex:1;color:var(--tg-accent-ink);white-space:nowrap" type="button" data-action="preset-server" :data-server-url="singaporeApi" @click="fillPreset(singaporeApi)">
+              <Globe :size="14" /> {{ tr('预设节点', 'Preset Server') }}
             </button>
-            <button class="cfw-btn sm" style="flex:1;white-space:nowrap" type="button" data-action="preset-server" :data-server-url="defaultApi" @click="fillPreset(defaultApi)">
-              <Server :size="14" /> 官方服（海外）
+            <button v-if="defaultApi" class="cfw-btn sm" style="flex:1;white-space:nowrap" type="button" data-action="preset-server" :data-server-url="defaultApi" @click="fillPreset(defaultApi)">
+              <Server :size="14" /> {{ tr('默认服务', 'Default Server') }}
             </button>
           </div>
+          <p v-else style="margin:0 0 10px;font-size:12px;color:var(--tg-muted);line-height:1.45">
+            {{ tr('填写自建服务器 https:// 地址，或扫描 / 粘贴 cfw://join 邀请二维码一键接入。', 'Enter your self-hosted https:// server URL, or scan / paste a cfw://join invite QR code.') }}
+          </p>
 
           <form id="settingsForm" @submit.prevent="onJoinCloud">
             <div class="cfw-field">
