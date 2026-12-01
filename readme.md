@@ -1,13 +1,25 @@
 # 🐳 chat for world
 
-> **本地优先、端到端加密、可热插拔 Mod 的隐私即时通讯与联邦微服务器体系**
+> **极轻服务器 → 无限服务器与无限身份 → 自然长出跨服集群规范与热组合 Mods**
 >
-> *Local-first, end-to-end encrypted privacy messenger & hot-composable federated micro-server platform (Linux Node + Cloudflare Workers).*
+> *Ultra-lightweight server → Unlimited servers & isolated identities → Emergent cross-server cluster protocols & hot-composable Mods.*
+>
+> 本地优先、端到端加密、可热插拔 Mod 的隐私即时通讯与联邦微服务器体系（Linux Node 22+ / Cloudflare Workers · Windows / Android / 无痕 Web App）。
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg)](docs/ci.workflow.yml.example)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933.svg)](server/node-server.mjs)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20DO-F38020.svg)](server/wrangler.toml.example)
+
+---
+
+### 第一性原理 / First Principles
+
+传统的即时通讯把所有用户塞进一座中心化巨塔，结果必然演变成「实名绑手机号 + 云端永久留存 + 单点审查与高昂运维成本」。`chat for world` 从另一条起点出发：
+
+1. **极轻服务器**：一套零依赖代码同时跑在 Cloudflare Workers 免费额度与低配 Linux VPS，人人都能 3 分钟拉起一台只管路由、不存明文的微服务器；
+2. **无限服务器与无限身份**：建服成本趋近于零后，用户天然拥有 `1 个本地隐私根身份 + N 个互不串联的云端服务器马甲`，本地直连与云端工作区物理隔离；
+3. **长出跨服集群规范与热组合 Mods**：海量独立微服务器自然需要互联与治理——由此长出「多核大服树状骨干 + 服务器集群 1v1 防绕流路由 + 联合评分墙」，以及按需装卸、对隐私边界诚实降半档披露的三级热组合 Mod 生态。
 
 ---
 

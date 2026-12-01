@@ -304,12 +304,12 @@ async function cmdDoctor() {
     return { status: 'WARN', detail: `ssh OK; ~/.ssh/config missing` };
   });
 
-  // 7. server/wrangler.toml
+  // 7. wrangler.toml (supports env CFW_WRANGLER_CONFIG, server/wrangler.toml, or ~/.cfw/wrangler.toml)
   await record('wrangler.toml', () => {
-    const toml = path.join(ROOT, 'server', 'wrangler.toml');
-    return fs.existsSync(toml)
-      ? { status: 'OK', detail: 'server/wrangler.toml present' }
-      : { status: 'WARN', detail: 'missing (copy server/wrangler.toml.example)' };
+    const found = resolveWranglerConfig();
+    return found
+      ? { status: 'OK', detail: `${found} present` }
+      : { status: 'WARN', detail: 'missing (copy server/wrangler.toml.example or put in ~/.cfw/wrangler.toml)' };
   });
 
   // 8. sync-version --check
@@ -1058,14 +1058,26 @@ function cmdBuild(args) {
 
 // ── Deploy ───────────────────────────────────────────────────────────────────
 
+function resolveWranglerConfig() {
+  const candidates = [
+    process.env.CFW_WRANGLER_CONFIG ? path.resolve(process.env.CFW_WRANGLER_CONFIG) : '',
+    path.join(ROOT, 'server', 'wrangler.toml'),
+    path.join(os.homedir(), '.cfw', 'wrangler.toml')
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return '';
+}
+
 function deployCf() {
-  const tomlPath = path.join(ROOT, 'server', 'wrangler.toml');
-  if (!fs.existsSync(tomlPath)) {
-    console.error('[cfw deploy cf] Missing server/wrangler.toml (copy from server/wrangler.toml.example).');
+  const tomlPath = resolveWranglerConfig();
+  if (!tomlPath) {
+    console.error('[cfw deploy cf] Missing wrangler.toml (set CFW_WRANGLER_CONFIG, put at ~/.cfw/wrangler.toml, or copy server/wrangler.toml.example).');
     return 1;
   }
 
-  const deployArgs = ['deploy', '--config', 'server/wrangler.toml', '--env', 'production'];
+  const deployArgs = ['deploy', '--config', tomlPath, '--env', 'production'];
   const env = {
     ...process.env,
     WRANGLER_SEND_METRICS: 'false',
