@@ -1,6 +1,8 @@
 // chat for world · Electron 主进程（B1 窗口骨架；B4 身份模块与 IPC）
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer, shell } = require('electron');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const identity = require('./identity');
 const localBackup = require('./local-backup');
@@ -251,6 +253,284 @@ app.whenReady().then(() => {
     const pub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: peerPubB64url }, format: 'jwk' });
     const shared = crypto.diffieHellman({ privateKey: priv, publicKey: pub });
     return crypto.createHash('sha256').update(shared).digest('base64');
+  });
+
+  // 安全更新 IPC：显式按需拉取 JSON / 流式下载并强制 SHA-256 校验 / 受限打开安装包
+  const UPDATE_DIR = path.resolve(path.join(os.tmpdir(), 'cfw-updates'));
+  const MAX_UPDATE_JSON_BYTES = 256 * 1024;
+  const UPDATE_JSON_TIMEOUT_MS = 10000;
+
+  function loadCfwVersionInfo() {
+    let raw = null;
+    try {
+      raw = require(path.join(__dirname, 'renderer', 'js', 'version.js'));
+    } catch (_) {
+      try {
+        raw = require(path.join(__dirname, '..', 'shared', 'version.js'));
+      } catch (__) {
+        raw = null;
+      }
+    }
+    const ext = String((raw && (raw.external || raw.version)) || '0.20');
+    return {
+      version: ext,
+      external: ext,
+      semver: String((raw && raw.semver) || '0.2.0'),
+      protocol: Number(raw && raw.protocol) || 2,
+      channel: String((raw && raw.channel) || 'stable'),
+      repo: String((raw && raw.repo) || 'leleou209/chat-for-world'),
+      platform: process.platform,
+      arch: process.arch
+    };
+  }
+
+  function isSafeUpdateUrl(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || '').trim());
+      if (u.protocol === 'https:') return true;
+      if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return true;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isStrictHttpsUrl(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || '').trim());
+      return u.protocol === 'https:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function sanitizeUpdateFileName(fileName) {
+    const base = path.basename(String(fileName || '').trim() || 'chat-for-world-update.bin');
+    const cleaned = base.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+    return cleaned.slice(0, 128) || 'chat-for-world-update.bin';
+  }
+
+  function isInsideUpdateDir(targetPath) {
+    const resolved = path.resolve(String(targetPath || ''));
+    const prefix = UPDATE_DIR.endsWith(path.sep) ? UPDATE_DIR : UPDATE_DIR + path.sep;
+    if (process.platform === 'win32') {
+      return resolved.toLowerCase().startsWith(prefix.toLowerCase());
+    }
+    return resolved.startsWith(prefix);
+  }
+
+  ipcMain.handle('updater:get-version', () => loadCfwVersionInfo());
+
+  ipcMain.handle('updater:fetch-json', async (event, rawUrl) => {
+    if (!isSafeUpdateUrl(rawUrl)) {
+      throw new Error('invalid_url');
+    }
+    const info = loadCfwVersionInfo();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), UPDATE_JSON_TIMEOUT_MS);
+    try {
+      const resp = await fetch(new URL(String(rawUrl).trim()).toString(), {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': `chat-for-world/${info.external}`
+        },
+        credentials: 'omit',
+        redirect: 'follow',
+        signal: ctrl.signal
+      });
+      if (resp.url && !isSafeUpdateUrl(resp.url)) {
+        throw new Error('unsafe_redirect');
+      }
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const contentLen = Number(resp.headers.get('content-length') || 0);
+      if (contentLen > MAX_UPDATE_JSON_BYTES) {
+        throw new Error('response_too_large');
+      }
+      const chunks = [];
+      let total = 0;
+      if (resp.body && typeof resp.body.getReader === 'function') {
+        const reader = resp.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > MAX_UPDATE_JSON_BYTES) {
+            try { await reader.cancel(); } catch (_) {}
+            throw new Error('response_too_large');
+          }
+          chunks.push(Buffer.from(value));
+        }
+      } else {
+        const ab = await resp.arrayBuffer();
+        if (ab.byteLength > MAX_UPDATE_JSON_BYTES) {
+          throw new Error('response_too_large');
+        }
+        chunks.push(Buffer.from(ab));
+      }
+      const text = Buffer.concat(chunks).toString('utf8');
+      return JSON.parse(text);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  ipcMain.handle('updater:download-and-verify', async (event, payload = {}) => {
+    const { url, sha256, fileName } = payload || {};
+    if (!isSafeUpdateUrl(url)) {
+      return { ok: false, error: 'invalid_url' };
+    }
+    const expectedSha = typeof sha256 === 'string' ? sha256.trim().toLowerCase() : '';
+    if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
+      return { ok: false, error: 'invalid_sha256' };
+    }
+
+    const info = loadCfwVersionInfo();
+    const safeName = sanitizeUpdateFileName(fileName);
+    fs.mkdirSync(UPDATE_DIR, { recursive: true });
+    const destPath = path.resolve(path.join(UPDATE_DIR, safeName));
+    if (!isInsideUpdateDir(destPath)) {
+      return { ok: false, error: 'invalid_dest_path' };
+    }
+
+    const emitProgress = (received, total) => {
+      const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+      const targetContents = (mainWindow && !mainWindow.isDestroyed())
+        ? mainWindow.webContents
+        : (event && event.sender && !event.sender.isDestroyed() ? event.sender : null);
+      if (targetContents) {
+        try {
+          targetContents.send('cfw:update-progress', { received, total, pct });
+        } catch (_) {}
+      }
+    };
+
+    const cleanupFile = () => {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch (_) {}
+    };
+
+    const ctrl = new AbortController();
+    const dlTimer = setTimeout(() => ctrl.abort(), 10 * 60 * 1000);
+    let writeStream = null;
+    try {
+      const resp = await fetch(new URL(String(url).trim()).toString(), {
+        method: 'GET',
+        headers: { 'User-Agent': `chat-for-world/${info.external}` },
+        credentials: 'omit',
+        redirect: 'follow',
+        signal: ctrl.signal
+      });
+      if (resp.url && !isSafeUpdateUrl(resp.url)) {
+        return { ok: false, error: 'unsafe_redirect' };
+      }
+      if (!resp.ok) {
+        return { ok: false, error: `http_${resp.status}` };
+      }
+
+      const total = Number(resp.headers.get('content-length') || 0);
+      const hash = crypto.createHash('sha256');
+      writeStream = fs.createWriteStream(destPath);
+      const streamErrorPromise = new Promise((_, reject) => {
+        writeStream.once('error', reject);
+      });
+
+      let received = 0;
+      let lastEmit = 0;
+      emitProgress(0, total);
+
+      if (resp.body && typeof resp.body.getReader === 'function') {
+        const reader = resp.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || !value.byteLength) continue;
+          const buf = Buffer.from(value);
+          hash.update(buf);
+          received += buf.byteLength;
+          if (!writeStream.write(buf)) {
+            await Promise.race([
+              new Promise((resolve) => writeStream.once('drain', resolve)),
+              streamErrorPromise
+            ]);
+          }
+          const now = Date.now();
+          if (now - lastEmit >= 120) {
+            lastEmit = now;
+            emitProgress(received, total);
+          }
+        }
+      } else {
+        const ab = await resp.arrayBuffer();
+        const buf = Buffer.from(ab);
+        hash.update(buf);
+        received = buf.byteLength;
+        writeStream.write(buf);
+      }
+
+      await Promise.race([
+        new Promise((resolve, reject) => {
+          writeStream.once('finish', resolve);
+          writeStream.once('error', reject);
+          writeStream.end();
+        }),
+        streamErrorPromise
+      ]);
+      writeStream = null;
+      emitProgress(received, total || received);
+
+      const computed = hash.digest('hex').toLowerCase();
+      if (computed !== expectedSha) {
+        cleanupFile();
+        return { ok: false, error: 'sha256_mismatch' };
+      }
+      return { ok: true, filePath: destPath, sha256: computed, size: received };
+    } catch (err) {
+      if (writeStream) {
+        try { writeStream.destroy(); } catch (_) {}
+      }
+      cleanupFile();
+      return { ok: false, error: String((err && err.message) || err || 'download_failed') };
+    } finally {
+      clearTimeout(dlTimer);
+    }
+  });
+
+  ipcMain.handle('updater:open-installer', async (event, filePath) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { ok: false, error: 'invalid_path' };
+    }
+    const resolved = path.resolve(filePath);
+    if (!isInsideUpdateDir(resolved) || !fs.existsSync(resolved)) {
+      return { ok: false, error: 'invalid_installer_path' };
+    }
+    try {
+      const st = fs.statSync(resolved);
+      if (!st.isFile()) return { ok: false, error: 'not_a_file' };
+    } catch (_) {
+      return { ok: false, error: 'stat_failed' };
+    }
+    if (resolved.toLowerCase().endsWith('.zip')) {
+      shell.showItemInFolder(resolved);
+      return { ok: true, action: 'revealed' };
+    }
+    const openErr = await shell.openPath(resolved);
+    if (openErr) {
+      return { ok: false, error: openErr };
+    }
+    return { ok: true, action: 'opened' };
+  });
+
+  ipcMain.handle('updater:open-external', async (event, rawUrl) => {
+    if (!isStrictHttpsUrl(rawUrl)) {
+      return { ok: false, error: 'invalid_https_url' };
+    }
+    await shell.openExternal(new URL(String(rawUrl).trim()).toString());
+    return { ok: true };
   });
   createWindow();
   app.on('activate', () => {

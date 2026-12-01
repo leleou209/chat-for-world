@@ -1102,6 +1102,8 @@ function switchDesktopWorkspace(targetId){
   if(typeof renderChromeCautionPill==='function')renderChromeCautionPill();
   if(next.kind==='cloud'&&next.serverUrl&&typeof refreshActiveWorkspaceManifest==='function'){
     refreshActiveWorkspaceManifest(next.serverUrl,{force:false}).catch(()=>{});
+  }else if(next.kind!=='cloud'&&typeof checkServerVersionCompat==='function'){
+    checkServerVersionCompat(null);
   }
   renderWorkspaceRail();renderIdentity();renderServers();renderSessions();renderChatStatusBanner();
   if(currentPage==='contacts'){renderContactsSidebar();renderContactsPage();}
@@ -4257,7 +4259,9 @@ async function refreshPresence(){
 function openSettings(){
   if(!me)return;
   closeChromeAcctMenu();
-  renderIdentity();renderServers();renderLook();openModal('m-settings');
+  renderIdentity();renderServers();renderLook();
+  if(typeof renderAboutVersionCard==='function')renderAboutVersionCard();
+  openModal('m-settings');
 }
 function openCloudCredLogin(){
   closeModal('m-settings');
@@ -4299,6 +4303,7 @@ function setTab(t){
   document.querySelectorAll('.set-tab').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
   document.querySelectorAll('.set-pane').forEach(el=>el.classList.toggle('hidden',el.id!=='sp-'+t));
   if(t==='id')refreshDevices();
+  if(t==='about'&&typeof renderAboutVersionCard==='function')renderAboutVersionCard();
 }
 let zoom=Number(localStorage.getItem('cfw-zoom'))||100;
 const DESKTOP_THEMES={paper:'浅海 · 白昼',deep:'深海 · 夜航',forest:'翠林 · 青岚',sunset:'暖阳 · 琥珀',sakura:'樱落 · 微光',graphite:'极简 · 石墨'};
@@ -6533,13 +6538,18 @@ window.addEventListener('DOMContentLoaded',()=>{
 });
 
 async function probeDesktopServerCapabilities(){
-  const s=curSrv(); if(!s||!s.url)return null;
+  const s=curSrv();
+  if(!s||!s.url){
+    if(typeof checkServerVersionCompat==='function')checkServerVersionCompat(null);
+    return null;
+  }
   const base=String(s.url).replace(/\/+$/,'');
   const t0=Date.now();
   try{
     const res=await fetch(base+'/health');
     if(!res.ok)return null;
     const info=await res.json();
+    if(typeof checkServerVersionCompat==='function')checkServerVersionCompat(info,s.name||'');
     const rtt=Date.now()-t0;
     const mods=Array.isArray(info.modules)?info.modules:[];
     const hasOffline=mods.includes('offline-mailbox');
@@ -8359,6 +8369,8 @@ function setDesktopLang(lang,{silent=false}={}){
   if(bfModal&&!bfModal.classList.contains('hidden')&&typeof renderBatchForwardList==='function')renderBatchForwardList();
   const acctMenu=$('chromeAcctMenu');
   if(acctMenu&&!acctMenu.classList.contains('hidden')&&typeof renderChromeAcctMenu==='function')renderChromeAcctMenu();
+  if(typeof renderAboutVersionCard==='function')renderAboutVersionCard();
+  if(typeof renderVersionCompatBanner==='function')renderVersionCompatBanner();
   if(!silent){
     toast(isEn?'Language switched to English':'界面语言已切换为简体中文','ok');
   }
@@ -9269,12 +9281,460 @@ function scheduleFirstRunOnboarding(){
   },450);
 }
 
+/* ============================================================================
+ * Desktop Updater & About/Updates UI (Privacy-First, Ed25519 + SHA-256)
+ * ============================================================================ */
+const desktopUpdateState={
+  checking:false,
+  downloading:false,
+  verifying:false,
+  progressPct:0,
+  progressReceived:0,
+  progressTotal:0,
+  result:null,
+  error:'',
+  downloadError:'',
+  downloadedPath:'',
+  compatWarning:null,
+  compatDismissedKey:''
+};
+let _desktopUpdateProgressUnsub=null;
+
+function getDesktopVersionMeta(){
+  const v=(window.CFWVersion&&typeof window.CFWVersion==='object')?window.CFWVersion:{};
+  const external=String(v.external||v.version||'0.20');
+  return {
+    external,
+    protocol:Number(v.protocol)||2,
+    channel:String(v.channel||'stable'),
+    repo:String(v.repo||'leleou209/chat-for-world'),
+    platform:(window.cfw&&window.cfw.platform)||'win32'
+  };
+}
+
+function formatUpdateBytes(n){
+  const v=Number(n)||0;
+  if(v<=0)return '';
+  if(v<1024)return v+' B';
+  if(v<1024*1024)return (v/1024).toFixed(1)+' KB';
+  return (v/(1024*1024)).toFixed(1)+' MB';
+}
+
+function openAboutSettings(){
+  if(!me)return;
+  openSettings();
+  setTab('about');
+}
+
+function collectConnectedServerOrigins(){
+  const list=[];
+  const seen=new Set();
+  const add=(raw)=>{
+    const s=String(raw||'').trim().replace(/\/+$/,'');
+    if(!s||seen.has(s))return;
+    seen.add(s);
+    list.push(s);
+  };
+  if(typeof getActiveCloudApiBase==='function'){
+    const activeBase=getActiveCloudApiBase();
+    if(activeBase)add(activeBase);
+  }
+  if(me&&Array.isArray(me.servers)){
+    me.servers.forEach(s=>{if(s&&s.url)add(s.url);});
+  }
+  if(typeof ensureWsStore==='function'){
+    const st=ensureWsStore();
+    if(st&&st.workspaces){
+      Object.values(st.workspaces).forEach(w=>{
+        if(w&&w.kind==='cloud'&&w.serverUrl)add(w.serverUrl);
+      });
+    }
+  }
+  return list;
+}
+
+function renderAboutVersionCard(){
+  const meta=getDesktopVersionMeta();
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const verPill=$('aboutVerPill');
+  const verVal=$('aboutVerValue');
+  const protoVal=$('aboutProtoValue');
+  const chVal=$('aboutChannelValue');
+  const chLabel=$('aboutChannelLabel');
+  if(verPill)verPill.textContent='v'+meta.external;
+  if(verVal)verVal.textContent='v'+meta.external;
+  if(protoVal)protoVal.textContent='v'+meta.protocol;
+  if(chVal)chVal.textContent=meta.channel;
+  if(chLabel)chLabel.textContent=isEn?'Channel':'发布通道';
+
+  const checkBtn=$('btnCheckUpdates');
+  if(checkBtn){
+    checkBtn.disabled=desktopUpdateState.checking||desktopUpdateState.downloading;
+    const span=checkBtn.querySelector('span');
+    if(span){
+      span.textContent=desktopUpdateState.checking
+        ?tDesk('update.checking','正在检查更新…')
+        :tDesk('update.checkBtn','检查更新');
+    }
+  }
+
+  const box=$('updateResultBox');
+  if(!box)return;
+  if(!desktopUpdateState.checking&&!desktopUpdateState.result&&!desktopUpdateState.error){
+    box.classList.add('hidden');
+    box.innerHTML='';
+    return;
+  }
+  box.classList.remove('hidden');
+
+  if(desktopUpdateState.checking){
+    box.innerHTML=`<div class="update-status-row"><span class="update-status-text">${esc(tDesk('update.checking','正在检查更新…'))}</span></div>`;
+    return;
+  }
+
+  const res=desktopUpdateState.result;
+  if(desktopUpdateState.error||(res&&!res.ok)){
+    const reason=desktopUpdateState.error||(res&&res.error)||'network_error';
+    box.innerHTML=`<div class="update-status-row"><span class="update-status-text err">${esc(tDesk('update.checkFailed','检查更新失败：{reason}',{reason}))}</span></div>`;
+    return;
+  }
+  if(!res)return;
+
+  const statusText=res.hasUpdate
+    ?tDesk('update.available','发现新版本 v{ver}',{ver:res.latestVersion})
+    :tDesk('update.upToDate','已是最新版本（v{ver}）',{ver:res.currentVersion||meta.external});
+  const statusCls=res.hasUpdate?'avail':'ok';
+  const srcHtml=res.sourceLabel
+    ?`<span class="update-source-tag">${esc(tDesk('update.sourceMirror','来源：{src}',{src:res.sourceLabel}))}</span>`
+    :'';
+
+  let badgeHtml='';
+  if(res.verified){
+    badgeHtml=`<div class="update-badge verified"><svg class="ic"><use href="#i-shield"/></svg><span>${esc(tDesk('update.verifiedBadge','Ed25519 官方签名已验证'))}</span></div>`;
+  }else if(res.hasUpdate||res.advisoryOnly){
+    badgeHtml=`<div class="update-badge unverified"><span>⚠</span><span>${esc(tDesk('update.unverifiedWarn','未检测到官方签名清单，仅提供发布页链接，不自动安装'))}</span></div>`;
+  }
+
+  const lang=(window.CFWi18n&&typeof CFWi18n.getLang==='function')?CFWi18n.getLang():'zh-CN';
+  const rawNotes=res.notes&&typeof res.notes==='object'
+    ?(res.notes[lang]||res.notes['zh-CN']||res.notes.en||'')
+    :(typeof res.notes==='string'?res.notes:'');
+  const trimmedNotes=String(rawNotes||'').trim();
+  const notesHtml=trimmedNotes
+    ?`<div class="update-notes-box">${esc(trimmedNotes.slice(0,2000))}</div>`
+    :'';
+
+  const canDirectDownload=Boolean(res.hasUpdate&&res.verified&&res.asset&&res.asset.url&&res.asset.sha256);
+  const assetMetaHtml=canDirectDownload
+    ?`<div class="update-asset-meta">${esc(res.asset.fileName)}${res.asset.size?' · '+esc(formatUpdateBytes(res.asset.size)):''}</div>`
+    :'';
+
+  const showProgress=desktopUpdateState.downloading||desktopUpdateState.verifying||Boolean(desktopUpdateState.downloadedPath);
+  let progText='';
+  if(desktopUpdateState.verifying){
+    progText=tDesk('update.verifying','正在校验 SHA-256 完整性…');
+  }else if(desktopUpdateState.downloading){
+    const pct=desktopUpdateState.progressPct||0;
+    const bytesInfo=desktopUpdateState.progressTotal>0
+      ?` (${formatUpdateBytes(desktopUpdateState.progressReceived)} / ${formatUpdateBytes(desktopUpdateState.progressTotal)})`
+      :(desktopUpdateState.progressReceived>0?` (${formatUpdateBytes(desktopUpdateState.progressReceived)})`:'');
+    progText=tDesk('update.downloading','正在下载 {pct}%…',{pct})+bytesInfo;
+  }else if(desktopUpdateState.downloadedPath){
+    progText=tDesk('update.readyInstall','校验通过，正在调起安装…');
+  }
+  const progressHtml=showProgress
+    ?`<div id="updateProgressWrap" class="update-progress-wrap"><div class="update-progress-track"><div id="updateProgressBar" class="update-progress-bar" style="width:${desktopUpdateState.downloadedPath?100:(desktopUpdateState.progressPct||0)}%"></div></div><div id="updateProgressText" class="update-progress-text">${esc(progText)}</div></div>`
+    :'';
+
+  let actionHtml='';
+  if(res.hasUpdate){
+    if(canDirectDownload){
+      const btnLabel=desktopUpdateState.verifying
+        ?tDesk('update.verifying','正在校验 SHA-256 完整性…')
+        :desktopUpdateState.downloading
+          ?tDesk('update.downloading','正在下载 {pct}%…',{pct:desktopUpdateState.progressPct||0})
+          :tDesk('update.downloadBtn','下载并校验安装');
+      actionHtml=`<div class="update-install-row"><button type="button" class="btn-primary update-install-btn" id="btnInstallUpdate" ${desktopUpdateState.downloading||desktopUpdateState.verifying?'disabled':''} onclick="startDesktopUpdateDownload()"><svg class="ic"><use href="#i-download"/></svg><span>${esc(btnLabel)}</span></button></div>`;
+    }else{
+      actionHtml=`<div class="update-install-row"><button type="button" class="btn-mini acc update-install-btn" id="btnInstallUpdate" onclick="openDesktopReleasePage()"><svg class="ic"><use href="#i-download"/></svg><span>${esc(tDesk('update.openReleasePage','打开发布页下载'))}</span></button></div>`;
+    }
+  }
+
+  const errNoteHtml=desktopUpdateState.downloadError
+    ?`<div class="update-err-note">${esc(desktopUpdateState.downloadError)}</div>`
+    :'';
+
+  box.innerHTML=`
+    <div class="update-status-row">
+      <span class="update-status-text ${statusCls}">${esc(statusText)}</span>
+      ${srcHtml}
+    </div>
+    ${badgeHtml}
+    ${assetMetaHtml}
+    ${notesHtml}
+    ${progressHtml}
+    ${actionHtml}
+    ${errNoteHtml}`;
+}
+
+async function checkDesktopUpdates(){
+  if(desktopUpdateState.checking||desktopUpdateState.downloading)return;
+  if(!window.CFWUpdater||typeof CFWUpdater.checkForUpdates!=='function'){
+    toast(tDesk('update.checkFailed','检查更新失败：{reason}',{reason:'updater_unavailable'}),'err');
+    return;
+  }
+  const meta=getDesktopVersionMeta();
+  const platform=meta.platform==='linux'?'linux-appimage':'win-setup';
+  const serverUrls=collectConnectedServerOrigins();
+  const ipcFetch=(window.cfw&&window.cfw.updater&&typeof window.cfw.updater.fetchJson==='function')
+    ?(url)=>window.cfw.updater.fetchJson(url)
+    :undefined;
+
+  desktopUpdateState.checking=true;
+  desktopUpdateState.error='';
+  desktopUpdateState.downloadError='';
+  desktopUpdateState.downloadedPath='';
+  renderAboutVersionCard();
+
+  try{
+    const res=await CFWUpdater.checkForUpdates({
+      currentVersion:meta.external,
+      currentProtocol:meta.protocol,
+      platform,
+      serverUrls,
+      repo:meta.repo,
+      allowNetwork:true,
+      fetchJson:ipcFetch
+    });
+    desktopUpdateState.result=res;
+    desktopUpdateState.error=(res&&!res.ok)?(res.error||'check_failed'):'';
+  }catch(err){
+    desktopUpdateState.result=null;
+    desktopUpdateState.error=String((err&&err.message)||err||'check_failed');
+  }finally{
+    desktopUpdateState.checking=false;
+    renderAboutVersionCard();
+  }
+}
+
+async function openDesktopReleasePage(){
+  const meta=getDesktopVersionMeta();
+  const res=desktopUpdateState.result;
+  const fallback=`https://github.com/${meta.repo}/releases`;
+  const target=(res&&typeof res.htmlUrl==='string'&&res.htmlUrl.startsWith('https://'))?res.htmlUrl:fallback;
+  if(window.cfw&&window.cfw.updater&&typeof window.cfw.updater.openExternalUrl==='function'){
+    const r=await window.cfw.updater.openExternalUrl(target).catch(e=>({ok:false,error:String(e&&e.message||e)}));
+    if(!r||!r.ok)toast(tDesk('toast.actionFailed','操作失败：{reason}',{reason:(r&&r.error)||'open_failed'}),'err');
+  }else{
+    window.open(target,'_blank','noopener,noreferrer');
+  }
+}
+
+async function startDesktopUpdateDownload(){
+  if(desktopUpdateState.downloading||desktopUpdateState.verifying)return;
+  const res=desktopUpdateState.result;
+  if(!res||!res.ok||!res.hasUpdate||!res.verified||!res.manifest||!res.asset){
+    toast(tDesk('update.unverifiedWarn','未检测到官方签名清单，仅提供发布页链接，不自动安装'),'err');
+    return;
+  }
+  const updaterBridge=window.cfw&&window.cfw.updater;
+  if(!updaterBridge||typeof updaterBridge.downloadAndVerify!=='function'||typeof updaterBridge.openInstaller!=='function'){
+    openDesktopReleasePage();
+    return;
+  }
+
+  // 防御纵深：下载前再次强制校验 Ed25519 官方签名
+  if(!window.CFWUpdater||typeof CFWUpdater.verifyManifestSignature!=='function'){
+    toast(tDesk('update.unverifiedWarn','未检测到官方签名清单，仅提供发布页链接，不自动安装'),'err');
+    return;
+  }
+  const sigCheck=await CFWUpdater.verifyManifestSignature(res.manifest);
+  if(!sigCheck||!sigCheck.verified){
+    desktopUpdateState.downloadError=tDesk('update.unverifiedWarn','未检测到官方签名清单，仅提供发布页链接，不自动安装');
+    renderAboutVersionCard();
+    return;
+  }
+
+  // 若已下载并完成 SHA-256 校验，直接再次调起安装器
+  if(desktopUpdateState.downloadedPath){
+    const openRes=await updaterBridge.openInstaller(desktopUpdateState.downloadedPath).catch(e=>({ok:false,error:String(e&&e.message||e)}));
+    if(openRes&&openRes.ok){
+      toast(tDesk('update.readyInstall','校验通过，正在调起安装…'),'ok');
+      return;
+    }
+    desktopUpdateState.downloadedPath='';
+  }
+
+  const urls=Array.isArray(res.asset.urls)&&res.asset.urls.length?res.asset.urls:[res.asset.url];
+  desktopUpdateState.downloading=true;
+  desktopUpdateState.verifying=false;
+  desktopUpdateState.progressPct=0;
+  desktopUpdateState.progressReceived=0;
+  desktopUpdateState.progressTotal=Number(res.asset.size)||0;
+  desktopUpdateState.downloadError='';
+  desktopUpdateState.downloadedPath='';
+  renderAboutVersionCard();
+
+  if(_desktopUpdateProgressUnsub){
+    try{_desktopUpdateProgressUnsub();}catch(_){}
+    _desktopUpdateProgressUnsub=null;
+  }
+  if(typeof updaterBridge.onProgress==='function'){
+    _desktopUpdateProgressUnsub=updaterBridge.onProgress((ev)=>{
+      const pct=Math.max(0,Math.min(100,Number(ev&&ev.pct)||0));
+      desktopUpdateState.progressPct=pct;
+      desktopUpdateState.progressReceived=Number(ev&&ev.received)||0;
+      desktopUpdateState.progressTotal=Number(ev&&ev.total)||desktopUpdateState.progressTotal;
+      if(pct>=100){desktopUpdateState.verifying=true;}
+      const bar=$('updateProgressBar');
+      const txt=$('updateProgressText');
+      if(bar)bar.style.width=pct+'%';
+      if(txt){
+        if(desktopUpdateState.verifying){
+          txt.textContent=tDesk('update.verifying','正在校验 SHA-256 完整性…');
+        }else{
+          const bytesInfo=desktopUpdateState.progressTotal>0
+            ?` (${formatUpdateBytes(desktopUpdateState.progressReceived)} / ${formatUpdateBytes(desktopUpdateState.progressTotal)})`
+            :(desktopUpdateState.progressReceived>0?` (${formatUpdateBytes(desktopUpdateState.progressReceived)})`:'');
+          txt.textContent=tDesk('update.downloading','正在下载 {pct}%…',{pct})+bytesInfo;
+        }
+      }
+      const btn=$('btnInstallUpdate');
+      const btnSpan=btn&&btn.querySelector('span');
+      if(btnSpan){
+        btnSpan.textContent=desktopUpdateState.verifying
+          ?tDesk('update.verifying','正在校验 SHA-256 完整性…')
+          :tDesk('update.downloading','正在下载 {pct}%…',{pct});
+      }
+    });
+  }
+
+  let lastErr='download_failed';
+  let verifiedPath='';
+  try{
+    for(let i=0;i<urls.length;i++){
+      const dl=await updaterBridge.downloadAndVerify({
+        url:urls[i],
+        sha256:res.asset.sha256,
+        fileName:res.asset.fileName
+      });
+      if(dl&&dl.ok&&dl.filePath){
+        verifiedPath=dl.filePath;
+        break;
+      }
+      lastErr=(dl&&dl.error)||'download_failed';
+      if(lastErr==='sha256_mismatch'){
+        break;
+      }
+    }
+  }catch(err){
+    lastErr=String((err&&err.message)||err||'download_failed');
+  }finally{
+    if(_desktopUpdateProgressUnsub){
+      try{_desktopUpdateProgressUnsub();}catch(_){}
+      _desktopUpdateProgressUnsub=null;
+    }
+    desktopUpdateState.downloading=false;
+    desktopUpdateState.verifying=false;
+  }
+
+  if(!verifiedPath){
+    const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+    desktopUpdateState.downloadError=lastErr==='sha256_mismatch'
+      ?(isEn?'SHA-256 integrity verification failed. Tampered file deleted and install aborted.':'SHA-256 完整性校验失败，已立即删除异常文件并阻止安装。')
+      :tDesk('toast.actionFailed','操作失败：{reason}',{reason:lastErr});
+    renderAboutVersionCard();
+    toast(desktopUpdateState.downloadError,'err');
+    return;
+  }
+
+  desktopUpdateState.downloadedPath=verifiedPath;
+  desktopUpdateState.progressPct=100;
+  renderAboutVersionCard();
+  toast(tDesk('update.readyInstall','校验通过，正在调起安装…'),'ok');
+
+  const openRes=await updaterBridge.openInstaller(verifiedPath).catch(e=>({ok:false,error:String(e&&e.message||e)}));
+  if(!openRes||!openRes.ok){
+    desktopUpdateState.downloadError=tDesk('toast.actionFailed','操作失败：{reason}',{reason:(openRes&&openRes.error)||'open_installer_failed'});
+    renderAboutVersionCard();
+    toast(desktopUpdateState.downloadError,'err');
+  }
+}
+
+function checkServerVersionCompat(healthData,serverName=''){
+  if(!healthData||typeof healthData!=='object'||!window.CFWUpdater||typeof CFWUpdater.checkCompatibility!=='function'){
+    desktopUpdateState.compatWarning=null;
+    renderVersionCompatBanner();
+    return null;
+  }
+  const meta=getDesktopVersionMeta();
+  const compat=CFWUpdater.checkCompatibility({external:meta.external,protocol:meta.protocol},healthData);
+  if(compat&&!compat.compatible){
+    desktopUpdateState.compatWarning={...compat,serverName:String(serverName||'')};
+  }else{
+    desktopUpdateState.compatWarning=null;
+  }
+  renderVersionCompatBanner();
+  return compat;
+}
+
+function renderVersionCompatBanner(){
+  const banner=$('versionCompatBanner');
+  const txt=$('versionCompatText');
+  if(!banner||!txt)return;
+  const w=desktopUpdateState.compatWarning;
+  if(!w){
+    banner.classList.add('hidden');
+    document.body.classList.remove('has-compat-banner');
+    return;
+  }
+  const key=`${w.serverName}|${w.minClientVersion}|${w.serverProtocol}`;
+  if(desktopUpdateState.compatDismissedKey===key){
+    banner.classList.add('hidden');
+    document.body.classList.remove('has-compat-banner');
+    return;
+  }
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  let msg='';
+  if(w.belowMinClient&&w.minClientVersion){
+    msg=tDesk('update.minVersionBanner','当前服务器要求客户端版本 ≥ v{min}（当前 v{cur}），建议尽快升级',{
+      min:w.minClientVersion,
+      cur:w.localVersion
+    });
+  }else if(w.protocolMismatch){
+    msg=isEn
+      ?`This server uses protocol v${w.serverProtocol} (local v${w.localProtocol}). Please upgrade soon.`
+      :`当前服务器协议版本为 v${w.serverProtocol}（当前客户端 v${w.localProtocol}），建议尽快升级`;
+  }
+  if(!msg){
+    banner.classList.add('hidden');
+    document.body.classList.remove('has-compat-banner');
+    return;
+  }
+  txt.textContent=msg;
+  banner.classList.remove('hidden');
+  document.body.classList.add('has-compat-banner');
+}
+
+function dismissVersionCompatBanner(){
+  const w=desktopUpdateState.compatWarning;
+  if(w){
+    desktopUpdateState.compatDismissedKey=`${w.serverName}|${w.minClientVersion}|${w.serverProtocol}`;
+  }
+  const banner=$('versionCompatBanner');
+  if(banner)banner.classList.add('hidden');
+  document.body.classList.remove('has-compat-banner');
+}
+
 if(window.CFWi18n&&typeof CFWi18n.applyI18nDom==='function'){
   try{
     CFWi18n.applyI18nDom(document);
     updateBurnTimerOptionsI18n();
   }catch(_){}
 }
+try{
+  renderAboutVersionCard();
+}catch(_){}
 
 
 

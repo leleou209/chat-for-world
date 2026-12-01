@@ -1,5 +1,6 @@
 {
   "name": "chat-for-world-workspace",
+  "version": "0.2.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "engines": {
@@ -11,6 +12,9 @@
     "sync": "node scripts/cfw.mjs sync",
     "check": "node scripts/cfw.mjs check",
     "check:fast": "node scripts/cfw.mjs check --fast",
+    "ver": "node scripts/cfw.mjs version",
+    "version:bump": "node scripts/cfw.mjs version bump",
+    "release": "node scripts/cfw.mjs release",
     "build:mobile": "node scripts/cfw.mjs build mobile",
     "build:android": "node scripts/cfw.mjs build android",
     "build:all": "node scripts/cfw.mjs build all",

@@ -1,0 +1,13 @@
+{
+  "gen": 0,
+  "feature": 2,
+  "patch": 0,
+  "internal": 0,
+  "protocol": 2,
+  "minClientVersion": "0.10",
+  "channel": "stable",
+  "repo": "leleou209/chat-for-world",
+  "releaseKeyId": "cfw-release-v1",
+  "releasePublicKeyX": "2B-_0QoI7wYrnFaSYkZ9DCP-SgT7UaPcjfolrkT4iaA",
+  "releasePublicKeySpkiB64": "MCowBQYDK2VwAyEA2B+/0QoI7wYrnFaSYkZ9DCP+SgT7UaPcjfolrkT4iaA="
+}

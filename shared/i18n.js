@@ -199,7 +199,29 @@
       'toast.copied': '已复制',
       'toast.copiedCode': '代码已复制',
       'toast.networkError': '网络连接失败，请稍后重试',
-      'toast.actionFailed': '操作失败：{reason}'
+      'toast.actionFailed': '操作失败：{reason}',
+
+      // Version & Remote Updates
+      'update.title': '关于与更新',
+      'update.current': '当前版本',
+      'update.protocol': '协议版本',
+      'update.latest': '最新版本',
+      'update.checkBtn': '检查更新',
+      'update.checking': '正在检查更新…',
+      'update.upToDate': '已是最新版本（v{ver}）',
+      'update.available': '发现新版本 v{ver}',
+      'update.downloadBtn': '下载并校验安装',
+      'update.downloading': '正在下载 {pct}%…',
+      'update.verifying': '正在校验 SHA-256 完整性…',
+      'update.readyInstall': '校验通过，正在调起安装…',
+      'update.openReleasePage': '打开发布页下载',
+      'update.verifiedBadge': 'Ed25519 官方签名已验证',
+      'update.unverifiedWarn': '未检测到官方签名清单，仅提供发布页链接，不自动安装',
+      'update.privacyHint': '隐私保护：纯本地模式下绝不自动联网检查，仅在手动点击或连服时查询。',
+      'update.sourceMirror': '来源：{src}',
+      'update.minVersionBanner': '当前服务器要求客户端版本 ≥ v{min}（当前 v{cur}），建议尽快升级',
+      'update.checkFailed': '检查更新失败：{reason}',
+      'update.installPermHint': '请先在系统设置中允许安装未知来源应用，再点安装。'
     }),
 
     'en': Object.freeze({
@@ -389,7 +411,29 @@
       'toast.copied': 'Copied',
       'toast.copiedCode': 'Code copied',
       'toast.networkError': 'Network error. Please try again.',
-      'toast.actionFailed': 'Action failed: {reason}'
+      'toast.actionFailed': 'Action failed: {reason}',
+
+      // Version & Remote Updates
+      'update.title': 'About & Updates',
+      'update.current': 'Current Version',
+      'update.protocol': 'Protocol Version',
+      'update.latest': 'Latest Version',
+      'update.checkBtn': 'Check for Updates',
+      'update.checking': 'Checking for updates…',
+      'update.upToDate': 'You are up to date (v{ver})',
+      'update.available': 'New version v{ver} available',
+      'update.downloadBtn': 'Download & Verify Install',
+      'update.downloading': 'Downloading {pct}%…',
+      'update.verifying': 'Verifying SHA-256 integrity…',
+      'update.readyInstall': 'Verified! Launching installer…',
+      'update.openReleasePage': 'Open Releases Page',
+      'update.verifiedBadge': 'Ed25519 Official Signature Verified',
+      'update.unverifiedWarn': 'No signed official manifest found. Opening releases page only; auto-install blocked.',
+      'update.privacyHint': 'Privacy: Pure local mode never checks online automatically. Checks run only on click or via connected server.',
+      'update.sourceMirror': 'Source: {src}',
+      'update.minVersionBanner': 'This server requires client ≥ v{min} (current v{cur}). Please upgrade soon.',
+      'update.checkFailed': 'Update check failed: {reason}',
+      'update.installPermHint': 'Please grant "Install unknown apps" permission in system settings, then tap Install again.'
     })
   });
 

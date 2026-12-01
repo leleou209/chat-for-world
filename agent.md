@@ -12,6 +12,8 @@ Zero root dependencies (plain Node 22+ only):
 | `npm run sync` | Sync `shared/*.js` → Desktop/Mobile and `admin-console/index.html` → `server/src/console-html.js` |
 | `npm run check:fast` | Static gates (`node --check`, zero `node:*`, zero WebApp storage, sync drift, terminology, resilience) |
 | `npm run check` | Full authoritative machine gate (`check:fast` + all E2E suites) — required before commit |
+| `npm run ver` / `npm run version:bump -- gen\|feature\|patch\|internal` | Inspect or bump root `version.json` (`0.000`: digit 4 = internal fix iteration, hidden externally) |
+| `npm run release -- --notes "..."` | SHA-256 hash built artifacts & sign `release-manifest.json` with offline Ed25519 key |
 | `npm run new:mod -- <id> [--external] [--server-only] [--yellow]` | Scaffold ModContract v1 built-in or Linux hot-load mod |
 | `npm run new:shared -- <name>` | Scaffold universal UMD helper in `shared/<name>.js` |
 | `npm run build:all` | Sync + build Mobile UI (`build:mobile`) + Android debug APK (`build:android`) |

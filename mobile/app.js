@@ -459,6 +459,7 @@ const state={
   batchMode:false,
   batchSelectedMids:[],
   uiLang:(typeof window!=='undefined'&&window.CFWi18n&&typeof window.CFWi18n.getLang==='function')?window.CFWi18n.getLang():'zh-CN',
+  updateState:{checking:false,result:null,progress:null,compatWarning:null,compatDismissed:false},
   me:{name:'',localNick:'',sign:'',code:null,credentialCode:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()},
   servers:[],
   friends:[], sessions:{}, files:[], folders:[], outbox:[]
@@ -7080,6 +7081,201 @@ async function toggleMobileVoiceRecord(){
   },{passive:true});
 })();
 
+// ==================== 双源安全更新（Ed25519 + SHA-256 + 零静默联网） ====================
+function getAppVersionInfo(){
+  const v=(typeof window!=='undefined'&&window.CFWVersion)?window.CFWVersion:null;
+  const external=String((v&&(v.external||v.version))||'0.20');
+  const protocol=Number(v&&v.protocol)||2;
+  const versionCode=Number(v&&v.versionCode)||2000;
+  const repo=String((v&&v.repo)||'leleou209/chat-for-world');
+  let nativeInfo=null;
+  if(window.CfwNative&&typeof window.CfwNative.getAppVersionInfo==='function'){
+    try{nativeInfo=JSON.parse(window.CfwNative.getAppVersionInfo());}catch(e){nativeInfo=null;}
+  }
+  const canInstall=typeof nativeInfo?.canInstallPackages==='boolean'
+    ?nativeInfo.canInstallPackages
+    :(window.CfwNative&&typeof window.CfwNative.canInstallPackages==='function'?!!window.CfwNative.canInstallPackages():false);
+  return {
+    external,
+    version:external,
+    protocol,
+    versionCode:Number(nativeInfo?.versionCode)||versionCode,
+    sdkInt:Number(nativeInfo?.sdkInt)||0,
+    canInstallPackages:canInstall,
+    isAndroidNative:!!(window.CfwNative&&typeof window.CfwNative.downloadAndInstallApk==='function'),
+    repo
+  };
+}
+
+function collectUpdateServerUrls(){
+  const urls=[];
+  const seen=new Set();
+  const push=raw=>{
+    const s=String(raw||'').trim().replace(/\/+$/,'');
+    if(!s)return;
+    if(!/^https:\/\//i.test(s)&&!/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/i.test(s))return;
+    const key=s.toLowerCase();
+    if(seen.has(key))return;
+    seen.add(key);
+    urls.push(s);
+  };
+  try{
+    const wss=ensureMobileWorkspaces();
+    const cur=wss&&wss[state.activeWsId];
+    if(cur&&cur.kind==='cloud'&&cur.serverUrl)push(cur.serverUrl);
+    Object.values(wss||{}).forEach(w=>{if(w&&w.kind==='cloud'&&w.serverUrl)push(w.serverUrl);});
+  }catch(e){}
+  (state.servers||[]).forEach(s=>{if(s&&s.url)push(s.url);});
+  return urls;
+}
+
+function isSafeUpdateHttpUrl(raw){
+  try{
+    const u=new URL(String(raw||'').trim());
+    return u.protocol==='https:'||(u.protocol==='http:'&&(u.hostname==='127.0.0.1'||u.hostname==='localhost'));
+  }catch(e){return false;}
+}
+
+async function fetchUpdateJson(startUrl,timeoutMs=9000){
+  let curUrl=String(startUrl||'').trim();
+  for(let hop=0;hop<6;hop++){
+    if(!isSafeUpdateHttpUrl(curUrl))throw new Error('blocked_url');
+    const res=await fetchWithTimeout(curUrl,{method:'GET',headers:{Accept:'application/json'}},timeoutMs);
+    if(res&&(res.status===301||res.status===302||res.status===303||res.status===307||res.status===308)){
+      const loc=res.headers&&typeof res.headers.get==='function'?res.headers.get('location'):'';
+      if(!loc)throw new Error('empty_redirect');
+      curUrl=new URL(String(loc).trim(),curUrl).toString();
+      continue;
+    }
+    if(!res||!res.ok)throw new Error('HTTP '+(res?res.status:0));
+    return await res.json();
+  }
+  throw new Error('too_many_redirects');
+}
+
+async function checkMobileUpdates(){
+  if(state.updateState.checking)return state.updateState.result;
+  const info=getAppVersionInfo();
+  if(!(window.CFWUpdater&&typeof window.CFWUpdater.checkForUpdates==='function')){
+    state.updateState.result={ok:false,verified:false,currentVersion:info.external,latestVersion:info.external,hasUpdate:false,error:'updater_unavailable'};
+    notifyF7('update');
+    return state.updateState.result;
+  }
+  state.updateState.checking=true;
+  state.updateState.progress=null;
+  notifyF7('update');
+  try{
+    const res=await window.CFWUpdater.checkForUpdates({
+      currentVersion:info.external,
+      currentProtocol:info.protocol,
+      platform:'android-apk',
+      serverUrls:collectUpdateServerUrls(),
+      repo:info.repo,
+      allowNetwork:true,
+      fetchJson:fetchUpdateJson,
+      timeoutMs:9000
+    });
+    state.updateState.result=res;
+    return res;
+  }catch(err){
+    const fail={ok:false,verified:false,currentVersion:info.external,latestVersion:info.external,hasUpdate:false,error:String(err&&err.message||err||'check_failed')};
+    state.updateState.result=fail;
+    return fail;
+  }finally{
+    state.updateState.checking=false;
+    notifyF7('update');
+  }
+}
+
+function openExternalReleaseUrl(url){
+  const info=getAppVersionInfo();
+  const fallback='https://github.com/'+info.repo+'/releases';
+  const candidate=String(url||'').trim();
+  const safeUrl=/^https:\/\//i.test(candidate)?candidate:fallback;
+  if(window.CfwNative&&typeof window.CfwNative.openExternalUrl==='function'){
+    try{
+      if(window.CfwNative.openExternalUrl(safeUrl))return true;
+    }catch(e){}
+  }
+  try{window.open(safeUrl,'_blank','noopener,noreferrer');return true;}catch(e){return false;}
+}
+
+function openMobileInstallPermission(){
+  if(window.CfwNative&&typeof window.CfwNative.openInstallPermissionSettings==='function'){
+    try{window.CfwNative.openInstallPermissionSettings();return true;}catch(e){}
+  }
+  return false;
+}
+
+async function startMobileUpdateInstall(){
+  const res=state.updateState.result;
+  if(!res||!res.ok||!res.hasUpdate){
+    showToast(mobT('update.upToDate',{ver:getAppVersionInfo().external}));
+    return {ok:false,reason:'no_update'};
+  }
+  if(!res.verified||!res.manifest||!res.asset||!res.asset.url||!res.asset.sha256){
+    showToast(mobT('update.unverifiedWarn'),true);
+    openExternalReleaseUrl(res.htmlUrl);
+    return {ok:false,reason:'unverified_advisory_only'};
+  }
+  if(window.CFWUpdater&&typeof window.CFWUpdater.verifyManifestSignature==='function'){
+    const recheck=await window.CFWUpdater.verifyManifestSignature(res.manifest);
+    if(!recheck||!recheck.verified){
+      showToast(mobT('update.unverifiedWarn'),true);
+      return {ok:false,reason:'signature_recheck_failed'};
+    }
+  }
+  if(window.CfwNative&&typeof window.CfwNative.downloadAndInstallApk==='function'){
+    state.updateState.progress={stage:'downloading',pct:0,received:0,total:Number(res.asset.size)||0,message:''};
+    notifyF7('update');
+    const fname=String(res.asset.fileName||('chat-for-world-'+res.latestVersion+'.apk'));
+    window.CfwNative.downloadAndInstallApk(String(res.asset.url),String(res.asset.sha256),fname);
+    return {ok:true,mode:'native'};
+  }
+  openExternalReleaseUrl(res.htmlUrl||res.asset.url);
+  return {ok:true,mode:'external'};
+}
+
+function openAboutUpdates(returnTo='settings'){
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){
+    window.__cfwF7Modal('about-updates',{returnTo:returnTo||null});
+    return;
+  }
+  openSettings();
+}
+
+function dismissCompatWarning(){
+  state.updateState.compatDismissed=true;
+  notifyF7('update');
+}
+
+window.__cfwUpdateProgress=function(ev){
+  if(!ev||typeof ev!=='object')return;
+  const stage=String(ev.stage||'');
+  const pct=Math.max(0,Math.min(100,Number(ev.pct)||0));
+  const received=Math.max(0,Number(ev.received)||0);
+  const total=Math.max(0,Number(ev.total)||0);
+  const message=String(ev.message||'');
+  state.updateState.progress={stage,pct,received,total,message};
+  notifyF7('update');
+  if(stage==='installing'){
+    showToast(mobT('update.readyInstall'));
+  }else if(stage==='need_permission'){
+    showToast(mobT('update.installPermHint'),true);
+  }else if(stage==='error'){
+    const reason=message==='sha256_mismatch'
+      ?(state.uiLang==='en'?'SHA-256 verification failed; tampered file deleted.':'SHA-256 完整性校验失败，已自动删除异常安装包')
+      :(message||'download_failed');
+    showToast(mobT('update.checkFailed',{reason}),true);
+  }
+};
+
+window.getAppVersionInfo=getAppVersionInfo;
+window.checkMobileUpdates=checkMobileUpdates;
+window.startMobileUpdateInstall=startMobileUpdateInstall;
+window.openMobileInstallPermission=openMobileInstallPermission;
+window.openExternalReleaseUrl=openExternalReleaseUrl;
+
 // 异步探测当前服务器 /health 能力与延迟（仅写入缓存并刷新顶栏，绝不伪造已连状态）
 async function probeMobileServerHealth(targetUrl){
   try{
@@ -7095,6 +7291,18 @@ async function probeMobileServerHealth(targetUrl){
     if(window.MobileNet&&typeof MobileNet.setServerCapabilities==='function'){
       const caps=info&&info.capabilities&&typeof info.capabilities==='object'?info.capabilities:{muxWs:false};
       MobileNet.setServerCapabilities(base,caps);
+    }
+    if(window.CFWUpdater&&typeof window.CFWUpdater.checkCompatibility==='function'&&window.CFWVersion){
+      const compat=window.CFWUpdater.checkCompatibility(window.CFWVersion,info);
+      if(compat&&!compat.compatible){
+        const prevKey=state.updateState.compatWarning&&state.updateState.compatWarning.serverUrl;
+        state.updateState.compatWarning={...compat,serverUrl:base};
+        if(prevKey!==base)state.updateState.compatDismissed=false;
+        notifyF7('update');
+      }else if(state.updateState.compatWarning&&state.updateState.compatWarning.serverUrl===base){
+        state.updateState.compatWarning=null;
+        notifyF7('update');
+      }
     }
     window.__mobileServerCap={api:normServerKey(base),rtt,info,badge:(info.unitType||'服务')+' · '+rtt+'ms · '+(hasOffline?'含离线托管(降级)':'零留存')};
     refreshMobileModManifest(base).catch(()=>{});
@@ -7146,6 +7354,8 @@ window.CFWEngine={
   // 5 Report UX Features: Markdown, Multi-Select Batch, Group Mute, 30s Onboarding
   renderMessageMarkdown,mobileBatchMidOf,enterBatchMode,toggleBatchSelect,exitBatchMode,batchDeleteMessages,batchMergeForward,batchSaveMedia,
   setGroupMemberMute,openOnboardingModal,completeOnboarding,
+  // Dual-Source Safe Updates (Ed25519 + SHA-256 + Privacy-First)
+  getAppVersionInfo,checkMobileUpdates,startMobileUpdateInstall,openMobileInstallPermission,openExternalReleaseUrl,openAboutUpdates,dismissCompatWarning,
   // Unified 6-Mod & Liangshan Group Chat API
   refreshMobileModManifest,hasActiveMod,inspectServerGates,requestEmailGateOtp,verifyEmailGateOtp,checkEmailGateAllowlist,
   getGroupMeetingState,openGroupManage,openGroupCloudDrive,updateGroupInfo,setGroupMemberRole,inviteToExistingGroup,kickGroupMember,disbandMobileGroup,recallGroupMessage,syncGroupLedgerNow,

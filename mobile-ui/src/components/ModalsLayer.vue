@@ -411,7 +411,7 @@
                 {{ tr('默认开启 Opus 带内前向纠错（FEC）、硬件 H264 优先与弱网丢包自适应降档保流畅。', 'Opus in-band FEC, hardware H264, and adaptive bitrate are enabled by default.') }}
               </p>
 
-              <!-- 30 秒新手引导重放入口 -->
+              <!-- 30 秒新手引导重放 & 关于与更新 -->
               <div class="cfw-inset-list" style="margin-bottom:6px">
                 <button class="cfw-list-row" type="button" data-action="replay-onboarding" @click="replayOnboarding">
                   <Sparkles :size="18" style="color:var(--tg-accent-ink);flex:none" />
@@ -421,9 +421,162 @@
                   </div>
                   <ChevronRight :size="16" style="color:var(--tg-muted)" />
                 </button>
+                <button class="cfw-list-row" type="button" data-action="open-about-updates" @click="openAboutUpdatesModal">
+                  <Info :size="18" style="color:var(--tg-accent-ink);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14.5px;display:flex;align-items:center;gap:6px">
+                      <span>{{ i18nT('update.title') }}</span>
+                      <span v-if="hasUpdateBadge" class="cfw-update-dot" aria-hidden="true"></span>
+                    </div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('查看版本、签名校验与双源安全更新', 'Version info, signed manifest & safe updates') }}</div>
+                  </div>
+                  <span class="cfw-update-ver-pill">v{{ appVersionInfo.external }}</span>
+                  <ChevronRight :size="16" style="color:var(--tg-muted);flex:none" />
+                </button>
               </div>
             </section>
           </template>
+        </template>
+
+        <!-- 1c. 关于与安全更新（Ed25519 + SHA-256 + 隐私零静默联网） -->
+        <template v-else-if="modal.type === 'about-updates'">
+          <div class="cfw-sheet-head">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              <button
+                v-if="modal.payload?.returnTo === 'settings'"
+                class="cfw-icon-btn"
+                style="width:32px;height:32px"
+                type="button"
+                aria-label="返回"
+                @click="openSettings"
+              >
+                <ChevronLeft :size="18" />
+              </button>
+              <h3>{{ i18nT('update.title') }}</h3>
+            </div>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+          </div>
+
+          <div class="cfw-info-list" style="margin-bottom:10px">
+            <div class="cfw-info-row">
+              <span>{{ i18nT('update.current') }}</span>
+              <span><strong>v{{ appVersionInfo.external }}</strong></span>
+            </div>
+            <div class="cfw-info-row">
+              <span>{{ i18nT('update.protocol') }}</span>
+              <span>v{{ appVersionInfo.protocol }}</span>
+            </div>
+            <div v-if="updateResult && updateResult.ok && updateResult.latestVersion" class="cfw-info-row">
+              <span>{{ i18nT('update.latest') }}</span>
+              <span><strong>v{{ updateResult.latestVersion }}</strong></span>
+            </div>
+            <div v-if="updateResult && updateResult.sourceLabel" class="cfw-info-row">
+              <span>{{ tr('更新来源', 'Source') }}</span>
+              <span style="font-size:12px">{{ i18nT('update.sourceMirror', { src: updateResult.sourceLabel }) }}</span>
+            </div>
+          </div>
+
+          <div class="cfw-update-privacy-box">
+            <Shield :size="15" style="flex:none;margin-top:1px" />
+            <span>{{ i18nT('update.privacyHint') }}</span>
+          </div>
+
+          <div v-if="updateState.compatWarning" class="cfw-update-notice warn">
+            <AlertTriangle :size="15" style="flex:none;margin-top:1px" />
+            <span>{{ i18nT('update.minVersionBanner', { min: updateState.compatWarning.minClientVersion || appVersionInfo.external, cur: updateState.compatWarning.localVersion || appVersionInfo.external }) }}</span>
+          </div>
+
+          <button
+            class="cfw-btn primary full"
+            style="margin-bottom:12px"
+            type="button"
+            data-action="check-mobile-updates"
+            :disabled="updateState.checking || isUpdateBusy"
+            @click="onCheckMobileUpdates"
+          >
+            <RefreshCw :size="15" :class="{ 'cfw-spin': updateState.checking }" />
+            {{ updateState.checking ? i18nT('update.checking') : i18nT('update.checkBtn') }}
+          </button>
+
+          <div v-if="updateResult" class="cfw-update-result-card">
+            <template v-if="!updateResult.ok">
+              <div class="cfw-update-notice danger" style="margin-bottom:10px">
+                <AlertTriangle :size="15" style="flex:none;margin-top:1px" />
+                <span>{{ i18nT('update.checkFailed', { reason: updateResult.error || 'network' }) }}</span>
+              </div>
+              <button class="cfw-btn full" type="button" data-action="open-release-page" @click="onOpenReleasePage()">
+                <ExternalLink :size="15" /> {{ i18nT('update.openReleasePage') }}
+              </button>
+            </template>
+
+            <template v-else-if="!updateResult.hasUpdate">
+              <div class="cfw-update-status-row ok">
+                <ShieldCheck :size="17" style="flex:none" />
+                <span>{{ i18nT('update.upToDate', { ver: appVersionInfo.external }) }}</span>
+              </div>
+              <div v-if="updateResult.verified" class="cfw-update-badge verified" style="margin-top:8px">
+                <ShieldCheck :size="13" /> {{ i18nT('update.verifiedBadge') }}
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="cfw-update-avail-head">
+                <strong>{{ i18nT('update.available', { ver: updateResult.latestVersion }) }}</strong>
+                <span v-if="updateResult.verified" class="cfw-update-badge verified">
+                  <ShieldCheck :size="13" /> {{ i18nT('update.verifiedBadge') }}
+                </span>
+              </div>
+
+              <div v-if="!updateResult.verified" class="cfw-update-notice warn" style="margin:8px 0">
+                <AlertTriangle :size="15" style="flex:none;margin-top:1px" />
+                <span>{{ i18nT('update.unverifiedWarn') }}</span>
+              </div>
+
+              <div v-if="updateReleaseNotes" class="cfw-update-notes">{{ updateReleaseNotes }}</div>
+
+              <div v-if="updateProgress" class="cfw-update-progress-box">
+                <div class="cfw-update-progress-meta">
+                  <span>{{ updateProgressLabel }}</span>
+                  <span v-if="updateProgress.stage === 'downloading' && updateProgress.total > 0">
+                    {{ formatBytes(updateProgress.received) }} / {{ formatBytes(updateProgress.total) }}
+                  </span>
+                </div>
+                <div
+                  v-if="updateProgress.stage === 'downloading' || updateProgress.stage === 'verifying' || updateProgress.stage === 'installing'"
+                  class="cfw-update-progress"
+                >
+                  <div class="cfw-update-progress-bar" :style="{ width: Math.max(4, Math.min(100, updateProgress.pct || 0)) + '%' }"></div>
+                </div>
+                <div v-if="updateProgress.stage === 'need_permission'" style="margin-top:8px">
+                  <button class="cfw-btn primary sm full" type="button" data-action="open-install-perm" @click="onOpenInstallPerm">
+                    <Settings :size="14" /> {{ tr('前往开启「允许安装未知应用」', 'Open "Install Unknown Apps" Settings') }}
+                  </button>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+                <button
+                  v-if="updateResult.verified && updateResult.asset && appVersionInfo.isAndroidNative"
+                  class="cfw-btn primary full"
+                  type="button"
+                  data-action="start-apk-install"
+                  :disabled="isUpdateBusy"
+                  @click="onStartUpdateInstall"
+                >
+                  <Download :size="15" /> {{ i18nT('update.downloadBtn') }}
+                </button>
+                <button
+                  class="cfw-btn full"
+                  :class="{ primary: !(updateResult.verified && updateResult.asset && appVersionInfo.isAndroidNative) }"
+                  type="button"
+                  data-action="open-release-page"
+                  @click="onOpenReleasePage(updateResult.htmlUrl)"
+                >
+                  <ExternalLink :size="15" /> {{ i18nT('update.openReleasePage') }}
+                </button>
+              </div>
+            </template>
+          </div>
         </template>
 
         <!-- 1a. 单台云服务器专属管理页（绝不静默劫持全局工作区） -->
@@ -2017,9 +2170,9 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import {
-  Activity, BatteryCharging, Bell, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, Eye, EyeOff, Folder, FolderInput,
-  FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, KeyRound, MessageCircle,
-  Moon, Pencil, Pin, Plus, QrCode, Radio, RefreshCw, Reply, ScanLine, Search, Send, Server, Settings, Share2, Shield,
+  Activity, AlertTriangle, BatteryCharging, Bell, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, Folder, FolderInput,
+  FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, Info, KeyRound, MessageCircle,
+  Moon, Pencil, Pin, Plus, QrCode, Radio, RefreshCw, Reply, ScanLine, Search, Send, Server, Settings, Share2, Shield, ShieldCheck,
   Smartphone, Sparkles, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
 } from 'lucide-vue-next';
 import { CONTACT_ACTION_TIERS, SETTINGS_DOMAINS } from '../config/uiSchema';
@@ -3056,6 +3209,71 @@ function replayOnboarding() {
 function finishOnboarding() {
   eng()?.completeOnboarding?.();
   bumpUI();
+}
+
+// ==================== 关于与双源安全更新 ====================
+const appVersionInfo = computed(() => {
+  void uiStore.tick;
+  if (typeof eng()?.getAppVersionInfo === 'function') return eng().getAppVersionInfo();
+  const v = window.CFWVersion || {};
+  return {
+    external: String(v.external || v.version || '0.20'),
+    protocol: Number(v.protocol) || 2,
+    versionCode: Number(v.versionCode) || 2000,
+    isAndroidNative: !!(window.CfwNative && typeof window.CfwNative.downloadAndInstallApk === 'function'),
+    repo: String(v.repo || 'leleou209/chat-for-world')
+  };
+});
+const updateState = computed(() => {
+  void uiStore.tick;
+  return state.value.updateState || { checking: false, result: null, progress: null, compatWarning: null, compatDismissed: false };
+});
+const updateResult = computed(() => updateState.value.result || null);
+const updateProgress = computed(() => updateState.value.progress || null);
+const hasUpdateBadge = computed(() => !!(updateResult.value?.hasUpdate || updateState.value.compatWarning));
+const isUpdateBusy = computed(() => {
+  const st = updateProgress.value?.stage;
+  return st === 'downloading' || st === 'verifying';
+});
+const updateReleaseNotes = computed(() => {
+  const notes = updateResult.value?.notes;
+  if (!notes) return '';
+  if (typeof notes === 'string') return notes.trim();
+  const lang = uiLang.value === 'en' ? 'en' : 'zh-CN';
+  return String(notes[lang] || notes['zh-CN'] || notes.en || '').trim();
+});
+const updateProgressLabel = computed(() => {
+  const p = updateProgress.value;
+  if (!p) return '';
+  if (p.stage === 'downloading') return i18nT('update.downloading', { pct: p.pct || 0 });
+  if (p.stage === 'verifying') return i18nT('update.verifying');
+  if (p.stage === 'installing') return i18nT('update.readyInstall');
+  if (p.stage === 'need_permission') return i18nT('update.installPermHint');
+  if (p.stage === 'error') {
+    const reason = p.message === 'sha256_mismatch'
+      ? tr('SHA-256 校验不通过，已立即删除异常文件', 'SHA-256 mismatch; tampered file deleted')
+      : (p.message || 'download_failed');
+    return i18nT('update.checkFailed', { reason });
+  }
+  return '';
+});
+function openAboutUpdatesModal() {
+  eng()?.openAboutUpdates?.('settings');
+  bumpUI();
+}
+async function onCheckMobileUpdates() {
+  await eng()?.checkMobileUpdates?.();
+  bumpUI();
+}
+async function onStartUpdateInstall() {
+  await eng()?.startMobileUpdateInstall?.();
+  bumpUI();
+}
+function onOpenInstallPerm() {
+  eng()?.openMobileInstallPermission?.();
+}
+function onOpenReleasePage(url) {
+  eng()?.openExternalReleaseUrl?.(url);
 }
 async function kickTargetMember(mem) {
   const g = managedGroup.value;

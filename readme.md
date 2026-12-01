@@ -118,14 +118,19 @@ npm run sync
 # 3. 极速静态守卫（~3 秒：语法 / 零 node:* / 零存储 / 同步 / 术语 / 韧性）
 npm run check:fast
 
-# 4. 完整验证门禁（17/17 静态守卫 + 全套 E2E 回归，与 CI 完全一致）
+# 4. 完整验证门禁（19/19 静态守卫 + 全套 E2E 回归，与 CI 完全一致）
 npm run check
 
-# 5. 一键生成新 Mod 或新双端共享模块骨架（自动校验命名并接入同步表）
+# 5. 版本管理（0.000 四位规则：前 3 位对外展示如 v0.20，第 4 位仅内部迭代）与 Ed25519 签名发布
+npm run ver
+npm run version:bump -- internal   # gen | feature | patch | internal
+npm run release -- --notes "更新说明"
+
+# 6. 一键生成新 Mod 或新双端共享模块骨架（自动校验命名并接入同步表）
 npm run new:mod -- my-feature --tier=business
 npm run new:shared -- my-helper
 
-# 6. 构建移动端 Vue 包 / Android Debug APK
+# 7. 构建移动端 Vue 包 / Android Debug APK
 npm run build:mobile
 npm run build:android
 ```

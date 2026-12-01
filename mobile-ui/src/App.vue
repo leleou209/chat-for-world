@@ -38,6 +38,19 @@
       </div>
     </div>
 
+    <!-- 服务端最低版本/协议不兼容升级横幅（来自既有 /health 被动检测，零额外请求） -->
+    <div v-if="showCompatBanner" class="cfw-compat-banner" role="status">
+      <div class="cfw-compat-banner-text">{{ compatBannerText }}</div>
+      <div class="cfw-compat-banner-actions">
+        <button class="cfw-compat-banner-btn" type="button" data-action="compat-open-updates" @click="openCompatUpdates">
+          {{ t('update.checkBtn') }}
+        </button>
+        <button class="cfw-bg-opt-close" type="button" :aria-label="t('common.close')" @click="dismissCompatBanner">
+          <X :size="14" />
+        </button>
+      </div>
+    </div>
+
     <!-- 主内容区（零延迟瞬时挂载 + 丝滑入场动效） -->
     <main id="main" class="cfw-main" :class="{ 'no-scroll': isChatScrollLocked }">
       <WelcomeView v-if="!isAuth" />
@@ -264,6 +277,33 @@ function openOemBgPower() {
 }
 function dismissBgHint() {
   bgHintDismissed.value = true;
+}
+
+const compatWarning = computed(() => {
+  void uiStore.tick;
+  const us = state.value.updateState;
+  if (!us || us.compatDismissed || !us.compatWarning) return null;
+  return us.compatWarning;
+});
+const showCompatBanner = computed(() => !!(isAuth.value && showGlobalNavbar.value && !isLocal.value && compatWarning.value));
+const compatBannerText = computed(() => {
+  const w = compatWarning.value;
+  if (!w) return '';
+  if (w.belowMinClient && w.minClientVersion) {
+    return t('update.minVersionBanner', { min: w.minClientVersion, cur: w.localVersion || window.CFWVersion?.external || '0.20' });
+  }
+  return tr(
+    `当前服务器协议版本（v${w.serverProtocol || '?'}）高于客户端（v${w.localProtocol || 2}），建议升级客户端`,
+    `Server protocol (v${w.serverProtocol || '?'}) is newer than client (v${w.localProtocol || 2}). Please upgrade.`
+  );
+});
+function openCompatUpdates() {
+  eng()?.openAboutUpdates?.(null);
+  bumpUI();
+}
+function dismissCompatBanner() {
+  eng()?.dismissCompatWarning?.();
+  bumpUI();
 }
 
 function tapReconnect() {

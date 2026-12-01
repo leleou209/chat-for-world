@@ -17,7 +17,9 @@ const SHARED_FILES = [
   'invite-link.js',
   'qr-svg.js',
   'i18n.js',
-  'markdown-lite.js'
+  'markdown-lite.js',
+  'version.js',
+  'updater.js'
 ];
 
 const TARGET_DIRS = [

@@ -15,6 +15,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioAttributes;
@@ -65,8 +66,12 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -74,6 +79,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.crypto.Cipher;
@@ -100,7 +106,9 @@ public final class MainActivity extends Activity {
     private static final String CHANNEL_CALL = "cfw_call_v2";
     private static final String EXTRA_OPEN_CHAT_ID = "cfw_open_chat_id";
     private static final int CALL_NOTIFY_ID = 2999;
+    private static final long MAX_UPDATE_APK_BYTES = 256L * 1024L * 1024L;
     private static final AtomicInteger NOTIFY_ID = new AtomicInteger(2000);
+    private static final AtomicBoolean UPDATE_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
     private static final Set<Integer> ACTIVE_MSG_NOTIFY_IDS = Collections.synchronizedSet(new HashSet<>());
     private static final NativeTransportManager TRANSPORT_MANAGER = new NativeTransportManager();
     private static volatile WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
@@ -1083,6 +1091,338 @@ public final class MainActivity extends Activity {
                     resultJson -> activity.dispatchNativeHttpResult(reqId, resultJson));
         }
 
+        @JavascriptInterface
+        public String getAppVersionInfo() {
+            JSONObject obj = new JSONObject();
+            String versionName = "";
+            long versionCode = 0L;
+            try {
+                PackageManager pm = context.getPackageManager();
+                if (pm != null) {
+                    PackageInfo pi = pm.getPackageInfo(context.getPackageName(), 0);
+                    if (pi != null) {
+                        versionName = pi.versionName == null ? "" : pi.versionName;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            versionCode = pi.getLongVersionCode();
+                        } else {
+                            versionCode = pi.versionCode;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            try {
+                obj.put("versionName", versionName);
+                obj.put("versionCode", versionCode);
+                obj.put("sdkInt", Build.VERSION.SDK_INT);
+                obj.put("canInstallPackages", canInstallPackages());
+            } catch (Exception ignored) {}
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public boolean canInstallPackages() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                return true;
+            }
+            try {
+                PackageManager pm = context.getPackageManager();
+                return pm != null && pm.canRequestPackageInstalls();
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void openInstallPermissionSettings() {
+            activity.runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        Intent intent = new Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + context.getPackageName()));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        activity.startActivity(intent);
+                        return;
+                    }
+                } catch (Exception err) {
+                    Log.w("CfwNative", "openInstallPermissionSettings failed: " + err.getMessage());
+                }
+                openAppBatterySettings();
+            });
+        }
+
+        @JavascriptInterface
+        public boolean openExternalUrl(String urlStr) {
+            if (urlStr == null) return false;
+            final String trimmed = urlStr.trim();
+            if (!trimmed.startsWith("https://")) return false;
+            try {
+                URI parsed = URI.create(trimmed);
+                if (!"https".equalsIgnoreCase(parsed.getScheme()) || parsed.getHost() == null || parsed.getHost().isEmpty()) {
+                    return false;
+                }
+            } catch (Exception err) {
+                return false;
+            }
+            activity.runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(intent);
+                } catch (Exception err) {
+                    Log.w("CfwNative", "openExternalUrl failed: " + err.getMessage());
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallApk(String urlStr, String expectedSha256, String fileName) {
+            final String cleanUrl = urlStr == null ? "" : urlStr.trim();
+            final String cleanSha = expectedSha256 == null ? "" : expectedSha256.trim().toLowerCase(Locale.US);
+            if (!isAllowedUpdateUrl(cleanUrl)) {
+                activity.dispatchUpdateProgress("error", 0, 0L, 0L, "invalid_url");
+                return;
+            }
+            if (!cleanSha.matches("[0-9a-f]{64}")) {
+                activity.dispatchUpdateProgress("error", 0, 0L, 0L, "invalid_sha256");
+                return;
+            }
+            if (!UPDATE_DOWNLOAD_IN_FLIGHT.compareAndSet(false, true)) {
+                return;
+            }
+            final String safeName = sanitizeApkFileName(fileName);
+            Thread worker = new Thread(() -> {
+                File updatesDir = new File(context.getCacheDir(), "updates");
+                File destFile = new File(updatesDir, safeName);
+                File tmpFile = new File(updatesDir, safeName + ".tmp");
+                try {
+                    if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+                        activity.dispatchUpdateProgress("error", 0, 0L, 0L, "cache_dir_failed");
+                        return;
+                    }
+
+                    // If an already-downloaded APK matches the expected SHA-256 (e.g. after returning
+                    // from unknown-app install permission settings), skip re-downloading.
+                    if (destFile.exists() && destFile.isFile()) {
+                        String existingSha = computeFileSha256Hex(destFile);
+                        if (cleanSha.equalsIgnoreCase(existingSha)) {
+                            long sz = destFile.length();
+                            finishVerifiedApkInstall(destFile, safeName, sz);
+                            return;
+                        }
+                        try { destFile.delete(); } catch (Exception ignored) {}
+                    }
+
+                    // Prune stale files in updates cache before downloading
+                    File[] stale = updatesDir.listFiles();
+                    if (stale != null) {
+                        for (File f : stale) {
+                            if (f != null && f.isFile()) {
+                                try { f.delete(); } catch (Exception ignored) {}
+                            }
+                        }
+                    }
+
+                    activity.dispatchUpdateProgress("downloading", 0, 0L, 0L, "");
+                    HttpURLConnection conn = openUpdateConnectionFollowingRedirects(cleanUrl);
+                    long totalBytes = 0L;
+                    long receivedBytes = 0L;
+                    try {
+                        totalBytes = conn.getContentLengthLong();
+                        if (totalBytes > MAX_UPDATE_APK_BYTES) {
+                            throw new IllegalStateException("apk_too_large");
+                        }
+                        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+                        byte[] buf = new byte[16 * 1024];
+                        long lastEmitAt = 0L;
+                        int lastPct = -1;
+                        try (InputStream in = conn.getInputStream();
+                             FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                receivedBytes += n;
+                                if (receivedBytes > MAX_UPDATE_APK_BYTES) {
+                                    throw new IllegalStateException("apk_too_large");
+                                }
+                                fos.write(buf, 0, n);
+                                sha256.update(buf, 0, n);
+                                int pct = totalBytes > 0
+                                        ? (int) Math.min(99L, (receivedBytes * 100L) / totalBytes)
+                                        : 0;
+                                long now = System.currentTimeMillis();
+                                if (pct != lastPct && (now - lastEmitAt >= 180L || pct == 99)) {
+                                    lastEmitAt = now;
+                                    lastPct = pct;
+                                    activity.dispatchUpdateProgress("downloading", pct, receivedBytes, Math.max(0L, totalBytes), "");
+                                }
+                            }
+                            fos.flush();
+                        }
+
+                        activity.dispatchUpdateProgress("verifying", 100, receivedBytes, Math.max(totalBytes, receivedBytes), "");
+                        String actualSha = bytesToHexLower(sha256.digest());
+                        if (!cleanSha.equalsIgnoreCase(actualSha)) {
+                            try { tmpFile.delete(); } catch (Exception ignored) {}
+                            try { destFile.delete(); } catch (Exception ignored) {}
+                            activity.dispatchUpdateProgress("error", 0, receivedBytes, Math.max(0L, totalBytes), "sha256_mismatch");
+                            return;
+                        }
+
+                        if (destFile.exists()) {
+                            destFile.delete();
+                        }
+                        if (!tmpFile.renameTo(destFile)) {
+                            try { tmpFile.delete(); } catch (Exception ignored) {}
+                            activity.dispatchUpdateProgress("error", 0, receivedBytes, Math.max(0L, totalBytes), "rename_failed");
+                            return;
+                        }
+                        finishVerifiedApkInstall(destFile, safeName, receivedBytes);
+                    } finally {
+                        try { conn.disconnect(); } catch (Exception ignored) {}
+                    }
+                } catch (Exception err) {
+                    try { tmpFile.delete(); } catch (Exception ignored) {}
+                    String msg = err.getMessage();
+                    if (msg == null || msg.trim().isEmpty()) msg = "download_failed";
+                    Log.w("CfwNative", "downloadAndInstallApk failed: " + msg);
+                    activity.dispatchUpdateProgress("error", 0, 0L, 0L, msg);
+                } finally {
+                    UPDATE_DOWNLOAD_IN_FLIGHT.set(false);
+                }
+            }, "cfw-apk-updater");
+            worker.setDaemon(true);
+            worker.start();
+        }
+
+        private void finishVerifiedApkInstall(File verifiedApk, String safeFileName, long sizeBytes) {
+            if (!canInstallPackages()) {
+                activity.dispatchUpdateProgress("need_permission", 100, sizeBytes, sizeBytes, "need_install_permission");
+                openInstallPermissionSettings();
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                try {
+                    Uri apkUri = new Uri.Builder()
+                            .scheme("content")
+                            .authority(context.getPackageName() + ".updateprovider")
+                            .appendPath(safeFileName)
+                            .build();
+                    Intent install = new Intent(Intent.ACTION_VIEW);
+                    install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                    install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(install);
+                    activity.dispatchUpdateProgress("installing", 100, sizeBytes, sizeBytes, "");
+                } catch (Exception err) {
+                    Log.w("CfwNative", "launch APK installer failed: " + err.getMessage());
+                    activity.dispatchUpdateProgress("error", 0, sizeBytes, sizeBytes, "installer_launch_failed");
+                }
+            });
+        }
+
+        private static boolean isAllowedUpdateUrl(String raw) {
+            if (raw == null) return false;
+            String s = raw.trim();
+            if (s.isEmpty() || s.length() > 4096) return false;
+            try {
+                URI uri = URI.create(s);
+                String scheme = uri.getScheme();
+                String host = uri.getHost();
+                if (scheme == null || host == null || host.isEmpty()) return false;
+                if ("https".equalsIgnoreCase(scheme)) return true;
+                if ("http".equalsIgnoreCase(scheme)
+                        && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host))) {
+                    return true;
+                }
+                return false;
+            } catch (Exception err) {
+                return false;
+            }
+        }
+
+        private static String sanitizeApkFileName(String raw) {
+            String base = raw == null ? "" : raw.trim();
+            int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+            if (slash >= 0) base = base.substring(slash + 1);
+            base = base.replaceAll("[^A-Za-z0-9._-]", "_");
+            while (base.startsWith(".")) base = base.substring(1);
+            if (base.isEmpty()) base = "chat-for-world-update.apk";
+            if (!base.toLowerCase(Locale.US).endsWith(".apk")) {
+                base = base + ".apk";
+            }
+            if (base.length() > 110) {
+                base = base.substring(base.length() - 110);
+                if (!base.toLowerCase(Locale.US).endsWith(".apk")) {
+                    base = "chat-for-world-update.apk";
+                }
+            }
+            return base;
+        }
+
+        private static HttpURLConnection openUpdateConnectionFollowingRedirects(String startUrl) throws Exception {
+            String currentUrl = startUrl;
+            for (int hop = 0; hop < 6; hop++) {
+                if (!isAllowedUpdateUrl(currentUrl)) {
+                    throw new SecurityException("redirect_blocked");
+                }
+                HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(20_000);
+                conn.setReadTimeout(60_000);
+                conn.setUseCaches(false);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", "ChatForWorld-Android-Updater/0.20");
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307
+                        || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    if (location == null || location.trim().isEmpty()) {
+                        throw new IllegalStateException("empty_redirect");
+                    }
+                    URI resolved = URI.create(currentUrl).resolve(location.trim());
+                    currentUrl = resolved.toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    conn.disconnect();
+                    throw new IllegalStateException("HTTP " + code);
+                }
+                return conn;
+            }
+            throw new IllegalStateException("too_many_redirects");
+        }
+
+        private static String computeFileSha256Hex(File file) {
+            try {
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                byte[] buf = new byte[16 * 1024];
+                try (FileInputStream fis = new FileInputStream(file)) {
+                    int n;
+                    while ((n = fis.read(buf)) > 0) {
+                        md.update(buf, 0, n);
+                    }
+                }
+                return bytesToHexLower(md.digest());
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        private static String bytesToHexLower(byte[] bytes) {
+            char[] hex = "0123456789abcdef".toCharArray();
+            char[] out = new char[bytes.length * 2];
+            for (int i = 0; i < bytes.length; i++) {
+                int v = bytes[i] & 0xFF;
+                out[i * 2] = hex[v >>> 4];
+                out[i * 2 + 1] = hex[v & 0x0F];
+            }
+            return new String(out);
+        }
+
         private SecretKey getOrCreateKey() throws Exception {
             return getOrCreateKey(KEYSTORE_ALIAS);
         }
@@ -1169,6 +1509,29 @@ public final class MainActivity extends Activity {
                 } catch (Exception ignored) {}
             }
         });
+    }
+
+    private void dispatchUpdateProgress(String stage, int pct, long received, long total, String message) {
+        if (isFinishing() || isDestroyed()) return;
+        WebView wv = this.webView;
+        if (wv == null) return;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("stage", stage == null ? "" : stage);
+            obj.put("pct", pct);
+            obj.put("received", received);
+            obj.put("total", total);
+            obj.put("message", message == null ? "" : message);
+            final String script = "window.__cfwUpdateProgress && window.__cfwUpdateProgress(" + obj.toString() + ")";
+            wv.post(() -> {
+                WebView activeWv = this.webView;
+                if (activeWv != null && !isFinishing() && !isDestroyed()) {
+                    try {
+                        activeWv.evaluateJavascript(script, null);
+                    } catch (Exception ignored) {}
+                }
+            });
+        } catch (Exception ignored) {}
     }
 
     private static int chatNotifyId(String chatId) {

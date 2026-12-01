@@ -34,6 +34,7 @@ import {
   runScheduledModJobs
 } from './plugin-host.js';
 import { CONSOLE_HTML } from './console-html.js';
+import { SERVER_VERSION } from './version.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
 
@@ -43,11 +44,230 @@ const authFailureBuckets = new Map();
 const DEFAULT_MAX_FANOUT_TARGETS = 100;
 const HARD_MAX_FANOUT_TARGETS = 200;
 const MAX_FANOUT_BODY_BYTES = 64 * 1024;
+const MAX_RELEASE_MANIFEST_BYTES = 64 * 1024;
+const RELEASE_MANIFEST_SCHEMA = 'cfw-release-manifest/v1';
+const RELEASE_SIGN_DOMAIN = 'cfw-release-v1\n';
+const RELEASE_MIRROR_NS = 'release-mirror';
+const EXTERNAL_VERSION_RE = /^\d+\.\d\d$/;
+
+const memReleaseMirror = new WeakMap(); // env -> { manifest: object|null, mirrorUpdatedAt: number|null }
 
 function maxFanoutFor(env) {
   const raw = Number(env && env.CFW_MAX_FANOUT);
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_MAX_FANOUT_TARGETS;
   return Math.max(10, Math.min(HARD_MAX_FANOUT_TARGETS, Math.floor(raw)));
+}
+
+function detectServerRuntime(env) {
+  if (env && (env.NODE_PLATFORM === 'linux-node' || env.__LINUX_BLOB_STORE || env.NODE_MUX_SUPPORTED === '1')) {
+    return 'linux-node';
+  }
+  return 'cloudflare-workers';
+}
+
+function canonicalizeManifestValue(val) {
+  if (val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map(canonicalizeManifestValue);
+  const out = {};
+  const keys = Object.keys(val).sort();
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (val[k] !== undefined) out[k] = canonicalizeManifestValue(val[k]);
+  }
+  return out;
+}
+
+function parseVersionPartsForManifest(input) {
+  const raw = String(input == null ? '' : input).trim().replace(/^v/i, '').replace(/-(?:debug|beta|rc\d*).*$/i, '');
+  if (!raw) return null;
+  let m = /^(\d+)\.(\d)(\d)$/.exec(raw);
+  if (m) return { gen: Number(m[1]), feature: Number(m[2]), patch: Number(m[3]) };
+  m = /^(\d+)\.(\d)(\d)(\d+)$/.exec(raw);
+  if (m) return { gen: Number(m[1]), feature: Number(m[2]), patch: Number(m[3]) };
+  m = /^(\d+)\.(\d)(\d)\.(\d+)$/.exec(raw);
+  if (m) return { gen: Number(m[1]), feature: Number(m[2]), patch: Number(m[3]) };
+  m = /^(\d+)\.(\d+)\.(\d+)$/.exec(raw);
+  if (m) {
+    const gen = Number(m[1]);
+    const feature = Math.min(9, Number(m[2]));
+    const rawP = Number(m[3]);
+    const patch = rawP >= 100 ? Math.min(9, Math.floor((rawP % 100) / 10)) : Math.min(9, rawP);
+    return { gen, feature, patch };
+  }
+  return null;
+}
+
+function formatExternalVersionForManifest(v) {
+  const p = parseVersionPartsForManifest(v);
+  if (!p) return '0.00';
+  return `${p.gen}.${p.feature}${p.patch}`;
+}
+
+function formatSemverForManifest(v) {
+  const p = parseVersionPartsForManifest(v);
+  if (!p) return '0.0.0';
+  return `${p.gen}.${p.feature}.${p.patch}`;
+}
+
+function canonicalReleaseManifestBytes(manifest) {
+  const body = {
+    schema: manifest.schema || RELEASE_MANIFEST_SCHEMA,
+    version: formatExternalVersionForManifest(manifest.version),
+    semver: manifest.semver || formatSemverForManifest(manifest.version),
+    protocol: Number(manifest.protocol) || 1,
+    minClientVersion: manifest.minClientVersion ? formatExternalVersionForManifest(manifest.minClientVersion) : '0.10',
+    channel: String(manifest.channel || 'stable'),
+    publishedAt: String(manifest.publishedAt || ''),
+    notes: manifest.notes || { 'zh-CN': '', en: '' },
+    assets: manifest.assets || {}
+  };
+  return new TextEncoder().encode(RELEASE_SIGN_DOMAIN + JSON.stringify(canonicalizeManifestValue(body)));
+}
+
+function decodeBase64Bytes(b64) {
+  const clean = String(b64 || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+  if (!clean || !/^[A-Za-z0-9+/=]+$/.test(clean)) return null;
+  const pad = clean.length % 4 === 0 ? clean : clean + '='.repeat(4 - (clean.length % 4));
+  try {
+    const bin = atob(pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyReleaseManifest(manifest) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return { verified: false, reason: 'invalid_manifest' };
+  }
+  if (manifest.schema !== RELEASE_MANIFEST_SCHEMA) {
+    return { verified: false, reason: 'invalid_schema' };
+  }
+  if (typeof manifest.version !== 'string' || !EXTERNAL_VERSION_RE.test(manifest.version)) {
+    return { verified: false, reason: 'invalid_external_version' };
+  }
+  if (typeof manifest.signature !== 'string' || !manifest.signature.trim()) {
+    return { verified: false, reason: 'missing_signature' };
+  }
+  const sigBytes = decodeBase64Bytes(manifest.signature);
+  if (!sigBytes || sigBytes.length !== 64) {
+    return { verified: false, reason: 'invalid_signature_length' };
+  }
+  const pubX = String(SERVER_VERSION.releasePublicKeyX || '').trim();
+  const pubSpkiB64 = String(SERVER_VERSION.releasePublicKeySpkiB64 || '').trim();
+  if (!pubX && !pubSpkiB64) {
+    return { verified: false, reason: 'missing_public_key' };
+  }
+  let cryptoKey = null;
+  if (pubX) {
+    try {
+      cryptoKey = await crypto.subtle.importKey(
+        'jwk',
+        { kty: 'OKP', crv: 'Ed25519', x: pubX, ext: true },
+        { name: 'Ed25519' },
+        false,
+        ['verify']
+      );
+    } catch {
+      cryptoKey = null;
+    }
+  }
+  if (!cryptoKey && pubSpkiB64) {
+    const spkiBytes = decodeBase64Bytes(pubSpkiB64);
+    if (spkiBytes) {
+      try {
+        cryptoKey = await crypto.subtle.importKey(
+          'spki',
+          spkiBytes,
+          { name: 'Ed25519' },
+          false,
+          ['verify']
+        );
+      } catch {
+        cryptoKey = null;
+      }
+    }
+  }
+  if (!cryptoKey) {
+    return { verified: false, reason: 'ed25519_unsupported' };
+  }
+  try {
+    const payloadBytes = canonicalReleaseManifestBytes(manifest);
+    const ok = await crypto.subtle.verify('Ed25519', cryptoKey, sigBytes, payloadBytes);
+    return ok
+      ? { verified: true, reason: 'ok', keyId: String(manifest.keyId || SERVER_VERSION.releaseKeyId || '') }
+      : { verified: false, reason: 'signature_mismatch' };
+  } catch {
+    return { verified: false, reason: 'verify_failed' };
+  }
+}
+
+function normalizeReleaseMirrorRecord(raw) {
+  if (!raw || typeof raw !== 'object') return { manifest: null, mirrorUpdatedAt: null };
+  const m = raw.manifest && typeof raw.manifest === 'object' && !Array.isArray(raw.manifest)
+    && raw.manifest.schema === RELEASE_MANIFEST_SCHEMA
+    && typeof raw.manifest.version === 'string'
+    && EXTERNAL_VERSION_RE.test(raw.manifest.version)
+    ? raw.manifest
+    : null;
+  const updatedAt = m && Number.isFinite(Number(raw.mirrorUpdatedAt)) ? Number(raw.mirrorUpdatedAt) : null;
+  return { manifest: m, mirrorUpdatedAt: updatedAt };
+}
+
+async function loadReleaseMirrorState(env) {
+  const hasEnvObj = !!(env && typeof env === 'object');
+  if (hasEnvObj && env.ADMIN && typeof env.ADMIN.get === 'function' && typeof env.ADMIN.idFromName === 'function') {
+    try {
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const res = await admin.fetch(new Request(`https://internal/admin/plugin/state?ns=${RELEASE_MIRROR_NS}`, {
+        method: 'GET',
+        headers: internalHeaders(env)
+      }));
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok) {
+        const normalized = normalizeReleaseMirrorRecord(data.state);
+        memReleaseMirror.set(env, normalized);
+        return normalized;
+      }
+    } catch { /* fallback to memReleaseMirror */ }
+  }
+  const cached = hasEnvObj ? memReleaseMirror.get(env) : null;
+  return normalizeReleaseMirrorRecord(cached);
+}
+
+async function saveReleaseMirrorState(env, record) {
+  const normalized = normalizeReleaseMirrorRecord(record);
+  const hasEnvObj = !!(env && typeof env === 'object');
+  if (hasEnvObj) {
+    memReleaseMirror.set(env, normalized);
+    if (env.ADMIN && typeof env.ADMIN.get === 'function' && typeof env.ADMIN.idFromName === 'function') {
+      const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
+      const res = await admin.fetch(new Request('https://internal/admin/plugin/state', {
+        method: 'POST',
+        headers: internalHeaders(env),
+        body: JSON.stringify({ ns: RELEASE_MIRROR_NS, state: normalized })
+      }));
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error((errData && errData.error) || `admin storage HTTP ${res.status}`);
+      }
+    }
+  }
+  return normalized;
+}
+
+function buildHealthLatestRelease(manifest) {
+  if (!manifest || typeof manifest !== 'object') return null;
+  return {
+    version: manifest.version,
+    protocol: Number(manifest.protocol) || SERVER_VERSION.protocol,
+    minClientVersion: manifest.minClientVersion || SERVER_VERSION.minClientVersion,
+    publishedAt: manifest.publishedAt || null,
+    keyId: manifest.keyId || SERVER_VERSION.releaseKeyId,
+    verified: true
+  };
 }
 
 /**
@@ -1375,8 +1595,8 @@ function json(obj, status = 200) {
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization',
+      'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
+      'access-control-allow-headers': 'content-type,authorization,x-admin-token',
       'access-control-expose-headers': 'retry-after'
     }
   });
@@ -1987,7 +2207,7 @@ export default {
       status: 204,
       headers: {
         'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'GET,POST,OPTIONS',
+        'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
         'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-admin-confirm,x-peer-from,x-cluster-token,x-federation-token,x-cfw-region,x-cfw-invite-code,x-cfw-email-ticket,x-group-token',
         'access-control-expose-headers': 'retry-after,x-cfw-cluster-path'
       }
@@ -2040,6 +2260,10 @@ export default {
     // 节点能力自报：声明角色（center/worker）、外挂块、三级 Mod 清单、多核拓扑与服务器集群摘要（向后兼容老客户端）。
     if (path === '/health' && request.method === 'GET') {
       const caps = nodeCapabilities(env);
+      caps.serverVersion = SERVER_VERSION.external;
+      caps.protocolVersion = SERVER_VERSION.protocol;
+      caps.minClientVersion = SERVER_VERSION.minClientVersion;
+      caps.releaseChannel = SERVER_VERSION.channel;
       caps.capabilities = {
         ...(caps.capabilities && typeof caps.capabilities === 'object' ? caps.capabilities : {}),
         muxWs: Boolean(env && env.NODE_MUX_SUPPORTED === '1'),
@@ -2047,11 +2271,13 @@ export default {
         fanout: true,
         maxFanoutTargets: maxFanoutFor(env)
       };
-      const [topoSummary, pluginManifest, clusterSummary] = await Promise.all([
+      const [topoSummary, pluginManifest, clusterSummary, releaseMirror] = await Promise.all([
         getHealthTopologySummary(env).catch(() => null),
         getPublicPluginsManifest(env).catch(() => null),
-        hasModule(env, 'federation') ? getHealthClusterSummary(env).catch(() => null) : Promise.resolve(null)
+        hasModule(env, 'federation') ? getHealthClusterSummary(env).catch(() => null) : Promise.resolve(null),
+        loadReleaseMirrorState(env).catch(() => ({ manifest: null, mirrorUpdatedAt: null }))
       ]);
+      caps.latestRelease = buildHealthLatestRelease(releaseMirror && releaseMirror.manifest);
       if (topoSummary) {
         caps.topology = topoSummary;
         if (Number(topoSummary.effectiveCores) > Number(caps.cores || 1)) {
@@ -2072,6 +2298,25 @@ export default {
         caps.modules = [...new Set([...(caps.modules || []), ...(pluginManifest.enabledIds || [])])];
       }
       return json(caps, 200);
+    }
+
+    // 公开版本与签名发布清单镜像端点（仅暴露 3 位外部版本号，供客户端双源更新检查使用）。
+    if (path === '/version' && request.method === 'GET') {
+      const caps = nodeCapabilities(env);
+      const releaseMirror = await loadReleaseMirrorState(env).catch(() => ({ manifest: null, mirrorUpdatedAt: null }));
+      return json({
+        ok: true,
+        version: SERVER_VERSION.external,
+        semver: SERVER_VERSION.semver,
+        protocol: SERVER_VERSION.protocol,
+        minClientVersion: SERVER_VERSION.minClientVersion,
+        channel: SERVER_VERSION.channel,
+        repo: SERVER_VERSION.repo,
+        nodeId: caps.nodeId,
+        runtime: detectServerRuntime(env),
+        releaseManifest: releaseMirror && releaseMirror.manifest ? releaseMirror.manifest : null,
+        mirrorUpdatedAt: releaseMirror && releaseMirror.mirrorUpdatedAt ? releaseMirror.mirrorUpdatedAt : null
+      }, 200);
     }
 
     // 统一双底座三级 Mod 与功能插件入口（/plugins/* 业务件 + /admin/plugins* + /admin/mods* 中心热装卸台）
@@ -2104,6 +2349,54 @@ export default {
     // 外挂块隔离守卫：纯运作器（CFW_ROLE=worker，未挂 center 块）彻底关闭 /admin/*，返回 404。
     if (path.startsWith('/admin/') && !hasModule(env, 'center')) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+
+    // 签名发布清单镜像管理面（仅 center 节点开放；强制 Ed25519 验签，拒绝篡改/未签名清单）
+    if (path === '/admin/release-manifest' && request.method === 'POST') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_RELEASE_MANIFEST_BYTES) {
+        await recordAdminAudit(env, request, { action: 'release_manifest.write', status: 413, ok: false });
+        return json({ ok: false, error: 'manifest_too_large', maxBytes: MAX_RELEASE_MANIFEST_BYTES }, 413);
+      }
+      let manifest = null;
+      try { manifest = JSON.parse(raw); } catch {
+        await recordAdminAudit(env, request, { action: 'release_manifest.write', status: 400, ok: false });
+        return json({ ok: false, error: 'invalid_json' }, 400);
+      }
+      const verification = await verifyReleaseManifest(manifest);
+      if (!verification.verified) {
+        await recordAdminAudit(env, request, { action: 'release_manifest.write', status: 400, ok: false });
+        return json({ ok: false, error: 'invalid_manifest_signature', reason: verification.reason }, 400);
+      }
+      const mirrorUpdatedAt = Date.now();
+      try {
+        await saveReleaseMirrorState(env, { manifest, mirrorUpdatedAt });
+      } catch (err) {
+        await recordAdminAudit(env, request, { action: 'release_manifest.write', status: 500, ok: false });
+        return json({ ok: false, error: 'manifest_persist_failed', detail: String((err && err.message) || err) }, 500);
+      }
+      await recordAdminAudit(env, request, { action: 'release_manifest.write', status: 200, ok: true });
+      return json({
+        ok: true,
+        version: manifest.version,
+        keyId: verification.keyId || manifest.keyId || SERVER_VERSION.releaseKeyId,
+        mirrorUpdatedAt
+      }, 200);
+    }
+
+    if (path === '/admin/release-manifest' && request.method === 'DELETE') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      try {
+        await saveReleaseMirrorState(env, { manifest: null, mirrorUpdatedAt: null });
+      } catch (err) {
+        await recordAdminAudit(env, request, { action: 'release_manifest.clear', status: 500, ok: false });
+        return json({ ok: false, error: 'manifest_clear_failed', detail: String((err && err.message) || err) }, 500);
+      }
+      await recordAdminAudit(env, request, { action: 'release_manifest.clear', status: 200, ok: true });
+      return json({ ok: true, cleared: true }, 200);
     }
 
     // 多核服务器可调图拓扑管理面（仅 center 节点开放）

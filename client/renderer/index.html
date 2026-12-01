@@ -37,6 +37,13 @@
 </header>
 <!-- 顶栏账户分组菜单（由 CFWUiSchema.ACCOUNT_MENU_GROUPS 声明式驱动） -->
 <div id="chromeAcctMenu" class="acct-menu hidden" role="menu" aria-label="账户与工作区菜单"></div>
+<!-- 服务端最低版本 / 协议兼容性提示横幅（默认隐藏，仅连服 /health 报告不兼容时显示） -->
+<div id="versionCompatBanner" class="version-compat-banner hidden" role="alert" aria-live="polite">
+  <span class="vcb-icon" aria-hidden="true">⚠</span>
+  <span id="versionCompatText" class="vcb-text"></span>
+  <button type="button" class="btn-mini acc vcb-btn" id="versionCompatActionBtn" onclick="openAboutSettings()" data-i18n="update.checkBtn">检查更新</button>
+  <button type="button" class="vcb-close" onclick="dismissVersionCompatBanner()" title="关闭" data-i18n-title="common.close" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
+</div>
 <!-- ===== SVG 资产：图标 / Logo / 吉祥物「泡泡鲸」 ===== -->
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></symbol>
@@ -564,6 +571,7 @@
         <div class="set-tab" data-t="srv" onclick="setTab('srv')" data-i18n="settings.server">服务器与插件</div>
         <div class="set-tab" data-t="id" onclick="setTab('id')" data-i18n="settings.account">账号与身份</div>
         <div class="set-tab" data-t="data" onclick="setTab('data')" data-i18n="settings.security">隐私与安全</div>
+        <div class="set-tab" data-t="about" onclick="setTab('about')" data-i18n="settings.about">关于与版本</div>
       </div>
       <div class="set-body">
         <div class="set-pane" id="sp-look">
@@ -703,6 +711,45 @@
           <label style="margin-top:18px" data-i18n="settings.clearCache">清理本地缓存</label>
           <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案与个人空间加密存放于本机，不上传。</div>
           <button class="btn-mini" id="clearBtn" style="margin-top:10px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg><span data-i18n="settings.clearCache">清理本地缓存</span></button>
+        </div>
+        <div class="set-pane hidden" id="sp-about">
+          <div class="about-update-card" id="aboutUpdateCard">
+            <div class="about-card-head">
+              <div class="about-card-brand">
+                <div class="about-card-logo" aria-hidden="true"><svg class="ic"><use href="#i-logo"/></svg></div>
+                <div>
+                  <div class="about-card-title" data-i18n="update.title">关于与更新</div>
+                  <div class="about-card-sub">chat <em>for</em> world · Desktop</div>
+                </div>
+              </div>
+              <span class="about-ver-pill" id="aboutVerPill">v0.20</span>
+            </div>
+            <div class="about-meta-grid">
+              <div class="about-meta-item">
+                <span class="about-meta-label" data-i18n="update.current">当前版本</span>
+                <code class="about-meta-val" id="aboutVerValue">v0.20</code>
+              </div>
+              <div class="about-meta-item">
+                <span class="about-meta-label" data-i18n="update.protocol">协议版本</span>
+                <code class="about-meta-val" id="aboutProtoValue">v2</code>
+              </div>
+              <div class="about-meta-item">
+                <span class="about-meta-label" id="aboutChannelLabel">通道</span>
+                <code class="about-meta-val" id="aboutChannelValue">stable</code>
+              </div>
+            </div>
+            <div class="about-privacy-hint">
+              <svg class="ic"><use href="#i-shield"/></svg>
+              <span data-i18n="update.privacyHint">隐私保护：纯本地模式下绝不自动联网检查，仅在手动点击或连服时查询。</span>
+            </div>
+            <div class="about-action-row">
+              <button type="button" class="btn-primary about-check-btn" id="btnCheckUpdates" onclick="checkDesktopUpdates()">
+                <svg class="ic"><use href="#i-refresh"/></svg>
+                <span data-i18n="update.checkBtn">检查更新</span>
+              </button>
+            </div>
+            <div id="updateResultBox" class="update-result-box hidden" aria-live="polite"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -966,6 +1013,8 @@
 <script src="js/qr-svg.js"></script>
 <script src="js/i18n.js"></script>
 <script src="js/markdown-lite.js"></script>
+<script src="js/version.js"></script>
+<script src="js/updater.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

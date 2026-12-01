@@ -16,8 +16,8 @@ android {
         applicationId 'com.chatforworld.mobile'
         minSdk 26
         targetSdk 34
-        versionCode 180
-        versionName '0.1.180'
+        versionCode 2000
+        versionName '0.20'
     }
 
     signingConfigs {

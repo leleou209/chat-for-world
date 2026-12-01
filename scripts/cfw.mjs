@@ -3,13 +3,16 @@
 // Requires Node 22+ only (zero npm install needed at repo root).
 // Cross-platform: Windows PowerShell + Linux/macOS bash.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
@@ -27,10 +30,11 @@ const E2E_SUITES = [
   'test-trust-wall.mjs',
   'test-mux-transport.mjs',
   'test-symmetric-protocol.mjs',
-  'test-dev-scaffold-and-ux.mjs'
+  'test-dev-scaffold-and-ux.mjs',
+  'test-version-and-updater.mjs'
 ];
 
-const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs']);
+const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 
@@ -307,14 +311,21 @@ async function cmdDoctor() {
       : { status: 'WARN', detail: 'missing (copy server/wrangler.toml.example)' };
   });
 
-  // 8. sync-shared-clients --check
+  // 8. sync-version --check
+  await record('sync-version', () => {
+    const r = runNodeScript('scripts/sync-version.mjs', ['--check']);
+    if (r.status === 0) return { status: 'OK', detail: (r.stdout || '').trim() || 'in sync' };
+    return { status: 'FAIL', detail: 'drifted — run `npm run sync`' };
+  });
+
+  // 9. sync-shared-clients --check
   await record('sync-shared-clients', () => {
     const r = runNodeScript('scripts/sync-shared-clients.mjs', ['--check']);
     if (r.status === 0) return { status: 'OK', detail: (r.stdout || '').trim() || 'in sync' };
     return { status: 'FAIL', detail: 'drifted — run `npm run sync`' };
   });
 
-  // 9. sync-console-html --check
+  // 10. sync-console-html --check
   await record('sync-console-html', () => {
     const r = runNodeScript('scripts/sync-console-html.mjs', ['--check']);
     if (r.status === 0) return { status: 'OK', detail: (r.stdout || '').trim() || 'in sync' };
@@ -341,6 +352,7 @@ function cmdSync(args) {
   const started = nowMs();
 
   const tasks = [
+    { name: 'sync-version', script: 'scripts/sync-version.mjs' },
     { name: 'sync-shared-clients', script: 'scripts/sync-shared-clients.mjs' },
     { name: 'sync-console-html', script: 'scripts/sync-console-html.mjs' }
   ];
@@ -504,6 +516,7 @@ function cmdCheck(args) {
   runStep('syntax (node --check)', checkSyntax);
   runStep('zero node:* in server/src/**', checkZeroNodeImports);
   runStep('zero storage in web-app-html.js', checkWebAppZeroStorage);
+  runScriptStep('sync-version --check', 'scripts/sync-version.mjs', ['--check']);
   runScriptStep('sync-shared-clients --check', 'scripts/sync-shared-clients.mjs', ['--check']);
   runScriptStep('sync-console-html --check', 'scripts/sync-console-html.mjs', ['--check']);
   runScriptStep('check-terminology', 'scripts/check-terminology.mjs');
@@ -929,17 +942,19 @@ function deployCf() {
     return 1;
   }
 
-  const localWranglerJs = path.join(ROOT, 'server', 'node_modules', 'wrangler', 'bin', 'wrangler.js');
   const deployArgs = ['deploy', '--config', 'server/wrangler.toml', '--env', 'production'];
-  const env = { ...process.env };
+  const env = {
+    ...process.env,
+    WRANGLER_SEND_METRICS: 'false',
+    WRANGLER_SEND_ERROR_REPORTS: 'false',
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, '--dns-result-order=ipv4first'].filter(Boolean).join(' ')
+  };
   if (process.env.CLOUDFLARE_ACCOUNT_ID) {
     env.CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
   }
 
   console.log('[cfw deploy cf] Deploying Cloudflare Worker (production)...');
-  const res = fs.existsSync(localWranglerJs)
-    ? spawnCommand(process.execPath, [localWranglerJs, ...deployArgs], { cwd: ROOT, stdio: 'inherit', env })
-    : spawnCommand('npx', ['wrangler', ...deployArgs], { cwd: ROOT, stdio: 'inherit', env, useShell: IS_WIN });
+  const res = spawnCommand('npx', ['wrangler', ...deployArgs], { cwd: ROOT, stdio: 'inherit', env, useShell: IS_WIN });
 
   return res.status === 0 ? 0 : (res.status || 1);
 }
@@ -1045,6 +1060,252 @@ function cmdDeploy(args) {
   return 0;
 }
 
+// ── Version & Signed Release Manifest Engine ────────────────────────────────
+
+function readVersionJson() {
+  const filePath = path.join(ROOT, 'version.json');
+  if (!fs.existsSync(filePath)) {
+    throw new Error('Missing version.json at repo root');
+  }
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
+
+function formatVersionView(raw) {
+  const gen = Number(raw.gen) || 0;
+  const feature = Number(raw.feature) || 0;
+  const patch = Number(raw.patch) || 0;
+  const internal = Number(raw.internal) || 0;
+  const external = `${gen}.${feature}${patch}`;
+  const internalVersion = internal <= 9 ? `${gen}.${feature}${patch}${internal}` : `${gen}.${feature}${patch}.${internal}`;
+  const semver = `${gen}.${feature}.${patch}`;
+  const versionCode = gen * 10000 + feature * 1000 + patch * 100 + internal;
+  return { ...raw, gen, feature, patch, internal, external, internalVersion, semver, versionCode };
+}
+
+function cmdVersion(args) {
+  const sub = args[0];
+  const raw = readVersionJson();
+  const cur = formatVersionView(raw);
+
+  if (!sub || sub === 'show' || sub === 'info') {
+    console.log('\n[cfw version] Single Source of Truth (version.json)\n');
+    printTable(
+      ['FIELD', 'VALUE', 'MEANING'],
+      [
+        ['external', `v${cur.external}`, 'Public 3-digit version (4th internal digit hidden)'],
+        ['internal', cur.internalVersion, 'Internal 4-digit version (0.000 scheme, digit 4 = issue iteration)'],
+        ['semver', cur.semver, 'npm / electron-builder SemVer mapping'],
+        ['versionCode', String(cur.versionCode), 'Android monotonic integer versionCode'],
+        ['protocol', String(cur.protocol), 'Wire protocol version'],
+        ['minClientVersion', `v${cur.minClientVersion}`, 'Minimum compatible client external version'],
+        ['channel', cur.channel, 'Release channel'],
+        ['releaseKeyId', cur.releaseKeyId || '-', 'Ed25519 signing key ID']
+      ]
+    );
+    return 0;
+  }
+
+  if (sub === 'bump') {
+    const dryRun = args.includes('--dry-run');
+    const level = args.slice(1).find(a => !a.startsWith('--'));
+    if (!['gen', 'feature', 'patch', 'internal'].includes(level)) {
+      console.error('Usage: node scripts/cfw.mjs version bump <gen|feature|patch|internal> [--dry-run]');
+      console.error('  gen      : Digit 1 (+1), resets feature/patch/internal to 0 (全换代升级)');
+      console.error('  feature  : Digit 2 (+1), resets patch/internal to 0 (版本级完善更新)');
+      console.error('  patch    : Digit 3 (+1), resets internal to 0 (已发布小更新)');
+      console.error('  internal : Digit 4 (+1), external version UNCHANGED (内部问题处理迭代)');
+      return 1;
+    }
+
+    const next = { ...raw };
+    if (level === 'gen') {
+      next.gen = cur.gen + 1;
+      next.feature = 0;
+      next.patch = 0;
+      next.internal = 0;
+    } else if (level === 'feature') {
+      if (cur.feature >= 9) {
+        console.error('[cfw version bump] feature is already 9; bump `gen` for generational upgrade.');
+        return 1;
+      }
+      next.feature = cur.feature + 1;
+      next.patch = 0;
+      next.internal = 0;
+    } else if (level === 'patch') {
+      if (cur.patch >= 9) {
+        console.error('[cfw version bump] patch is already 9; bump `feature` for version-level update.');
+        return 1;
+      }
+      next.patch = cur.patch + 1;
+      next.internal = 0;
+    } else if (level === 'internal') {
+      if (cur.internal >= 99) {
+        console.error('[cfw version bump] internal iteration reached 99; bump `patch` instead.');
+        return 1;
+      }
+      next.internal = cur.internal + 1;
+    }
+
+    const nv = formatVersionView(next);
+    console.log(`[cfw version bump ${level}${dryRun ? ' --dry-run' : ''}]`);
+    console.log(`  external    : v${cur.external} -> v${nv.external}${level === 'internal' ? ' (unchanged externally)' : ''}`);
+    console.log(`  internal    : ${cur.internalVersion} -> ${nv.internalVersion}`);
+    console.log(`  semver      : ${cur.semver} -> ${nv.semver}`);
+    console.log(`  versionCode : ${cur.versionCode} -> ${nv.versionCode}`);
+
+    if (dryRun) {
+      console.log('\n(dry-run: no files modified)');
+      return 0;
+    }
+
+    fs.writeFileSync(path.join(ROOT, 'version.json'), JSON.stringify(next, null, 2) + '\n', 'utf8');
+    return cmdSync([]);
+  }
+
+  console.error(`Unknown version subcommand: ${sub}`);
+  console.error('Usage: node scripts/cfw.mjs version [show|bump <gen|feature|patch|internal>]');
+  return 1;
+}
+
+function getFlagValue(args, flagName, fallback = '') {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === flagName && i + 1 < args.length) return args[i + 1];
+    if (a.startsWith(flagName + '=')) return a.slice(flagName.length + 1);
+  }
+  return fallback;
+}
+
+function sha256File(absPath) {
+  const hash = crypto.createHash('sha256');
+  const buf = fs.readFileSync(absPath);
+  hash.update(buf);
+  return { sha256: hash.digest('hex'), size: buf.length };
+}
+
+function pickFirstExisting(candidates) {
+  for (const rel of candidates) {
+    const abs = path.isAbsolute(rel) ? rel : path.join(ROOT, rel);
+    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) return abs;
+  }
+  return '';
+}
+
+async function cmdRelease(args) {
+  const dryRun = args.includes('--dry-run');
+  const v = formatVersionView(readVersionJson());
+  const defaultKeyPath = path.join(os.homedir(), '.cfw', 'release-signing-key.json');
+  const keyPath = getFlagValue(args, '--key', defaultKeyPath);
+  const notesZh = getFlagValue(args, '--notes', `chat for world v${v.external} 正式更新`);
+  const notesEn = getFlagValue(args, '--notes-en', `chat for world v${v.external} release`);
+  const outDir = path.resolve(ROOT, getFlagValue(args, '--out', 'dist/release'));
+  const baseDownloadUrl = getFlagValue(
+    args,
+    '--base-url',
+    `https://github.com/${v.repo}/releases/download/v${v.external}`
+  ).replace(/\/+$/, '');
+
+  if (!fs.existsSync(keyPath)) {
+    console.error(`[cfw release] Signing key not found: ${keyPath}`);
+    console.error('Generate an offline Ed25519 key outside git at ~/.cfw/release-signing-key.json first.');
+    return 1;
+  }
+
+  const keyRec = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+  if (!keyRec.privateKeyJwk && !keyRec.privateKeyPkcs8B64) {
+    console.error(`[cfw release] Invalid signing key file (missing private key): ${keyPath}`);
+    return 1;
+  }
+  if (v.releasePublicKeyX && keyRec.publicKeyX && v.releasePublicKeyX !== keyRec.publicKeyX) {
+    console.error('[cfw release] Public key mismatch between signing key and version.json!');
+    return 1;
+  }
+
+  // Discover built artifacts (explicit flags take priority)
+  const discovered = {
+    'android-apk': getFlagValue(args, '--apk') || pickFirstExisting([
+      'android/app/build/outputs/apk/release/app-release.apk',
+      'android/app/build/outputs/apk/debug/app-debug.apk'
+    ]),
+    'win-setup': getFlagValue(args, '--win-setup') || pickFirstExisting([
+      `client/dist/chat-for-world-setup-${v.semver}.exe`
+    ]),
+    'win-portable': getFlagValue(args, '--win-portable') || pickFirstExisting([
+      `client/dist/chat-for-world-portable-${v.semver}.exe`,
+      `client/dist/chat-for-world-${v.semver}-win.zip`
+    ]),
+    'linux-appimage': getFlagValue(args, '--linux-appimage') || pickFirstExisting([
+      `client/dist/chat-for-world-linux-${v.semver}.AppImage`
+    ])
+  };
+
+  const assets = {};
+  for (const [key, absPath] of Object.entries(discovered)) {
+    if (!absPath || !fs.existsSync(absPath)) continue;
+    const { sha256, size } = sha256File(absPath);
+    const fileName = path.basename(absPath);
+    assets[key] = {
+      fileName,
+      size,
+      sha256,
+      url: `${baseDownloadUrl}/${fileName}`
+    };
+  }
+
+  const CFWUpdater = require(path.join(ROOT, 'shared', 'updater.js'));
+  const manifest = {
+    schema: CFWUpdater.MANIFEST_SCHEMA,
+    version: v.external,
+    semver: v.semver,
+    protocol: v.protocol,
+    minClientVersion: v.minClientVersion,
+    channel: v.channel,
+    publishedAt: new Date().toISOString(),
+    notes: {
+      'zh-CN': notesZh,
+      en: notesEn
+    },
+    assets,
+    keyId: keyRec.keyId || v.releaseKeyId || 'cfw-release-v1',
+    signature: ''
+  };
+
+  const payloadBytes = CFWUpdater.canonicalManifestBytes(manifest);
+  const privKey = keyRec.privateKeyJwk
+    ? crypto.createPrivateKey({ key: keyRec.privateKeyJwk, format: 'jwk' })
+    : crypto.createPrivateKey({ key: Buffer.from(keyRec.privateKeyPkcs8B64, 'base64'), format: 'der', type: 'pkcs8' });
+  const sigBuf = crypto.sign(null, Buffer.from(payloadBytes), privKey);
+  manifest.signature = sigBuf.toString('base64');
+
+  // Self-verify right away using shared/updater.js
+  const verifyRes = await CFWUpdater.verifyManifestSignature(manifest, {
+    publicKeyX: v.releasePublicKeyX || keyRec.publicKeyX,
+    publicKeySpkiB64: v.releasePublicKeySpkiB64 || keyRec.publicKeySpkiB64
+  });
+  if (!verifyRes.verified) {
+    console.error(`[cfw release] FATAL: Self-verification failed (${verifyRes.reason})`);
+    return 1;
+  }
+
+  console.log(`\n[cfw release${dryRun ? ' --dry-run' : ''}] Signed v${v.external} (internal ${v.internalVersion} hidden from manifest)`);
+  console.log(`  Ed25519 self-verify : PASS (keyId=${manifest.keyId})`);
+  console.log(`  Assets hashed       : ${Object.keys(assets).length} (${Object.keys(assets).join(', ') || 'none'})`);
+
+  if (!dryRun) {
+    fs.mkdirSync(outDir, { recursive: true });
+    const outFile = path.join(outDir, 'release-manifest.json');
+    fs.writeFileSync(outFile, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    console.log(`  Manifest written    : ${relPath(outFile)}`);
+    console.log(`\nNext steps:`);
+    console.log(`  1. git tag v${v.external} && git push origin v${v.external}`);
+    console.log(`  2. Upload release-manifest.json + built artifacts to GitHub Release v${v.external}`);
+    console.log(`  3. Optionally mirror manifest to server via POST /admin/release-manifest`);
+  } else {
+    console.log('\n(dry-run: manifest not written)');
+  }
+  return 0;
+}
+
 // ── Main Dispatch ────────────────────────────────────────────────────────────
 
 async function main() {
@@ -1059,6 +1320,8 @@ async function main() {
     case 'new': return cmdNew(rest);
     case 'build': return cmdBuild(rest);
     case 'deploy': return cmdDeploy(rest);
+    case 'version': return cmdVersion(rest);
+    case 'release': return await cmdRelease(rest);
     default:
       console.error(`[cfw] Unknown command: ${cmd}\n`);
       cmdHelp();

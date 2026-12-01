@@ -41,5 +41,20 @@ contextBridge.exposeInMainWorld('cfw', {
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:toggle-maximize'),
     close: () => ipcRenderer.send('window:close')
+  },
+  updater: {
+    getVersion: () => ipcRenderer.invoke('updater:get-version'),
+    fetchJson: (url) => ipcRenderer.invoke('updater:fetch-json', url),
+    downloadAndVerify: (payload) => ipcRenderer.invoke('updater:download-and-verify', payload),
+    openInstaller: (filePath) => ipcRenderer.invoke('updater:open-installer', filePath),
+    openExternalUrl: (url) => ipcRenderer.invoke('updater:open-external', url),
+    onProgress: (cb) => {
+      if (typeof cb !== 'function') return () => {};
+      const handler = (_event, data) => {
+        try { cb(data); } catch (_) {}
+      };
+      ipcRenderer.on('cfw:update-progress', handler);
+      return () => ipcRenderer.removeListener('cfw:update-progress', handler);
+    }
   }
 });

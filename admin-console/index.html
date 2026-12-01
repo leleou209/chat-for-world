@@ -477,6 +477,25 @@
   }
   .gov-subhead h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--ink); }
 
+  /* ── Version & Release Mirror Card ───────────────────── */
+  .cmd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; margin-top: 12px; }
+  .cmd-box {
+    border: 1px solid var(--line); border-radius: 11px; padding: 9px 12px; background: var(--subtle);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .cmd-box-text { min-width: 0; flex: 1; }
+  .cmd-box-label { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 3px; }
+  .cmd-box code {
+    display: block; font-size: 11.5px; padding: 4px 7px; border-radius: 7px;
+    background: #eef2f6; color: var(--ink); overflow-x: auto; white-space: nowrap;
+  }
+  .manifest-upload-box {
+    display: none; margin-top: 12px; padding: 12px 14px;
+    border-radius: 12px; border: 1.5px dashed #7dd3fc; background: #f8fcff;
+    flex-direction: column; gap: 8px;
+  }
+  .manifest-upload-box.open { display: flex; }
+
   /* ── Toast ────────────────────────────────────────────── */
   .toast {
     position: fixed; bottom: 22px; right: 22px; max-width: 420px;
@@ -494,6 +513,7 @@
 <header class="top">
   <div class="top-left">
     <span class="brand">🐳 chat for world · 统一中心管理台</span>
+    <span class="pill indigo mono" id="hdrVersionBadge" style="display:none">v— · Protocol v—</span>
     <span class="pill muted" id="connBadge">检测节点中...</span>
   </div>
   <div class="conn">
@@ -597,6 +617,81 @@
             <thead><tr><th>时间</th><th>动作</th><th>目标台</th><th>状态</th></tr></thead>
             <tbody id="auditBody"><tr><td colspan="4" class="muted">暂无审计记录</td></tr></tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="versionMirrorPanel">
+      <div class="panel-head">
+        <div>
+          <h2>
+            📦 版本与发布镜像 · Version &amp; Release Mirror
+            <span class="pill muted mono" id="vmStatusPill">未缓存</span>
+          </h2>
+          <div class="panel-sub">查看当前服务端版本与协议兼容基线，缓存经 Ed25519 官方签名的 <code>release-manifest.json</code> 供客户端双源加速更新。</div>
+        </div>
+        <div class="panel-actions">
+          <button id="btnRefreshVersion">🔄 刷新版本</button>
+          <button id="btnCheckGithubRelease">🌐 检查 GitHub 最新版</button>
+          <button class="primary" id="btnToggleManifestBox">📥 上传签名清单</button>
+          <button class="danger-outline" id="btnClearReleaseManifest" disabled>🗑️ 清空镜像</button>
+        </div>
+      </div>
+
+      <div class="impact-metrics">
+        <div class="impact-kv">
+          <small>Server Version</small>
+          <b id="vmServerVer">—</b>
+          <div class="muted" style="font-size:11px;margin-top:2px" id="vmServerMeta">channel: —</div>
+        </div>
+        <div class="impact-kv">
+          <small>Protocol Version</small>
+          <b id="vmProtocolVer">—</b>
+          <div class="muted" style="font-size:11px;margin-top:2px" id="vmRuntimeMeta">runtime: —</div>
+        </div>
+        <div class="impact-kv">
+          <small>Min Client Version</small>
+          <b id="vmMinClientVer">—</b>
+          <div class="muted" style="font-size:11px;margin-top:2px">低于此版本客户端将被提示升级</div>
+        </div>
+        <div class="impact-kv">
+          <small>Cached Mirror Release</small>
+          <b id="vmCachedVer">未缓存</b>
+          <div class="muted" style="font-size:11px;margin-top:2px" id="vmCachedMeta">尚未缓存签名发布清单</div>
+        </div>
+      </div>
+
+      <div class="gov-result-box info" id="ghReleaseCompareBox" style="display:none;margin-top:12px;margin-bottom:0"></div>
+
+      <div class="manifest-upload-box" id="manifestUploadBox">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:13px">📥 粘贴并上传签名 <code>release-manifest.json</code></strong>
+          <span class="pill sky">Ed25519 强制验签 · 最大 64 KB</span>
+        </div>
+        <textarea id="manifestJsonInput" class="mono-in" rows="6" style="width:100%;resize:vertical" spellcheck="false" placeholder='粘贴官方签名的 release-manifest.json（需包含 schema: "cfw-release-manifest/v1" 与有效 Ed25519 signature）...'></textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="muted" style="font-size:11.5px">服务端将使用内置公钥严格校验 Ed25519 签名，任何篡改或未签名清单都会被 HTTP 400 拒绝。</span>
+          <div style="display:flex;gap:8px">
+            <button id="btnCloseManifestBox">取消</button>
+            <button class="ok" id="btnUploadReleaseManifest">✅ 验签并缓存镜像</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="cmd-grid">
+        <div class="cmd-box">
+          <div class="cmd-box-text">
+            <div class="cmd-box-label">🐳 Docker Compose 升级命令</div>
+            <code id="cmdDockerUpgrade">docker compose pull && docker compose up -d</code>
+          </div>
+          <button class="sm" data-copy-cmd="docker compose pull && docker compose up -d">📋 复制</button>
+        </div>
+        <div class="cmd-box">
+          <div class="cmd-box-text">
+            <div class="cmd-box-label">🐧 Linux systemd 升级命令</div>
+            <code id="cmdSystemdUpgrade">git pull && sudo systemctl restart cfw-server.service</code>
+          </div>
+          <button class="sm" data-copy-cmd="git pull && sudo systemctl restart cfw-server.service">📋 复制</button>
         </div>
       </div>
     </section>
@@ -1361,6 +1456,7 @@
 
   let ACTIVE_TAB = 'shards';
   let LAST_HEALTH = null;
+  let LAST_VERSION = null;
   let LAST_CLUSTER = null;
   let LAST_TOPO = null;
   let LAST_MODS = null;
@@ -1577,6 +1673,8 @@
         $('authNotice').style.display = '';
         $('authNoticeText').textContent = `已识别中心节点「${h.nodeId || 'center'}」（${platformLabel(h.platform)} · ${effCores} 核）；请在顶部输入中心 Admin Token 并点击「连接 / 刷新」。`;
       }
+      renderVersionMirror(LAST_VERSION, h);
+      loadVersion().catch(() => {});
       return h;
     } catch (err) {
       $('hdrNodeId').textContent = '不可达';
@@ -1587,6 +1685,193 @@
       $('authNotice').style.display = '';
       $('authNoticeText').textContent = `无法读取 ${apiBase()}/health：${err.message}`;
       return null;
+    }
+  }
+
+  /* ── Public GET /version & Release Mirror Controls ──── */
+  function parseExtVerNum(v) {
+    const s = String(v || '').trim().replace(/^v/i, '');
+    let m = /^(\d+)\.(\d)(\d)$/.exec(s);
+    if (m) return Number(m[1]) * 100 + Number(m[2]) * 10 + Number(m[3]);
+    m = /^(\d+)\.(\d+)\.(\d+)$/.exec(s);
+    if (m) return Number(m[1]) * 100 + Math.min(9, Number(m[2])) * 10 + Math.min(9, Number(m[3]));
+    return -1;
+  }
+
+  function renderVersionMirror(ver, health) {
+    const serverVer = (ver && ver.version) || (health && health.serverVersion) || '';
+    const protocolVer = (ver && ver.protocol) || (health && health.protocolVersion) || '';
+    const minClientVer = (ver && ver.minClientVersion) || (health && health.minClientVersion) || '';
+    const channel = (ver && ver.channel) || (health && health.releaseChannel) || 'stable';
+    const runtime = (ver && ver.runtime) || (health && health.platform) || '—';
+
+    const badge = $('hdrVersionBadge');
+    if (serverVer) {
+      badge.style.display = '';
+      badge.textContent = `v${serverVer} · Protocol v${protocolVer || '—'}`;
+    } else {
+      badge.style.display = 'none';
+    }
+
+    $('vmServerVer').textContent = serverVer ? `v${serverVer}` : '—';
+    $('vmServerMeta').textContent = `channel: ${channel}${ver && ver.semver ? ` · semver ${ver.semver}` : ''}`;
+    $('vmProtocolVer').textContent = protocolVer ? `v${protocolVer}` : '—';
+    $('vmRuntimeMeta').textContent = `runtime: ${runtime}`;
+    $('vmMinClientVer').textContent = minClientVer ? `v${minClientVer}` : '—';
+
+    const cached = (ver && ver.releaseManifest) || (health && health.latestRelease) || null;
+    const mirrorUpdatedAt = ver && ver.mirrorUpdatedAt ? ver.mirrorUpdatedAt : null;
+    const statusPill = $('vmStatusPill');
+    const clearBtn = $('btnClearReleaseManifest');
+
+    if (cached && cached.version) {
+      $('vmCachedVer').textContent = `v${cached.version}`;
+      const metaParts = ['已通过 Ed25519 验签'];
+      if (cached.keyId) metaParts.push(`key: ${cached.keyId}`);
+      if (mirrorUpdatedAt) metaParts.push(`更新于 ${fmtDateTime(mirrorUpdatedAt)}`);
+      else if (cached.publishedAt) metaParts.push(`发布于 ${cached.publishedAt}`);
+      $('vmCachedMeta').textContent = metaParts.join(' · ');
+      statusPill.textContent = `已缓存 v${cached.version}`;
+      statusPill.className = 'pill active mono';
+      clearBtn.disabled = false;
+    } else {
+      $('vmCachedVer').textContent = '未缓存';
+      $('vmCachedMeta').textContent = '尚未缓存签名发布清单，客户端将直接回退 GitHub Releases';
+      statusPill.textContent = '未缓存';
+      statusPill.className = 'pill muted mono';
+      clearBtn.disabled = true;
+    }
+  }
+
+  async function loadVersion() {
+    try {
+      const res = await rawFetchJson('/version', { method: 'GET' }, false);
+      if (!res.ok || !res.body || res.body.ok !== true) throw new Error('HTTP ' + res.status);
+      LAST_VERSION = res.body;
+      renderVersionMirror(LAST_VERSION, LAST_HEALTH);
+      return LAST_VERSION;
+    } catch {
+      renderVersionMirror(LAST_VERSION, LAST_HEALTH);
+      return null;
+    }
+  }
+
+  async function uploadReleaseManifest() {
+    const raw = $('manifestJsonInput').value.trim();
+    if (!raw) return toast('请先粘贴签名的 release-manifest.json 内容', 'err');
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch {
+      return toast('JSON 格式无效，请检查粘贴的 release-manifest.json', 'err');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return toast('清单必须为 JSON 对象', 'err');
+    }
+    const btn = $('btnUploadReleaseManifest');
+    btn.disabled = true;
+    try {
+      const res = await adminFetch('/admin/release-manifest', {
+        method: 'POST',
+        body: raw
+      });
+      $('manifestJsonInput').value = '';
+      $('manifestUploadBox').classList.remove('open');
+      toast(`发布镜像已缓存：v${res.version} (keyId: ${res.keyId || 'cfw-release-v1'})`, 'ok');
+      await Promise.all([loadVersion(), loadHealth()]);
+    } catch (err) {
+      toast('上传签名清单失败：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function clearReleaseManifest() {
+    const btn = $('btnClearReleaseManifest');
+    btn.disabled = true;
+    try {
+      await adminFetch('/admin/release-manifest', { method: 'DELETE' });
+      toast('已清空服务端发布镜像缓存', 'ok');
+      await Promise.all([loadVersion(), loadHealth()]);
+    } catch (err) {
+      toast('清空镜像失败：' + err.message, 'err');
+      renderVersionMirror(LAST_VERSION, LAST_HEALTH);
+    }
+  }
+
+  async function checkGithubLatestRelease() {
+    const repo = (LAST_VERSION && LAST_VERSION.repo) || 'leleou209/chat-for-world';
+    const box = $('ghReleaseCompareBox');
+    const btn = $('btnCheckGithubRelease');
+    btn.disabled = true;
+    box.style.display = '';
+    box.className = 'gov-result-box info';
+    box.textContent = `正在从 GitHub 查询 ${repo} 最新 Release...`;
+    try {
+      const resp = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        method: 'GET',
+        headers: { Accept: 'application/vnd.github+json' }
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      const tag = String(data && data.tag_name || '').trim() || 'unknown';
+      const published = data && data.published_at ? fmtDateTime(data.published_at) : '—';
+      const htmlUrl = (data && typeof data.html_url === 'string' && /^https:\/\//i.test(data.html_url))
+        ? data.html_url
+        : `https://github.com/${repo}/releases`;
+      const curVer = (LAST_VERSION && LAST_VERSION.version) || (LAST_HEALTH && LAST_HEALTH.serverVersion) || '';
+      const ghNum = parseExtVerNum(tag);
+      const curNum = parseExtVerNum(curVer);
+      let badgeHtml = '<span class="pill sky">对比完成</span>';
+      let boxCls = 'gov-result-box info';
+      if (ghNum >= 0 && curNum >= 0) {
+        if (ghNum > curNum) {
+          badgeHtml = `<span class="pill warn">发现新版本 (${esc(tag)} &gt; v${esc(curVer)})</span>`;
+          boxCls = 'gov-result-box warn';
+        } else if (ghNum === curNum) {
+          badgeHtml = `<span class="pill active">已是最新 (v${esc(curVer)})</span>`;
+          boxCls = 'gov-result-box ok';
+        } else {
+          badgeHtml = `<span class="pill indigo">当前节点领先于 GitHub 最新版</span>`;
+          boxCls = 'gov-result-box info';
+        }
+      }
+      box.className = boxCls;
+      box.innerHTML = `<div class="gov-kv-row">
+        <strong>🌐 GitHub 最新 Release：</strong>
+        <span class="mono" style="font-weight:700">${esc(tag)}</span>
+        ${badgeHtml}
+        <span class="muted">发布时间：${esc(published)}</span>
+        <a class="btn-link sm" href="${esc(htmlUrl)}" target="_blank" rel="noopener noreferrer">查看 Release 页面 ↗</a>
+      </div>`;
+    } catch (err) {
+      box.className = 'gov-result-box warn';
+      box.textContent = `查询 GitHub Releases 失败（可能受网络限制）：${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function copyCommandText(cmd) {
+    const text = String(cmd || '').trim();
+    if (!text) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        toast('已复制升级命令', 'ok');
+        return;
+      }
+    } catch { /* fallback below */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      toast('已复制升级命令', 'ok');
+    } catch {
+      toast('复制失败，请手动选中命令复制', 'err');
     }
   }
 
@@ -3874,7 +4159,18 @@
       switchTab(btn.dataset.tab, true);
     });
 
-    // Tab 1: Shards
+    // Tab 1: Shards & Version Mirror
+    $('btnRefreshVersion').addEventListener('click', () => loadVersion().then(v => { if (v) toast('已刷新版本与镜像状态', 'ok'); }));
+    $('btnCheckGithubRelease').addEventListener('click', checkGithubLatestRelease);
+    $('btnToggleManifestBox').addEventListener('click', () => $('manifestUploadBox').classList.toggle('open'));
+    $('btnCloseManifestBox').addEventListener('click', () => $('manifestUploadBox').classList.remove('open'));
+    $('btnUploadReleaseManifest').addEventListener('click', uploadReleaseManifest);
+    $('btnClearReleaseManifest').addEventListener('click', clearReleaseManifest);
+    $('versionMirrorPanel').addEventListener('click', e => {
+      const copyBtn = e.target.closest('[data-copy-cmd]');
+      if (copyBtn) copyCommandText(copyBtn.dataset.copyCmd);
+    });
+
     $('btnJoinShard').addEventListener('click', joinNextRank);
     $('lockBtn').addEventListener('click', toggleLock);
     $('btnApplyQuota').addEventListener('click', applyQuota);
