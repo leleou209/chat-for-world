@@ -893,20 +893,21 @@ function renderChromeAcctMenu(){
   const ws=activeWorkspace();
   const isCloud=!!(ws&&ws.kind==='cloud');
   const displayNick=currentDisplayNick();
-  const badgeText=isCloud?`云服 · ${ws.serverName||'云端'}${ws.cloudNick?' · '+ws.cloudNick:''}`:'本地账户 · 仅 P2P';
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const badgeText=isCloud?`${isEn?'Cloud':'云服'} · ${ws.serverName||(isEn?'Cloud':'云端')}${ws.cloudNick?' · '+ws.cloudNick:''}`:(isEn?tDesk('local.account','Local Direct Account')+' · P2P':'本地账户 · 仅 P2P');
   const favCount=getFavCount();
   const groups=(window.CFWUiSchema&&Array.isArray(window.CFWUiSchema.ACCOUNT_MENU_GROUPS))
     ?window.CFWUiSchema.ACCOUNT_MENU_GROUPS
     :[];
   const labelOverrides={
-    'ws-identity':'身份与设备',
-    'ws-bootstrap':typeof tDesk==='function'?tDesk('term.publicSearch','公开可被搜索名片'):'公开可被搜索名片',
-    'ws-create-group':'创建加密群聊',
-    'ws-favorites':'星标收藏',
-    'ws-diagnostics':'连接诊断',
-    'local-backup':'本地加密迁移包',
-    'local-accounts':'本机多账号隔离切换',
-    'open-settings':'服务器与全局设置'
+    'ws-identity':tDesk('settings.account','身份与设备'),
+    'ws-bootstrap':tDesk('term.publicSearch','公开可被搜索名片'),
+    'ws-create-group':tDesk('contacts.newGroup','创建加密群聊'),
+    'ws-favorites':isEn?'Starred Messages':'星标收藏',
+    'ws-diagnostics':isEn?'Connection Diagnostics':'连接诊断',
+    'local-backup':tDesk('settings.backup','本地加密迁移包'),
+    'local-accounts':isEn?'Local Accounts':'本机多账号隔离切换',
+    'open-settings':tDesk('settings.title','服务器与全局设置')
   };
   const groupsHtml=groups.map(g=>{
     const items=(g.items||[]).filter(it=>!(it.scope==='cloud'&&!isCloud));
@@ -1416,6 +1417,7 @@ function enterApp(){
   if(typeof normalizeAllDesktopGroups==='function')normalizeAllDesktopGroups();
   if(typeof sweepExpiredBurnMessages==='function'){sweepExpiredBurnMessages();ensureBurnTicker();}
   if(typeof setDesktopLang==='function'&&window.CFWi18n)setDesktopLang(CFWi18n.getLang(),{silent:true});
+  if(typeof scheduleFirstRunOnboarding==='function')scheduleFirstRunOnboarding();
   // 铁律 5：不论当前处于本地账户还是云端账户，始终挂载 NET.hooks 与 CFWCall
   wireDesktopNetHooks();
   if(activeWs&&activeWs.kind==='cloud'&&me.code&&window.NET){
@@ -1505,10 +1507,11 @@ function renderSessions(){
     const last=(sessions[n].msgs||[]).slice(-1)[0];
     return !!(last&&String(last.text||'').toLowerCase().includes(q));
   });
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   if(!sorted.length){
     const empty=document.createElement('div');
     empty.className='side-empty';
-    empty.textContent=q?'未找到匹配的会话':'还没有会话。在通讯录添加好友后即可开始加密聊天。';
+    empty.textContent=q?(isEn?'No matching chats':'未找到匹配的会话'):tDesk('contacts.empty','还没有会话。在通讯录添加好友后即可开始加密聊天。');
     box.appendChild(empty);
   }
   sorted.forEach(n=>{
@@ -1516,8 +1519,8 @@ function renderSessions(){
     const lastMsg=s.msgs&&s.msgs.length?s.msgs[s.msgs.length-1]:null;
     const draftStr=(current!==n&&s.draft&&String(s.draft).trim())?String(s.draft).trim().replace(/\s+/g,' '):'';
     const prevTxt=draftStr
-      ?('<span class="sess-draft">[草稿] </span>'+esc(draftStr))
-      :(lastMsg?(lastMsg.who==='me'?'我：':'')+esc(lastMsg.burned?('🔥 '+(typeof tDesk==='function'?tDesk('burn.burned','此消息已阅后即焚'):'此消息已阅后即焚')):(lastMsg.recall?'此消息已撤回':(lastMsg.text||(lastMsg.stickerId||lastMsg.sticker?'[表情包]':lastMsg.img?'[图片]':lastMsg.audio?'[语音]':lastMsg.file?'[文件]':'')))): '（暂无消息）');
+      ?('<span class="sess-draft">'+(isEn?'[Draft] ':'[草稿] ')+'</span>'+esc(draftStr))
+      :(lastMsg?(lastMsg.who==='me'?(isEn?'Me: ':'我：'):'')+esc(lastMsg.burned?('🔥 '+tDesk('burn.burned','此消息已阅后即焚')):(lastMsg.recall?tDesk('chat.recalled','此消息已撤回'):(lastMsg.text||(lastMsg.stickerId||lastMsg.sticker?(isEn?'[Sticker]':'[表情包]'):lastMsg.img?(isEn?'[Image]':'[图片]'):lastMsg.audio?(isEn?'[Voice]':'[语音]'):lastMsg.file?(isEn?'[File]':'[文件]'):'')))): tDesk('chat.empty','（暂无消息）'));
     const d=document.createElement('div');
     d.className='sess'+(s.pinned?' pinned':'')+(current===n?' active':'');
     d.dataset.sid=n;
@@ -1576,16 +1579,17 @@ function updateContactsHeaderAction(){
   const ws=activeWorkspace(),s=curSrv();
   const isCloud=ws?.kind==='cloud';
   const isBoot=!!(isCloud&&(s?.bootstrapped||ws?.bootstrapped||me?.bootstrapped));
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   btn.classList.toggle('is-bootstrapped',isBoot);
   if(isCloud&&isBoot){
-    btn.innerHTML='<span class="desk-water-ripple r1" aria-hidden="true"></span><span class="desk-water-ripple r2" aria-hidden="true"></span><span class="desk-water-ripple r3" aria-hidden="true"></span>'+DESK_BOOT_WHALE_SVG+'<span>已公开</span>';
-    btn.title='已开启公开可被搜索 · 点击管理或设为私密';
+    btn.innerHTML='<span class="desk-water-ripple r1" aria-hidden="true"></span><span class="desk-water-ripple r2" aria-hidden="true"></span><span class="desk-water-ripple r3" aria-hidden="true"></span>'+DESK_BOOT_WHALE_SVG+'<span>'+esc(isEn?'Public':'已公开')+'</span>';
+    btn.title=tDesk('term.publicSearch','已开启公开可被搜索 · 点击管理或设为私密');
   }else if(isCloud){
-    btn.innerHTML='<svg class="ic"><use href="#i-contacts"/></svg>添加';
-    btn.title='通过公开名片、搜索或二维码添加当前云端服务器好友';
+    btn.innerHTML='<svg class="ic"><use href="#i-contacts"/></svg>'+esc(tDesk('contacts.add','添加'));
+    btn.title=isEn?'Add friends via public card, search, or QR code':'通过公开名片、搜索或二维码添加当前云端服务器好友';
   }else{
-    btn.innerHTML='<svg class="ic"><use href="#i-plus"/></svg>接入云端找好友';
-    btn.title='先接入一个云端服务器找好友，再将信任好友加入本地直连';
+    btn.innerHTML='<svg class="ic"><use href="#i-plus"/></svg>'+esc(tDesk('cloud.join','接入云端找好友'));
+    btn.title=isEn?'Join a server to find friends, then add trusted friends directly':'先接入一个云端服务器找好友，再将信任好友加入本地直连';
   }
 }
 function onContactsHeaderAction(){
@@ -1607,19 +1611,23 @@ function renderContactsSidebar(){
   const side=$('side-contacts');if(!side||!me)return;
   updateContactsHeaderAction();
   const isCloud=activeWorkspace()?.kind==='cloud';
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   const people=friends.filter(f=>!f.group),groups=friends.filter(f=>f.group),list=contactListForFilter();
   if(!contactsTarget||!friends.find(f=>friendId(f)===contactsTarget))contactsTarget=list[0]?friendId(list[0]):null;
   const emptySideCopy=isCloud
-    ?'还没有联系人。点击右上角「添加」开始。'
-    :'本地账户不连云端注册表。先接入云端加好友，再在详情页「加入本地账户」。';
-  side.innerHTML=`<div class="side-view-head"><div><div class="side-view-kicker">通讯录</div><div class="side-view-title">联系人管理</div></div><span class="side-view-count">${friends.length} 位</span></div>
+    ?tDesk('contacts.empty','还没有联系人。点击右上角「添加」开始。')
+    :(isEn?'Local mode does not connect to a server directory. Join a server first, then promote trusted friends to direct P2P.':'本地账户不连云端注册表。先接入云端加好友，再在详情页「加入本地账户」。');
+  const onlineTxt=tDesk('common.online','在线');
+  const offlineTxt=tDesk('common.offline','离线');
+  const grpWord=tDesk('contacts.groups','群聊');
+  side.innerHTML=`<div class="side-view-head"><div><div class="side-view-kicker">${esc(tDesk('nav.contacts','通讯录'))}</div><div class="side-view-title">${esc(isEn?'Directory':'联系人管理')}</div></div><span class="side-view-count">${friends.length}${isEn?'':' 位'}</span></div>
     <div class="side-view-list">
-      <div class="side-section-title">联系人目录</div>
-      <button class="side-nav ${contactsFilter==='all'?'sel':''}" type="button" data-contact-filter="all"><svg class="ic"><use href="#i-contacts"/></svg>全部联系人<span class="cnt">${friends.length}</span></button>
-      <button class="side-nav ${contactsFilter==='people'?'sel':''}" type="button" data-contact-filter="people"><svg class="ic"><use href="#i-user"/></svg>好友<span class="cnt">${people.length}</span></button>
-      <button class="side-nav ${contactsFilter==='groups'?'sel':''}" type="button" data-contact-filter="groups"><svg class="ic"><use href="#i-radio"/></svg>群聊<span class="cnt">${groups.length}</span></button>
-      <div class="side-section-title" style="margin-top:8px">${contactsFilter==='groups'?'群聊列表':contactsFilter==='people'?'好友列表':'最近联系人'}</div>
-      ${list.map(f=>{const key=friendId(f),sub=f.group?'群聊 · '+(f.members.length+1)+' 人':(f.online?'在线':'离线');return `<div class="side-contact ${contactsTarget===key?'sel':''}" data-contact-key="${esc(key)}"><div class="avatar">${avatarHTML(f)}</div><div class="meta"><div class="name">${esc(f.name)}</div><div class="sub">${esc(sub)}</div></div><span class="dot ${f.online?'on':''}"></span></div>`}).join('')||'<div class="side-empty">'+emptySideCopy+'</div>'}
+      <div class="side-section-title">${esc(isEn?'Filters':'联系人目录')}</div>
+      <button class="side-nav ${contactsFilter==='all'?'sel':''}" type="button" data-contact-filter="all"><svg class="ic"><use href="#i-contacts"/></svg>${esc(tDesk('contacts.all','全部联系人'))}<span class="cnt">${friends.length}</span></button>
+      <button class="side-nav ${contactsFilter==='people'?'sel':''}" type="button" data-contact-filter="people"><svg class="ic"><use href="#i-user"/></svg>${esc(tDesk('contacts.friends','好友'))}<span class="cnt">${people.length}</span></button>
+      <button class="side-nav ${contactsFilter==='groups'?'sel':''}" type="button" data-contact-filter="groups"><svg class="ic"><use href="#i-radio"/></svg>${esc(grpWord)}<span class="cnt">${groups.length}</span></button>
+      <div class="side-section-title" style="margin-top:8px">${esc(contactsFilter==='groups'?grpWord:contactsFilter==='people'?tDesk('contacts.friends','好友列表'):(isEn?'Contacts':'最近联系人'))}</div>
+      ${list.map(f=>{const key=friendId(f),sub=f.group?(grpWord+' · '+(f.members.length+1)+(isEn?'':' 人')):(f.online?onlineTxt:offlineTxt);return `<div class="side-contact ${contactsTarget===key?'sel':''}" data-contact-key="${esc(key)}"><div class="avatar">${avatarHTML(f)}</div><div class="meta"><div class="name">${esc(f.name)}</div><div class="sub">${esc(sub)}</div></div><span class="dot ${f.online?'on':''}"></span></div>`}).join('')||'<div class="side-empty">'+esc(emptySideCopy)+'</div>'}
     </div>`;
   side.querySelectorAll('[data-contact-filter]').forEach(el=>el.addEventListener('click',()=>setContactsFilter(el.dataset.contactFilter)));
   side.querySelectorAll('[data-contact-key]').forEach(el=>{
@@ -1752,14 +1760,15 @@ function renderContactsPage(){
   const list=contactListForFilter();
   if(!contactsTarget||!list.find(f=>friendId(f)===contactsTarget))contactsTarget=list[0]?friendId(list[0]):null;
   const f=contactsTarget?friend(contactsTarget):null;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   if(!f){
     const emptyDesc=isCloudWs
-      ?'点击右上角「添加」，通过公开名片、精确昵称搜索或二维码结识好友'
-      :'本地账户不连接云端注册表。先接入一个云端服务器添加好友，再将信任好友「加为直连好友」即可纯 P2P 直连。';
+      ?tDesk('contacts.empty','点击右上角「添加」，通过公开名片、精确昵称搜索或二维码结识好友')
+      :(isEn?'Local mode stays offline from servers. Join a community server first, then promote trusted friends for direct P2P.':'本地账户不连接云端注册表。先接入一个云端服务器添加好友，再将信任好友「加为直连好友」即可纯 P2P 直连。');
     const emptyBtn=isCloudWs
-      ?'<button class="btn-primary" type="button" style="margin-top:8px" onclick="openAddContact()"><svg class="ic"><use href="#i-contacts"/></svg>添加联系人</button>'
-      :'<button class="btn-primary" type="button" style="margin-top:8px" onclick="openCloudJoinModal()"><svg class="ic"><use href="#i-plus"/></svg>接入云端找好友</button>';
-    body.innerHTML=`<div class="detail-page"><div class="empty-chat"><svg viewBox="0 0 120 96"><use href="#i-whale"/></svg><div class="ec-t">还没有联系人</div><div style="font-size:12px;max-width:340px;text-align:center;line-height:1.7">${emptyDesc}</div>${emptyBtn}</div></div>`;
+      ?`<button class="btn-primary" type="button" style="margin-top:8px" onclick="openAddContact()"><svg class="ic"><use href="#i-contacts"/></svg>${esc(tDesk('contacts.add','添加联系人'))}</button>`
+      :`<button class="btn-primary" type="button" style="margin-top:8px" onclick="openCloudJoinModal()"><svg class="ic"><use href="#i-plus"/></svg>${esc(tDesk('cloud.join','接入云端找好友'))}</button>`;
+    body.innerHTML=`<div class="detail-page"><div class="empty-chat"><svg viewBox="0 0 120 96"><use href="#i-whale"/></svg><div class="ec-t">${esc(isEn?'No Contacts Yet':'还没有联系人')}</div><div style="font-size:12px;max-width:340px;text-align:center;line-height:1.7">${esc(emptyDesc)}</div>${emptyBtn}</div></div>`;
     renderContactsSidebar();
     return;
   }
@@ -2021,8 +2030,11 @@ function renderFilesPage({resultsOnly=false}={}){
   if(desktopFileFolderFilter!=='all')visible=visible.filter(r=>r.folderId===desktopFileFolderFilter);
   if(q)visible=visible.filter(r=>String(r.name||'').toLowerCase().includes(q)||String(r.label||'').toLowerCase().includes(q));
   const sessionEntries=Object.keys(sessions).map(key=>{const f=friend(key);return {key,label:f?f.name:key,count:rows.filter(x=>x.key===key).length}});
-  const titleMap={all:'全部文件',downloads:'下载记录',shares:'我的共享',images:'图片',videos:'视频',docs:'文档与其它'};
-  const title=titleMap[filesFilter]||(sessionEntries.find(x=>x.key===filesFilter)||{}).label||'会话文件';
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const titleMap=isEn
+    ?{all:'All Files',downloads:'Downloads',shares:'My Shares',images:'Images',videos:'Videos',docs:'Documents'}
+    :{all:'全部文件',downloads:'下载记录',shares:'我的共享',images:'图片',videos:'视频',docs:'文档与其它'};
+  const title=titleMap[filesFilter]||(sessionEntries.find(x=>x.key===filesFilter)||{}).label||(isEn?'Chat Files':'会话文件');
   const folderMapById=Object.fromEntries(desktopFolderState.folders.map(f=>[f.id,f.name]));
   const folderChips=`<button type="button" class="file-folder-chip${desktopFileFolderFilter==='all'?' sel':''}" onclick="setDesktopFolderFilter('all')"><svg class="ic"><use href="#i-folder"/></svg>全部文件夹</button>`
     +desktopFolderState.folders.map(f=>`<button type="button" class="file-folder-chip${desktopFileFolderFilter===f.id?' sel':''}" onclick="setDesktopFolderFilter('${esc(f.id)}')"><svg class="ic"><use href="#i-folder"/></svg>${esc(f.name)}<span class="f-del" title="删除文件夹" onclick="event.stopPropagation();deleteDesktopFolder('${esc(f.id)}')"><svg class="ic"><use href="#i-x"/></svg></span></button>`).join('')
@@ -2054,18 +2066,18 @@ function renderFilesPage({resultsOnly=false}={}){
       const leading=safeThumb?'<img class="file-row-thumb" src="'+esc(safeThumb)+'" alt="" onclick="showImageLightbox(\''+esc(safeThumb)+'\',{name:\''+esc(r.name)+'\'})">':'<div class="file-icon"><svg class="ic"><use href="#i-'+(r.mediaType==='video'?'video':r.image?'img':'clip')+'"/></svg></div>';
       return `<div class="file-row">${leading}<div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}<span class="file-tag-row">${isLocal&&r.wsTag?'<span class="file-ws-tag">'+esc(r.wsTag)+'</span>':''}${fldName?'<span class="file-folder-tag">'+esc(fldName)+'</span>':''}</span></div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}</div>${fileProgressBar(r)}</div><span class="status ${r.pending||r.transferState==='failed'?'wait':''}">${esc(status)}</span>${renderActions(r)}</div>`;
     }).join('')
-  ):'<div class="hint mut" style="margin-top:14px">这个分类或文件夹下还没有文件。可以在聊天窗口底部发送图片或附件。</div>';
+  ):('<div class="hint mut" style="margin-top:14px">'+esc(tDesk('files.empty','这个分类或文件夹下还没有文件。可以在聊天窗口底部发送图片或附件。'))+'</div>');
   if(!$('filesResultsContainer')){
     body.innerHTML=`<div class="detail-page file-detail-page" style="max-width:960px">
       <div class="workspace-main-head">
         <div>
           <div class="workspace-main-title" id="filesMainTitle"></div>
-          <div class="workspace-main-sub">P2P 加密直传 · 文件本体仅存本机，绝不经云端落盘。</div>
+          <div class="workspace-main-sub">${esc(isEn?'End-to-end encrypted transfer · Files stay stored locally on this device.':'P2P 加密直传 · 文件本体仅存本机，绝不经云端落盘。')}</div>
         </div>
         <span class="file-scope-banner" id="filesScopeBanner"></span>
       </div>
       <div class="file-toolbar">
-        <div class="file-search-box"><svg class="ic"><use href="#i-search"/></svg><input id="fileSearchInput" placeholder="按文件名或会话名称筛选…" oninput="setDesktopFileSearch(this.value)"></div>
+        <div class="file-search-box"><svg class="ic"><use href="#i-search"/></svg><input id="fileSearchInput" placeholder="${esc(tDesk('common.search','按文件名或会话名称筛选…'))}" oninput="setDesktopFileSearch(this.value)"></div>
         <div class="file-view-toggle" role="group" aria-label="视图切换">
           <button type="button" id="fileViewListBtn" class="file-view-btn" title="列表视图" onclick="setDesktopFileView('list')"><svg class="ic"><use href="#i-list"/></svg></button>
           <button type="button" id="fileViewGridBtn" class="file-view-btn" title="网格相册视图" onclick="setDesktopFileView('grid')"><svg class="ic"><use href="#i-grid"/></svg></button>
@@ -2234,7 +2246,10 @@ async function doBootstrap(){
 }
 
 /* ================= 会话与聊天 ================= */
-const DESKTOP_MSG_PLACEHOLDER='输入消息，Enter 发送，Shift+Enter 换行（支持 Ctrl+V 贴图）…';
+const DESKTOP_MSG_PLACEHOLDER='输入消息，支持 Markdown 与代码块…';
+function getDesktopMsgPlaceholder(){
+  return typeof tDesk==='function'?tDesk('chat.placeholder',DESKTOP_MSG_PLACEHOLDER):DESKTOP_MSG_PLACEHOLDER;
+}
 let __deskTypingSentAt=0;
 const __deskPeerTypingTimers={};
 const __deskPeerTypingState={};
@@ -2327,6 +2342,14 @@ function renderChatStatusBanner(){
     el.className='chat-status-banner warn';
     el.innerHTML=`<span class="csb-text">⚠️ 安全警报：对方加密公钥发生异常变更（防魔改服 MITM，已阻断自动替换），请核验指纹后决定</span><button type="button" class="csb-btn" onclick="trustDesktopChangedPeerKey('${esc(f.fp)}')">已核验·信任新公钥</button><button type="button" class="csb-btn" onclick="dismissDesktopChangedPeerKey('${esc(f.fp)}')">拒绝变更</button>`;
     return;
+  }
+  if(f.group&&window.CFWGroupProtocol&&typeof CFWGroupProtocol.isMemberMuted==='function'){
+    const selfMute=CFWGroupProtocol.isMemberMuted(f,me&&me.fp||'');
+    if(selfMute&&selfMute.muted){
+      el.className='chat-status-banner warn';
+      el.innerHTML=`<span class="csb-text">🔇 ${esc(typeof formatDesktopMuteNotice==='function'?formatDesktopMuteNotice(selfMute):'你已被禁言，暂时无法发送消息')}</span>`;
+      return;
+    }
   }
   if(!f.group&&(f.removedByPeer||f.friendState==='removed')){
     el.className='chat-status-banner warn';
@@ -2432,6 +2455,7 @@ function openSession(n){
   if(!f||!sessions[key])return;
   if(f.group&&typeof normalizeDesktopGroup==='function')normalizeDesktopGroup(f);
   if(current&&current!==key&&sessions[current])saveDesktopSessionDraft(current);
+  if(typeof exitBatchSelectMode==='function'&&batchSelectMode)exitBatchSelectMode({skipRender:true});
   current=key;
   if(typeof sessionRenderWindow==='object'&&sessionRenderWindow)sessionRenderWindow[key]=80;
   chatPinnedToBottom=true;
@@ -2451,7 +2475,7 @@ function openSession(n){
   const inp=$('msgInput');
   if(inp){
     inp.disabled=false;
-    inp.placeholder=DESKTOP_MSG_PLACEHOLDER;
+    inp.placeholder=getDesktopMsgPlaceholder();
     inp.value=sessions[key].draft||'';
     resizeDesktopMsgInput();
     if(typeof updateBotPrivacyBanner==='function')updateBotPrivacyBanner(inp.value);
@@ -2471,18 +2495,84 @@ function openSession(n){
   if(f.real&&!f.group)refreshPeerPresenceNow().catch(()=>{});
   if(f.group&&typeof syncGroupLedger==='function')syncGroupLedger(f,{force:false}).catch(()=>{});
 }
+let __desktopMuteExpireTimer=null;
+function formatDesktopMuteNotice(muteInfo){
+  const base=tDesk('group.mutedNotice','你已被禁言，暂时无法发送消息');
+  if(muteInfo&&Number(muteInfo.until)>0){
+    const untilStr=new Date(Number(muteInfo.until)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+    return base+' · '+tDesk('group.mutedUntil','禁言至 {time}',{time:untilStr});
+  }
+  return base;
+}
+function formatMeetingPillLabel(meeting){
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  if(!meeting)return '';
+  if(!isEn)return (meeting.mode==='cloud'?'☁️ ':'')+(meeting.label||'');
+  let base='';
+  if(meeting.mode==='disbanded')base='Group Disbanded';
+  else if(meeting.mode==='cloud')base='☁️ '+tDesk('group.cloudLedger','Cloud Sync Ledger');
+  else if(meeting.mode==='meeting')base=tDesk('group.meetingActive','Liangshan Meeting Active')+(meeting.onlineHosts&&meeting.onlineHosts.length?' ('+meeting.onlineHosts.length+')':'');
+  else base=tDesk('group.meetingQuiet','No Active Meeting Host');
+  if(meeting.muted)base+=' · 🔇 '+tDesk('group.mutedBadge','Muted');
+  return base;
+}
+function renderGroupMeetingBar(){
+  if(__desktopMuteExpireTimer){clearTimeout(__desktopMuteExpireTimer);__desktopMuteExpireTimer=null;}
+  const f=current?friend(current):null;
+  const pill=$('grpMeetingPill'),inp=$('msgInput'),sendBtn=$('sendBtn');
+  if(!f||!f.group){
+    if(pill){pill.classList.add('hidden');pill.textContent='';}
+    if(inp){inp.disabled=false;inp.placeholder=getDesktopMsgPlaceholder();}
+    if(sendBtn)sendBtn.disabled=false;
+    return null;
+  }
+  if(typeof normalizeDesktopGroup==='function')normalizeDesktopGroup(f);
+  const GP=window.CFWGroupProtocol;
+  const meeting=GP?GP.computeMeetingState(f,{
+    onlineFps:typeof getOnlinePeerFpSet==='function'?getOnlinePeerFpSet():new Set([me&&me.fp].filter(Boolean)),
+    cloudLedgerAvailable:typeof hasActiveMod==='function'?hasActiveMod('offline-mailbox'):false,
+    myFp:me&&me.fp||''
+  }):{active:true,mode:'meeting',canSend:true,muted:false,muteInfo:{muted:false,until:null,remainingSec:0},onlineHosts:[],label:'开会中'};
+  const inRoster=GP?!!GP.getMemberRole(f,me&&me.fp||''):!f.kicked;
+  if(pill){
+    pill.classList.remove('hidden');
+    pill.className='grp-meeting-pill '+(meeting.muted?'muted':(meeting.mode||'meeting'));
+    pill.textContent=formatMeetingPillLabel(meeting);
+  }
+  const locked=!inRoster||f.disbanded||!meeting.canSend;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  if(inp){
+    inp.disabled=locked;
+    if(f.disbanded)inp.placeholder=isEn?'Group disbanded — read-only history':'群聊已解散，仅可查看历史消息';
+    else if(!inRoster)inp.placeholder=isEn?'You are no longer in this group':'你已不在该群聊中';
+    else if(meeting.muted)inp.placeholder='🔇 '+formatDesktopMuteNotice(meeting.muteInfo);
+    else if(!meeting.canSend)inp.placeholder=isEn?'Quiet mode · waiting for a meeting host to come online…':'休会肃静中 · 等待群主/管理员/主持人上线开会…';
+    else inp.placeholder=getDesktopMsgPlaceholder();
+  }
+  if(sendBtn)sendBtn.disabled=locked;
+  if(meeting.muted&&meeting.muteInfo&&meeting.muteInfo.remainingSec>0){
+    const delay=Math.min(2147483000,(Number(meeting.muteInfo.remainingSec)+1)*1000);
+    __desktopMuteExpireTimer=setTimeout(()=>{
+      __desktopMuteExpireTimer=null;
+      renderGroupMeetingBar();
+      renderChatStatusBanner();
+      if($('m-group-manage')&&!$('m-group-manage').classList.contains('hidden'))renderGroupManageModal();
+    },delay);
+  }
+  return meeting;
+}
 function renderBadge(){
   const f=friend(current),b=$('peerBadge');
   if(!f||!b)return;
   const ws=activeWorkspace();
   const isLocal=!ws||ws.kind==='local';
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   const voiceBtn=$('btnVoiceCall'),videoBtn=$('btnVideoCall');
   const canCall=!!(f.real&&!f.group&&window.NET&&NET.canP2PCall&&NET.canP2PCall(f.fp));
   [voiceBtn,videoBtn].forEach(el=>{if(el){el.style.opacity=canCall?'1':'.35';el.title=canCall?(el===videoBtn?'P2P 加密视频通话':'P2P 加密语音通话'):'云端联系人仅中继防漏 IP，加入本地账户后可发起 P2P 音视频通话';}});
   const grpBtn=$('btnGroupManage');
   if(grpBtn)grpBtn.classList.toggle('hidden',!f.group);
   if(typeof updateModComposerButtons==='function')updateModComposerButtons();
-  const pill=$('grpMeetingPill');
   const e2eEl=$('peerE2eBtn')||document.querySelector('#chatBox .e2e');
   if(e2eEl){
     e2eEl.title=f.group
@@ -2491,62 +2581,38 @@ function renderBadge(){
   }
   if(f.group){
     if(typeof normalizeDesktopGroup==='function')normalizeDesktopGroup(f);
-    const GP=window.CFWGroupProtocol;
     const rosterCount=f.roster?Object.keys(f.roster).length:(f.members.length+1);
-    b.textContent='群聊 · '+rosterCount+' 人';
+    b.textContent=isEn?(tDesk('contacts.groups','Group')+' · '+rosterCount):('群聊 · '+rosterCount+' 人');
     b.className='badge direct';
     b.title='群聊会话：单密文多信封端到端加密';
-    const meeting=GP?GP.computeMeetingState(f,{
-      onlineFps:typeof getOnlinePeerFpSet==='function'?getOnlinePeerFpSet():new Set([me&&me.fp].filter(Boolean)),
-      cloudLedgerAvailable:typeof hasActiveMod==='function'?hasActiveMod('offline-mailbox'):false,
-      myFp:me&&me.fp||''
-    }):{active:true,mode:'meeting',canSend:true,onlineHosts:[],label:'开会中'};
-    const inRoster=GP?!!GP.getMemberRole(f,me&&me.fp||''):!f.kicked;
-    if(pill){
-      pill.classList.remove('hidden');
-      pill.className='grp-meeting-pill '+(meeting.mode||'meeting');
-      pill.textContent=(meeting.mode==='cloud'?'☁️ ':'')+meeting.label;
-    }
-    const inp=$('msgInput'),sendBtn=$('sendBtn');
-    const locked=!inRoster||f.disbanded||!meeting.canSend;
-    if(inp){
-      inp.disabled=locked;
-      if(f.disbanded)inp.placeholder='群聊已解散，仅可查看历史消息';
-      else if(!inRoster)inp.placeholder='你已不在该群聊中';
-      else if(!meeting.canSend)inp.placeholder='休会肃静中 · 等待群主/管理员/主持人上线开会…';
-      else inp.placeholder=DESKTOP_MSG_PLACEHOLDER;
-    }
-    if(sendBtn)sendBtn.disabled=locked;
+    renderGroupMeetingBar();
     renderChatStatusBanner();
     return;
   }
-  if(pill){pill.classList.add('hidden');pill.textContent='';}
-  const inp=$('msgInput'),sendBtn=$('sendBtn');
-  if(inp){inp.disabled=false;inp.placeholder=DESKTOP_MSG_PLACEHOLDER;}
-  if(sendBtn)sendBtn.disabled=false;
+  renderGroupMeetingBar();
   const dcOpen=!!(window.NET&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
   if(isLocal){
     if(dcOpen){
-      b.textContent='在线 · P2P 直连';b.className='badge direct';
+      b.textContent=isEn?'Online · P2P Direct':'在线 · P2P 直连';b.className='badge direct';
       b.title='已建立 P2P 直连：消息与文件在设备间端到端加密直传，不经过中继服务器';
     }else if(f.online){
-      b.textContent='在线 · P2P 通道';b.className='badge direct';
+      b.textContent=isEn?'Online · P2P':'在线 · P2P 通道';b.className='badge direct';
       b.title='本地信任好友在线：优先使用 P2P 加密直连通道';
     }else{
-      b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off';
+      b.textContent=(isEn?'Offline · ':'离线 · 上次 ')+f.lastSeen;b.className='badge off';
       b.title='对方当前离线：消息将暂存本地队列，对方上线后自动加密发送';
     }
     renderChatStatusBanner();
     return;
   }
   if(!f.online){
-    b.textContent='离线 · 上次 '+f.lastSeen;b.className='badge off';
+    b.textContent=(isEn?'Offline · ':'离线 · 上次 ')+f.lastSeen;b.className='badge off';
     b.title='对方当前离线：消息将暂存本地队列，对方上线后自动发送';
   }else if(f.mode==='relay'){
-    b.textContent='在线 · 经服务器中转（仍加密）';b.className='badge relay';
+    b.textContent=isEn?'Online · Encrypted Relay':'在线 · 经服务器中转（仍加密）';b.className='badge relay';
     b.title='云端加密中继模式：隐藏双方真实 IP，服务器仅转发密文；如需 P2P 直连可在通讯录「加入本地账户」';
   }else{
-    b.textContent='在线 · P2P 直连';b.className='badge direct';
+    b.textContent=isEn?'Online · P2P Direct':'在线 · P2P 直连';b.className='badge direct';
     b.title='已建立 P2P 加密直连：端到端加密传输';
   }
   renderChatStatusBanner();
@@ -2555,8 +2621,25 @@ const MSG_TAIL_SVG='<svg class="msg-tail" viewBox="0 0 9 16" aria-hidden="true">
 function renderMessages({scrollMode='preserve'}={}){
   const box=$('messages');if(!box||!current||!sessions[current])return;
   bindMessagesScroll();
+  if(!box._cfwCodeCopyBound){
+    box._cfwCodeCopyBound=true;
+    box.addEventListener('click',ev=>{
+      if(typeof batchSelectMode!=='undefined'&&batchSelectMode)return;
+      const head=ev.target&&ev.target.closest?ev.target.closest('.md-code-head'):null;
+      if(!head)return;
+      ev.stopPropagation();
+      const block=head.closest('.md-code-block');
+      const codeEl=block&&block.querySelector('.md-code');
+      if(codeEl&&codeEl.textContent){
+        copyText(codeEl.textContent);
+        toast(tDesk('toast.copiedCode','代码已复制'),'ok');
+      }
+    });
+  }
   const prevScrollTop=box.scrollTop;
   box.innerHTML='';
+  const inBatch=typeof batchSelectMode!=='undefined'&&Boolean(batchSelectMode);
+  box.classList.toggle('batch-mode',inBatch);
   const f=friend(current),isGroup=!!(f&&f.group);
   const q=String(window.__desktopChatSearch||'').trim().toLowerCase();
   const allMsgs=sessions[current].msgs||[];
@@ -2629,8 +2712,9 @@ function renderMessages({scrollMode='preserve'}={}){
     const av=m.who==='me'?avatarHTML(me.space,currentDisplayNick()):(m.from?avatarHTML(avatarOf(m.from),m.from):avatarHTML(f||{},f&&f.name));
     const isFresh=idx===filtered.length-1&&(m.ts&&Date.now()-Number(m.ts)<2500);
     const isLedgerSynced=!!(m._ledgerSynced&&Date.now()-Number(m._ledgerSyncAt||0)<3500);
+    const isBatchSel=inBatch&&typeof batchSelectedIndices!=='undefined'&&batchSelectedIndices.has(i);
     const d=document.createElement('div');
-    d.className='msg '+m.who+' '+pos+(hideAv?' no-av':'')+(avSpacer?' grp-spacer':'')+(isFresh?' is-fresh':'')+(isLedgerSynced?' msg-ledger-sync':'');
+    d.className='msg msg-row '+m.who+' '+pos+(hideAv?' no-av':'')+(avSpacer?' grp-spacer':'')+(isFresh?' is-fresh':'')+(isLedgerSynced?' msg-ledger-sync':'')+(isBatchSel?' batch-selected':'');
     if(m.mid)d.dataset.mid=m.mid;
     d.dataset.msgIdx=String(i);
     let inner='';
@@ -2638,7 +2722,7 @@ function renderMessages({scrollMode='preserve'}={}){
       const burnedTxt=typeof tDesk==='function'?tDesk('burn.burned','此消息已阅后即焚'):'此消息已阅后即焚';
       inner+='<i class="msg-burned">🔥 '+esc(burnedTxt)+'</i>';
     }
-    else if(m.recall){inner+='<i style="opacity:.65">此消息已撤回</i>';}
+    else if(m.recall){inner+='<i style="opacity:.65">'+esc(tDesk('chat.recalled','此消息已撤回'))+'</i>';}
     else{
       if(m.from&&m.who==='them'&&!sp)inner+='<span class="from">'+esc(m.from)+'</span>';
       if(m.replyTo&&m.replyTo.preview){
@@ -2698,7 +2782,12 @@ function renderMessages({scrollMode='preserve'}={}){
         inner+='<div class="drive-share-card"><div class="drive-share-title">☁️ '+esc(ds.name||'加密云盘文件')+'</div><div class="drive-share-sub">AES-256-GCM 端侧加密 · '+esc(ds.size?fmtSize(ds.size):'密文云盘')+'</div><button type="button" class="btn-mini acc" style="align-self:flex-start" onclick="event.stopPropagation();downloadCloudDriveFile(\''+esc(ds.fileId)+'\',\''+esc(ds.keyB64||'')+'\',\''+esc(ds.ivB64||'')+'\',\''+esc(ds.name||'file')+'\')">下载并端侧解密</button></div>';
       }
       if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]')&&(m.text!=='[语音]')&&!(m.stickerId)&&!(m.sticker&&m.text==='[表情包]')&&!m.burnClip&&!m.driveShare){
-        inner+='<span class="cfw-msg-body">'+highlightChatText(m.text,q)+(m.edited?'<span class="cfw-edited">(已编辑)</span>':'')+'</span>';
+        const hasMd=!q&&window.CFWMarkdown&&typeof CFWMarkdown.hasMarkdownSyntax==='function'&&CFWMarkdown.hasMarkdownSyntax(m.text);
+        const bodyHtml=q
+          ?highlightChatText(m.text,q)
+          :(hasMd?CFWMarkdown.renderMarkdown(m.text):esc(m.text).replace(/\n/g,'<br>'));
+        const editedHtml=m.edited?'<span class="cfw-edited">('+esc(tDesk('msg.edited','已编辑'))+')</span>':'';
+        inner+='<span class="cfw-msg-body'+(hasMd?' is-md':'')+'">'+bodyHtml+editedHtml+'</span>';
       }
     }
     const footTime=m.t&&m.t!=='—'?esc(m.t):'';
@@ -2719,21 +2808,30 @@ function renderMessages({scrollMode='preserve'}={}){
       if(pills)inner+='<div class="cfw-react-row">'+pills+'</div>';
     }
     const canCopyDesk=!!(!m.recall&&!m.burned&&m.text&&m.text!=='[图片]'&&m.text!=='[视频]'&&m.text!=='[语音]');
-    const hoverBar=(m.recall||m.burned)?'':('<div class="msg-hover-bar">'
-      +'<button type="button" title="引用回复" onclick="event.stopPropagation();setDesktopReply('+i+')"><svg class="ic"><use href="#i-reply"/></svg></button>'
-      +'<button type="button" title="点赞回应" onclick="event.stopPropagation();reactDesktopMsg('+i+',\'👍\')"><svg class="ic"><use href="#i-thumb"/></svg></button>'
-      +(canCopyDesk?'<button type="button" title="复制文字" onclick="event.stopPropagation();copyText(sessions[current]?.msgs?.['+i+']?.text||\'\')"><svg class="ic"><use href="#i-copy"/></svg></button>':'')
-      +(m.who==='me'&&m.text&&!m.img&&!m.file&&!m.audio&&!m.stickerId?'<button type="button" title="编辑消息" onclick="event.stopPropagation();editDesktopMsg('+i+')"><svg class="ic"><use href="#i-edit"/></svg></button>':'')
+    const hoverBar=(m.recall||m.burned||inBatch)?'':('<div class="msg-hover-bar">'
+      +'<button type="button" title="'+esc(tDesk('chat.reply','引用回复'))+'" onclick="event.stopPropagation();setDesktopReply('+i+')"><svg class="ic"><use href="#i-reply"/></svg></button>'
+      +'<button type="button" title="👍" onclick="event.stopPropagation();reactDesktopMsg('+i+',\'👍\')"><svg class="ic"><use href="#i-thumb"/></svg></button>'
+      +(canCopyDesk?'<button type="button" title="'+esc(tDesk('chat.copyText','复制文字'))+'" onclick="event.stopPropagation();copyText(sessions[current]?.msgs?.['+i+']?.text||\'\')"><svg class="ic"><use href="#i-copy"/></svg></button>':'')
+      +(m.who==='me'&&m.text&&!m.img&&!m.file&&!m.audio&&!m.stickerId?'<button type="button" title="'+esc(tDesk('msg.edit','编辑消息'))+'" onclick="event.stopPropagation();editDesktopMsg('+i+')"><svg class="ic"><use href="#i-edit"/></svg></button>':'')
+      +'<button type="button" title="'+esc(tDesk('batch.select','多选'))+'" onclick="event.stopPropagation();enterBatchSelectMode('+i+')"><svg class="ic"><use href="#i-checks"/></svg></button>'
       +'<button type="button" class="'+(m.star?'star-on':'')+'" title="星标收藏" onclick="event.stopPropagation();toggleStar('+i+')"><svg class="ic"><use href="#i-star"/></svg></button>'
-      +(m.who==='me'?'<button type="button" class="danger" title="撤回消息" onclick="event.stopPropagation();recallMsg('+i+')"><svg class="ic"><use href="#i-trash"/></svg></button>':'')
+      +(m.who==='me'?'<button type="button" class="danger" title="'+esc(tDesk('chat.recall','撤回消息'))+'" onclick="event.stopPropagation();recallMsg('+i+')"><svg class="ic"><use href="#i-trash"/></svg></button>':'')
       +'</div>');
     const avTap=m.who==='me'?"openSpace('me')":"openPersonCard('"+esc(m.from||current)+"',event)";
     const isStickerOnly=!!(!m.recall&&!m.burned&&!m.replyTo&&!m.file&&(m.stickerId||(m.img&&m.sticker)));
     const isMediaOnly=!!(!isStickerOnly&&!m.recall&&!m.burned&&!m.replyTo&&!m.file&&m.img&&(!m.text||m.text==='[图片]'));
     const tailHtml=showTail&&!isStickerOnly&&!isMediaOnly?MSG_TAIL_SVG:'';
-    d.innerHTML='<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+avTap+'">'+av+'</div><div class="mbub-wrap">'+hoverBar+'<div class="mbub'+(isStickerOnly?' sticker-only':isMediaOnly?' media-only':'')+'">'+inner+tailHtml+'</div></div>';
+    const chkHtml=inBatch?'<label class="msg-batch-chk" onclick="event.stopPropagation()"><input type="checkbox" '+(isBatchSel?'checked':'')+' onchange="toggleBatchSelectIndex('+i+')"><span></span></label>':'';
+    d.innerHTML=chkHtml+'<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+(inBatch?'':avTap)+'">'+av+'</div><div class="mbub-wrap">'+hoverBar+'<div class="mbub'+(isStickerOnly?' sticker-only':isMediaOnly?' media-only':'')+'">'+inner+tailHtml+'</div></div>';
+    if(inBatch){
+      d.onclick=ev=>{
+        if(ev.target&&ev.target.closest&&ev.target.closest('.msg-batch-chk'))return;
+        toggleBatchSelectIndex(i);
+      };
+    }
     box.appendChild(d);
   });
+  if(typeof updateBatchActionBar==='function')updateBatchActionBar();
   const cnt=$('chatSearchCount'); if(cnt)cnt.textContent=q?(filtered.length+' 条匹配'):'';
   if(scrollMode==='bottom'){
     chatPinnedToBottom=true;
@@ -3416,8 +3514,9 @@ function send(){
       myFp:me&&me.fp||''
     }):{canSend:true};
     if(!meeting.canSend){
-      toast('当前休会肃静，等待群主/管理员/主持人上线开会','err');
-      renderBadge();
+      toast(meeting.muted?formatDesktopMuteNotice(meeting.muteInfo):tDesk('group.meetingQuiet','当前休会肃静，等待群主/管理员/主持人上线开会'),'err');
+      renderGroupMeetingBar();
+      renderChatStatusBanner();
       return;
     }
   }
@@ -3825,16 +3924,18 @@ function groupCardHTML(f){
   return `<button class="pc-x" onclick="hidePeerCard()"><svg class="ic"><use href="#i-x"/></svg></button>
   <div class="pc-head"><div class="avatar sp-avatar">${avatarHTML(f)}</div>
     <div style="min-width:0"><div class="pc-n">${esc(f.name)}</div>${badgeHTML(f)}</div></div>
-  ${meeting?'<div style="margin-top:8px"><span class="grp-meeting-pill '+esc(meeting.mode)+'">'+(meeting.mode==='cloud'?'☁️ ':'')+esc(meeting.label)+'</span></div>':''}
+  ${meeting?'<div style="margin-top:8px"><span class="grp-meeting-pill '+esc(meeting.muted?'muted':meeting.mode)+'">'+esc(formatMeetingPillLabel(meeting))+'</span></div>':''}
   ${f.announcement?'<div class="pc-sign">📢 '+esc(f.announcement)+'</div>':''}
   <span class="pc-sec">成员（${rosterEntries.length}）· 梁山角色与在线状态</span>
   <div class="pc-members">${rosterEntries.map(rec=>{
     const isMe=me&&rec.fp===me.fp;
     const label=isMe?(currentDisplayNick()+'（我）'):(rec.nick||fpToName(rec.fp)||rec.fp.slice(0,8));
     const role=GP?GP.getMemberRole(f,rec.fp):'member';
+    const mInfo=GP&&typeof GP.isMemberMuted==='function'?GP.isMemberMuted(f,rec.fp):{muted:false};
+    const muteTag=mInfo.muted?'<span class="mute-pill">🔇 '+esc(tDesk('group.mutedBadge','已禁言'))+'</span>':'';
     const on=isMe||onlineSet.has(rec.fp);
     const sp=isMe?me.space:avatarOf(label);
-    return '<div class="pc-m"><div class="avatar">'+avatarHTML({avatar:sp&&sp.avatar},label)+'</div><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(label)+'</span>'+roleTag(role)+'<span class="dot '+(on?'on':'')+'"></span></div>';
+    return '<div class="pc-m"><div class="avatar">'+avatarHTML({avatar:sp&&sp.avatar},label)+'</div><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(label)+'</span>'+roleTag(role)+muteTag+'<span class="dot '+(on?'on':'')+'"></span></div>';
   }).join('')}</div>
   <div class="pc-kv" style="margin-top:9px"><span>群验证码（拉人用）</span><span class="v" title="点击复制" onclick="copyText(cardF().vc)">${esc(f.vc||'')}</span></div>
   <div class="pc-btns" style="margin-top:10px">
@@ -3885,7 +3986,7 @@ async function directConnect(){
   toast('与「'+f.name+'」重新建立直连','ok');
   setTimeout(()=>{markRead(f.name);pushMsg(f.name,'them','重连成功——凭 IP+key 直接拉起来的，没走服务器 🔒')},700);
 }
-function openSessionState(){$('msgInput').disabled=false;$('sendBtn').disabled=false;$('msgInput').placeholder=DESKTOP_MSG_PLACEHOLDER}
+function openSessionState(){$('msgInput').disabled=false;$('sendBtn').disabled=false;$('msgInput').placeholder=getDesktopMsgPlaceholder()}
 
 /* ================= 星标收藏 ================= */
 function toggleStar(i){
@@ -3928,18 +4029,19 @@ function renderSpaceSidebar(){
 }
 function renderSpacePage({fetchRemote=true}={}){
   const title=$('spacePageTitle'),kicker=$('spacePageKicker'),sub=$('spacePageSub');
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   if(spaceTarget==='me'||!friend(spaceTarget)){
     const ws=activeWorkspace();
-    if(kicker)kicker.textContent=ws&&ws.kind==='cloud'?'本云端独立资料 · 绝不回写本地':'本机私有资料 · 绝不上传云端';
-    if(title)title.textContent='空间';
-    if(sub)sub.textContent='当前查看：'+currentDisplayNick()+' 的空间（与其它账户完全隔离）。';
+    if(kicker)kicker.textContent=ws&&ws.kind==='cloud'?(isEn?'Isolated Cloud Profile · Never written back locally':'本云端独立资料 · 绝不回写本地'):(isEn?'Local Private Profile · Never uploaded':'本机私有资料 · 绝不上传云端');
+    if(title)title.textContent=tDesk('space.title','空间');
+    if(sub)sub.textContent=isEn?('Viewing: '+currentDisplayNick()+"'s Space (isolated per account)."):('当前查看：'+currentDisplayNick()+' 的空间（与其它账户完全隔离）。');
     renderMySpacePage();
     return;
   }
   const p=friend(spaceTarget);
-  if(kicker)kicker.textContent='联系人资料 · 加密读取';
-  if(title)title.textContent='空间';
-  if(sub)sub.textContent='当前查看：'+p.name+' 的空间；通过端到端加密通道从对方本机读取。';
+  if(kicker)kicker.textContent=isEn?'Contact Profile · E2E Encrypted':'联系人资料 · 加密读取';
+  if(title)title.textContent=tDesk('space.title','空间');
+  if(sub)sub.textContent=isEn?('Viewing: '+p.name+"'s Space via E2E encrypted channel."):('当前查看：'+p.name+' 的空间；通过端到端加密通道从对方本机读取。');
   renderOtherSpacePage(p,{fetchRemote});
 }
 function renderOtherSpacePage(p,{fetchRemote=true}={}){
@@ -6961,6 +7063,7 @@ function applyGroupStateInPlace(g,nextGroup){
     admins:Array.isArray(nextGroup.admins)?nextGroup.admins:[],
     hosts:Array.isArray(nextGroup.hosts)?nextGroup.hosts:[],
     roster:nextGroup.roster||{},
+    muted:nextGroup.muted&&typeof nextGroup.muted==='object'?nextGroup.muted:{},
     ledgerMode:nextGroup.ledgerMode||'meeting',
     ledgerToken:nextGroup.ledgerToken||'',
     disbanded:Boolean(nextGroup.disbanded),
@@ -7520,8 +7623,8 @@ function renderGroupManageModal(){
 
   const statusEl=$('gmMeetingStatus');
   if(statusEl){
-    statusEl.className='grp-meeting-pill '+meeting.mode;
-    statusEl.textContent=(meeting.mode==='cloud'?'☁️ ':'')+meeting.label;
+    statusEl.className='grp-meeting-pill '+(meeting.muted?'muted':meeting.mode);
+    statusEl.textContent=formatMeetingPillLabel(meeting);
   }
   if($('gmVcText'))$('gmVcText').textContent=g.vc||'—';
   if($('gmGidText'))$('gmGidText').textContent=g.groupId||'—';
@@ -7573,8 +7676,11 @@ function renderGroupManageModal(){
   const roleOrder={owner:0,admin:1,host:2,member:3};
   rosterEntries.sort((a,b)=>(roleOrder[GP.getMemberRole(g,a.fp)]??9)-(roleOrder[GP.getMemberRole(g,b.fp)]??9));
   const adminCount=(g.admins||[]).length;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   if($('gmRosterLabel')){
-    $('gmRosterLabel').textContent=`群成员与梁山角色（共 ${rosterEntries.length} 人 · 管理员 ${adminCount}/${GP.MAX_ADMINS}）`;
+    $('gmRosterLabel').textContent=isEn
+      ?`Members & Roles (${rosterEntries.length} total · Admins ${adminCount}/${GP.MAX_ADMINS})`
+      :`群成员与梁山角色（共 ${rosterEntries.length} 人 · 管理员 ${adminCount}/${GP.MAX_ADMINS}）`;
   }
   if(rosterEl){
     rosterEl.innerHTML=rosterEntries.map(rec=>{
@@ -7582,35 +7688,53 @@ function renderGroupManageModal(){
       const isMe=rfp===myFp;
       const role=GP.getMemberRole(g,rfp);
       const on=isMe||onlineSet.has(rfp);
-      const label=isMe?(currentDisplayNick()+'（我）'):(rec.nick||fpToName(rfp)||rfp.slice(0,10));
+      const label=isMe?(currentDisplayNick()+(isEn?' (Me)':'（我）')):(rec.nick||fpToName(rfp)||rfp.slice(0,10));
       const badgeHtml=role==='owner'
-        ?'<span class="grp-role-badge owner">👑 群主</span>'
+        ?`<span class="grp-role-badge owner">👑 ${esc(tDesk('group.roleOwner','群主'))}</span>`
         :role==='admin'
-          ?'<span class="grp-role-badge admin">🛡️ 管理员 (≤3)</span>'
+          ?`<span class="grp-role-badge admin">🛡️ ${esc(tDesk('group.roleAdmin','管理员'))} (≤3)</span>`
           :role==='host'
-            ?'<span class="grp-role-badge host">🎙️ 主持人 (本地账本)</span>'
-            :'<span class="grp-role-badge member">成员</span>';
+            ?`<span class="grp-role-badge host">🎙️ ${esc(tDesk('group.roleHost','主持人'))}</span>`
+            :`<span class="grp-role-badge member">${esc(tDesk('group.roleMember','成员'))}</span>`;
+      const muteInfo=typeof GP.isMemberMuted==='function'?GP.isMemberMuted(g,rfp):{muted:false,until:null,remainingSec:0};
+      let muteBadgeHtml='';
+      if(muteInfo.muted){
+        const untilHint=muteInfo.until>0?(' · '+new Date(muteInfo.until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})):(isEn?' · ∞':' · 永久');
+        muteBadgeHtml=`<span class="mute-pill">🔇 ${esc(tDesk('group.mutedBadge','已禁言'))}${esc(untilHint)}</span>`;
+      }
+      const canMuteTarget=!g.disbanded&&!isMe&&((isOwner&&role!=='owner')||(myRole==='admin'&&role!=='owner'&&role!=='admin'));
       const ops=[];
       if(!g.disbanded){
         if(isOwner&&!isMe){
           const wantAdm=role!=='admin';
-          ops.push(`<button class="btn-mini" type="button" onclick="toggleGroupMemberAdmin('${esc(rfp)}',${wantAdm})">${wantAdm?'设为管理':'撤销管理'}</button>`);
+          ops.push(`<button class="btn-mini" type="button" onclick="toggleGroupMemberAdmin('${esc(rfp)}',${wantAdm})">${esc(wantAdm?(isEn?'Make Admin':'设为管理'):(isEn?'Revoke Admin':'撤销管理'))}</button>`);
         }
         if(canManage&&!isMe&&role!=='owner'&&role!=='admin'){
           const wantHost=role!=='host';
-          ops.push(`<button class="btn-mini" type="button" onclick="toggleGroupMemberHost('${esc(rfp)}',${wantHost})">${wantHost?'委任主持':'撤销主持'}</button>`);
+          ops.push(`<button class="btn-mini" type="button" onclick="toggleGroupMemberHost('${esc(rfp)}',${wantHost})">${esc(wantHost?(isEn?'Set Host':'委任主持'):(isEn?'Unset Host':'撤销主持'))}</button>`);
+        }
+        if(canMuteTarget){
+          if(muteInfo.muted){
+            ops.push(`<button class="btn-mini acc" type="button" onclick="setDesktopGroupMute('${esc(g.groupId)}','${esc(rfp)}',null)">${esc(tDesk('group.unmute','解除禁言'))}</button>`);
+          }else{
+            ops.push(`<span class="gm-mute-btns">`
+              +`<button class="btn-mini" type="button" title="${esc(tDesk('group.mute10m','禁言 10 分钟'))}" onclick="setDesktopGroupMute('${esc(g.groupId)}','${esc(rfp)}',600)">${esc(isEn?'10m':'10 分钟')}</button>`
+              +`<button class="btn-mini" type="button" title="${esc(tDesk('group.mute1h','禁言 1 小时'))}" onclick="setDesktopGroupMute('${esc(g.groupId)}','${esc(rfp)}',3600)">${esc(isEn?'1h':'1 小时')}</button>`
+              +`<button class="btn-mini danger" type="button" title="${esc(tDesk('group.muteForever','永久禁言'))}" onclick="setDesktopGroupMute('${esc(g.groupId)}','${esc(rfp)}',0)">${esc(isEn?'Forever':'永久')}</button>`
+              +`</span>`);
+          }
         }
         if(isMe&&role==='host'){
-          ops.push(`<button class="btn-mini" type="button" onclick="stepDownGroupHost()">退出主持</button>`);
+          ops.push(`<button class="btn-mini" type="button" onclick="stepDownGroupHost()">${esc(tDesk('group.stepDownHost','退出主持'))}</button>`);
         }
         if(!isMe&&((isOwner)||(myRole==='admin'&&role!=='owner'&&role!=='admin'))){
-          ops.push(`<button class="btn-mini danger" type="button" onclick="kickGroupMember('${esc(rfp)}')">移出</button>`);
+          ops.push(`<button class="btn-mini danger" type="button" onclick="kickGroupMember('${esc(rfp)}')">${esc(tDesk('group.kick','移出'))}</button>`);
         }
       }
       return `<div class="gm-roster-row">
-        <span class="dot ${on?'on':''}" title="${on?'在线':'离线'}"></span>
+        <span class="dot ${on?'on':''}" title="${esc(on?tDesk('common.online','在线'):tDesk('common.offline','离线'))}"></span>
         <div class="gm-roster-meta">
-          <div class="gm-roster-name"><span>${esc(label)}</span>${badgeHtml}</div>
+          <div class="gm-roster-name"><span>${esc(label)}</span>${badgeHtml}${muteBadgeHtml}</div>
           <div class="gm-roster-sub">${esc(rfp.slice(0,17))}…</div>
         </div>
         <div class="gm-roster-ops">${ops.join('')}</div>
@@ -7623,16 +7747,38 @@ function renderGroupManageModal(){
   if(foot){
     const btns=[];
     if(myRole==='host'&&!g.disbanded){
-      btns.push('<button class="btn-ghost" type="button" onclick="stepDownGroupHost()">自愿退出主持人</button>');
+      btns.push(`<button class="btn-ghost" type="button" onclick="stepDownGroupHost()">${esc(tDesk('group.stepDownHost','自愿退出主持人'))}</button>`);
     }
     if(!isOwner&&myRole&&!g.disbanded){
-      btns.push('<button class="btn-mini danger" type="button" onclick="leaveCurrentGroup()">退出群聊</button>');
+      btns.push(`<button class="btn-mini danger" type="button" onclick="leaveCurrentGroup()">${esc(isEn?'Leave Group':'退出群聊')}</button>`);
     }
     if(isOwner&&!g.disbanded){
-      btns.push('<button class="btn-mini danger" type="button" onclick="disbandCurrentGroup()">解散群聊</button>');
+      btns.push(`<button class="btn-mini danger" type="button" onclick="disbandCurrentGroup()">${esc(tDesk('group.disband','解散群聊'))}</button>`);
     }
-    btns.push('<button class="btn-ghost" type="button" onclick="closeModal(\'m-group-manage\')">关闭</button>');
+    btns.push(`<button class="btn-ghost" type="button" onclick="closeModal('m-group-manage')">${esc(tDesk('common.close','关闭'))}</button>`);
     foot.innerHTML=btns.join('');
+  }
+}
+async function setDesktopGroupMute(gid,targetFp,durationSec){
+  const GP=window.CFWGroupProtocol;
+  const g=(gid?findGroupByGid(gid):null)||getCurrentGroup();
+  if(!g||!GP||!me||!targetFp)return;
+  const res=GP.setGroupMute(g,me.fp,targetFp,durationSec);
+  if(!res||!res.ok){
+    toast(tDesk('toast.actionFailed','操作失败：{reason}',{reason:(res&&res.error)||'forbidden'}),'err');
+    return;
+  }
+  const nick=(g.roster&&g.roster[targetFp]&&g.roster[targetFp].nick)||fpToName(targetFp)||targetFp.slice(0,8);
+  applyGroupStateInPlace(g,res.group);
+  renderBadge();
+  renderGroupMeetingBar();
+  renderGroupManageModal();
+  persistState();
+  await broadcastGroupMeta(g);
+  if(res.muted){
+    toast(tDesk('group.muteSuccess','已对 {name} 设置禁言',{name:nick}),'ok');
+  }else{
+    toast(tDesk('group.unmuteSuccess','已解除 {name} 的禁言',{name:nick}),'ok');
   }
 }
 async function saveGroupManageInfo(){
@@ -8177,13 +8323,13 @@ function setDesktopLang(lang,{silent=false}={}){
   document.querySelectorAll('.lang-btn').forEach(el=>el.classList.toggle('sel',el.dataset.lang===target));
   updateBurnTimerOptionsI18n();
   const cHead=document.querySelector('#contacts-page .workspace-head h2');
-  if(cHead)cHead.innerHTML='<svg class="ic"><use href="#i-contacts"/></svg>'+esc(tDesk('nav.contacts','联系人'));
+  if(cHead)cHead.innerHTML='<svg class="ic"><use href="#i-contacts"/></svg><span data-i18n="nav.contacts">'+esc(tDesk('nav.contacts','联系人'))+'</span>';
   const fHead=document.querySelector('#files-page .workspace-head h2');
-  if(fHead)fHead.innerHTML='<svg class="ic"><use href="#i-folder"/></svg>'+esc(tDesk('nav.files','文件'));
+  if(fHead)fHead.innerHTML='<svg class="ic"><use href="#i-folder"/></svg><span data-i18n="files.title">'+esc(tDesk('files.title','文件与加密云盘'))+'</span>';
   const sHead=$('spacePageTitle');
-  if(sHead)sHead.textContent=tDesk('nav.space','空间');
+  if(sHead)sHead.textContent=tDesk('space.title','加密空间');
   const setTitle=document.querySelector('#m-settings h3');
-  if(setTitle)setTitle.innerHTML='<svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg>'+esc(tDesk('nav.settings','设置'));
+  if(setTitle)setTitle.innerHTML='<svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg><span data-i18n="settings.title">'+esc(tDesk('settings.title','设置'))+'</span>';
   const qrTabs=document.querySelectorAll('#qrShareTabs .qr-mode-tab');
   qrTabs.forEach(btn=>{
     const m=btn.dataset.qrMode;
@@ -8197,7 +8343,20 @@ function setDesktopLang(lang,{silent=false}={}){
   if(typeof updateContactsHeaderAction==='function'&&me)updateContactsHeaderAction();
   if(typeof renderLook==='function')renderLook();
   if(typeof renderSessions==='function'&&me)renderSessions();
+  if(typeof renderContactsSidebar==='function'&&me)renderContactsSidebar();
+  if(typeof renderContactsPage==='function'&&me)renderContactsPage();
+  if(typeof renderFilesPage==='function'&&me)renderFilesPage();
+  if(typeof renderSpacePage==='function'&&me)renderSpacePage({fetchRemote:false});
+  if(typeof renderBadge==='function'&&current)renderBadge();
+  else if(typeof renderGroupMeetingBar==='function')renderGroupMeetingBar();
   if(current&&sessions[current]&&typeof renderMessages==='function')renderMessages({scrollMode:'preserve'});
+  if(typeof updateBatchActionBar==='function')updateBatchActionBar();
+  const gmModal=$('m-group-manage');
+  if(gmModal&&!gmModal.classList.contains('hidden')&&typeof renderGroupManageModal==='function')renderGroupManageModal();
+  const obModal=$('m-onboarding');
+  if(obModal&&!obModal.classList.contains('hidden')&&typeof renderOnboardingStep==='function')renderOnboardingStep();
+  const bfModal=$('m-batch-forward');
+  if(bfModal&&!bfModal.classList.contains('hidden')&&typeof renderBatchForwardList==='function')renderBatchForwardList();
   const acctMenu=$('chromeAcctMenu');
   if(acctMenu&&!acctMenu.classList.contains('hidden')&&typeof renderChromeAcctMenu==='function')renderChromeAcctMenu();
   if(!silent){
@@ -8737,6 +8896,377 @@ function applyImportedInviteLink(rawOverride){
   }
 
   return false;
+}
+
+/* ---------- 5. Message Multi-Select Batch Mode ---------- */
+let batchSelectMode=false;
+const batchSelectedIndices=new Set();
+
+function updateBatchActionBar(){
+  const bar=$('batchActionBar');
+  if(!bar)return;
+  const active=Boolean(batchSelectMode&&current&&sessions[current]);
+  bar.classList.toggle('hidden',!active);
+  if(!active)return;
+  const count=batchSelectedIndices.size;
+  const cntEl=$('batchCountText');
+  if(cntEl)cntEl.textContent=tDesk('batch.selected','已选 {count} 条',{count});
+  ['batchForwardBtn','batchExportMediaBtn','batchDeleteBtn'].forEach(id=>{
+    const btn=$(id);
+    if(btn)btn.disabled=count===0;
+  });
+  const allBtn=$('batchSelectAllBtn');
+  if(allBtn){
+    const msgs=(sessions[current]&&sessions[current].msgs)||[];
+    const total=msgs.length;
+    const allSelected=total>0&&count>=total;
+    const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+    allBtn.textContent=allSelected?(isEn?'Clear':'取消全选'):tDesk('batch.selectAll','全选');
+  }
+}
+
+function enterBatchSelectMode(initialIdx){
+  if(!current||!sessions[current])return;
+  batchSelectMode=true;
+  batchSelectedIndices.clear();
+  if(typeof initialIdx==='number'&&Number.isInteger(initialIdx)&&initialIdx>=0){
+    const msgs=sessions[current].msgs||[];
+    if(initialIdx<msgs.length)batchSelectedIndices.add(initialIdx);
+  }
+  updateBatchActionBar();
+  renderMessages({scrollMode:'preserve'});
+}
+
+function exitBatchSelectMode({skipRender=false}={}){
+  batchSelectMode=false;
+  batchSelectedIndices.clear();
+  const bar=$('batchActionBar');
+  if(bar)bar.classList.add('hidden');
+  const box=$('messages');
+  if(box)box.classList.remove('batch-mode');
+  if(!skipRender&&current&&sessions[current]){
+    renderMessages({scrollMode:'preserve'});
+  }
+}
+
+function toggleBatchSelectIndex(idx){
+  if(!batchSelectMode||!current||!sessions[current])return;
+  const i=Number(idx);
+  if(!Number.isInteger(i)||i<0)return;
+  if(batchSelectedIndices.has(i))batchSelectedIndices.delete(i);
+  else batchSelectedIndices.add(i);
+  const box=$('messages');
+  if(box){
+    const row=box.querySelector('.msg-row[data-msg-idx="'+i+'"]');
+    if(row){
+      const sel=batchSelectedIndices.has(i);
+      row.classList.toggle('batch-selected',sel);
+      const chk=row.querySelector('.msg-batch-chk input[type="checkbox"]');
+      if(chk)chk.checked=sel;
+    }
+  }
+  updateBatchActionBar();
+}
+
+function batchSelectAll(){
+  if(!batchSelectMode||!current||!sessions[current])return;
+  const msgs=sessions[current].msgs||[];
+  if(!msgs.length)return;
+  const allSelected=batchSelectedIndices.size>=msgs.length;
+  batchSelectedIndices.clear();
+  if(!allSelected){
+    for(let i=0;i<msgs.length;i++)batchSelectedIndices.add(i);
+  }
+  updateBatchActionBar();
+  renderMessages({scrollMode:'preserve'});
+}
+
+function batchDeleteSelected(){
+  if(!current||!sessions[current]||!batchSelectedIndices.size)return;
+  const count=batchSelectedIndices.size;
+  if(!window.confirm(tDesk('batch.confirmDelete','确定删除选中的 {count} 条消息吗？',{count})))return;
+  const s=sessions[current];
+  const nextMsgs=(s.msgs||[]).filter((_,idx)=>!batchSelectedIndices.has(idx));
+  s.msgs=nextMsgs;
+  const lastMsg=nextMsgs.length?nextMsgs[nextMsgs.length-1]:null;
+  s.lastT=lastMsg&&lastMsg.ts?Number(lastMsg.ts):Date.now();
+  s.last=lastMsg?(lastMsg.text||''):'';
+  persistState();
+  exitBatchSelectMode({skipRender:true});
+  renderSessions();
+  renderMessages({scrollMode:'preserve'});
+  toast(tDesk('batch.deleted','已删除 {count} 条消息',{count}),'ok');
+}
+
+function openBatchForwardModal(){
+  if(!current||!sessions[current]||!batchSelectedIndices.size)return;
+  const inp=$('batchForwardSearch');
+  if(inp)inp.value='';
+  const sub=$('batchForwardSub');
+  if(sub){
+    const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+    const n=batchSelectedIndices.size;
+    sub.textContent=isEn
+      ?(`Merge and forward ${n} selected message${n>1?'s':''} via end-to-end encryption.`)
+      :(`将选中的 ${n} 条消息合并为端到端加密聊天记录并转发。`);
+  }
+  renderBatchForwardList();
+  openModal('m-batch-forward');
+  if(inp)inp.focus();
+}
+
+function renderBatchForwardList(){
+  const listEl=$('batchForwardList');
+  if(!listEl)return;
+  const q=String(($('batchForwardSearch')?.value)||'').trim().toLowerCase();
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const keys=Object.keys(sessions||{});
+  const candidates=[];
+  const seen=new Set();
+  keys.forEach(sid=>{
+    const f=friend(sid);
+    if(!f||seen.has(sid))return;
+    if(f.group&&(f.disbanded||f.kicked))return;
+    seen.add(sid);
+    candidates.push({sid,f});
+  });
+  (friends||[]).forEach(f=>{
+    if(!f)return;
+    const sid=friendId(f);
+    if(!sid||seen.has(sid))return;
+    if(f.group&&(f.disbanded||f.kicked))return;
+    seen.add(sid);
+    candidates.push({sid,f});
+  });
+  const filtered=candidates.filter(({f})=>{
+    if(!q)return true;
+    return String(f.name||'').toLowerCase().includes(q);
+  });
+  if(!filtered.length){
+    listEl.innerHTML='<div class="hint mut" style="padding:12px 4px;text-align:center">'+esc(isEn?'No matching contacts or groups':'暂无可转发的好友或群聊')+'</div>';
+    return;
+  }
+  listEl.innerHTML=filtered.map(({sid,f})=>{
+    const sub=f.group
+      ?(isEn?('Group · '+(f.roster?Object.keys(f.roster).length:(f.members.length+1))):('群聊 · '+(f.roster?Object.keys(f.roster).length:(f.members.length+1))+' 人'))
+      :(f.online?tDesk('common.online','在线'):tDesk('common.offline','离线'));
+    return `<button type="button" class="batch-forward-item" onclick="confirmBatchForward('${esc(sid)}')">
+      <div class="avatar">${avatarHTML(f,f.name)}</div>
+      <div class="batch-forward-meta">
+        <div class="batch-forward-name">${esc(f.name)}</div>
+        <div class="batch-forward-sub">${esc(sub)}</div>
+      </div>
+      <svg class="ic" style="color:var(--accent-ink)"><use href="#i-send"/></svg>
+    </button>`;
+  }).join('');
+}
+
+function formatBatchForwardLine(m,curF){
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const sender=m.who==='me'
+    ?currentDisplayNick()
+    :(m.from||(curF&&!curF.group?curF.name:'')||(isEn?'Peer':'对方'));
+  let body='';
+  if(m.burned)body=isEn?'[Burned]':'[已阅后即焚]';
+  else if(m.recall)body=isEn?'[Recalled]':'[已撤回]';
+  else if(m.text&&m.text.trim())body=m.text.trim();
+  else if(m.img)body=isEn?'[Image]':'[图片]';
+  else if(m.audio)body=isEn?'[Voice]':'[语音]';
+  else if(m.file&&m.file.name)body=(isEn?'[File: ':'[文件：')+m.file.name+']';
+  else if(m.stickerId||m.sticker)body=isEn?'[Sticker]':'[表情包]';
+  else body=isEn?'[Message]':'[消息]';
+  return sender+': '+body;
+}
+
+function confirmBatchForward(targetSid){
+  if(!current||!sessions[current]||!batchSelectedIndices.size||!targetSid)return;
+  const tf=friend(targetSid);
+  if(!tf){toast(tDesk('toast.actionFailed','操作失败：{reason}',{reason:'target_not_found'}),'err');return;}
+  const ws=activeWorkspace();
+  if(ws&&ws.kind==='cloud'){
+    const bl=findDesktopBlacklistedEntry(ws.serverUrl||API);
+    if(bl){toast('高危封锁禁止发消息 · '+formatDesktopBlacklistMsg(bl),'err');return;}
+  }
+  if(tf.pubAlert){toast('对方公钥发生异常变更，请先核对指纹后再转发','err');return;}
+  if(tf.group){
+    if(typeof normalizeDesktopGroup==='function')normalizeDesktopGroup(tf);
+    const GP=window.CFWGroupProtocol;
+    if(tf.disbanded){toast('目标群聊已解散','err');return;}
+    if(GP&&!GP.getMemberRole(tf,me&&me.fp||'')){toast('你已不在目标群聊中','err');return;}
+    const meeting=GP?GP.computeMeetingState(tf,{
+      onlineFps:typeof getOnlinePeerFpSet==='function'?getOnlinePeerFpSet():new Set([me&&me.fp].filter(Boolean)),
+      cloudLedgerAvailable:typeof hasActiveMod==='function'?hasActiveMod('offline-mailbox'):false,
+      myFp:me&&me.fp||''
+    }):{canSend:true};
+    if(!meeting.canSend){
+      toast(meeting.muted?formatDesktopMuteNotice(meeting.muteInfo):tDesk('group.meetingQuiet','目标群聊当前休会肃静，暂时无法发送'),'err');
+      return;
+    }
+  }
+  const curF=friend(current);
+  const srcMsgs=sessions[current].msgs||[];
+  const indices=Array.from(batchSelectedIndices).filter(i=>i>=0&&i<srcMsgs.length).sort((a,b)=>a-b);
+  if(!indices.length)return;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const header=isEn
+    ?`[Merged Forward · ${indices.length} message${indices.length>1?'s':''}]`
+    :`[合并转发 · ${indices.length} 条消息]`;
+  const lines=indices.map(i=>formatBatchForwardLine(srcMsgs[i],curF));
+  const mergedText=header+'\n'+lines.join('\n');
+
+  sessions[targetSid]=sessions[targetSid]||{unread:0,lastT:Date.now(),msgs:[]};
+  const sentMsg=pushMsg(targetSid,'me',mergedText,null);
+  if(tf.group){
+    if(typeof sendGroupSealedEvent==='function'){
+      sendGroupSealedEvent(tf,{
+        plaintextObj:{text:mergedText,from:currentDisplayNick(),replyTo:null},
+        kind:'msg',
+        mid:sentMsg&&sentMsg.mid,
+        ts:(sentMsg&&sentMsg.ts)||Date.now()
+      }).then(res=>{
+        if(res&&res.ok&&sentMsg){
+          sentMsg.receipt=res.delivered>0||res.cloudAppended?'delivered':'sent';
+          persistState();
+          if(current===targetSid)renderMessages({scrollMode:'preserve'});
+        }
+      }).catch(err=>{
+        toast('群消息转发受阻：'+(err&&err.message||err),'err');
+      });
+    }
+  }else if(tf.real&&window.NET&&sentMsg){
+    outboxMessage(friendId(tf),tf.fp,sentMsg,{t:'msg',kind:'text',id:sentMsg.mid,text:mergedText,replyTo:null,ts:Date.now()});
+    flushOutbox(tf.fp,true,{force:true}).catch(()=>{});
+  }
+  closeModal('m-batch-forward');
+  exitBatchSelectMode();
+  persistState();
+  toast(tDesk('batch.forwarded','已合并转发 {count} 条消息',{count:indices.length}),'ok');
+}
+
+async function batchExportMedia(){
+  if(!current||!sessions[current]||!batchSelectedIndices.size)return;
+  const srcMsgs=sessions[current].msgs||[];
+  const indices=Array.from(batchSelectedIndices).filter(i=>i>=0&&i<srcMsgs.length).sort((a,b)=>a-b);
+  const exportsList=[];
+  const attApi=window.cfw&&window.cfw.attachments&&window.cfw.attachments.readDataUrl?window.cfw.attachments:null;
+  for(const idx of indices){
+    const m=srcMsgs[idx];
+    if(!m||m.burned||m.recall)continue;
+    let rawUrl=m.img||m.fileData||m.audio||'';
+    let fileName=(m.file&&m.file.name)||(m.attachment&&m.attachment.name)||'';
+    if(!rawUrl&&m.attachment&&m.attachment.fileId&&attApi){
+      try{
+        const saved=await attApi.readDataUrl(m.attachment.fileId);
+        if(saved&&saved.ok&&saved.dataUrl){
+          rawUrl=saved.dataUrl;
+          if(!fileName&&saved.name)fileName=saved.name;
+        }
+      }catch(_){}
+    }
+    const safeUrl=safeDownloadUrl(rawUrl);
+    if(!safeUrl)continue;
+    if(!fileName){
+      const ext=m.img?'png':m.audio?'webm':'bin';
+      fileName='cfw-media-'+(idx+1)+'.'+ext;
+    }
+    exportsList.push({url:safeUrl,name:fileName});
+  }
+  if(!exportsList.length){
+    const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+    toast(isEn?tDesk('batch.noMedia','No exportable media in selected messages'):'未选中可保存的媒体文件','err');
+    return;
+  }
+  exportsList.forEach((item,n)=>{
+    setTimeout(()=>{
+      const a=document.createElement('a');
+      a.href=item.url;
+      a.download=item.name;
+      a.style.display='none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(()=>a.remove(),120);
+    },n*120);
+  });
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  toast(isEn?(`Exported ${exportsList.length} media file${exportsList.length>1?'s':''}`):(`已开始保存 ${exportsList.length} 个媒体文件`),'ok');
+}
+
+/* ---------- 6. 30-Second First-Run Interactive Onboarding ---------- */
+const ONBOARD_STORAGE_KEY='cfw_onboarded_v1';
+const ONBOARD_STEP_ARTS=['🔐','💬','🌐'];
+let onboardStepIdx=0;
+
+function renderOnboardingStep(){
+  const idx=Math.max(0,Math.min(2,Number(onboardStepIdx)||0));
+  onboardStepIdx=idx;
+  const artEl=$('onboardStepArt');
+  const badgeEl=$('onboardStepBadge');
+  const titleEl=$('onboardStepTitle');
+  const bodyEl=$('onboardStepBody');
+  const prevBtn=$('onboardPrevBtn');
+  const nextBtn=$('onboardNextBtn');
+  if(artEl)artEl.textContent=ONBOARD_STEP_ARTS[idx]||'✨';
+  if(badgeEl)badgeEl.textContent=(idx+1)+' / 3';
+  const stepNum=idx+1;
+  if(titleEl)titleEl.textContent=tDesk('onboard.step'+stepNum+'Title','快速上手');
+  if(bodyEl)bodyEl.textContent=tDesk('onboard.step'+stepNum+'Body','');
+  document.querySelectorAll('#onboardDots .onboard-dot').forEach(dot=>{
+    dot.classList.toggle('active',Number(dot.dataset.step)===idx);
+  });
+  if(prevBtn)prevBtn.disabled=idx===0;
+  if(nextBtn){
+    nextBtn.textContent=idx>=2?tDesk('onboard.done','开始使用'):tDesk('onboard.next','下一步');
+  }
+}
+
+function goToOnboardingStep(idx){
+  onboardStepIdx=Math.max(0,Math.min(2,Number(idx)||0));
+  renderOnboardingStep();
+}
+
+function openOnboardingModal(force=false){
+  let seen='';
+  try{seen=localStorage.getItem(ONBOARD_STORAGE_KEY)||'';}catch(_){}
+  if(!force&&seen==='1')return false;
+  onboardStepIdx=0;
+  renderOnboardingStep();
+  openModal('m-onboarding');
+  return true;
+}
+
+function onboardStep(delta){
+  const next=onboardStepIdx+Number(delta||0);
+  if(next<0){
+    onboardStepIdx=0;
+    renderOnboardingStep();
+    return;
+  }
+  if(next>=3){
+    closeOnboardingModal(true);
+    return;
+  }
+  onboardStepIdx=next;
+  renderOnboardingStep();
+}
+
+function closeOnboardingModal(markDone=true){
+  if(markDone){
+    try{localStorage.setItem(ONBOARD_STORAGE_KEY,'1');}catch(_){}
+  }
+  closeModal('m-onboarding');
+}
+
+function scheduleFirstRunOnboarding(){
+  let seen='';
+  try{seen=localStorage.getItem(ONBOARD_STORAGE_KEY)||'';}catch(_){}
+  if(seen==='1')return;
+  setTimeout(()=>{
+    const appScreen=$('screen-app');
+    if(!me||!appScreen||appScreen.classList.contains('hidden'))return;
+    const anyOpen=document.querySelector('.modal:not(.hidden)');
+    if(anyOpen)return;
+    openOnboardingModal(false);
+  },450);
 }
 
 if(window.CFWi18n&&typeof CFWi18n.applyI18nDom==='function'){

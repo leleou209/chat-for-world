@@ -22,7 +22,7 @@
         </div>
       </button>
 
-      <button class="cfw-icon-btn" type="button" data-action="toggle-chat-search" aria-label="搜索消息" title="搜索聊天记录" @click="toggleSearch">
+      <button class="cfw-icon-btn" type="button" data-action="toggle-chat-search" :aria-label="t('chat.search')" :title="t('chat.search')" @click="toggleSearch">
         <Search :size="19" :stroke-width="1.9" />
       </button>
       <template v-if="activeFriend && activeFriend.group">
@@ -31,8 +31,8 @@
           class="cfw-icon-btn"
           type="button"
           data-action="open-group-drive"
-          aria-label="群云盘"
-          title="☁️ 群加密云盘"
+          :aria-label="t('mod.cloudDrive')"
+          :title="'☁️ ' + t('mod.cloudDrive')"
           @click="openGroupDrive"
         >
           <Cloud :size="19" :stroke-width="1.9" />
@@ -41,8 +41,8 @@
           class="cfw-icon-btn"
           type="button"
           data-action="open-group-manage"
-          aria-label="群设置"
-          title="⚙️ 群设置与角色治理"
+          :aria-label="t('group.manage')"
+          :title="'⚙️ ' + t('group.manage')"
           @click="openGroupSettings"
         >
           <Settings :size="19" :stroke-width="1.9" />
@@ -54,8 +54,8 @@
           :class="{ dimmed: callDim }"
           type="button"
           data-action="call-voice"
-          aria-label="语音通话"
-          :title="callDim ? '请先在联系人档案「加入本地账户」开启 P2P 通话' : '语音通话'"
+          :aria-label="tr('语音通话', 'Voice Call')"
+          :title="callDim ? tr('请先在联系人档案「加为直连好友」开启 P2P 通话', 'Add as Direct Friend to enable P2P calls') : tr('语音通话', 'Voice Call')"
           @click="startCall('voice')"
         >
           <Phone :size="19" :stroke-width="1.9" />
@@ -65,8 +65,8 @@
           :class="{ dimmed: callDim }"
           type="button"
           data-action="call-video"
-          aria-label="视频通话"
-          :title="callDim ? '请先在联系人档案「加入本地账户」开启 P2P 通话' : '视频通话'"
+          :aria-label="tr('视频通话', 'Video Call')"
+          :title="callDim ? tr('请先在联系人档案「加为直连好友」开启 P2P 通话', 'Add as Direct Friend to enable P2P calls') : tr('视频通话', 'Video Call')"
           @click="startCall('video')"
         >
           <Video :size="19" :stroke-width="1.9" />
@@ -78,10 +78,10 @@
     <div v-if="activeFriend && activeFriend.group" class="cfw-group-meeting-bar">
       <button
         class="cfw-meeting-pill"
-        :class="'mode-' + groupMeeting.mode"
+        :class="['mode-' + groupMeeting.mode, { 'is-muted': isGroupMuted }]"
         type="button"
         data-action="sync-group-ledger"
-        :title="'点击手动同步加密账本 · ' + groupMeeting.label"
+        :title="tr('点击手动同步加密账本 · ', 'Tap to sync group ledger · ') + groupMeeting.label"
         @click="manualSyncGroupLedger"
       >
         <span class="cfw-meeting-dot" aria-hidden="true"></span>
@@ -89,8 +89,8 @@
         <RefreshCw :size="12" :class="{ 'cfw-spin': groupSyncing }" style="flex:none;opacity:.85" />
       </button>
       <div class="cfw-group-head-quick">
-        <button v-if="hasCloudDrive" class="cfw-group-mini-btn" type="button" @click="openGroupDrive">☁️ 云盘</button>
-        <button class="cfw-group-mini-btn" type="button" @click="openGroupSettings">⚙️ 群设置</button>
+        <button v-if="hasCloudDrive" class="cfw-group-mini-btn" type="button" @click="openGroupDrive">☁️ {{ tr('云盘', 'Drive') }}</button>
+        <button class="cfw-group-mini-btn" type="button" @click="openGroupSettings">⚙️ {{ t('group.manage') }}</button>
       </div>
     </div>
     <div v-if="activeFriend && activeFriend.group && activeFriend.announcement" class="cfw-group-announce-bar">
@@ -165,20 +165,20 @@
     <!-- 会话内搜索条 -->
     <div v-if="state.chatSearchOpen" class="cfw-chat-search chat-search-bar">
       <Search :size="16" style="color:var(--tg-muted)" />
-      <input id="chatSearchInput" :value="state.chatSearchQuery" placeholder="搜索本会话消息…" @input="onSearchInput" />
-      <span>{{ state.chatSearchQuery ? matchedCount + ' 条匹配' : '' }}</span>
-      <button class="cfw-icon-btn" style="width:30px;height:30px" type="button" data-action="close-chat-search" aria-label="关闭搜索" @click="closeSearch">
+      <input id="chatSearchInput" :value="state.chatSearchQuery" :placeholder="t('chat.search')" @input="onSearchInput" />
+      <span>{{ state.chatSearchQuery ? tr(matchedCount + ' 条匹配', matchedCount + ' matches') : '' }}</span>
+      <button class="cfw-icon-btn" style="width:30px;height:30px" type="button" data-action="close-chat-search" :aria-label="t('common.close')" @click="closeSearch">
         <X :size="16" />
       </button>
     </div>
 
-    <!-- 消息时间线（连续分组、SVG 尾巴、内嵌时间与 SVG 双勾、1v1 去冗余头像） -->
+    <!-- 消息时间线（连续分组、SVG 尾巴、内嵌时间与 SVG 双勾、1v1 去冗余头像、多选模式复选框） -->
     <div class="cfw-msg-stage">
       <!-- 账本补录提示胶囊 -->
       <Transition name="net-strip-slide">
         <div v-if="ledgerSyncBanner" class="cfw-ledger-sync-pill" @click="dismissLedgerBanner">
           <Sparkles :size="13" style="flex:none" />
-          <span>✨ 已从账本同步补录 +{{ ledgerSyncBanner.count }} 条记录</span>
+          <span>✨ {{ tr(`已从账本同步补录 +${ledgerSyncBanner.count} 条记录`, `${t('group.ledgerSynced')} (+${ledgerSyncBanner.count})`) }}</span>
         </div>
       </Transition>
 
@@ -191,10 +191,33 @@
             v-else
             class="cfw-msg-row message"
             :class="[
-              { me: item.m.who === 'me', 'group-cont': item.samePrev, 'cfw-msg-new': newMsgKeys.has(item.key), 'msg-ledger-sync': !!item.m.ledgerSynced },
+              {
+                me: item.m.who === 'me',
+                'group-cont': item.samePrev,
+                'cfw-msg-new': newMsgKeys.has(item.key),
+                'msg-ledger-sync': !!item.m.ledgerSynced,
+                'batch-row': batchMode,
+                'msg-batch-selected': batchMode && isBatchSelected(item)
+              },
               'pos-' + item.pos
             ]"
+            @click="onRowBatchClick(item)"
           >
+            <!-- 多选模式左侧复选框 -->
+            <button
+              v-if="batchMode && !item.m.recall && !item.m.burned"
+              class="cfw-batch-check"
+              :class="{ checked: isBatchSelected(item) }"
+              type="button"
+              role="checkbox"
+              :aria-checked="isBatchSelected(item)"
+              data-action="batch-toggle-item"
+              :data-mid="item.batchKey"
+              @click.stop="toggleBatchItem(item)"
+            >
+              <Check v-if="isBatchSelected(item)" :size="13" :stroke-width="3" />
+            </button>
+
             <!-- 仅群聊显示对方头像，且只在每组最后一条可见 -->
             <div
               v-if="activeFriend.group && item.m.who !== 'me'"
@@ -207,7 +230,7 @@
             <div
               class="cfw-bubble message-bubble"
               :class="{ 'sticker-only': item.stickerOnly, 'media-only': item.mediaOnly, 'ai-bot-bubble': !!item.m.isAiBot, 'msg-burned': !!item.m.burned }"
-              :data-msg-sheet="(item.m.recall || item.m.burned) ? undefined : item.idx"
+              :data-msg-sheet="(batchMode || item.m.recall || item.m.burned) ? undefined : item.idx"
               @click="onBubbleClick($event, item)"
             >
               <!-- Telegram 9x16 贝塞尔气泡尾巴 -->
@@ -306,10 +329,12 @@
                   <small style="opacity:.8">{{ item.m.file.size || '' }}{{ item.fileStateLabel }}</small>
                 </button>
 
-                <!-- 文本正文 + 内嵌时间占位 -->
-                <span v-if="item.showText">
-                  {{ item.m.text }}<small v-if="item.m.edited" class="msg-edited-tag">({{ i18nT('msg.edited') }})</small>
-                </span>
+                <!-- 文本正文（安全 Markdown 渲染 + 代码块高亮；纯文本零开销直出） -->
+                <template v-if="item.showText">
+                  <div v-if="item.hasMarkdown" class="md-body" v-html="item.mdHtml"></div>
+                  <span v-else>{{ item.m.text }}</span>
+                  <small v-if="item.m.edited" class="msg-edited-tag">({{ i18nT('msg.edited') }})</small>
+                </template>
                 <div v-if="item.burnBadgeText" class="msg-burn-badge" data-testid="msg-burn-badge">
                   🔥 {{ item.burnBadgeText }}
                 </div>
@@ -354,8 +379,8 @@
 
       <div v-else class="cfw-empty-state" style="margin:auto">
         <img src="assets/mascot-bubble-whale.png" alt="泡泡鲸" />
-        <p>{{ state.chatSearchQuery ? '没有匹配的消息' : '还没有消息，发一句打个招呼吧' }}</p>
-        <button v-if="state.chatSearchQuery" class="cfw-btn primary sm" type="button" @click="closeSearch">清除搜索</button>
+        <p>{{ state.chatSearchQuery ? tr('没有匹配的消息', 'No matching messages') : t('chat.empty') }}</p>
+        <button v-if="state.chatSearchQuery" class="cfw-btn primary sm" type="button" @click="closeSearch">{{ tr('清除搜索', 'Clear Search') }}</button>
       </div>
       </div>
 
@@ -385,12 +410,12 @@
     </div>
 
     <!-- 显式 @Bot 隐私边界提示条 -->
-    <div v-if="showAiBotWarning" class="cfw-aibot-privacy-strip">
-      <span>⚠️ 显式 @Bot 触发：本条消息将离开端到端加密域交由服务端 AI 处理，绝不旁听全群</span>
+    <div v-if="showAiBotWarning && !batchMode" class="cfw-aibot-privacy-strip">
+      <span>⚠️ {{ t('mod.aiBotWarning') }}</span>
     </div>
 
     <!-- @成员 / @Bot 提及浮层 -->
-    <div v-if="mentionCandidates.length" class="cfw-mention-popup">
+    <div v-if="mentionCandidates.length && !batchMode" class="cfw-mention-popup">
       <button
         v-for="cand in mentionCandidates"
         :key="cand.key"
@@ -404,23 +429,23 @@
       </button>
     </div>
 
-    <!-- 梁山休会肃静锁定条 -->
-    <div v-if="isGroupComposerLocked" class="cfw-quiet-lock-bar">
-      <span>{{ groupMeeting.mode === 'disbanded' ? '🚫 该群聊已解散 · 仅可查阅历史消息' : '🔇 当前休会肃静 · 等待群主/管理员/主持人上线开会' }}</span>
+    <!-- 群禁言 / 梁山休会肃静锁定条 -->
+    <div v-if="isGroupComposerLocked && !batchMode" class="cfw-quiet-lock-bar" :class="{ 'is-muted': isGroupMuted }" data-testid="group-lock-bar">
+      <span>{{ groupLockNoticeText }}</span>
     </div>
 
     <!-- 引用回复条 -->
-    <div v-if="uiStore.replyTo" class="cfw-reply-bar">
+    <div v-if="uiStore.replyTo && !batchMode" class="cfw-reply-bar">
       <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-        回复 <b style="color:var(--tg-accent-ink)">{{ uiStore.replyTo.nick }}</b>：{{ uiStore.replyTo.preview }}
+        {{ t('chat.reply') }} <b style="color:var(--tg-accent-ink)">{{ uiStore.replyTo.nick }}</b>：{{ uiStore.replyTo.preview }}
       </div>
-      <button class="cfw-icon-btn" style="width:28px;height:28px" type="button" data-action="mob-reply-clear" aria-label="取消回复" @click="clearReply">
+      <button class="cfw-icon-btn" style="width:28px;height:28px" type="button" data-action="mob-reply-clear" :aria-label="t('common.cancel')" @click="clearReply">
         <X :size="15" />
       </button>
     </div>
 
     <!-- 阅后即焚定时选择器浮条 -->
-    <div v-if="burnPickerOpen && !isGroupComposerLocked" class="cfw-burn-picker-bar" role="radiogroup" :aria-label="i18nT('burn.label')">
+    <div v-if="burnPickerOpen && !isGroupComposerLocked && !batchMode" class="cfw-burn-picker-bar" role="radiogroup" :aria-label="i18nT('burn.label')">
       <span class="cfw-burn-picker-label">🔥 {{ i18nT('burn.label') }}</span>
       <div class="cfw-burn-picker-opts">
         <button
@@ -435,10 +460,55 @@
       </div>
     </div>
 
+    <!-- 多选批量操作底栏（替换输入框） -->
+    <div v-if="batchMode" class="cfw-batch-bar" role="toolbar" :aria-label="t('batch.select')" data-testid="cfw-batch-bar">
+      <span class="cfw-batch-count">{{ t('batch.selected', { count: batchSelectedCount }) }}</span>
+      <div class="cfw-batch-actions">
+        <button
+          class="cfw-batch-btn primary"
+          type="button"
+          data-action="batch-forward"
+          :disabled="batchSelectedCount === 0"
+          @click="openBatchForward"
+        >
+          <Forward :size="15" />
+          <span>{{ t('batch.mergeForward') }}</span>
+        </button>
+        <button
+          class="cfw-batch-btn"
+          type="button"
+          data-action="batch-save-media"
+          :disabled="batchSelectedCount === 0"
+          @click="runBatchSaveMedia"
+        >
+          <Download :size="15" />
+          <span>{{ tr('存媒体', t('batch.exportMedia')) }}</span>
+        </button>
+        <button
+          class="cfw-batch-btn danger"
+          type="button"
+          data-action="batch-delete"
+          :disabled="batchSelectedCount === 0"
+          @click="runBatchDelete"
+        >
+          <Trash2 :size="15" />
+          <span>{{ t('common.delete') }}</span>
+        </button>
+        <button
+          class="cfw-batch-btn ghost"
+          type="button"
+          data-action="batch-cancel"
+          @click="exitBatch"
+        >
+          <span>{{ t('common.cancel') }}</span>
+        </button>
+      </div>
+    </div>
+
     <!-- Telegram 悬浮智能输入栏：左回形针 + 即焚定时胶囊 + 可选即焚媒体 + 中间宽胶囊（内嵌笑脸 / 录音脉冲条） + 右侧 Mic/Send 智能切换 -->
-    <form id="composer" class="cfw-composer" :class="{ 'drawer-open': state.stickerOpen, locked: isGroupComposerLocked }" @submit.prevent="onSend">
+    <form v-else id="composer" class="cfw-composer" :class="{ 'drawer-open': state.stickerOpen, locked: isGroupComposerLocked }" @submit.prevent="onSend">
       <div class="cfw-composer-pill" :class="{ recording: uiStore.voiceRecording }">
-        <button v-show="!uiStore.voiceRecording" class="cfw-icon-btn" style="width:36px;height:36px" type="button" data-action="pick-file" aria-label="发送图片或文件" :disabled="isGroupComposerLocked" @click="pickFile">
+        <button v-show="!uiStore.voiceRecording" class="cfw-icon-btn" style="width:36px;height:36px" type="button" data-action="pick-file" :aria-label="t('chat.sendFile')" :disabled="isGroupComposerLocked" @click="pickFile">
           <Paperclip :size="20" :stroke-width="1.9" />
         </button>
         <button
@@ -461,8 +531,8 @@
           style="width:34px;height:34px"
           type="button"
           data-action="pick-burn-media"
-          aria-label="发送阅后即焚媒体"
-          title="🔥 即焚媒体（拉取一次即毁）"
+          :aria-label="t('mod.burnMedia')"
+          :title="'🔥 ' + t('mod.burnMedia')"
           :disabled="isGroupComposerLocked"
           @click="pickBurnMedia"
         >
@@ -474,7 +544,7 @@
           v-model="draftText"
           autocomplete="off"
           :disabled="isGroupComposerLocked"
-          :placeholder="isGroupComposerLocked ? '休会肃静中…' : (activeFriend && activeFriend.group ? '输入加密群消息… 输入 @ 提及成员' : '消息…')"
+          :placeholder="composerPlaceholder"
           @input="onMsgInput"
           @click="dismissStickers"
         />
@@ -485,7 +555,7 @@
           style="width:36px;height:36px"
           type="button"
           data-action="toggle-stickers"
-          aria-label="表情包"
+          :aria-label="tr('表情包', 'Stickers')"
           :disabled="isGroupComposerLocked"
           @click="toggleStickers"
         >
@@ -495,12 +565,12 @@
         <div v-if="uiStore.voiceRecording" class="cfw-voice-rec-bar">
           <span class="cfw-voice-rec-dot" aria-hidden="true"></span>
           <span class="cfw-voice-rec-time">{{ voiceElapsedText }}</span>
-          <span class="cfw-voice-rec-hint">录音中…点右侧发送</span>
-          <button class="cfw-voice-cancel-btn" type="button" data-action="mob-voice-cancel" @click="cancelVoice">取消</button>
+          <span class="cfw-voice-rec-hint">{{ tr('录音中…点右侧发送', 'Recording… tap right to send') }}</span>
+          <button class="cfw-voice-cancel-btn" type="button" data-action="mob-voice-cancel" @click="cancelVoice">{{ t('common.cancel') }}</button>
         </div>
       </div>
 
-      <button v-if="hasDraft && !uiStore.voiceRecording" class="cfw-send-orb" type="submit" aria-label="发送" :disabled="isGroupComposerLocked">
+      <button v-if="hasDraft && !uiStore.voiceRecording" class="cfw-send-orb" type="submit" :aria-label="t('chat.send')" :disabled="isGroupComposerLocked">
         <ArrowUp :size="20" :stroke-width="2.4" />
       </button>
       <button
@@ -510,7 +580,7 @@
         :class="uiStore.voiceRecording ? 'recording' : 'mic-idle'"
         type="button"
         data-action="mob-voice-rec"
-        :aria-label="uiStore.voiceRecording ? '停止并发送语音' : '语音消息'"
+        :aria-label="uiStore.voiceRecording ? tr('停止并发送语音', 'Stop & Send Voice') : t('chat.voiceRecord')"
         :disabled="isGroupComposerLocked"
         @click="toggleVoice"
       >
@@ -521,16 +591,16 @@
     <input ref="burnFileInputRef" type="file" accept="audio/*,video/*" style="display:none" @change="onBurnFilePicked" />
 
     <!-- Telegram 无框贴纸与 Emoji 抽屉（纯 Lucide Tab 图标） -->
-    <div v-if="state.stickerOpen && stickers" class="cfw-sticker-drawer sticker-drawer">
+    <div v-if="state.stickerOpen && stickers && !batchMode" class="cfw-sticker-drawer sticker-drawer">
       <div class="cfw-sticker-tabs">
         <button class="cfw-sticker-tab" :class="{ active: state.stickerTab === 'whale' }" type="button" data-action="sticker-tab" data-tab="whale" @click="setStickerTab('whale')">
-          <Sparkles :size="14" /> 泡泡鲸
+          <Sparkles :size="14" /> {{ tr('泡泡鲸', 'Whale') }}
         </button>
         <button class="cfw-sticker-tab" :class="{ active: state.stickerTab === 'emoji' }" type="button" data-action="sticker-tab" data-tab="emoji" @click="setStickerTab('emoji')">
-          <Smile :size="14" /> 常用表情
+          <Smile :size="14" /> {{ tr('常用表情', 'Emoji') }}
         </button>
         <button class="cfw-sticker-tab" :class="{ active: state.stickerTab === 'custom' }" type="button" data-action="sticker-tab" data-tab="custom" @click="setStickerTab('custom')">
-          <Star :size="14" /> 我的收藏
+          <Star :size="14" /> {{ tr('我的收藏', 'Saved') }}
         </button>
       </div>
 
@@ -595,8 +665,8 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronLeft, Clock, Cloud, Download, FileText, Flame, Mic, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Video, WifiOff, X } from 'lucide-vue-next';
-import { avatarGradient, bumpUI, eng, uiStore } from '../store';
+import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronLeft, Clock, Cloud, Download, FileText, Flame, Forward, Mic, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Trash2, Video, WifiOff, X } from 'lucide-vue-next';
+import { avatarGradient, bumpUI, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const props = defineProps({
   isTablet: { type: Boolean, default: false }
@@ -675,12 +745,12 @@ const callDim = computed(() => {
 const subText = computed(() => {
   const f = activeFriend.value;
   if (!f) return '';
-  if (f.typing) return '正在输入…';
+  if (f.typing) return t('chat.typing');
   if (f.group) {
     const cnt = f.roster ? Object.keys(f.roster).length : ((f.members || []).length + 1);
-    return `加密群聊 · ${cnt} 人`;
+    return tr(`加密群聊 · ${cnt} 人`, `Encrypted Group · ${cnt}`);
   }
-  return f.mode || '端到端加密';
+  return f.mode || tr('端到端加密', 'End-to-End Encrypted');
 });
 
 const hasCloudDrive = computed(() => { void uiStore.tick; return !!eng()?.hasActiveMod?.('cloud-drive'); });
@@ -690,19 +760,93 @@ const hasMediaRelay = computed(() => { void uiStore.tick; return !!eng()?.hasAct
 const groupMeeting = computed(() => {
   void uiStore.tick;
   const f = activeFriend.value;
-  if (!f || !f.group) return { active: true, mode: 'meeting', canSend: true, onlineHosts: [], label: '' };
-  return eng()?.getGroupMeetingState?.(f) || { active: true, mode: 'meeting', canSend: true, onlineHosts: [], label: '开会中' };
+  if (!f || !f.group) return { active: true, mode: 'meeting', canSend: true, muted: false, muteInfo: null, onlineHosts: [], label: '' };
+  return eng()?.getGroupMeetingState?.(f) || { active: true, mode: 'meeting', canSend: true, muted: false, muteInfo: null, onlineHosts: [], label: tr('开会中', 'Meeting Active') };
 });
+
+const isGroupMuted = computed(() => !!(activeFriend.value?.group && groupMeeting.value.muted));
 
 const meetingPillText = computed(() => {
   const m = groupMeeting.value;
-  if (m.mode === 'cloud') return '☁️ 云端账本常驻 · 24h 在线';
-  if (m.mode === 'meeting') return `🟢 开会中 · ${(m.onlineHosts || []).length || 1} 位主持在线`;
-  if (m.mode === 'disbanded') return '🚫 群聊已解散';
-  return '🔇 休会肃静 · 等待主持人上线';
+  let base = '';
+  if (m.mode === 'cloud') base = '☁️ ' + tr('云端账本常驻 · 24h 在线', t('group.cloudLedger'));
+  else if (m.mode === 'meeting') base = '🟢 ' + tr(`开会中 · ${(m.onlineHosts || []).length || 1} 位主持在线`, `${t('group.meetingActive')} · ${(m.onlineHosts || []).length || 1}`);
+  else if (m.mode === 'disbanded') base = '🚫 ' + tr('群聊已解散', 'Group Disbanded');
+  else base = '🔇 ' + tr('休会肃静 · 等待主持人上线', t('group.meetingQuiet'));
+  return m.muted ? `${base} · 🔇 ${t('group.mutedBadge')}` : base;
 });
 
-const isGroupComposerLocked = computed(() => !!(activeFriend.value?.group && !groupMeeting.value.canSend));
+const isGroupComposerLocked = computed(() => !!(activeFriend.value?.group && (groupMeeting.value.muted || !groupMeeting.value.canSend)));
+
+const groupLockNoticeText = computed(() => {
+  if (isGroupMuted.value) {
+    const until = Number(groupMeeting.value?.muteInfo?.until) || 0;
+    if (until > 0) {
+      const tm = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return `🔇 ${tr('你已被禁言', t('group.mutedNotice'))} · ${t('group.mutedUntil', { time: tm })}`;
+    }
+    return `🔇 ${tr('你已被禁言 · 暂时无法发送消息', t('group.mutedNotice'))}`;
+  }
+  if (groupMeeting.value.mode === 'disbanded') {
+    return tr('🚫 该群聊已解散 · 仅可查阅历史消息', '🚫 This group has been disbanded · Read-only history');
+  }
+  return tr('🔇 当前休会肃静 · 等待群主/管理员/主持人上线开会', `🔇 ${t('group.meetingQuiet')}`);
+});
+
+const composerPlaceholder = computed(() => {
+  if (isGroupMuted.value) return t('group.mutedNotice');
+  if (isGroupComposerLocked.value) return t('group.meetingQuiet');
+  if (activeFriend.value && activeFriend.value.group) {
+    return tr('输入加密群消息，支持 Markdown 与 @ 提及…', t('chat.placeholder'));
+  }
+  return t('chat.placeholder');
+});
+
+const batchMode = computed(() => {
+  void uiStore.tick;
+  return !!state.value.batchMode;
+});
+const batchSelectedSet = computed(() => {
+  void uiStore.tick;
+  return new Set(Array.isArray(state.value.batchSelectedMids) ? state.value.batchSelectedMids.map(String) : []);
+});
+const batchSelectedCount = computed(() => batchSelectedSet.value.size);
+function isBatchSelected(item) {
+  return !!(item && item.batchKey && batchSelectedSet.value.has(item.batchKey));
+}
+function toggleBatchItem(item) {
+  if (!item || !item.batchKey || item.m?.recall || item.m?.burned) return;
+  eng()?.toggleBatchSelect?.(item.batchKey);
+  bumpUI();
+}
+function onRowBatchClick(item) {
+  if (!batchMode.value) return;
+  toggleBatchItem(item);
+}
+function openBatchForward() {
+  if (batchSelectedCount.value === 0) return;
+  openUiModal('batch-forward');
+}
+async function runBatchSaveMedia() {
+  await eng()?.batchSaveMedia?.();
+  bumpUI();
+}
+async function runBatchDelete() {
+  await eng()?.batchDeleteMessages?.();
+  bumpUI();
+}
+function exitBatch() {
+  eng()?.exitBatchMode?.();
+  bumpUI();
+}
+function renderMd(text) {
+  const e = eng();
+  if (e && typeof e.renderMessageMarkdown === 'function') return e.renderMessageMarkdown(text);
+  if (window.CFWMarkdown && typeof window.CFWMarkdown.renderMarkdown === 'function') {
+    return window.CFWMarkdown.renderMarkdown(text);
+  }
+  return '';
+}
 
 const ledgerSyncBanner = computed(() => {
   void uiStore.tick;
@@ -818,9 +962,16 @@ const timelineResult = computed(() => {
       }
     }
 
+    const batchKey = (m && m.mid) ? String(m.mid) : ('idx:' + idx);
+    const hasMarkdown = !!(showText && !m.recall && !m.burned && window.CFWMarkdown && typeof window.CFWMarkdown.hasMarkdownSyntax === 'function' && window.CFWMarkdown.hasMarkdownSyntax(txt));
+    const mdHtml = hasMarkdown ? renderMd(txt) : '';
+
     items.push({
       type: 'msg',
       key: 'm:' + (m.mid || idx),
+      batchKey,
+      hasMarkdown,
+      mdHtml,
       m, idx, samePrev, pos, showTail,
       whaleSticker, stickerOnly, mediaOnly, isVideo, displayImg, mediaPlaceholder, canCancelWait, fileStateLabel, showText, reactions, mediaAtt, burnBadgeText
     });
@@ -910,6 +1061,7 @@ watch(
         e.state.chatSearchOpen = false;
         e.state.chatSearchQuery = '';
         e.state.stickerOpen = false;
+        e.exitBatchMode?.();
         bumpUI();
       }
     }
@@ -1048,6 +1200,7 @@ function goBack() {
   const e = eng();
   if (!e) return;
   saveDraft(e.state.activeWsId || 'local', e.state.chatId, draftText.value);
+  e.exitBatchMode?.();
   e.state.chatId = null;
   e.state.chatSearchOpen = false;
   e.state.chatSearchQuery = '';
@@ -1092,7 +1245,22 @@ function startCall(mode) {
   return mode === 'video' ? window.CFWCall.startVideo(f.fp) : window.CFWCall.startVoice(f.fp);
 }
 function onBubbleClick(ev, item) {
+  if (batchMode.value) {
+    ev.stopPropagation();
+    toggleBatchItem(item);
+    return;
+  }
   if (item.m.recall || item.m.burned) return;
+  const codeHead = ev.target.closest('.md-code-head');
+  if (codeHead) {
+    const block = codeHead.closest('.md-code-block');
+    const codeText = block?.querySelector('code')?.textContent || '';
+    if (codeText) {
+      navigator.clipboard?.writeText?.(codeText).catch(() => {});
+      eng()?.showToast?.(t('toast.copiedCode'));
+    }
+    return;
+  }
   if (ev.target.closest('img,video,audio,a,button')) return;
   eng()?.openMobileMsgSheet(item.idx);
 }
@@ -1144,7 +1312,7 @@ function triggerSendHaptic() {
 }
 function onSend(ev) {
   if (isGroupComposerLocked.value) {
-    eng()?.showToast?.(groupMeeting.value.mode === 'disbanded' ? '该群聊已解散，无法发送消息' : '当前休会肃静，等待群主/管理员/主持人上线开会', true);
+    eng()?.showToast?.(groupLockNoticeText.value, true);
     return;
   }
   const inp = document.getElementById('messageInput');

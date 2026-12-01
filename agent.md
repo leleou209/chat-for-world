@@ -1,13 +1,53 @@
-# agent.md — 项目公约（使用规则）
+# agent.md — Executable Engineering Contract
 
-> 文档五大件：本文件 公约 · [readme.md](readme.md) 项目说明（实例问题/拓扑/关键决策） · [history.md](history.md) 开发经历 · [plan.md](plan.md) 开发计划与区块进度 · [appeal.md](appeal.md) 开发诉求（想法流动与总结）；阶段执行细则见 [stage-plan.md](stage-plan.md)；界面验收基准为 demo.html。本文件只放使用规则，保持稳定、避免频繁改动。
+> Fast-read operating manual (< 30s) for AI Agents and human contributors. Constraints here are enforced by `npm run check` (`scripts/cfw.mjs`), not prose checklists.
 
-> **状态口径**：`plan.md` 的 `[x]` 只表示对应代码区块已经落地，不代表产品完成。真实成熟度必须同时写明 `已写代码`、`局部验证`、`双设备通过`、`可发布` 四级状态；以 `plan.md` 最新状态审计为准，历史记录中的“完成”只描述当时的建构结果。
+## 1. Single-Command Workflow
 
-## 开发习惯公约
+Zero root dependencies (plain Node 22+ only):
 
-- **默认产生计划自动执行**：接到任务先给出计划，随后自动执行，不逐步等待确认（破坏性、不可逆操作除外）。
-- **依照产品化阶段执行**：按 plan.md 的活动路线（G0→G6）与 stage-plan.md 的任务编号、依赖、证据和出口清单执行，再结合 readme.md 的逻辑拓扑把工作拆成相互独立、可单独验证的小块；旧 B1–B42 仅作 docs/olddoc/history-2026-08-30-to-2026-10-21.md 的追溯编号，不再作为当前排期。
-- **每一步单独 git 保存**：每个小块完成后立即单独提交，提交信息说明该块内容；出现问题时可倒带（revert / reset）到任一步进行修正，更改git后，及时修改 agent.md / readme.md / history.md，保证文件与实际一体。
-- **随做随记**：每完成一个建构块，在 history.md 追加一条开发经历（思路 / 计划 / 结果，按实施日期）；用户表达中的诉求与想法流动（“可不可以 / 要不要 / 想重构”等，无论当时是否采纳）要及时记录进 [appeal.md](appeal.md) 并总结其诉求，已采纳的结论再补充进对应文档形成完整记录，并随之及时清改已过时的内容；倒带重做时旧条目不删除、标注其被哪次建构替代，另起新条目补记。
-- **实操验收**：进入开发后，每一步、每一个区块任务建构完成，必须使用 computer use 实际操作验收（打开应用/页面，真实点击走查该区块的核心流程），并把证据写成四级状态之一。只有达到该区块定义的最终验收条件，才能标记“可发布”；`plan.md` 中的 `[x]` 不得代替状态说明。
+| Command | Purpose |
+| --- | --- |
+| `npm run doctor` | 1s environment, toolchain & sync-drift health check |
+| `npm run sync` | Sync `shared/*.js` → Desktop/Mobile and `admin-console/index.html` → `server/src/console-html.js` |
+| `npm run check:fast` | Static gates (`node --check`, zero `node:*`, zero WebApp storage, sync drift, terminology, resilience) |
+| `npm run check` | Full authoritative machine gate (`check:fast` + all E2E suites) — required before commit |
+| `npm run new:mod -- <id> [--external] [--server-only] [--yellow]` | Scaffold ModContract v1 built-in or Linux hot-load mod |
+| `npm run new:shared -- <name>` | Scaffold universal UMD helper in `shared/<name>.js` |
+| `npm run build:all` | Sync + build Mobile UI (`build:mobile`) + Android debug APK (`build:android`) |
+| `npm run deploy:all` | Run `check:fast` safety gate, then deploy CF (`deploy:cf`) & SG (`deploy:sg`) |
+
+## 2. Six Non-Negotiable Architecture Iron Laws
+
+1. **Zero `node:*` imports in `server/src/**`**: server core and built-in mods must run identically on Cloudflare Workers and Linux Node (`npm run check` enforces).
+2. **Zero plaintext retention in core**: `RelayDO` / `SignalDO` never retain plaintext chat, files, or keys; cloud persistence belongs strictly in Level 2 Mods with `halfTierNotice` disclosure (and `/app` WebApp forbids `document.cookie` / `localStorage` / `indexedDB`).
+3. **Strict multi-core vs cluster separation**: **多核服务器（集群大服）** uses an internal tree where sibling workers never interconnect and `CFW_ROLE=worker` returns `404` on `/console`, `/admin`, `/federation`, and `/app`; **服务器集群** handles external 1v1 peers and multi-upstream Valley-Free routing.
+4. **No copy-paste logic between Desktop & Mobile**: every new shared protocol/helper goes into `shared/*.js` and syncs via `npm run sync` — never manually edit synced copies in `client/renderer/js/` or `mobile/`.
+5. **Single source of truth for `/console`**: edit `admin-console/index.html`, then run `npm run sync` — never manually edit `server/src/console-html.js`.
+6. **Never ship unverified changes**: every commit must pass `npm run check`, commit in small reversible chunks, and state honest four-tier maturity (`已写代码` / `局部验证` / `双设备通过` / `可发布`) — `plan.md` `[x]` only means code landed, never release-ready.
+
+## 3. Directory Quick Map
+
+- `scripts/cfw.mjs` — Unified CLI (`doctor` / `sync` / `check` / `new` / `build` / `deploy`) & machine gates
+- `server/src/worker.js` & `server/src/dos.js` — CF Workers + Linux shared IM core (`RegistryDO` / `SignalDO` / `RelayDO` / `AdminDO`)
+- `server/node-server.mjs` & `server/node-storage.mjs` — Linux Node.js runtime, atomic JSON storage & hot mod loader
+- `server/src/plugin-host.js` & `server/src/mods/` — ModContract v1 host & built-in Level 2 mods (`server/mods-example/` for Linux hot-load)
+- `server/src/cluster-topology.js`, `federation.js`, `trust-wall.js` — Multi-core tree, external peer cluster & trust wall
+- `admin-console/index.html` — `/console` source of truth (generates `server/src/console-html.js` via `npm run sync`)
+- `shared/*.js` — Dual-platform zero-dependency UMD modules (syncs to `client/renderer/js/` & `mobile/`)
+- `client/` — Electron Desktop app (`main.js`, `identity.js`, `renderer/js/app.js`, `renderer/js/net.js`)
+- `mobile-ui/` & `mobile/` — Vue/Framework7 Mobile UI source (`mobile-ui/`) & synced runtime assets (`mobile/`)
+- `android/` — Android WebView APK shell (`MainActivity.java`, Gradle build, `android:allowBackup="false"`)
+
+## 4. Role of the 4 Archive Docs (Not Runtime Coding Checklists)
+
+- [`plan.md`](plan.md) — Product roadmap & milestone audit (activity track G0→G6 + four-tier maturity status)
+- [`appeal.md`](appeal.md) — User-idea & requirement intake log (capture raw ideas and adopted conclusions)
+- [`history.md`](history.md) — Append-only development changelog (never rewrite past facts on rewind; add superseding entry)
+- [`readme.md`](readme.md) — Public landing page, architecture overview & self-host entry point
+
+## 5. Execution & Terminology Discipline
+
+- Default to plan → execute automatically without waiting for step-by-step confirmation (except destructive/irreversible actions).
+- Keep commits atomic per verifiable block; update `history.md` on completed milestones and `appeal.md` when user ideas evolve.
+- Terminology gate (`scripts/check-terminology.mjs`): strictly distinguish public routing code (`路由号`) from private 12-char login credential (`credentialCode`).

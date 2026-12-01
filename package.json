@@ -1,0 +1,23 @@
+{
+  "name": "chat-for-world-workspace",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "cfw": "node scripts/cfw.mjs",
+    "doctor": "node scripts/cfw.mjs doctor",
+    "sync": "node scripts/cfw.mjs sync",
+    "check": "node scripts/cfw.mjs check",
+    "check:fast": "node scripts/cfw.mjs check --fast",
+    "build:mobile": "node scripts/cfw.mjs build mobile",
+    "build:android": "node scripts/cfw.mjs build android",
+    "build:all": "node scripts/cfw.mjs build all",
+    "deploy:cf": "node scripts/cfw.mjs deploy cf",
+    "deploy:sg": "node scripts/cfw.mjs deploy sg",
+    "deploy:all": "node scripts/cfw.mjs deploy all",
+    "new:mod": "node scripts/cfw.mjs new mod",
+    "new:shared": "node scripts/cfw.mjs new shared"
+  }
+}

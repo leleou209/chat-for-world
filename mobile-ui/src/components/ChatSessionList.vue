@@ -8,13 +8,13 @@
           v-model="localFilter"
           type="search"
           autocomplete="off"
-          :placeholder="isLocal ? '筛选本地会话或消息…' : '筛选会话或消息…'"
+          :placeholder="isLocal ? tr('筛选本地会话或消息…', 'Filter local chats or messages…') : t('chat.search')"
         />
         <button
           v-if="localFilter"
           class="cfw-search-clear-btn"
           type="button"
-          aria-label="清除筛选"
+          :aria-label="tr('清除筛选', 'Clear filter')"
           @click="localFilter = ''"
         >
           <X :size="14" />
@@ -24,8 +24,8 @@
         class="cfw-icon-btn accent-ghost"
         type="button"
         data-action="add-contact"
-        aria-label="添加或新建"
-        title="添加联系人 / 搜索成员 / 创建群聊"
+        :aria-label="t('contacts.add')"
+        :title="t('contacts.add')"
         @click="openQuickCompose"
       >
         <SquarePen :size="20" :stroke-width="1.9" />
@@ -45,10 +45,10 @@
       >
         <div class="cfw-swipe-actions">
           <button class="cfw-swipe-act pin" type="button" @click.stop="pinChat(f.id)">
-            <Pin :size="16" /> {{ sessionOf(f.id).pinned ? '取消置顶' : '置顶' }}
+            <Pin :size="16" /> {{ sessionOf(f.id).pinned ? tr('取消置顶', 'Unpin') : tr('置顶', 'Pin') }}
           </button>
           <button class="cfw-swipe-act clear" type="button" @click.stop="clearChat(f.id)">
-            <Trash2 :size="16" /> 清空
+            <Trash2 :size="16" /> {{ tr('清空', 'Clear') }}
           </button>
         </div>
 
@@ -78,16 +78,16 @@
             <div class="cfw-row-top">
               <span class="cfw-row-title-wrap">
                 <span class="cfw-row-title cfw-ellipsis">{{ displayName(f) }}</span>
-                <span v-if="f.group" class="cfw-pill-tag neutral">群</span>
-                <span v-else-if="f.friendState === 'pending_ack'" class="cfw-pill-tag pending">待对方确认</span>
-                <span v-else-if="f.removedByPeer" class="cfw-pill-tag removed">已解除</span>
+                <span v-if="f.group" class="cfw-pill-tag neutral">{{ tr('群', 'Group') }}</span>
+                <span v-else-if="f.friendState === 'pending_ack'" class="cfw-pill-tag pending">{{ tr('待对方确认', 'Pending') }}</span>
+                <span v-else-if="f.removedByPeer" class="cfw-pill-tag removed">{{ tr('已解除', 'Removed') }}</span>
               </span>
               <span class="cfw-row-time">{{ sessionOf(f.id).time || '' }}</span>
             </div>
 
             <div class="cfw-row-sub">
-              <span v-if="f.typing" class="cfw-ellipsis cfw-row-typing" style="flex:1">正在输入…</span>
-              <span v-else-if="draftOf(f.id)" class="cfw-ellipsis" style="flex:1"><span class="cfw-row-draft">[草稿]</span>{{ draftOf(f.id) }}</span>
+              <span v-if="f.typing" class="cfw-ellipsis cfw-row-typing" style="flex:1">{{ t('chat.typing') }}</span>
+              <span v-else-if="draftOf(f.id)" class="cfw-ellipsis" style="flex:1"><span class="cfw-row-draft">{{ tr('[草稿]', '[Draft]') }}</span>{{ draftOf(f.id) }}</span>
               <span v-else class="cfw-ellipsis" style="flex:1">{{ sessionOf(f.id).last || '' }}</span>
               <span v-if="sessionOf(f.id).unread" class="cfw-unread-pill">
                 {{ sessionOf(f.id).unread > 99 ? '99+' : sessionOf(f.id).unread }}
@@ -100,11 +100,11 @@
     </div>
 
     <div v-else-if="localFilter.trim()" class="cfw-empty-state qq-empty">
-      <p>本地会话中没有匹配「{{ localFilter.trim() }}」的记录</p>
+      <p>{{ tr(`本地会话中没有匹配「${localFilter.trim()}」的记录`, `No local chats matching "${localFilter.trim()}"`) }}</p>
       <div style="display:flex;gap:8px">
-        <button class="cfw-btn sm" type="button" @click="localFilter = ''">清除筛选</button>
+        <button class="cfw-btn sm" type="button" @click="localFilter = ''">{{ tr('清除筛选', 'Clear Filter') }}</button>
         <button class="cfw-btn primary sm" type="button" data-action="open-search" @click="openSearch">
-          <Search :size="14" /> {{ isLocal ? '查找本地联系人' : '搜索服务器成员' }}
+          <Search :size="14" /> {{ isLocal ? tr('查找本地联系人', 'Find Local Contacts') : tr('搜索服务器成员', 'Search Server Members') }}
         </button>
       </div>
     </div>
@@ -115,8 +115,8 @@
         <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
         <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
       </div>
-      <p v-if="isLocal">当前为本地账户 · 仅 P2P 直连<br />点左上头像可接入云服，或从云端好友「加入本地账户」</p>
-      <p v-else>暂无会话 · 点击右上编辑按钮搜索或自举添加好友</p>
+      <p v-if="isLocal">{{ tr('当前为本地账户 · 仅 P2P 直连', 'Local Account · P2P Direct Only') }}<br />{{ tr('点左上头像可接入云服，或从云端好友「加入本地账户」', 'Tap top-left avatar to join a server, or add cloud friends to Local') }}</p>
+      <p v-else>{{ tr('暂无会话 · 点击右上编辑按钮搜索或添加好友', 'No chats yet · Tap the compose icon to search or add friends') }}</p>
     </div>
   </div>
 </template>
@@ -124,7 +124,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { Pin, Search, SquarePen, Trash2, X } from 'lucide-vue-next';
-import { avatarGradient, eng, openUiModal, uiStore } from '../store';
+import { avatarGradient, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');

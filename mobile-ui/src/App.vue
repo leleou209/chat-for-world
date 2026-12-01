@@ -28,11 +28,11 @@
 
     <!-- 安卓后台保活放行提醒条（仅当未加入电池优化白名单时显示，防止 vivo/华为/小米 切后台 5 秒冻结收信） -->
     <div v-if="showBgKeepAliveStrip" class="cfw-bg-opt-strip" role="status">
-      <div class="cfw-bg-opt-text">切后台可能被系统省电冻结收信，建议一键放行</div>
+      <div class="cfw-bg-opt-text">{{ tr('切后台可能被系统省电冻结收信，建议一键放行', 'System power saver may pause background messages. Allow battery whitelist?') }}</div>
       <div class="cfw-bg-opt-actions">
-        <button class="cfw-bg-opt-btn primary" type="button" @click="allowBatteryWhitelist">一键放行</button>
-        <button class="cfw-bg-opt-btn" type="button" @click="openOemBgPower">高耗电</button>
-        <button class="cfw-bg-opt-close" type="button" aria-label="暂时关闭" @click="dismissBgHint">
+        <button class="cfw-bg-opt-btn primary" type="button" @click="allowBatteryWhitelist">{{ tr('一键放行', 'Allow') }}</button>
+        <button class="cfw-bg-opt-btn" type="button" @click="openOemBgPower">{{ tr('高耗电', 'Power') }}</button>
+        <button class="cfw-bg-opt-close" type="button" :aria-label="t('common.close')" @click="dismissBgHint">
           <X :size="14" />
         </button>
       </div>
@@ -87,7 +87,7 @@
         <div class="cfw-inapp-banner-body">
           <div class="cfw-inapp-banner-top">
             <strong class="cfw-ellipsis">{{ uiStore.inAppBanner.title }}</strong>
-            <span>刚刚</span>
+            <span>{{ tr('刚刚', 'Now') }}</span>
           </div>
           <div class="cfw-inapp-banner-text cfw-ellipsis">{{ uiStore.inAppBanner.body }}</div>
         </div>
@@ -95,7 +95,7 @@
           class="cfw-icon-btn"
           style="width:30px;height:30px;flex:none"
           type="button"
-          aria-label="关闭消息提醒"
+          :aria-label="t('common.close')"
           @click.stop="clearInAppBanner"
         >
           <X :size="16" />
@@ -117,7 +117,7 @@
 <script setup>
 import { computed, ref, watchEffect } from 'vue';
 import { RefreshCw, WifiOff, X } from 'lucide-vue-next';
-import { avatarGradient, bumpUI, clearInAppBanner, clearUiToast, eng, uiStore } from './store';
+import { avatarGradient, bumpUI, clearInAppBanner, clearUiToast, eng, t, tr, uiStore } from './store';
 import TopBar from './components/TopBar.vue';
 import BottomTabBar from './components/BottomTabBar.vue';
 import WelcomeView from './components/WelcomeView.vue';
@@ -171,9 +171,9 @@ const curWs = computed(() => {
 const isLocal = computed(() => !curWs.value || curWs.value.kind === 'local');
 
 const accountTitle = computed(() => {
-  if (!isAuth.value) return '登录 / 注册';
-  if (isLocal.value) return state.value.me.localNick || state.value.me.name || '本地账户';
-  return curWs.value.cloudNick || eng()?.friendlyServerLabel(curWs.value.serverUrl) || '云端账户';
+  if (!isAuth.value) return tr('登录 / 注册', 'Sign In / Create');
+  if (isLocal.value) return state.value.me.localNick || state.value.me.name || t('local.account');
+  return curWs.value.cloudNick || eng()?.friendlyServerLabel(curWs.value.serverUrl) || tr('云端账户', 'Cloud Account');
 });
 const accountInitial = computed(() => String(accountTitle.value || '?').trim().slice(0, 1).toUpperCase());
 
@@ -186,18 +186,18 @@ const wsState = computed(() => {
 });
 
 const statusSubtitle = computed(() => {
-  if (!isAuth.value) return '本地账户 · 仅 P2P';
-  if (isLocal.value) return '本地账户 · 仅 P2P 直连';
+  if (!isAuth.value) return tr('本地账户 · 仅 P2P', 'Local Account · P2P Only');
+  if (isLocal.value) return tr('本地账户 · 仅 P2P 直连', 'Local Account · P2P Direct Only');
   const e = eng();
-  const srv = e ? e.friendlyServerLabel(curWs.value.serverUrl || e.getApi()) : '云端服务';
+  const srv = e ? e.friendlyServerLabel(curWs.value.serverUrl || e.getApi()) : tr('云端服务', 'Cloud Server');
   if (state.value.me.code && wsState.value.open) {
     const cap = window.__mobileServerCap;
     const rtt = cap && e && cap.api === e.normServerKey(curWs.value.serverUrl || e.getApi()) && Number.isFinite(cap.rtt) ? ` · ${cap.rtt}ms` : '';
-    return `${srv} · 已连${rtt}`;
+    return `${srv} · ${tr('已连', t('cloud.connected'))}${rtt}`;
   }
-  if (state.value.me.code && wsState.value.connecting) return `${srv} · 连接中…`;
-  if (state.value.me.code && window.__mobileNetError) return `${srv} · 已断开`;
-  return `${srv} · ${state.value.me.code ? '重连中…' : '未连通'}`;
+  if (state.value.me.code && wsState.value.connecting) return `${srv} · ${tr('连接中…', 'Connecting…')}`;
+  if (state.value.me.code && window.__mobileNetError) return `${srv} · ${tr('已断开', t('cloud.disconnected'))}`;
+  return `${srv} · ${state.value.me.code ? tr('重连中…', 'Reconnecting…') : tr('未连通', t('cloud.disconnected'))}`;
 });
 
 const statusClass = computed(() => {
@@ -220,14 +220,14 @@ const netBanner = computed(() => {
     ? !!(window.MobileNet && window.MobileNet.network && window.MobileNet.network.online === false)
     : (typeof navigator !== 'undefined' && navigator.onLine === false);
   if (isOffline) {
-    return { kind: 'offline', text: '网络已离线 · 点此重试连接' };
+    return { kind: 'offline', text: tr('网络已离线 · 点此重试连接', 'Network offline · Tap to retry') };
   }
   if (isLocal.value || !state.value.me?.code) return null;
   if (wsState.value.open) return null;
   const ns = window.__mobileNetState || {};
   const inGrace = ns.wsId === state.value.activeWsId && ns.graceUntil > Date.now();
   if (ns.wsId === state.value.activeWsId && ns.phase === 'timeout') {
-    return { kind: 'disconnected', text: ns.message || '服务器加载超时 · 点此重试' };
+    return { kind: 'disconnected', text: ns.message || tr('服务器加载超时 · 点此重试', 'Server timeout · Tap to retry') };
   }
   // 任一条通道仍在 OPEN 或刚断线 9.5 秒内静默自动重连时不弹刺眼红色断线条，避免 OEM 双 Wi-Fi 切换闪烁
   const net = window.MobileNet;
@@ -240,12 +240,12 @@ const netBanner = computed(() => {
     return null;
   }
   if (inGrace || wsState.value.connecting || (ns.wsId === state.value.activeWsId && (ns.phase === 'switching' || ns.phase === 'connecting'))) {
-    return { kind: 'connecting', text: (ns.wsId === state.value.activeWsId && ns.message) || '正在连接云端服务器…' };
+    return { kind: 'connecting', text: (ns.wsId === state.value.activeWsId && ns.message) || tr('正在连接云端服务器…', 'Connecting to cloud server…') };
   }
   if (sinceActivity < 9500) {
-    return { kind: 'connecting', text: '正在自动重连云端服务器…' };
+    return { kind: 'connecting', text: tr('正在自动重连云端服务器…', 'Reconnecting to cloud server…') };
   }
-  return { kind: 'disconnected', text: (ns.wsId === state.value.activeWsId && ns.message) || '云端连接已断开 · 点此一键重连' };
+  return { kind: 'disconnected', text: (ns.wsId === state.value.activeWsId && ns.message) || tr('云端连接已断开 · 点此一键重连', 'Cloud disconnected · Tap to reconnect') };
 });
 
 const bgHintDismissed = ref(false);

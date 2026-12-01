@@ -316,6 +316,25 @@
     };
   }
 
+  function sanitizeMutedMap(rawMuted, ownerFp, roster) {
+    const out = {};
+    if (!rawMuted || typeof rawMuted !== 'object' || Array.isArray(rawMuted)) return out;
+    const active = roster && typeof roster === 'object' ? roster : {};
+    for (const [rawFp, rec] of Object.entries(rawMuted)) {
+      const fp = cleanStr(rawFp, 128);
+      if (!fp || fp === ownerFp || !Object.prototype.hasOwnProperty.call(active, fp)) continue;
+      if (!rec || typeof rec !== 'object') continue;
+      const untilNum = Number(rec.until);
+      if (untilNum !== 0 && (!Number.isFinite(untilNum) || untilNum < 0)) continue;
+      out[fp] = {
+        until: untilNum === 0 ? 0 : Math.floor(untilNum),
+        by: cleanStr(rec.by, 128),
+        at: Number(rec.at) > 0 ? Math.floor(Number(rec.at)) : 0
+      };
+    }
+    return out;
+  }
+
   function cloneGroup(group) {
     if (!group || typeof group !== 'object') return null;
     const roster = {};
@@ -331,11 +350,25 @@
         };
       }
     }
+    const muted = {};
+    if (group.muted && typeof group.muted === 'object' && !Array.isArray(group.muted)) {
+      for (const [fp, rec] of Object.entries(group.muted)) {
+        if (!rec || typeof rec !== 'object') continue;
+        const untilNum = Number(rec.until);
+        if (untilNum !== 0 && (!Number.isFinite(untilNum) || untilNum < 0)) continue;
+        muted[fp] = {
+          until: untilNum === 0 ? 0 : Math.floor(untilNum),
+          by: cleanStr(rec.by, 128),
+          at: Number(rec.at) > 0 ? Math.floor(Number(rec.at)) : 0
+        };
+      }
+    }
     return {
       ...group,
       admins: Array.isArray(group.admins) ? [...group.admins] : [],
       hosts: Array.isArray(group.hosts) ? [...group.hosts] : [],
-      roster
+      roster,
+      muted
     };
   }
 
@@ -397,6 +430,7 @@
       admins: [],
       hosts: [],
       roster,
+      muted: {},
       ledgerMode: mode,
       ledgerToken: token,
       cloudSeq: 0,
@@ -474,6 +508,7 @@
     raw.admins = admins;
     raw.hosts = hosts;
     raw.roster = roster;
+    raw.muted = sanitizeMutedMap(raw.muted, ownerFp, roster);
     raw.ledgerMode = ledgerMode;
     raw.ledgerToken = cleanStr(raw.ledgerToken, 128);
     raw.cloudSeq = Number(raw.cloudSeq) >= 0 ? Number(raw.cloudSeq) : 0;
@@ -668,6 +703,7 @@
 
     const next = cloneGroup(group);
     delete next.roster[tFp];
+    delete next.muted[tFp];
     next.admins = next.admins.filter(f => f !== tFp);
     next.hosts = next.hosts.filter(f => f !== tFp);
 
@@ -761,6 +797,91 @@
     return { ok: true, group: next, disbanded: true };
   }
 
+  function isMemberMuted(group, fp, now = Date.now()) {
+    if (!group || typeof group !== 'object') {
+      return { muted: false, until: null, remainingSec: 0 };
+    }
+    const cleanFp = cleanStr(fp, 128);
+    if (!cleanFp || cleanFp === group.ownerFp) {
+      return { muted: false, until: null, remainingSec: 0 };
+    }
+    const map = group.muted;
+    if (!map || typeof map !== 'object' || !Object.prototype.hasOwnProperty.call(map, cleanFp)) {
+      return { muted: false, until: null, remainingSec: 0 };
+    }
+    const rec = map[cleanFp];
+    if (!rec || typeof rec !== 'object') {
+      return { muted: false, until: null, remainingSec: 0 };
+    }
+    const until = Number(rec.until);
+    if (until === 0) {
+      return { muted: true, until: 0, remainingSec: 0 };
+    }
+    if (!Number.isFinite(until) || until < 0) {
+      return { muted: false, until: null, remainingSec: 0 };
+    }
+    const cur = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    if (cur >= until) {
+      return { muted: false, until: null, remainingSec: 0 };
+    }
+    return {
+      muted: true,
+      until,
+      remainingSec: Math.max(1, Math.ceil((until - cur) / 1000))
+    };
+  }
+
+  function setGroupMute(group, actorFp, targetFp, durationSec = 0) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    const aFp = cleanStr(actorFp, 128);
+    const tFp = cleanStr(targetFp, 128);
+
+    const targetRole = getMemberRole(group, tFp);
+    if (!targetRole) return { ok: false, error: 'member_not_found' };
+
+    const actorRole = getMemberRole(group, aFp);
+    if (actorRole === 'owner') {
+      if (tFp === aFp || targetRole === 'owner') {
+        return { ok: false, error: 'cannot_mute_owner' };
+      }
+    } else if (actorRole === 'admin') {
+      if (targetRole === 'owner' || targetRole === 'admin') {
+        return { ok: false, error: 'cannot_mute_privileged' };
+      }
+    } else {
+      return { ok: false, error: 'forbidden' };
+    }
+
+    const now = Date.now();
+    const next = cloneGroup(group);
+
+    // 解除禁言：durationSec 为 null / false / 负数
+    if (durationSec === null || durationSec === false || (typeof durationSec === 'number' && durationSec < 0)) {
+      delete next.muted[tFp];
+      next.rev = Number(next.rev || 1) + 1;
+      next.updatedAt = now;
+      return { ok: true, group: next, muted: false, until: null };
+    }
+
+    const sec = Number(durationSec);
+    if (!Number.isFinite(sec) || sec < 0) {
+      return { ok: false, error: 'invalid_duration' };
+    }
+
+    const until = sec === 0 ? 0 : (now + Math.round(sec * 1000));
+    next.muted[tFp] = { until, by: aFp, at: now };
+    next.rev = Number(next.rev || 1) + 1;
+    next.updatedAt = now;
+    return { ok: true, group: next, muted: true, until };
+  }
+
+  function sameMuteEntry(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    return Number(a.until) === Number(b.until) && cleanStr(a.by, 128) === cleanStr(b.by, 128);
+  }
+
   function buildMetaSnapshot(group) {
     if (!group || typeof group !== 'object') throw new Error('invalid group');
     const copy = cloneGroup(group);
@@ -774,6 +895,7 @@
       admins: copy.admins,
       hosts: copy.hosts,
       roster: copy.roster,
+      muted: copy.muted,
       ledgerMode: copy.ledgerMode === 'cloud' ? 'cloud' : 'meeting',
       ledgerToken: copy.ledgerToken || '',
       disbanded: Boolean(copy.disbanded),
@@ -828,6 +950,13 @@
         return { applied: false, reason: 'unauthorized_sender' };
       }
       const { admins, hosts } = sanitizeRoleLists(ownerFp, rawIncomingAdmins, metaPayload.hosts, incomingRoster);
+      const bootstrapMuted = sanitizeMutedMap(metaPayload.muted, ownerFp, incomingRoster);
+      if (sFp !== ownerFp) {
+        // 管理员发送的自举快照中，绝不允许包含对其他管理员的禁言（仅群主可禁言管理员）
+        for (const admFp of admins) {
+          delete bootstrapMuted[admFp];
+        }
+      }
       const nextGroup = {
         groupId: cleanStr(metaPayload.gid, 64),
         name: cleanStr(metaPayload.name, 32) || '未命名群聊',
@@ -838,6 +967,7 @@
         admins,
         hosts,
         roster: incomingRoster,
+        muted: bootstrapMuted,
         ledgerMode: metaPayload.ledgerMode === 'cloud' ? 'cloud' : 'meeting',
         ledgerToken: cleanStr(metaPayload.ledgerToken, 128),
         cloudSeq: 0,
@@ -901,22 +1031,47 @@
           return { applied: false, reason: 'cannot_remove_privileged' };
         }
       }
+      // 管理员不能禁言群主，也不能变更任何管理员（含自己）的禁言状态
+      if (Object.prototype.hasOwnProperty.call(metaPayload, 'muted')) {
+        const rawIncomingMuted = (metaPayload.muted && typeof metaPayload.muted === 'object' && !Array.isArray(metaPayload.muted))
+          ? metaPayload.muted
+          : {};
+        if (Object.prototype.hasOwnProperty.call(rawIncomingMuted, localGroup.ownerFp) && rawIncomingMuted[localGroup.ownerFp]) {
+          return { applied: false, reason: 'cannot_mute_privileged' };
+        }
+        const localMutedMap = (localGroup.muted && typeof localGroup.muted === 'object') ? localGroup.muted : {};
+        for (const admFp of (localGroup.admins || [])) {
+          const prevMute = localMutedMap[admFp] || null;
+          const nextMute = Object.prototype.hasOwnProperty.call(rawIncomingMuted, admFp) ? (rawIncomingMuted[admFp] || null) : null;
+          if (!sameMuteEntry(prevMute, nextMute)) {
+            return { applied: false, reason: 'cannot_mute_privileged' };
+          }
+        }
+      }
     }
 
     const wasHost = isHostRole(localGroup, mFp);
     const prevRole = getMemberRole(localGroup, mFp);
 
     const { admins, hosts } = sanitizeRoleLists(incomingOwnerFp, rawIncomingAdmins, metaPayload.hosts, incomingRoster);
+    const effectiveOwnerFp = incomingOwnerFp || localGroup.ownerFp;
+    const hasIncomingMuted = Object.prototype.hasOwnProperty.call(metaPayload, 'muted');
+    const nextMuted = sanitizeMutedMap(
+      hasIncomingMuted ? metaPayload.muted : localGroup.muted,
+      effectiveOwnerFp,
+      incomingRoster
+    );
     const nextGroup = {
       ...cloneGroup(localGroup),
       groupId: localGroup.groupId,
       rev: incomingRev,
       name: cleanStr(metaPayload.name, 32) || localGroup.name,
       announcement: cleanStr(metaPayload.announcement, 300),
-      ownerFp: incomingOwnerFp || localGroup.ownerFp,
+      ownerFp: effectiveOwnerFp,
       admins,
       hosts,
       roster: incomingRoster,
+      muted: nextMuted,
       ledgerMode: incomingLedgerMode,
       ledgerToken: incomingLedgerToken,
       disbanded: incomingDisbanded,
@@ -1100,52 +1255,70 @@
     onlineFps = new Set(),
     cloudLedgerAvailable = false,
     myFp = '',
-    selfOnline = true
+    selfOnline = true,
+    now = Date.now()
   } = {}) {
+    const emptyMute = { muted: false, until: null, remainingSec: 0 };
     if (!group || typeof group !== 'object' || group.disbanded) {
       return {
         active: false,
         mode: 'disbanded',
         canSend: false,
+        muted: false,
+        muteInfo: emptyMute,
         onlineHosts: [],
         label: '群聊已解散'
       };
     }
 
     const cleanMyFp = cleanStr(myFp, 128);
+    const muteInfo = cleanMyFp ? isMemberMuted(group, cleanMyFp, now) : emptyMute;
+    const isMuted = Boolean(muteInfo.muted);
+
     const allHosts = listAllHostFps(group);
     const onlineHosts = allHosts.filter(fp => {
       if (fp === cleanMyFp && selfOnline !== false) return true;
       return isFpOnline(onlineFps, fp);
     });
 
+    let state;
     if (cloudLedgerAvailable && group.ledgerMode === 'cloud' && group.ledgerToken) {
-      return {
+      state = {
         active: true,
         mode: 'cloud',
         canSend: true,
         onlineHosts,
         label: '云端账本常驻 · 24h 在线'
       };
-    }
-
-    if (onlineHosts.length > 0) {
-      return {
+    } else if (onlineHosts.length > 0) {
+      state = {
         active: true,
         mode: 'meeting',
         canSend: true,
         onlineHosts,
         label: `开会中 · ${onlineHosts.length} 位主持在线`
       };
+    } else {
+      state = {
+        active: false,
+        mode: 'quiet',
+        canSend: false,
+        onlineHosts: [],
+        label: '休会肃静 · 等待主持人上线'
+      };
     }
 
-    return {
-      active: false,
-      mode: 'quiet',
-      canSend: false,
-      onlineHosts: [],
-      label: '休会肃静 · 等待主持人上线'
-    };
+    if (isMuted) {
+      state.canSend = false;
+      state.muted = true;
+      state.muteInfo = muteInfo;
+      state.label = `${state.label} · 🔇 你已被禁言`;
+    } else {
+      state.muted = false;
+      state.muteInfo = muteInfo;
+    }
+
+    return state;
   }
 
   function compareEvents(a, b) {
@@ -1309,6 +1482,8 @@
     setGroupHost,
     addGroupMember,
     removeGroupMember,
+    isMemberMuted,
+    setGroupMute,
     updateGroupMetaInfo,
     disbandGroup,
     buildMetaSnapshot,

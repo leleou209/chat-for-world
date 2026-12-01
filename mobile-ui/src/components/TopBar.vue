@@ -17,8 +17,8 @@
       class="cfw-gear-btn server-status"
       :class="statusClass"
       type="button"
-      aria-label="全局设置"
-      title="服务器与全局设置"
+      :aria-label="t('nav.settings')"
+      :title="t('settings.server')"
       @click="openSettings"
     >
       <span class="cfw-status-dot status-dot" :class="statusClass"></span>
@@ -30,7 +30,7 @@
 <script setup>
 import { computed } from 'vue';
 import { Settings } from 'lucide-vue-next';
-import { eng, uiStore } from '../store';
+import { eng, t, uiStore } from '../store';
 
 defineProps({
   tablet: { type: Boolean, default: false },

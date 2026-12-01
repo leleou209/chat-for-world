@@ -4,16 +4,16 @@
     <div v-if="!isSplit && mobileDetailOpen && selected" class="cfw-page-inner cfw-anim-slide" id="contactDetailAnchor">
       <div class="cfw-subpage-bar">
         <button class="cfw-back-btn" type="button" data-action="contacts-back" @click="mobileDetailOpen = false">
-          <ChevronLeft :size="22" :stroke-width="2.2" /> 通讯录
+          <ChevronLeft :size="22" :stroke-width="2.2" /> {{ t('nav.contacts') }}
         </button>
-        <strong class="cfw-ellipsis">联系人档案</strong>
+        <strong class="cfw-ellipsis">{{ tr('联系人档案', 'Contact Profile') }}</strong>
         <button
           class="cfw-icon-btn"
           style="width:36px;height:36px"
           type="button"
           data-action="open-contact-more"
           :data-contact-id="selected.id"
-          aria-label="更多操作"
+          :aria-label="tr('更多操作', 'More actions')"
           @click="openContactMore(selected.id)"
         >
           <MoreHorizontal :size="20" />
@@ -26,9 +26,9 @@
     <div v-else class="cfw-page-inner">
       <div class="cfw-tg-search-wrap" style="border-radius:14px;border:0.5px solid var(--tg-sep);margin-bottom:12px">
         <button class="cfw-search-pill" type="button" data-action="open-search" @click="openSearch">
-          <Search :size="15" /> 搜索{{ isLocal ? '本地联系人' : '当前服务器成员' }}
+          <Search :size="15" /> {{ isLocal ? tr('搜索本地联系人', 'Search local contacts') : t('contacts.search') }}
         </button>
-        <button class="cfw-icon-btn accent-ghost" type="button" data-action="create-group" aria-label="创建群聊" title="创建群聊" @click="openCreateGroup">
+        <button class="cfw-icon-btn accent-ghost" type="button" data-action="create-group" :aria-label="t('contacts.newGroup')" :title="t('contacts.newGroup')" @click="openCreateGroup">
           <Users :size="19" :stroke-width="1.9" />
         </button>
         <button
@@ -36,8 +36,8 @@
           :class="{ 'is-bootstrapped': isBootstrapped }"
           type="button"
           data-action="add-contact"
-          :aria-label="isBootstrapped ? '已开启自举 · 点击管理或一键解除' : '添加联系人'"
-          :title="isBootstrapped ? '已开启自举 · 点击管理或一键解除' : '添加联系人'"
+          :aria-label="isBootstrapped ? tr('已公开可搜 · 点击管理', 'Discoverable · Tap to manage') : t('contacts.add')"
+          :title="isBootstrapped ? tr('已公开可搜 · 点击管理', 'Discoverable · Tap to manage') : t('contacts.add')"
           @click="openAdd"
         >
           <template v-if="isBootstrapped">
@@ -106,16 +106,16 @@
               <div class="cfw-row-top">
                 <span class="cfw-row-title-wrap">
                   <span class="cfw-row-title cfw-ellipsis">{{ displayName(f) }}</span>
-                  <span v-if="f.selfDevice" class="cfw-pill-tag">自有设备</span>
-                  <span v-if="!f.group && f.friendState === 'pending_ack'" class="cfw-pill-tag pending">待对方确认</span>
-                  <span v-else-if="!f.group && f.removedByPeer" class="cfw-pill-tag removed">已解除</span>
+                  <span v-if="f.selfDevice" class="cfw-pill-tag">{{ tr('自有设备', 'My Device') }}</span>
+                  <span v-if="!f.group && f.friendState === 'pending_ack'" class="cfw-pill-tag pending">{{ tr('待对方确认', 'Pending') }}</span>
+                  <span v-else-if="!f.group && f.removedByPeer" class="cfw-pill-tag removed">{{ tr('已解除', 'Removed') }}</span>
                 </span>
                 <ChevronRight :size="16" style="color:var(--tg-muted);flex:none" />
               </div>
               <div class="cfw-row-sub">
                 <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
                   <span class="cfw-status-dot" :class="{ online: f.online }"></span>
-                  {{ f.group ? (f.members?.length || 0) + 1 + ' 人' : (f.online ? (f.mode || '在线') : '离线') }}
+                  {{ f.group ? ((f.members?.length || 0) + 1) + tr(' 人', ' members') : (f.online ? (f.mode || t('common.online')) : t('common.offline')) }}
                   <template v-if="f.sign"> · {{ f.sign }}</template>
                 </span>
               </div>
@@ -144,7 +144,7 @@
 <script setup>
 import { computed, ref, watch, watchEffect } from 'vue';
 import { ChevronLeft, ChevronRight, MoreHorizontal, Search, UserPlus, Users } from 'lucide-vue-next';
-import { avatarGradient, bumpUI, eng, openUiModal, uiStore } from '../store';
+import { avatarGradient, bumpUI, eng, openUiModal, t, tr, uiStore } from '../store';
 import ContactDetailContent from './ContactDetailContent.vue';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
@@ -157,9 +157,9 @@ const people = computed(() => (state.value.friends || []).filter(f => !f.group))
 const groups = computed(() => (state.value.friends || []).filter(f => f.group));
 
 const filterTabs = computed(() => [
-  { key: 'all', label: `全部 ${(state.value.friends || []).length}` },
-  { key: 'friends', label: `好友 ${people.value.length}` },
-  { key: 'groups', label: `群聊 ${groups.value.length}` }
+  { key: 'all', label: `${t('contacts.all')} ${(state.value.friends || []).length}` },
+  { key: 'friends', label: `${t('contacts.friends')} ${people.value.length}` },
+  { key: 'groups', label: `${t('contacts.groups')} ${groups.value.length}` }
 ]);
 
 const filteredList = computed(() => {
@@ -194,10 +194,10 @@ watchEffect(() => {
 });
 
 const emptyMsg = computed(() => {
-  if (state.value.contactFilter === 'groups') return '暂无群聊';
+  if (state.value.contactFilter === 'groups') return tr('暂无群聊', 'No groups yet');
   return isLocal.value
-    ? '本地账户暂无好友 · 从云端好友资料页点「加入本地账户」即可直连'
-    : '暂无联系人 · 点击上方「＋」搜索或自举添加';
+    ? tr('本地账户暂无好友 · 从云端好友资料页点「加为直连好友」即可直连', 'No local friends yet · Open a cloud friend profile and tap "Add as Direct Friend"')
+    : t('contacts.empty');
 });
 
 function displayName(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }

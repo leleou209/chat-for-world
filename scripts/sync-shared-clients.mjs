@@ -16,7 +16,8 @@ const SHARED_FILES = [
   'mod-client.js',
   'invite-link.js',
   'qr-svg.js',
-  'i18n.js'
+  'i18n.js',
+  'markdown-lite.js'
 ];
 
 const TARGET_DIRS = [

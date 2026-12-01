@@ -13,9 +13,9 @@
               <img :src="myAvatar || 'assets/mascot-whale-hero.jpg'" alt="头像" />
             </div>
             <div style="min-width:0;flex:1;padding-top:2px">
-              <h2 class="cfw-ellipsis" style="margin:0;font-size:18px;font-weight:800">{{ state.me.name || '我' }}</h2>
+              <h2 class="cfw-ellipsis" style="margin:0;font-size:18px;font-weight:800">{{ state.me.name || tr('我', 'Me') }}</h2>
               <p class="cfw-ellipsis" style="margin:3px 0 0;font-size:13px;color:var(--tg-muted)">
-                {{ state.me.sign || '写一句你的个性签名…' }}
+                {{ state.me.sign || tr('写一句你的个性签名…', 'Write a short bio…') }}
               </p>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex:none">
@@ -24,8 +24,8 @@
                 style="width:36px;height:36px;border-radius:10px"
                 type="button"
                 data-action="open-space-profile"
-                aria-label="编辑资料"
-                title="编辑空间资料"
+                :aria-label="tr('编辑资料', 'Edit Profile')"
+                :title="tr('编辑空间资料', 'Edit Space Profile')"
                 @click="openProfileModal"
               >
                 <Pencil :size="16" />
@@ -37,7 +37,7 @@
                 data-action="open-space-compose"
                 @click="openComposeModal"
               >
-                <Plus :size="15" /> 发动态
+                <Plus :size="15" /> {{ t('space.publish') }}
               </button>
             </div>
           </div>
@@ -45,7 +45,7 @@
 
         <!-- 好友空间横向头像条（一键直达且不占纵向篇幅） -->
         <div v-if="people.length" class="cfw-space-friends-strip">
-          <div class="cfw-section-title" style="margin:2px 4px 6px">好友空间（{{ people.length }}）</div>
+          <div class="cfw-section-title" style="margin:2px 4px 6px">{{ tr('好友空间', 'Friends’ Spaces') }}（{{ people.length }}）</div>
           <div class="cfw-scroll-strip" style="padding-bottom:4px">
             <button
               v-for="f in people"
@@ -68,7 +68,7 @@
         </div>
 
         <!-- 我的动态流 -->
-        <div class="cfw-section-title">我的动态（{{ myPosts.length }}）</div>
+        <div class="cfw-section-title">{{ tr('我的动态', 'My Posts') }}（{{ myPosts.length }}）</div>
         <div v-if="myPosts.length" style="display:flex;flex-direction:column;gap:10px">
           <article v-for="(p, idx) in myPosts" :key="p.id || idx" class="cfw-card space-post-card">
             <div style="font-size:14.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word">{{ p.text }}</div>
@@ -89,7 +89,7 @@
                 type="button"
                 data-action="open-post-more"
                 :data-post-idx="idx"
-                aria-label="动态操作"
+                :aria-label="tr('动态操作', 'Post actions')"
                 @click="openPostMore(idx, p)"
               >
                 <MoreHorizontal :size="17" />
@@ -98,9 +98,9 @@
           </article>
         </div>
         <div v-else class="cfw-card" style="text-align:center;color:var(--tg-muted);font-size:13.5px;padding:28px 20px">
-          <p style="margin:0 0 12px">还没有动态，写一条记录此刻吧</p>
+          <p style="margin:0 0 12px">{{ t('space.empty') }}</p>
           <button class="cfw-btn primary sm" type="button" data-action="open-space-compose" @click="openComposeModal">
-            <Plus :size="14" /> 发布第一条动态
+            <Plus :size="14" /> {{ t('space.publish') }}
           </button>
         </div>
       </template>
@@ -109,17 +109,17 @@
       <template v-else-if="selectedFriend">
         <div class="cfw-subpage-bar">
           <button class="cfw-back-btn" type="button" data-space="me" @click="backToMe">
-            <ChevronLeft :size="22" :stroke-width="2.2" /> 返回我的空间
+            <ChevronLeft :size="22" :stroke-width="2.2" /> {{ tr('返回我的空间', 'My Space') }}
           </button>
-          <strong class="cfw-ellipsis">{{ displayName(selectedFriend) }} 的空间</strong>
+          <strong class="cfw-ellipsis">{{ tr(`${displayName(selectedFriend)} 的空间`, `${displayName(selectedFriend)}'s Space`) }}</strong>
           <button
             class="cfw-icon-btn"
             style="width:36px;height:36px"
             type="button"
             data-action="refresh-friend-space"
             :data-fp="selectedFriend.fp || ''"
-            aria-label="刷新好友空间"
-            title="刷新好友空间"
+            :aria-label="t('common.refresh')"
+            :title="t('common.refresh')"
             @click="refreshFriend(selectedFriend.fp)"
           >
             <RefreshCw :size="17" />
@@ -129,7 +129,7 @@
         <article class="cfw-card detail-card cfw-space-hero-card cfw-anim-slide" style="margin-bottom:12px">
           <div class="cfw-space-banner">
             <div class="cfw-space-banner-bg" aria-hidden="true"></div>
-            <span class="cfw-space-banner-pill">只读 · 加密通道</span>
+            <span class="cfw-space-banner-pill">{{ tr('只读 · 加密通道', 'Read-only · E2E') }}</span>
           </div>
           <div class="cfw-space-hero-row">
             <div class="cfw-avatar lg cfw-space-hero-av" :style="(selectedFriend.space?.avatarImg || selectedFriend.whale) ? {} : { background: avatarGradient(selectedFriend.id) }">
@@ -140,13 +140,13 @@
             <div style="min-width:0;flex:1;padding-top:2px">
               <h2 class="cfw-ellipsis" style="margin:0;font-size:18px;font-weight:800">{{ displayName(selectedFriend) }}</h2>
               <p class="cfw-ellipsis" style="margin:3px 0 0;font-size:13px;color:var(--tg-muted)">
-                {{ selectedFriend.space?.sign && selectedFriend.space.sign !== '（对方未设置）' ? selectedFriend.space.sign : (selectedFriend.sign || (selectedFriend.online ? selectedFriend.mode : '离线')) }}
+                {{ selectedFriend.space?.sign && selectedFriend.space.sign !== '（对方未设置）' ? selectedFriend.space.sign : (selectedFriend.sign || (selectedFriend.online ? selectedFriend.mode : t('common.offline'))) }}
               </p>
             </div>
           </div>
         </article>
 
-        <div class="cfw-section-title">TA 的动态（{{ friendPosts.length }}）</div>
+        <div class="cfw-section-title">{{ tr('TA 的动态', 'Posts') }}（{{ friendPosts.length }}）</div>
         <div v-if="friendPosts.length" style="display:flex;flex-direction:column;gap:10px">
           <article v-for="(p, i) in friendPosts" :key="i" class="cfw-card space-post-card">
             <div style="font-size:14.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word">{{ p.text }}</div>
@@ -162,7 +162,7 @@
           </article>
         </div>
         <div v-else class="cfw-card" style="text-align:center;color:var(--tg-muted);font-size:13.5px;padding:24px">
-          <p style="margin:0 0 12px">TA 还没有发布动态</p>
+          <p style="margin:0 0 12px">{{ t('space.empty') }}</p>
           <button
             v-if="selectedFriend.real && selectedFriend.fp"
             class="cfw-btn sm"
@@ -171,7 +171,7 @@
             :data-fp="selectedFriend.fp"
             @click="refreshFriend(selectedFriend.fp)"
           >
-            <RefreshCw :size="14" /> 刷新动态
+            <RefreshCw :size="14" /> {{ t('common.refresh') }}
           </button>
         </div>
       </template>
@@ -182,7 +182,7 @@
 <script setup>
 import { computed } from 'vue';
 import { ChevronLeft, MoreHorizontal, Pencil, Plus, RefreshCw } from 'lucide-vue-next';
-import { avatarGradient, bumpUI, eng, openUiModal, uiStore } from '../store';
+import { avatarGradient, bumpUI, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');
@@ -205,8 +205,8 @@ const myAvatar = computed(() => {
 });
 const scopeTag = computed(() => {
   const e = eng();
-  if (curWs.value.kind === 'local') return '本地空间 · 仅存本机不上传';
-  return `云端空间 · ${e ? e.friendlyServerLabel(curWs.value.serverUrl || e.getApi()) : ''}`;
+  if (curWs.value.kind === 'local') return tr('本地空间 · 仅存本机不上传', 'Local Space · On-device Only');
+  return `${t('space.title')} · ${e ? e.friendlyServerLabel(curWs.value.serverUrl || e.getApi()) : ''}`;
 });
 const myPosts = computed(() => Array.isArray(curWs.value.space?.posts) ? curWs.value.space.posts : []);
 const friendPosts = computed(() => Array.isArray(selectedFriend.value?.space?.posts) ? selectedFriend.value.space.posts : []);

@@ -456,6 +456,8 @@ const state={
   driveKeys:{},
   composerBurnSec:0,
   burnTick:0,
+  batchMode:false,
+  batchSelectedMids:[],
   uiLang:(typeof window!=='undefined'&&window.CFWi18n&&typeof window.CFWi18n.getLang==='function')?window.CFWi18n.getLang():'zh-CN',
   me:{name:'',localNick:'',sign:'',code:null,credentialCode:null,vc:null,pub:null,deviceId:null,whale:true,bootstrapped:false,fp:localFingerprint()},
   servers:[],
@@ -1837,6 +1839,7 @@ function switchMobileWorkspace(targetId){
   state.space=next.space;
   state.me.sign=(next.space&&next.space.sign)||'';
   state.chatId=null;state.contactId=null;state.spaceId='me';state.fileFilter='all';window.__mobileReplyTo=null;
+  state.batchMode=false;state.batchSelectedMids=[];
   state.lastLedgerSyncBanner=null;
   state.onlineRosterCodes={};
   normalizeAllMobileGroups();
@@ -4256,7 +4259,8 @@ async function setupLocalOnlyAccount(event){
     ensureMobileWorkspaces();
     wireMobileNetHooks();
     persist();render();
-    showToast('本地账户已创建（未连接任何云端服务器）');
+    showToast(state.uiLang==='en'?'Local account created (no cloud server connected)':'本地账户已创建（未连接任何云端服务器）');
+    setTimeout(()=>{try{openOnboardingModal(false);}catch(e){}},260);
   }catch(error){showToast(`创建失败：${error.message}`,true)}
 }
 async function setupAccount(event){
@@ -5442,6 +5446,34 @@ function setGroupMemberRole(gid,targetFp,{admin,host}={}){
   else showToast(host?`已设「${targetNick}」为主持人`:`已取消「${targetNick}」的主持人身份`);
   return res;
 }
+function setGroupMemberMute(gid,targetFp,durationSec){
+  const GP=getMobileGP();
+  const g=findMobileGroup(state.friends,gid);
+  if(!GP||!g||typeof GP.setGroupMute!=='function')return {ok:false,error:'group_not_found'};
+  const res=GP.setGroupMute(g,state.me.fp,targetFp,durationSec);
+  if(!res.ok){
+    const msgMap={
+      cannot_mute_owner:state.uiLang==='en'?'Cannot mute group owner':'无法禁言群主',
+      cannot_mute_privileged:state.uiLang==='en'?'Admins cannot mute owner or other admins':'管理员无法禁言群主或其他管理员',
+      forbidden:state.uiLang==='en'?'Permission denied':'权限不足',
+      member_not_found:state.uiLang==='en'?'Member not found':'未找到该群成员',
+      group_disbanded:state.uiLang==='en'?'Group is disbanded':'群聊已解散'
+    };
+    showToast(msgMap[res.error]||mobT('toast.actionFailed',{reason:res.error}),true);
+    return res;
+  }
+  Object.assign(g,res.group);
+  syncGroupRosterToLegacyFields(g);
+  sendGroupControlToRoster(g,GP.buildMetaSnapshot(g),state.activeWsId);
+  persist();render();notifyF7('group-mute');
+  const targetNick=(g.roster&&g.roster[targetFp]&&g.roster[targetFp].nick)||mobT('group.roleMember');
+  if(res.muted){
+    showToast(mobT('group.muteSuccess',{name:targetNick}));
+  }else{
+    showToast(mobT('group.unmuteSuccess',{name:targetNick}));
+  }
+  return res;
+}
 function inviteToExistingGroup(gid,peerFps){
   const GP=getMobileGP();
   const g=findMobileGroup(state.friends,gid);
@@ -5900,8 +5932,13 @@ function sendMessage(event){
   if(f&&f.group){
     normalizeMobileGroup(f,state.friends);
     const meeting=getGroupMeetingState(f);
-    if(!meeting.canSend){
-      showToast(meeting.mode==='disbanded'?'该群聊已解散，无法发送消息':'当前休会肃静，等待群主/管理员/主持人上线开会',true);
+    if(meeting.muted||!meeting.canSend){
+      if(meeting.muted){
+        const until=meeting.muteInfo&&Number(meeting.muteInfo.until)>0?new Date(meeting.muteInfo.until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
+        showToast(until?`${mobT('group.mutedNotice')}（${mobT('group.mutedUntil',{time:until})}）`:mobT('group.mutedNotice'),true);
+      }else{
+        showToast(meeting.mode==='disbanded'?(state.uiLang==='en'?'This group has been disbanded':'该群聊已解散，无法发送消息'):(state.uiLang==='en'?'No active meeting host right now':'当前休会肃静，等待群主/管理员/主持人上线开会'),true);
+      }
       return;
     }
   }
@@ -6364,6 +6401,245 @@ function setMobileLang(lang,{silent=false}={}){
     showToast(next==='en'?'Language switched to English':'界面语言已切换为简体中文');
   }
   return next;
+}
+
+/* ==================== Markdown 安全渲染 / 消息多选批量操作 / 30 秒新手引导 ==================== */
+const MOBILE_ONBOARD_KEY='cfw_mobile_onboarded_v1';
+
+function renderMessageMarkdown(text){
+  const raw=String(text==null?'':text);
+  if(!raw)return '';
+  if(typeof window!=='undefined'&&window.CFWMarkdown&&typeof window.CFWMarkdown.renderMarkdown==='function'){
+    return window.CFWMarkdown.renderMarkdown(raw);
+  }
+  return esc(raw).replace(/\n/g,'<br>');
+}
+
+function mobileBatchMidOf(m,idx){
+  return (m&&m.mid)?String(m.mid):('idx:'+idx);
+}
+function enterBatchMode(initialMid){
+  closeModal();
+  state.batchMode=true;
+  state.batchSelectedMids=initialMid?[String(initialMid)]:[];
+  notifyF7('batch');
+  return true;
+}
+function toggleBatchSelect(mid){
+  if(mid===undefined||mid===null||mid==='')return [];
+  const key=String(mid);
+  const cur=Array.isArray(state.batchSelectedMids)?state.batchSelectedMids:[];
+  if(cur.includes(key)){
+    state.batchSelectedMids=cur.filter(x=>x!==key);
+  }else{
+    state.batchSelectedMids=[...cur,key];
+  }
+  notifyF7('batch');
+  return state.batchSelectedMids;
+}
+function exitBatchMode(){
+  if(!state.batchMode&&(!state.batchSelectedMids||!state.batchSelectedMids.length))return;
+  state.batchMode=false;
+  state.batchSelectedMids=[];
+  notifyF7('batch');
+}
+function collectSelectedBatchEntries(chatId){
+  const s=state.sessions[chatId||state.chatId];
+  const msgs=(s&&Array.isArray(s.messages))?s.messages:[];
+  const sel=new Set(Array.isArray(state.batchSelectedMids)?state.batchSelectedMids.map(String):[]);
+  const picked=[];
+  msgs.forEach((m,idx)=>{
+    if(!m)return;
+    const key=mobileBatchMidOf(m,idx);
+    if(sel.has(key))picked.push({m,idx,key});
+  });
+  return {s,msgs,picked,sel};
+}
+async function batchDeleteMessages(){
+  const cid=state.chatId;
+  if(!cid)return 0;
+  const {s,msgs,picked,sel}=collectSelectedBatchEntries(cid);
+  if(!picked.length){
+    showToast(mobT('batch.selected',{count:0}),true);
+    return 0;
+  }
+  const ok=await askMobileConfirm(mobT('batch.confirmDelete',{count:picked.length}),{
+    title:mobT('batch.delete'),
+    confirmText:mobT('common.delete'),
+    cancelText:mobT('common.cancel'),
+    danger:true
+  });
+  if(!ok)return 0;
+  const remaining=[];
+  msgs.forEach((m,idx)=>{
+    if(!m)return;
+    const key=mobileBatchMidOf(m,idx);
+    if(!sel.has(key))remaining.push(m);
+  });
+  s.messages=remaining;
+  const last=remaining[remaining.length-1]||null;
+  s.last=last?(last.recall?mobT('chat.recalled'):(last.burned?mobT('burn.burned'):String(last.text||''))):'';
+  s.time=last?(last.time||''):'';
+  exitBatchMode();
+  persist();renderChat();notifyF7('chat');
+  showToast(mobT('batch.deleted',{count:picked.length}));
+  return picked.length;
+}
+async function batchMergeForward(targetChatId){
+  const srcChatId=state.chatId;
+  if(!srcChatId||!targetChatId)return false;
+  const {picked}=collectSelectedBatchEntries(srcChatId);
+  const valid=picked.filter(e=>e.m&&!e.m.recall&&!e.m.burned);
+  if(!valid.length){
+    showToast(mobT('batch.selected',{count:0}),true);
+    return false;
+  }
+  if(state.activeWsId!=='local'){
+    const bl=findMobileBlacklistedEntry(API);
+    if(bl){showToast(`高危封锁禁止发消息 · ${formatBlacklistBlockMsg(bl)}`,true);return false;}
+  }
+  const target=friend(targetChatId);
+  if(!target){showToast(mobT('toast.actionFailed',{reason:'target_not_found'}),true);return false;}
+  if(target.pubAlert){showToast(state.uiLang==='en'?'Peer key changed; verify fingerprint first':'对方公钥发生异常变更，请先核对指纹后再发送',true);return false;}
+  if(target.group){
+    normalizeMobileGroup(target,state.friends);
+    const meeting=getGroupMeetingState(target);
+    if(meeting.muted||!meeting.canSend){
+      showToast(meeting.muted?mobT('group.mutedNotice'):(meeting.mode==='disbanded'?(state.uiLang==='en'?'This group has been disbanded':'该群聊已解散，无法发送消息'):(state.uiLang==='en'?'No active meeting host right now':'当前休会肃静，等待主持人上线开会')),true);
+      return false;
+    }
+  }
+  const srcFriend=friend(srcChatId);
+  const isLoc=state.activeWsId==='local';
+  const myNick=currentMobileDisplayNick();
+  const srcTitle=srcFriend?(isLoc?(srcFriend.localNick||srcFriend.name):(srcFriend.cloudNick||srcFriend.name)):(state.uiLang==='en'?'Chat':'会话');
+  const lines=valid.map(({m})=>{
+    const sender=m.who==='me'?myNick:(m.from||srcTitle);
+    const tm=m.time||(m.ts?new Date(m.ts).toTimeString().slice(0,5):'');
+    const body=String(m.text||(m.img?'[图片]':m.audio?'[语音]':m.file?('[文件] '+(m.file.name||'')):'[消息]'));
+    return `[${tm||'--:--'}] ${sender}: ${body}`;
+  });
+  const header=state.uiLang==='en'
+    ?`📋 Merged Forward (${valid.length} · ${srcTitle})`
+    :`📋 合并转发（共 ${valid.length} 条 · 来自「${srcTitle}」）`;
+  const mergedText=(header+'\n'+lines.join('\n')).slice(0,8000);
+  const now=Date.now();
+  const mid='m:'+now.toString(36)+Math.floor(Math.random()*1e4);
+  const tsSess=state.sessions[targetChatId]||(state.sessions[targetChatId]={unread:0,last:'',time:nowTime(),lastTs:now,messages:[]});
+  const msg={who:'me',from:myNick,authorFp:state.me.fp,text:mergedText,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  tsSess.messages=tsSess.messages||[];
+  tsSess.messages.push(msg);
+  tsSess.last=header;
+  tsSess.time=nowTime();
+  tsSess.lastTs=now;
+  if(target.group){
+    const GP=getMobileGP();
+    if(GP){
+      sendSealedGroupMessage(target,{text:mergedText,from:myNick},{mid,ts:now,localMessage:msg}).catch(err=>{
+        showToast(`群加密转发失败：${err&&err.message||err}`,true);
+      });
+    }else{
+      const targetFps=new Set((target.memberFps||[]).filter(tfp=>tfp&&tfp!==state.me.fp));
+      if(target.ownerFp&&target.ownerFp!==state.me.fp)targetFps.add(target.ownerFp);
+      targetFps.forEach(tfp=>{
+        state.outbox.push({id:'gmsg:'+mid+':'+tfp,kind:'group-message',wsId:state.activeWsId||'local',sessionId:targetChatId,fp:tfp,mid,payload:{t:'gmsg',gid:target.name,from:myNick,text:mergedText,id:mid},attempts:0,nextAt:0,createdAt:now});
+      });
+      targetFps.forEach(tfp=>{flushMobileOutbox(tfp,false,{force:true}).catch(()=>{});});
+    }
+  }else if(target.real&&window.MobileNet){
+    queueMobileMessage(targetChatId,target.fp,msg,{t:'msg',kind:'text',id:mid,text:mergedText,ts:now});
+    flushMobileOutbox(target.fp,true,{force:true}).catch(()=>{});
+  }
+  closeModal();
+  exitBatchMode();
+  persist();renderChat();notifyF7('chat');
+  showToast(mobT('batch.forwarded',{count:valid.length}));
+  return true;
+}
+async function batchSaveMedia(){
+  const cid=state.chatId;
+  if(!cid)return 0;
+  const {picked}=collectSelectedBatchEntries(cid);
+  const mediaEntries=picked.filter(({m})=>m&&!m.recall&&!m.burned&&(m.img||m.fileData||m.audio||(m.attachment&&m.attachment.fileId)));
+  if(!mediaEntries.length){
+    showToast(mobT('batch.noMedia'),true);
+    return 0;
+  }
+  let saved=0;
+  for(let i=0;i<mediaEntries.length;i++){
+    const m=mediaEntries[i].m;
+    try{
+      if(m.img&&/^data:image\//i.test(String(m.img))&&!m.fileData){
+        const ext=String(m.img).startsWith('data:image/png')?'png':'jpg';
+        const name=`cfw-${Date.now()}-${i+1}.${ext}`;
+        if(window.CfwNative&&typeof window.CfwNative.saveImage==='function'){
+          if(window.CfwNative.saveImage(String(m.img),name))saved++;
+        }else{
+          const a=document.createElement('a');a.href=String(m.img);a.download=name;a.click();
+          saved++;
+        }
+      }else if(m.fileData||m.attachment?.fileId){
+        let data=m.fileData||'';
+        const fid=m.attachment&&m.attachment.fileId;
+        if(!data&&fid){
+          const fRec=state.files.find(x=>String(x.fileId)===String(fid));
+          data=(fRec&&fRec.data)||'';
+          if(!data){try{const cached=await readMobileAttachment(fid);data=cached&&cached.dataUrl||'';}catch(e){}}
+        }
+        if(data){
+          const name=(m.file&&m.file.name)||(m.attachment&&m.attachment.name)||`cfw-media-${Date.now()}-${i+1}.bin`;
+          if(window.CfwNative&&typeof window.CfwNative.saveDownload==='function'){
+            const comma=data.indexOf(',');
+            const mime=comma>5?data.slice(5,comma).split(';')[0]:'application/octet-stream';
+            const b64=comma>=0?data.slice(comma+1):data;
+            if(window.CfwNative.saveDownload(name,mime,b64))saved++;
+          }else{
+            const a=document.createElement('a');a.href=data;a.download=name;a.click();
+            saved++;
+          }
+        }
+      }else if(m.audio&&/^data:/i.test(String(m.audio))){
+        const data=String(m.audio);
+        const name=`cfw-voice-${Date.now()}-${i+1}.webm`;
+        if(window.CfwNative&&typeof window.CfwNative.saveDownload==='function'){
+          const comma=data.indexOf(',');
+          const mime=comma>5?data.slice(5,comma).split(';')[0]:'audio/webm';
+          const b64=comma>=0?data.slice(comma+1):data;
+          if(window.CfwNative.saveDownload(name,mime,b64))saved++;
+        }else{
+          const a=document.createElement('a');a.href=data;a.download=name;a.click();
+          saved++;
+        }
+      }
+      if(i<mediaEntries.length-1)await new Promise(r=>setTimeout(r,120));
+    }catch(e){}
+  }
+  if(!saved){
+    showToast(mobT('batch.noMedia'),true);
+    return 0;
+  }
+  exitBatchMode();
+  showToast(state.uiLang==='en'?`Saved ${saved} media item(s)`:`已保存 ${saved} 个媒体文件`);
+  return saved;
+}
+
+function openOnboardingModal(force=false){
+  if(!force){
+    try{
+      if(localStorage.getItem(MOBILE_ONBOARD_KEY)==='1')return false;
+    }catch(e){}
+  }
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){
+    window.__cfwF7Modal('onboarding',{step:1});
+    return true;
+  }
+  return false;
+}
+function completeOnboarding(){
+  try{localStorage.setItem(MOBILE_ONBOARD_KEY,'1');}catch(e){}
+  closeModal();
+  notifyF7('onboarding');
+  return true;
 }
 
 function normalizeBurnSec(sec){
@@ -6867,6 +7143,9 @@ window.CFWEngine={
   BURN_SEC_PRESETS,buildShareQr,parseAndApplyInviteLink,scanQrImageFile,openQrShareModal,openQrImportModal,
   setComposerBurnSec,sweepExpiredBurnMessages,editMobileMessage,
   getMobileLang,setMobileLang,mobT,
+  // 5 Report UX Features: Markdown, Multi-Select Batch, Group Mute, 30s Onboarding
+  renderMessageMarkdown,mobileBatchMidOf,enterBatchMode,toggleBatchSelect,exitBatchMode,batchDeleteMessages,batchMergeForward,batchSaveMedia,
+  setGroupMemberMute,openOnboardingModal,completeOnboarding,
   // Unified 6-Mod & Liangshan Group Chat API
   refreshMobileModManifest,hasActiveMod,inspectServerGates,requestEmailGateOtp,verifyEmailGateOtp,checkEmailGateAllowlist,
   getGroupMeetingState,openGroupManage,openGroupCloudDrive,updateGroupInfo,setGroupMemberRole,inviteToExistingGroup,kickGroupMember,disbandMobileGroup,recallGroupMessage,syncGroupLedgerNow,
@@ -6877,6 +7156,8 @@ window.CFWEngine={
   pullAttachment:fid=>requestMobileAttachmentPull(fid),
   openChatSession(chatId){
     state.chatId=chatId;
+    state.batchMode=false;
+    state.batchSelectedMids=[];
     const f=friend(chatId);
     const s=state.sessions[chatId]||(state.sessions[chatId]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
     const unreadIds=(s?.messages||[]).filter(m=>m.who==='them'&&!m.read&&m.mid).map(m=>m.mid);

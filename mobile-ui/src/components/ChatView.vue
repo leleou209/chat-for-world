@@ -33,7 +33,7 @@
               <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
               <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
             </div>
-            <p class="cfw-empty-pill">从左侧选择一个会话开始端到端加密聊天</p>
+            <p class="cfw-empty-pill">{{ t('chat.noActiveChat') }}</p>
           </div>
         </div>
       </div>
@@ -47,7 +47,7 @@
 
 <script setup>
 import { computed } from 'vue';
-import { eng, uiStore } from '../store';
+import { eng, t, uiStore } from '../store';
 import TopBar from './TopBar.vue';
 import BottomTabBar from './BottomTabBar.vue';
 import ChatSessionList from './ChatSessionList.vue';

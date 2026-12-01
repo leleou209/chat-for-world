@@ -29,7 +29,7 @@
   <div class="chrome-actions">
     <button type="button" class="chrome-control chrome-qr-btn" id="chromeQrShareBtn" onclick="openQrShareModal()" title="我的二维码" data-i18n-title="qr.myCard" aria-label="我的二维码"><svg class="ic"><use href="#i-qr"/></svg></button>
     <button type="button" class="chrome-control chrome-qr-btn" id="chromeQrImportBtn" onclick="openQrImportModal()" title="扫码 / 粘贴邀请链接" data-i18n-title="qr.scanOrPaste" aria-label="扫码或粘贴邀请链接"><svg class="ic"><use href="#i-scan"/></svg></button>
-    <button type="button" class="chrome-control chrome-global-gear" id="chromeGlobalSettings" onclick="openGlobalSettings()" title="全局设置（不论账号）" aria-label="全局设置"><svg class="ic"><use href="#i-sliders"/></svg></button>
+    <button type="button" class="chrome-control chrome-global-gear" id="chromeGlobalSettings" onclick="openGlobalSettings()" title="全局设置（不论账号）" data-i18n-title="settings.title" aria-label="全局设置"><svg class="ic"><use href="#i-sliders"/></svg></button>
     <button type="button" class="chrome-control" data-window-action="minimize" aria-label="最小化"><svg class="ic"><use href="#i-minimize"/></svg></button>
     <button type="button" class="chrome-control" data-window-action="maximize" aria-label="最大化"><svg class="ic"><use href="#i-maximize"/></svg></button>
     <button type="button" class="chrome-control close" data-window-action="close" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
@@ -152,7 +152,7 @@
       <div class="side-view-head side-chat-head">
         <div class="side-search-wrap">
           <svg class="ic"><use href="#i-search"/></svg>
-          <input id="sessionSearchInput" placeholder="搜索会话或联系人…" oninput="filterDesktopSessions(this.value)">
+          <input id="sessionSearchInput" placeholder="搜索会话或联系人…" data-i18n-placeholder="contacts.search" oninput="filterDesktopSessions(this.value)">
           <span class="side-view-count" id="chatSessionCount"></span>
         </div>
       </div>
@@ -171,7 +171,7 @@
         <span class="empty-ripple r2" aria-hidden="true"></span>
         <img class="empty-art-img" src="img/empty-ocean-whale.jpg" alt="泡泡鲸" onerror="this.outerHTML='<svg class=&quot;empty-mascot&quot; viewBox=&quot;0 0 120 96&quot;><use href=&quot;#i-whale&quot;/></svg>'">
       </div>
-      <div class="ec-pill">选择一个会话开始端到端加密聊天</div>
+      <div class="ec-pill" data-i18n="chat.noActiveChat">选择一个会话开始端到端加密聊天</div>
     </div>
     <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
       <div class="chat-head anchor">
@@ -186,19 +186,20 @@
           <span class="ch-sign" id="peerSign"></span>
         </div>
         <div class="chat-head-actions">
-          <button class="at-btn hidden" type="button" id="btnGroupManage" onclick="openGroupManageModal()" title="群聊管理、公告与梁山角色"><svg class="ic"><use href="#i-sliders"/></svg></button>
-          <button class="at-btn hidden" type="button" id="btnCloudDrive" onclick="openCloudDriveModal()" title="加密云盘 (AES-256-GCM)"><svg class="ic"><use href="#i-folder"/></svg></button>
+          <button class="at-btn hidden" type="button" id="btnGroupManage" onclick="openGroupManageModal()" title="群聊管理、公告与梁山角色" data-i18n-title="group.manage"><svg class="ic"><use href="#i-sliders"/></svg></button>
+          <button class="at-btn hidden" type="button" id="btnCloudDrive" onclick="openCloudDriveModal()" title="加密云盘 (AES-256-GCM)" data-i18n-title="mod.cloudDrive"><svg class="ic"><use href="#i-folder"/></svg></button>
+          <button class="at-btn" type="button" id="btnBatchSelect" onclick="enterBatchSelectMode()" title="多选消息" data-i18n-title="batch.select"><svg class="ic"><use href="#i-checks"/></svg></button>
           <button class="at-btn" type="button" id="btnVoiceCall" onclick="startDesktopCall('audio')" title="P2P 加密语音通话"><svg class="ic"><use href="#i-phone"/></svg></button>
           <button class="at-btn" type="button" id="btnVideoCall" onclick="startDesktopCall('video')" title="P2P 加密视频通话"><svg class="ic"><use href="#i-video"/></svg></button>
-          <button class="at-btn" type="button" id="btnChatSearch" onclick="toggleDesktopChatSearch()" title="搜索聊天记录 (Ctrl+F)"><svg class="ic"><use href="#i-search"/></svg></button>
+          <button class="at-btn" type="button" id="btnChatSearch" onclick="toggleDesktopChatSearch()" title="搜索聊天记录 (Ctrl+F)" data-i18n-title="chat.search"><svg class="ic"><use href="#i-search"/></svg></button>
           <button type="button" class="e2e" id="peerE2eBtn" onclick="togglePeerCard(event)" title="端到端加密（X25519 + AES-256-GCM）：服务器无法解密内容 · 点击核对公钥指纹"><svg class="ic"><use href="#i-lock"/></svg></button>
         </div>
       </div>
       <div id="chatSearchBar" class="chat-search-bar hidden">
         <svg class="ic"><use href="#i-search"/></svg>
-        <input id="chatSearchInput" placeholder="搜索当前会话消息…" oninput="filterDesktopChat(this.value)">
+        <input id="chatSearchInput" placeholder="搜索当前会话消息…" data-i18n-placeholder="chat.search" oninput="filterDesktopChat(this.value)">
         <span id="chatSearchCount" class="chat-search-count"></span>
-        <button class="at-btn" type="button" onclick="toggleDesktopChatSearch(false)" title="关闭搜索"><svg class="ic"><use href="#i-x"/></svg></button>
+        <button class="at-btn" type="button" onclick="toggleDesktopChatSearch(false)" title="关闭搜索" data-i18n-title="common.close"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
       <div id="connLog" class="hidden"></div>
       <div id="chatStatusBanner" class="chat-status-banner hidden" role="status" aria-live="polite"></div>
@@ -218,12 +219,24 @@
       <div id="botPrivacyBanner" class="bot-privacy-banner hidden" role="status" aria-live="polite">⚠️ 显式 @Bot 触发：仅本条内容将离开端到端加密域交由服务端 AI 处理，绝不旁听群聊</div>
       <div id="mentionPopup" class="mention-popup hidden" role="listbox" aria-label="提及群成员或 AI 助手"></div>
       <div id="deskStickerPop" class="desk-sticker-pop hidden"></div>
+      <div id="batchActionBar" class="batch-action-bar hidden" role="toolbar" aria-label="批量消息操作">
+        <div class="batch-bar-left">
+          <span id="batchCountText" class="batch-count-text">已选 0 条</span>
+          <button type="button" class="btn-mini" id="batchSelectAllBtn" onclick="batchSelectAll()" data-i18n="batch.selectAll">全选</button>
+        </div>
+        <div class="batch-bar-actions">
+          <button type="button" class="btn-mini acc" id="batchForwardBtn" onclick="openBatchForwardModal()"><svg class="ic"><use href="#i-send"/></svg><span data-i18n="batch.mergeForward">合并转发</span></button>
+          <button type="button" class="btn-mini" id="batchExportMediaBtn" onclick="batchExportMedia()"><svg class="ic"><use href="#i-download"/></svg><span data-i18n="batch.exportMedia">导出媒体</span></button>
+          <button type="button" class="btn-mini danger" id="batchDeleteBtn" onclick="batchDeleteSelected()"><svg class="ic"><use href="#i-trash"/></svg><span data-i18n="batch.delete">批量删除</span></button>
+          <button type="button" class="btn-mini" id="batchCancelBtn" onclick="exitBatchSelectMode()" data-i18n="common.cancel">取消</button>
+        </div>
+      </div>
       <div class="composer anchor">
         <span class="dev-tag">L3 · 发送（加密后入通道）· 附件 · 回执 ✓/✓✓</span>
         <div class="composer-pill">
-          <label class="at-btn" title="发送图片"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
-          <label class="at-btn" title="发送文件"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
-          <label class="at-btn hidden" id="btnBurnMedia" title="发送阅后即焚加密媒体 (AES-256-GCM)"><span class="burn-ic-emoji" aria-hidden="true">🔥</span><input type="file" accept="audio/*,video/*" hidden onchange="attachBurnMedia(this)"></label>
+          <label class="at-btn" title="发送图片" data-i18n-title="chat.sendImage"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
+          <label class="at-btn" title="发送文件" data-i18n-title="chat.sendFile"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
+          <label class="at-btn hidden" id="btnBurnMedia" title="发送阅后即焚加密媒体 (AES-256-GCM)" data-i18n-title="mod.burnMedia"><span class="burn-ic-emoji" aria-hidden="true">🔥</span><input type="file" accept="audio/*,video/*" hidden onchange="attachBurnMedia(this)"></label>
           <select id="burnTimerSel" class="burn-timer-sel" onchange="onDesktopBurnTimerChange(this.value)" title="阅后即焚定时销毁" aria-label="阅后即焚定时销毁">
             <option value="0">🔥 关闭</option>
             <option value="10">🔥 10 秒</option>
@@ -231,18 +244,18 @@
             <option value="300">🔥 5 分钟</option>
             <option value="3600">🔥 1 小时</option>
           </select>
-          <textarea id="msgInput" rows="1" placeholder="输入消息，Enter 发送，Shift+Enter 换行（支持 Ctrl+V 贴图）…" oninput="onDesktopMsgInput()" onkeydown="onDesktopMsgKeydown(event)"></textarea>
+          <textarea id="msgInput" rows="1" placeholder="输入消息，支持 Markdown 与代码块…" data-i18n-placeholder="chat.placeholder" oninput="onDesktopMsgInput()" onkeydown="onDesktopMsgKeydown(event)"></textarea>
           <div id="voiceRecBar" class="voice-rec-bar hidden" aria-live="polite">
             <span class="vrec-dot" aria-hidden="true"></span>
             <span id="voiceRecTimer" class="vrec-timer">00:00</span>
             <span class="vrec-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-            <button type="button" class="vrec-btn cancel" onclick="cancelDesktopVoiceRecord()">取消</button>
-            <button type="button" class="vrec-btn send" onclick="toggleDesktopVoiceRecord()">发送</button>
+            <button type="button" class="vrec-btn cancel" onclick="cancelDesktopVoiceRecord()" data-i18n="common.cancel">取消</button>
+            <button type="button" class="vrec-btn send" onclick="toggleDesktopVoiceRecord()" data-i18n="chat.send">发送</button>
           </div>
           <button class="at-btn" type="button" id="btnDeskSticker" onclick="toggleDesktopStickerPicker()" title="表情与泡泡鲸表情包"><svg class="ic"><use href="#i-smile"/></svg></button>
-          <button class="at-btn" type="button" id="btnVoiceRec" onclick="toggleDesktopVoiceRecord()" title="录制语音消息"><svg class="ic"><use href="#i-mic"/></svg></button>
+          <button class="at-btn" type="button" id="btnVoiceRec" onclick="toggleDesktopVoiceRecord()" title="录制语音消息" data-i18n-title="chat.voiceRecord"><svg class="ic"><use href="#i-mic"/></svg></button>
         </div>
-        <button class="btn-send" id="sendBtn" onclick="send()" title="发送"><svg class="ic"><use href="#i-send"/></svg></button>
+        <button class="btn-send" id="sendBtn" onclick="send()" title="发送" data-i18n-title="chat.send"><svg class="ic"><use href="#i-send"/></svg></button>
       </div>
     </div>
     <div class="pcard hidden" id="peerCard"></div>
@@ -251,7 +264,7 @@
     <div class="space-page-head">
       <div>
         <div class="space-page-kicker" id="spacePageKicker">本机私有资料 · 绝不上传云端</div>
-        <h2><svg class="ic"><use href="#i-card"/></svg><span id="spacePageTitle">空间</span></h2>
+        <h2><svg class="ic"><use href="#i-card"/></svg><span id="spacePageTitle" data-i18n="space.title">加密空间</span></h2>
         <div class="space-page-sub" id="spacePageSub"></div>
       </div>
     </div>
@@ -260,16 +273,16 @@
   <section id="contacts-page" class="workspace-page hidden">
     <div class="workspace-head">
       <div>
-        <h2><svg class="ic"><use href="#i-contacts"/></svg>通讯录</h2>
+        <h2><svg class="ic"><use href="#i-contacts"/></svg><span data-i18n="nav.contacts">联系人</span></h2>
       </div>
-      <button class="btn-primary" id="contactsHeaderAction" type="button" onclick="onContactsHeaderAction()"><svg class="ic"><use href="#i-contacts"/></svg>添加</button>
+      <button class="btn-primary" id="contactsHeaderAction" type="button" onclick="onContactsHeaderAction()"><svg class="ic"><use href="#i-contacts"/></svg><span data-i18n="contacts.add">添加</span></button>
     </div>
     <div id="contactsPageBody" class="workspace-body"></div>
   </section>
   <section id="files-page" class="workspace-page hidden">
     <div class="workspace-head">
       <div>
-        <h2><svg class="ic"><use href="#i-folder"/></svg>文件</h2>
+        <h2><svg class="ic"><use href="#i-folder"/></svg><span data-i18n="files.title">文件与加密云盘</span></h2>
         <div class="space-page-sub">左侧选择会话，右侧查看历史下载和“我的共享”任务；文件本体只保存在本机。</div>
       </div>
     </div>
@@ -293,7 +306,7 @@
   <div class="dialog anchor add-contact-dialog">
     <span class="dev-tag">联系人 · 选择公开或查找方式</span>
     <button class="close" onclick="closeModal('m-add-contact')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-contacts"/></svg>添加联系人</h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-contacts"/></svg><span data-i18n="contacts.add">添加好友 / 群聊</span></h3>
     <div class="sub">你可以公开名片让朋友找到，也可以搜索当前服务器中已公开的成员，或通过二维码 / 邀请链接一步添加。</div>
     <div id="addBootActiveBanner" class="desk-boot-dark-banner hidden">
       <div class="desk-boot-dark-emblem" aria-hidden="true">
@@ -409,7 +422,7 @@
 <div class="modal hidden" id="m-group-manage">
   <div class="dialog anchor gm-dialog" style="width:540px">
     <button class="close" onclick="closeModal('m-group-manage')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg>群聊管理与梁山角色</h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg><span data-i18n="group.manage">群管理</span></h3>
     <div class="sub" id="gmSubHeader">端到端单密文多信封加密 · 群主/管理员/主持人在线开会时自动多主持账本收敛。</div>
     <div class="gm-meta-strip">
       <span id="gmMeetingStatus" class="grp-meeting-pill"></span>
@@ -455,7 +468,7 @@
 <div class="modal hidden" id="m-cloud-drive">
   <div class="dialog anchor cd-dialog" style="width:540px">
     <button class="close" onclick="closeModal('m-cloud-drive')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-folder"/></svg>加密云盘</h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-folder"/></svg><span data-i18n="mod.cloudDrive">加密云盘</span></h3>
     <div class="sub" id="cdRoomTitle">当前空间加密云盘</div>
     <div class="cd-zero-notice">🔐 零明文加密云盘：文件在离开本机前使用随机 256-bit AES-GCM 密钥加密，密钥绝不上传服务器，仅保存在本机或通过端到端聊天分发给成员。</div>
     <div class="cd-upload-row">
@@ -506,19 +519,19 @@
 <div class="modal hidden" id="m-space-compose">
   <div class="dialog anchor" style="width:460px">
     <button class="close" onclick="closeModal('m-space-compose')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sparkles"/></svg>发布空间动态</h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sparkles"/></svg><span data-i18n="space.publish">发布动态</span></h3>
     <div class="sub">动态仅保存在当前工作区本机存储，在线好友通过端到端加密通道查看。</div>
     <div class="field">
       <label>动态内容</label>
-      <textarea id="postText" rows="4" maxlength="240" placeholder="晒晒今天的想法或日常…" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter')doPost()"></textarea>
+      <textarea id="postText" rows="4" maxlength="240" placeholder="分享此刻的想法…" data-i18n-placeholder="space.placeholder" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter')doPost()"></textarea>
     </div>
     <div class="row" style="margin-bottom:14px;flex-wrap:wrap">
       <label class="btn-mini" style="cursor:pointer"><svg class="ic"><use href="#i-img"/></svg>选择配图<input type="file" accept="image/*" hidden onchange="postImgPick(this)"></label>
       <span class="hint mut" id="postImgChip" style="margin:0">可选一张配图</span>
     </div>
     <div class="dialog-actions">
-      <button class="btn-ghost" type="button" onclick="closeModal('m-space-compose')">取消</button>
-      <button class="btn-primary" type="button" style="flex:1" onclick="doPost()"><svg class="ic"><use href="#i-send"/></svg>发布动态</button>
+      <button class="btn-ghost" type="button" onclick="closeModal('m-space-compose')" data-i18n="common.cancel">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="doPost()"><svg class="ic"><use href="#i-send"/></svg><span data-i18n="space.publish">发布动态</span></button>
     </div>
   </div>
 </div>
@@ -544,13 +557,13 @@
   <div class="dialog anchor" style="width:580px">
     <span class="dev-tag">L4 · 设置（分栏）</span>
     <button class="close" onclick="closeModal('m-settings')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg>设置</h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg><span data-i18n="settings.title">设置</span></h3>
     <div class="set-wrap">
       <div class="set-tabs">
-        <div class="set-tab sel" data-t="look" onclick="setTab('look')">外观</div>
-        <div class="set-tab" data-t="srv" onclick="setTab('srv')">服务器</div>
-        <div class="set-tab" data-t="id" onclick="setTab('id')">身份</div>
-        <div class="set-tab" data-t="data" onclick="setTab('data')">数据</div>
+        <div class="set-tab sel" data-t="look" onclick="setTab('look')" data-i18n="settings.appearance">外观与主题</div>
+        <div class="set-tab" data-t="srv" onclick="setTab('srv')" data-i18n="settings.server">服务器与插件</div>
+        <div class="set-tab" data-t="id" onclick="setTab('id')" data-i18n="settings.account">账号与身份</div>
+        <div class="set-tab" data-t="data" onclick="setTab('data')" data-i18n="settings.security">隐私与安全</div>
       </div>
       <div class="set-body">
         <div class="set-pane" id="sp-look">
@@ -625,6 +638,13 @@
             <button class="zoom-btn" data-z="110" onclick="setZoom(110)">110%</button>
             <button class="zoom-btn" data-z="125" onclick="setZoom(125)">125%</button>
           </div>
+
+          <label style="margin-top:14px" data-i18n="onboard.title">30 秒快速上手</label>
+          <div class="row" style="margin-top:6px">
+            <button type="button" class="btn-mini acc" id="replayOnboardingBtn" onclick="closeModal('m-settings');openOnboardingModal(true)">
+              <svg class="ic"><use href="#i-sparkles"/></svg><span data-i18n="onboard.replay">重新查看新手引导</span>
+            </button>
+          </div>
         </div>
         <div class="set-pane hidden" id="sp-srv">
           <div class="srv-hub-head">
@@ -671,18 +691,18 @@
           <div class="action-card-grid">
             <button class="action-card" type="button" onclick="openModal('m-backup-export')">
               <svg class="ic"><use href="#i-upload"/></svg>
-              <b>导出加密迁移包</b>
+              <b data-i18n="settings.backup">导出加密备份</b>
               <small>输入本地密码生成 .cfwbackup.json</small>
             </button>
             <button class="action-card" type="button" onclick="openModal('m-backup-import')">
               <svg class="ic"><use href="#i-download"/></svg>
-              <b>离线导入迁移包</b>
+              <b data-i18n="settings.restore">恢复加密备份</b>
               <small>选择备份文件并输入密码还原身份</small>
             </button>
           </div>
-          <label style="margin-top:18px">本地数据</label>
+          <label style="margin-top:18px" data-i18n="settings.clearCache">清理本地缓存</label>
           <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案与个人空间加密存放于本机，不上传。</div>
-          <button class="btn-mini" id="clearBtn" style="margin-top:10px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg>清除本机账号与数据并重启</button>
+          <button class="btn-mini" id="clearBtn" style="margin-top:10px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg><span data-i18n="settings.clearCache">清理本地缓存</span></button>
         </div>
       </div>
     </div>
@@ -693,7 +713,7 @@
 <div class="modal hidden" id="m-cloud-join">
   <div class="dialog anchor" style="width:480px">
     <button class="close" onclick="closeModal('m-cloud-join')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg>接入云端服务器</h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg><span data-i18n="cloud.join">加入服务器</span></h3>
     <div class="sub">每个云端服务器拥有独立马甲与联系人。下方展示大服联合评分墙（核数、功能件、安全级与 30 天高危黑名单）。</div>
     <div class="desk-tw-box" id="deskTrustWallBox">
       <div class="desk-tw-bar">
@@ -746,7 +766,7 @@
 <div class="modal hidden" id="m-backup-export">
   <div class="dialog anchor" style="width:430px">
     <button class="close" onclick="closeModal('m-backup-export')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-upload"/></svg>导出本地加密迁移包</h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-upload"/></svg><span data-i18n="settings.backup">导出加密备份</span></h3>
     <div class="sub">使用本地密码离线加密私钥、指纹、好友与服务器清单，密码绝不发往服务器。</div>
     <div class="field"><label>本地加密密码（至少 8 位）</label><input id="backupExportPwd" type="password" minlength="8" placeholder="输入本地密码（至少 8 位）"></div>
     <div class="dialog-actions">
@@ -760,7 +780,7 @@
 <div class="modal hidden" id="m-backup-import">
   <div class="dialog anchor" style="width:430px">
     <button class="close" onclick="closeModal('m-backup-import')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-download"/></svg>离线导入本地迁移包</h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-download"/></svg><span data-i18n="settings.restore">恢复加密备份</span></h3>
     <div class="sub">选择 .cfwbackup.json 文件并输入导出时使用的本地密码，离线还原身份与好友。</div>
     <div class="field"><label>选择迁移包文件</label><input id="backupImportFile" type="file" accept=".json,.cfwbackup,application/json" style="font-size:12px"></div>
     <div class="field"><label>本地解密密码</label><input id="backupImportPwd" type="password" minlength="8" placeholder="输入导出时使用的本地密码"></div>
@@ -780,8 +800,8 @@
       <input id="promptInput" onkeydown="if(event.key==='Enter')resolveInAppPrompt($('promptInput').value)">
     </div>
     <div class="dialog-actions">
-      <button class="btn-ghost" type="button" onclick="resolveInAppPrompt(null)">取消</button>
-      <button class="btn-primary" type="button" style="flex:1" onclick="resolveInAppPrompt($('promptInput').value)">确认</button>
+      <button class="btn-ghost" type="button" onclick="resolveInAppPrompt(null)" data-i18n="common.cancel">取消</button>
+      <button class="btn-primary" type="button" style="flex:1" onclick="resolveInAppPrompt($('promptInput').value)" data-i18n="common.confirm">确定</button>
     </div>
   </div>
 </div>
@@ -859,6 +879,51 @@
   </div>
 </div>
 
+<!-- 合并转发目标选择弹窗 -->
+<div class="modal hidden" id="m-batch-forward">
+  <div class="dialog anchor batch-forward-dialog" style="width:450px">
+    <button class="close" onclick="closeModal('m-batch-forward')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-send"/></svg><span data-i18n="batch.forwardTitle">选择转发目标</span></h3>
+    <div class="sub" id="batchForwardSub">选择好友或群聊，以端到端加密消息合并转发所选记录。</div>
+    <div class="field" style="margin-bottom:10px">
+      <input id="batchForwardSearch" placeholder="搜索联系人或群聊" data-i18n-placeholder="contacts.search" oninput="renderBatchForwardList()">
+    </div>
+    <div id="batchForwardList" class="batch-forward-list"></div>
+    <div class="dialog-actions" style="margin-top:12px">
+      <button class="btn-ghost" type="button" onclick="closeModal('m-batch-forward')" data-i18n="common.cancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 30 秒首启互动引导弹窗 -->
+<div class="modal hidden" id="m-onboarding">
+  <div class="dialog anchor onboard-dialog" style="width:490px">
+    <button class="close" onclick="closeOnboardingModal(true)" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="onboard-head">
+      <div class="onboard-kicker">chat <em>for</em> world</div>
+      <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sparkles"/></svg><span data-i18n="onboard.title">30 秒快速上手</span></h3>
+    </div>
+    <div id="onboardCard" class="onboard-step-card">
+      <div class="onboard-art" id="onboardStepArt" aria-hidden="true">🔐</div>
+      <div class="onboard-step-badge" id="onboardStepBadge">1 / 3</div>
+      <div class="onboard-step-title" id="onboardStepTitle" data-i18n="onboard.step1Title">你的加密身份与名片</div>
+      <div class="onboard-step-body" id="onboardStepBody" data-i18n="onboard.step1Body">密钥仅保存在本机设备。点击顶部名片二维码或复制邀请链接，即可安全添加好友。</div>
+    </div>
+    <div class="onboard-dots" id="onboardDots" role="tablist" aria-label="Onboarding steps">
+      <button type="button" class="onboard-dot active" data-step="0" onclick="goToOnboardingStep(0)" aria-label="Step 1"></button>
+      <button type="button" class="onboard-dot" data-step="1" onclick="goToOnboardingStep(1)" aria-label="Step 2"></button>
+      <button type="button" class="onboard-dot" data-step="2" onclick="goToOnboardingStep(2)" aria-label="Step 3"></button>
+    </div>
+    <div class="dialog-actions onboard-footer">
+      <button class="btn-ghost" type="button" id="onboardSkipBtn" onclick="closeOnboardingModal(true)" data-i18n="onboard.skip">跳过引导</button>
+      <div class="onboard-nav-btns">
+        <button class="btn-mini" type="button" id="onboardPrevBtn" onclick="onboardStep(-1)" data-i18n="onboard.prev">上一步</button>
+        <button class="btn-primary" type="button" id="onboardNextBtn" onclick="onboardStep(1)" data-i18n="onboard.next">下一步</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <button id="devToggle" onclick="toggleDev()">🛠 开发标注</button>
 
 <div id="devPanel">
@@ -900,6 +965,7 @@
 <script src="js/invite-link.js"></script>
 <script src="js/qr-svg.js"></script>
 <script src="js/i18n.js"></script>
+<script src="js/markdown-lite.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

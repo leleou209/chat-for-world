@@ -50,7 +50,7 @@
         </button>
 
         <!-- 3. 工作区切换列表 + 增加云服务器 -->
-        <div class="cfw-section-title" style="margin:6px 2px 0">切换工作区</div>
+        <div class="cfw-section-title" style="margin:6px 2px 0">{{ tr('切换工作区', 'Switch Workspace') }}</div>
 
         <div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;min-height:0">
           <button
@@ -80,23 +80,23 @@
           </button>
 
           <button class="cfw-btn primary full" type="button" data-action="open-cloud-join" @click="openCloudJoin">
-            <Plus :size="15" /> {{ uiLang === 'en' ? 'Add Cloud Server' : '增加云服务器' }}
+            <Plus :size="15" /> {{ t('cloud.join') }}
           </button>
 
           <!-- 二维码名片 & 扫码/粘贴邀请链接快捷入口 -->
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px">
             <button class="cfw-btn sm" type="button" data-action="open-qr-share" @click="openQrCard">
-              <QrCode :size="14" /> {{ uiLang === 'en' ? 'My QR Card' : '我的二维码名片' }}
+              <QrCode :size="14" /> {{ t('qr.myCard') }}
             </button>
             <button class="cfw-btn sm" type="button" data-action="open-qr-import" @click="openQrImport">
-              <ScanLine :size="14" /> {{ uiLang === 'en' ? 'Scan / Paste' : '扫码 / 粘贴链接' }}
+              <ScanLine :size="14" /> {{ tr('扫码 / 粘贴链接', 'Scan / Paste') }}
             </button>
           </div>
         </div>
 
         <!-- 4. 底部语言快速切换 + 设置中心 -->
         <div style="border-top:0.5px solid var(--tg-sep);padding-top:10px;display:flex;flex-direction:column;gap:8px">
-          <div class="lang-seg compact" role="radiogroup" aria-label="界面语言">
+          <div class="lang-seg compact" role="radiogroup" :aria-label="t('lang.label')">
             <button class="lang-seg-btn" :class="{ active: uiLang === 'zh-CN' }" type="button" data-action="set-lang" data-lang="zh-CN" @click="setLang('zh-CN')">中文</button>
             <button class="lang-seg-btn" :class="{ active: uiLang === 'en' }" type="button" data-action="set-lang" data-lang="en" @click="setLang('en')">English</button>
           </div>
@@ -108,7 +108,7 @@
             @click="openSettingsHub"
           >
             <Settings :size="18" style="color:var(--tg-accent-ink);flex:none" />
-            <span class="cfw-row-main" style="font-size:14px;font-weight:600">{{ i18nT('nav.settings') === 'Settings' ? 'Settings' : '设置中心' }}</span>
+            <span class="cfw-row-main" style="font-size:14px;font-weight:600">{{ t('settings.title') }}</span>
             <ChevronRight :size="16" style="color:var(--tg-muted)" />
           </button>
         </div>
@@ -120,12 +120,11 @@
 <script setup>
 import { computed } from 'vue';
 import { ChevronRight, Moon, Plus, QrCode, ScanLine, Settings, Sun, X } from 'lucide-vue-next';
-import { avatarGradient, bumpUI, closeUiModal, eng, uiStore } from '../store';
+import { avatarGradient, bumpUI, closeUiModal, eng, t, tr, uiStore } from '../store';
 
 const isDark = computed(() => uiStore.theme === 'deep' || uiStore.theme === 'graphite');
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const uiLang = computed(() => { void uiStore.tick; return state.value.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN'; });
-function i18nT(key, params = {}) { return window.CFWi18n?.t ? window.CFWi18n.t(key, params, uiLang.value) : key; }
 const wss = computed(() => { void uiStore.tick; return eng()?.ensureMobileWorkspaces() || { local: { id: 'local', kind: 'local' } }; });
 const curWs = computed(() => wss.value[state.value.activeWsId] || wss.value.local);
 const curAvatar = computed(() => {
@@ -136,24 +135,24 @@ const otherWorkspaces = computed(() => Object.values(wss.value).filter(w => w.id
 
 const curName = computed(() => wsName(curWs.value));
 const curSub = computed(() => curWs.value.kind === 'local'
-  ? '本地账号 · 仅 P2P 直连'
-  : `${eng()?.friendlyServerLabel(curWs.value.serverUrl)} · 点击管理`);
+  ? tr('本地账号 · 仅 P2P 直连', 'Local Account · P2P Direct Only')
+  : `${eng()?.friendlyServerLabel(curWs.value.serverUrl)} · ${tr('点击管理', 'Tap to manage')}`);
 
 const curMeta = computed(() => {
   if (curWs.value.kind === 'cloud' && state.value.me?.code) {
-    return `${i18nT('term.accountAddr')} ${eng()?.displayRouteId(state.value.me.code) || state.value.me.code}`;
+    return `${t('term.accountAddr')} ${eng()?.displayRouteId(state.value.me.code) || state.value.me.code}`;
   }
   const fp = state.value.me?.fp;
-  return fp ? `${uiLang.value === 'en' ? 'Fingerprint' : '指纹'} ${String(fp).slice(0, 14)}…` : '';
+  return fp ? `${tr('指纹', 'Fingerprint')} ${String(fp).slice(0, 14)}…` : '';
 });
 
 function wsName(w) {
-  if (w.kind === 'local') return state.value.me.localNick || state.value.me.name || '我的本地账户';
-  return w.cloudNick || eng()?.friendlyServerLabel(w.serverUrl) || '云端账户';
+  if (w.kind === 'local') return state.value.me.localNick || state.value.me.name || t('local.account');
+  return w.cloudNick || eng()?.friendlyServerLabel(w.serverUrl) || tr('云端账户', 'Cloud Account');
 }
 function wsSub(w) {
-  if (w.kind === 'local') return '仅 P2P 直连 · 全机文件';
-  return `${eng()?.friendlyServerLabel(w.serverUrl)} · 仅中继`;
+  if (w.kind === 'local') return tr('仅 P2P 直连 · 全机文件', 'P2P Direct Only · All Local Files');
+  return `${eng()?.friendlyServerLabel(w.serverUrl)} · ${tr('仅中继', 'Relay Only')}`;
 }
 function wsUnread(w) {
   return Object.values(w.sessions || {}).reduce((sum, s) => sum + (Number(s?.unread) || 0), 0);

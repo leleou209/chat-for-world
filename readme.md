@@ -106,28 +106,37 @@ npx wrangler deploy --config server/wrangler.toml --env production
 
 ## 开发与验证 / Development & Verification
 
+根目录内置零依赖开发者 CLI 脚手架（`scripts/cfw.mjs`），仅需 Node.js 22+ 即可一站式体检、同步、生成骨架、全套验证与构建：
+
 ```bash
-# 运行完整服务端自动化验收与安全门禁（与 GitHub Actions CI 完全一致）
-node scripts/sync-shared-clients.mjs --check
-node scripts/sync-console-html.mjs --check
-node scripts/check-terminology.mjs
-node scripts/check-resilience.mjs
-node scripts/test-step2-and-webapp.mjs
-node scripts/test-group-and-mods-e2e.mjs
-node scripts/test-phase1-mods.mjs
-node scripts/test-mod-platform-and-routing.mjs
-node scripts/test-plugins-e2e.mjs
-node scripts/test-cluster-topology.mjs
-node scripts/test-trust-wall.mjs
-node scripts/test-mux-transport.mjs
-node scripts/test-symmetric-protocol.mjs
+# 1. 环境体检（Node / pnpm / wrangler / Java / Gradle / adb / ssh / 同步状态）
+npm run doctor
+
+# 2. 同步 shared/ 双端共享 SDK 与 admin-console 嵌入式 HTML
+npm run sync
+
+# 3. 极速静态守卫（~3 秒：语法 / 零 node:* / 零存储 / 同步 / 术语 / 韧性）
+npm run check:fast
+
+# 4. 完整验证门禁（17/17 静态守卫 + 全套 E2E 回归，与 CI 完全一致）
+npm run check
+
+# 5. 一键生成新 Mod 或新双端共享模块骨架（自动校验命名并接入同步表）
+npm run new:mod -- my-feature --tier=business
+npm run new:shared -- my-helper
+
+# 6. 构建移动端 Vue 包 / Android Debug APK
+npm run build:mobile
+npm run build:android
 ```
 
 ### 仓库结构 / Repository Layout
 
 ```text
+package.json            根目录零依赖开发入口（npm run doctor/sync/check/new:mod/build/deploy）
+shared/                 双端共享纯 JS SDK（群协议 / Mod 插座 / 邀请链接 / 二维码 / i18n / Markdown 高亮）
 server/                 双底座微服务器（src/ 为零 Node 依赖通用核，node-server.mjs 为 Linux 运行时）
-  src/mods/             第一期 8 大官方内置 Mod（ModContract v1）
+  src/mods/             9 大官方内置 Mod（ModContract v1，含无痕网页云应用 web-app）
   mods-example/         Linux 本地热加载 Mod 示例（hello-mod）
 admin-console/          中心服务器 Web 控制台源码（同步生成 server/src/console-html.js）
 client/                 Windows 桌面客户端（Electron）
@@ -136,7 +145,7 @@ mobile/                 移动 Web/PWA 与 WebView 核心运行时
 android/                Android 正式壳工程（原生 WebSocket/HTTP 桥、Keystore、保活唤醒）
 mobile-gateway/         Cloudflare Pages 边缘转发网关
 docs/                   部署指南、Mod SDK 手册、协议规范与工程归档
-scripts/                全套自动化验收测试、回归门禁与统一构建脚本
+scripts/                统一 CLI 脚手架（cfw.mjs）与全套自动化验收测试/回归门禁
 ```
 
 ---

@@ -7,7 +7,7 @@
         <input
           id="fileSearchInput"
           :value="state.fileQuery"
-          placeholder="按文件名搜索…"
+          :placeholder="tr('按文件名搜索…', 'Search files by name…')"
           style="flex:1;min-width:0;border:0;background:transparent;outline:none;color:var(--tg-ink);font-size:14px"
           @input="onSearch"
         />
@@ -18,8 +18,8 @@
           type="button"
           data-action="set-file-view"
           data-mode="list"
-          aria-label="列表视图"
-          title="列表视图"
+          :aria-label="tr('列表视图', 'List view')"
+          :title="tr('列表视图', 'List view')"
           @click="setView('list')"
         >
           <List :size="16" />
@@ -31,8 +31,8 @@
           type="button"
           data-action="set-file-view"
           data-mode="grid"
-          aria-label="网格视图"
-          title="网格视图"
+          :aria-label="tr('网格视图', 'Grid view')"
+          :title="tr('网格视图', 'Grid view')"
           @click="setView('grid')"
         >
           <LayoutGrid :size="16" />
@@ -43,8 +43,8 @@
           style="width:32px;height:32px;border-radius:9px"
           type="button"
           data-action="open-files-filter"
-          aria-label="文件夹与好友筛选"
-          title="管理文件夹 / 按好友筛选"
+          :aria-label="tr('文件夹与好友筛选', 'Folders & Contact Filter')"
+          :title="tr('管理文件夹 / 按好友筛选', 'Folders & Contact Filter')"
           @click="openFilterSheet"
         >
           <SlidersHorizontal :size="16" />
@@ -54,15 +54,15 @@
       <!-- 紧凑双行顶栏 Row 2：单一横向筛选条（类型 + 自定义文件夹） -->
       <div class="cfw-scroll-strip" style="margin-bottom:4px">
         <button
-          v-for="t in typeFilters"
-          :key="t.key"
+          v-for="tf in typeFilters"
+          :key="tf.key"
           class="cfw-chip-btn"
-          :class="{ active: state.fileFilter === t.key }"
+          :class="{ active: state.fileFilter === tf.key }"
           type="button"
-          :data-file-filter="t.key"
-          @click="setFilter(t.key)"
+          :data-file-filter="tf.key"
+          @click="setFilter(tf.key)"
         >
-          {{ t.label }}
+          {{ tf.label }}
         </button>
         <button
           v-for="fld in state.folders"
@@ -80,7 +80,7 @@
       <!-- 单行轻量范围提示（铁律 6：本地看全机，云端看本区） -->
       <div class="cfw-files-caption">
         <span>{{ scopeCaption }}</span>
-        <button v-if="state.fileFilter !== 'all'" class="cfw-link-btn" type="button" @click="setFilter('all')">重置筛选</button>
+        <button v-if="state.fileFilter !== 'all'" class="cfw-link-btn" type="button" @click="setFilter('all')">{{ tr('重置筛选', 'Reset') }}</button>
       </div>
 
       <!-- 空态 -->
@@ -90,9 +90,9 @@
           <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
           <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
         </div>
-        <p v-if="activeFolder">文件夹「{{ activeFolder.name }}」暂无文件 · 点文件旁的「⋯」即可归档进来</p>
-        <p v-else-if="isLocal">暂无本机文件 · 所有账户收发的图片与文件都会汇总于此</p>
-        <p v-else>当前云端账户暂无文件 · 聊天中收发的媒体将自动保存在本机</p>
+        <p v-if="activeFolder">{{ tr(`文件夹「${activeFolder.name}」暂无文件 · 点文件旁的「⋯」即可归档进来`, `No files in "${activeFolder.name}" yet`) }}</p>
+        <p v-else-if="isLocal">{{ tr('暂无本机文件 · 所有账户收发的图片与文件都会汇总于此', t('files.empty')) }}</p>
+        <p v-else>{{ tr('当前云端账户暂无文件 · 聊天中收发的媒体将自动保存在本机', t('files.empty')) }}</p>
       </div>
 
       <!-- 网格视图（每项最多 2 颗按钮：1 主动作 + 1 ⋯ 溢出菜单） -->
@@ -209,19 +209,19 @@
 <script setup>
 import { computed } from 'vue';
 import { Download, FileText, Film, Folder, LayoutGrid, List, Mic, MoreHorizontal, Pause, Play, RotateCw, Search, SlidersHorizontal } from 'lucide-vue-next';
-import { bumpUI, eng, openUiModal, uiStore } from '../store';
+import { bumpUI, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');
 
-const typeFilters = [
-  { key: 'all', label: '全部' },
-  { key: 'img', label: '图片' },
-  { key: 'video', label: '视频' },
-  { key: 'doc', label: '文档' },
-  { key: 'downloads', label: '下载' },
-  { key: 'shares', label: '我的共享' }
-];
+const typeFilters = computed(() => [
+  { key: 'all', label: t('contacts.all') },
+  { key: 'img', label: tr('图片', 'Images') },
+  { key: 'video', label: tr('视频', 'Videos') },
+  { key: 'doc', label: tr('文档', 'Docs') },
+  { key: 'downloads', label: tr('下载', 'Downloads') },
+  { key: 'shares', label: tr('我的共享', 'Shared') }
+]);
 
 const wsScoped = computed(() => {
   void uiStore.tick;
@@ -259,13 +259,13 @@ const visibleFiles = computed(() => {
 });
 
 const scopeCaption = computed(() => {
-  const base = isLocal.value ? '本地全局文件库（跨全部账户）' : '当前云端工作区文件';
-  if (activeFolder.value) return `文件夹「${activeFolder.value.name}」 · ${visibleFiles.value.length} 项`;
+  const base = isLocal.value ? tr('本地全局文件库（跨全部账户）', 'Local File Library (All Workspaces)') : tr('当前云端工作区文件', 'Current Workspace Files');
+  if (activeFolder.value) return tr(`文件夹「${activeFolder.value.name}」 · ${visibleFiles.value.length} 项`, `Folder "${activeFolder.value.name}" · ${visibleFiles.value.length} items`);
   if (activeFriendFilter.value) {
     const fn = isLocal.value ? (activeFriendFilter.value.localNick || activeFriendFilter.value.name) : (activeFriendFilter.value.cloudNick || activeFriendFilter.value.name);
-    return `来自「${fn}」 · ${visibleFiles.value.length} 项`;
+    return tr(`来自「${fn}」 · ${visibleFiles.value.length} 项`, `From "${fn}" · ${visibleFiles.value.length} items`);
   }
-  return `${base} · 共 ${visibleFiles.value.length} 项`;
+  return tr(`${base} · 共 ${visibleFiles.value.length} 项`, `${base} · ${visibleFiles.value.length} items`);
 });
 
 function classify(f) { return eng()?.classifyMobileFile(f) || 'doc'; }

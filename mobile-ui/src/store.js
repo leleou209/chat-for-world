@@ -3,6 +3,7 @@ import { reactive } from 'vue';
 export const uiStore = reactive({
   tick: 0,
   theme: 'paper', // 'paper' | 'deep'
+  lang: (typeof window !== 'undefined' && window.CFWi18n && typeof window.CFWi18n.getLang === 'function') ? window.CFWi18n.getLang() : 'zh-CN',
   width: typeof window !== 'undefined' ? window.innerWidth : 390,
   modal: null,
   dialog: null, // { kind: 'confirm' | 'prompt', title, message, defaultValue, placeholder, confirmText, cancelText, danger }
@@ -34,8 +35,32 @@ export function bumpUI() {
   const e = eng();
   if (e) {
     uiStore.theme = e.getMobileTheme();
+    uiStore.lang = e.state?.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
     uiStore.replyTo = window.__mobileReplyTo || null;
+  } else if (typeof window !== 'undefined' && window.CFWi18n && typeof window.CFWi18n.getLang === 'function') {
+    uiStore.lang = window.CFWi18n.getLang();
   }
+}
+
+export function currentLang() {
+  void uiStore.tick;
+  return uiStore.lang || eng()?.state?.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
+}
+
+export function isEn() {
+  return currentLang() === 'en';
+}
+
+export function t(key, params = {}) {
+  const lang = currentLang();
+  if (typeof window !== 'undefined' && window.CFWi18n && typeof window.CFWi18n.t === 'function') {
+    return window.CFWi18n.t(key, params, lang);
+  }
+  return key;
+}
+
+export function tr(zh, en) {
+  return isEn() ? en : zh;
 }
 
 export function showUiToast(text, isError = false) {

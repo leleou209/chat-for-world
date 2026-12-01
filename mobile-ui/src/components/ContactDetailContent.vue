@@ -33,7 +33,7 @@
         @click="$emit('return-chat')"
       >
         <MessageCircle :size="20" :stroke-width="2" />
-        <span>返回会话</span>
+        <span>{{ tr('返回会话', 'Back to Chat') }}</span>
       </button>
 
       <button
@@ -56,7 +56,7 @@
         @click="openInLocal"
       >
         <ShieldCheck :size="20" :stroke-width="1.9" />
-        <span>已在本地</span>
+        <span>{{ tr('已在本地', 'In Local') }}</span>
       </button>
       <button
         v-else-if="!contact.group && !isLocal && contact.fp && contact.localInviteState === 'pending_in'"
@@ -67,7 +67,7 @@
         @click="acceptPromote"
       >
         <ShieldCheck :size="20" :stroke-width="1.9" />
-        <span>同意本地 P2P</span>
+        <span>{{ tr('同意本地 P2P', 'Accept Local P2P') }}</span>
       </button>
       <button
         v-else-if="!contact.group && !isLocal && contact.fp && contact.localInviteState === 'pending_out'"
@@ -78,7 +78,7 @@
         @click="promote"
       >
         <UserPlus :size="20" :stroke-width="1.9" />
-        <span>等待同意</span>
+        <span>{{ tr('等待同意', 'Pending') }}</span>
       </button>
       <button
         v-else-if="!contact.group && !isLocal && contact.fp"
@@ -99,7 +99,7 @@
         @click="startVoiceCall"
       >
         <Phone :size="20" :stroke-width="1.9" />
-        <span>语音通话</span>
+        <span>{{ tr('语音通话', 'Voice Call') }}</span>
       </button>
 
       <button
@@ -107,20 +107,20 @@
         type="button"
         data-action="open-contact-more"
         :data-contact-id="contact.id"
-        aria-label="更多操作"
+        :aria-label="tr('更多操作', 'More')"
         @click="openMore"
       >
         <MoreHorizontal :size="20" :stroke-width="2" />
-        <span>更多</span>
+        <span>{{ tr('更多', 'More') }}</span>
       </button>
     </div>
 
     <!-- 群聊成员区 -->
     <template v-if="contact.group">
-      <div class="cfw-section-title" style="margin-top:4px">群成员（{{ (contact.members || []).length + 1 }}）</div>
+      <div class="cfw-section-title" style="margin-top:4px">{{ tr('群成员', 'Members') }}（{{ (contact.members || []).length + 1 }}）</div>
       <div class="cfw-info-list">
         <div v-for="m in (contact.members || [])" :key="m" class="cfw-info-row">
-          <span>{{ m }}</span><span>群成员</span>
+          <span>{{ m }}</span><span>{{ t('group.roleMember') }}</span>
         </div>
       </div>
     </template>
@@ -129,33 +129,33 @@
     <template v-else>
       <!-- 对方已解除好友关系警示条 -->
       <div v-if="contact.removedByPeer" class="cfw-inline-action-strip card-inline muted-warn" data-testid="peer-removed-strip">
-        <span class="cfw-inline-strip-text">对方已解除好友关系 · 消息可能无法送达</span>
+        <span class="cfw-inline-strip-text">{{ tr('对方已解除好友关系 · 消息可能无法送达', 'Peer removed you · Messages may not deliver') }}</span>
         <div class="cfw-inline-strip-acts">
-          <button class="cfw-btn sm danger" type="button" data-action="remove-contact" :data-contact-id="contact.id" @click="removeContact">移除联系人</button>
+          <button class="cfw-btn sm danger" type="button" data-action="remove-contact" :data-contact-id="contact.id" @click="removeContact">{{ t('contacts.remove') }}</button>
         </div>
       </div>
 
       <!-- 双向好友握手等待对方确认状态条 -->
       <div v-else-if="contact.friendState === 'pending_ack'" class="cfw-inline-action-strip card-inline warn" data-testid="friend-pending-ack-strip">
-        <span class="cfw-inline-strip-text">已向对方发送好友验证 · 对方上线后将自动完成双向同步</span>
+        <span class="cfw-inline-strip-text">{{ tr('已向对方发送好友验证 · 对方上线后将自动完成双向同步', 'Friend request sent · Auto-syncs when peer comes online') }}</span>
         <div class="cfw-inline-strip-acts">
-          <button class="cfw-btn sm primary" type="button" data-action="resend-friend-add" :data-contact-id="contact.id" @click="resendFriendAdd">重新提醒</button>
+          <button class="cfw-btn sm primary" type="button" data-action="resend-friend-add" :data-contact-id="contact.id" @click="resendFriendAdd">{{ tr('重新提醒', 'Resend') }}</button>
         </div>
       </div>
 
       <!-- 本地 P2P 升级邀请等待对方同意状态条（随时可撤回或重发，绝不卡死） -->
       <div v-if="!isLocal && !alreadyLocal && contact.localInviteState === 'pending_out'" class="cfw-inline-action-strip card-inline subtle" data-testid="local-promote-pending-strip">
-        <span class="cfw-inline-strip-text">等待对方同意转本地 · 同意前不会泄露本地昵称与直连信息</span>
+        <span class="cfw-inline-strip-text">{{ tr('等待对方同意转本地 · 同意前不会泄露本地昵称与直连信息', 'Awaiting peer approval · Local info stays private until accepted') }}</span>
         <div class="cfw-inline-strip-acts">
-          <button class="cfw-btn sm" type="button" data-action="cancel-local-promote" :data-contact-id="contact.id" @click="cancelPromote">撤回邀请</button>
-          <button class="cfw-btn sm primary" type="button" data-action="promote-to-local" :data-fp="contact.fp" @click="promote">重发</button>
+          <button class="cfw-btn sm" type="button" data-action="cancel-local-promote" :data-contact-id="contact.id" @click="cancelPromote">{{ tr('撤回邀请', 'Withdraw') }}</button>
+          <button class="cfw-btn sm primary" type="button" data-action="promote-to-local" :data-fp="contact.fp" @click="promote">{{ tr('重发', 'Resend') }}</button>
         </div>
       </div>
 
       <div class="cfw-info-list" style="margin-bottom:12px">
         <div class="cfw-info-row">
-          <span>签名</span>
-          <span>{{ contact.space?.sign && contact.space.sign !== '（对方未设置）' ? contact.space.sign : (contact.sign || '未设置') }}</span>
+          <span>{{ tr('签名', 'Bio') }}</span>
+          <span>{{ contact.space?.sign && contact.space.sign !== '（对方未设置）' ? contact.space.sign : (contact.sign || tr('未设置', 'Not set')) }}</span>
         </div>
         <button
           class="cfw-info-row cfw-info-row-btn"
@@ -163,34 +163,34 @@
           :data-space="contact.id"
           @click="openSpace"
         >
-          <span>TA 的空间</span>
+          <span>{{ tr('TA 的空间', 'Space') }}</span>
           <span style="display:inline-flex;align-items:center;gap:4px;color:var(--tg-accent-ink)">
-            {{ postCount ? `${postCount} 条动态` : '进入查看' }} <ChevronRight :size="15" />
+            {{ postCount ? tr(`${postCount} 条动态`, `${postCount} posts`) : tr('进入查看', 'View') }} <ChevronRight :size="15" />
           </span>
         </button>
       </div>
 
       <!-- 梯度展现：双层身份与加密指纹折叠区（保持 DOM 挂载与 copy-fp 完整可用） -->
       <details class="cfw-adv-disclosure">
-        <summary>身份与加密详情（指纹与绑定层）</summary>
+        <summary>{{ tr('身份与加密详情（指纹与绑定层）', 'Identity & Encryption Details') }}</summary>
         <div class="cfw-adv-body">
           <div class="cfw-section-title" style="margin-top:0">{{ advancedTitles.local }}</div>
           <div class="cfw-info-list" style="margin-bottom:10px">
             <div class="cfw-info-row">
-              <span>本地自称</span>
+              <span>{{ tr('本地自称', 'Local Alias') }}</span>
               <span>{{ localNickText }}</span>
             </div>
             <div class="cfw-info-row">
-              <span>本地指纹（fp）</span>
+              <span>{{ tr('本地指纹（fp）', 'Fingerprint (fp)') }}</span>
               <button
                 type="button"
                 style="border:0;background:transparent;padding:0;font-family:monospace;font-size:12px;color:var(--tg-accent-ink);cursor:pointer;text-align:right;word-break:break-all"
                 data-action="copy-fp"
                 :data-fp="contact.fp || ''"
-                title="点击复制指纹"
+                :title="t('common.copy')"
                 @click="copyFp"
               >
-                {{ contact.fp || '未交换' }}
+                {{ contact.fp || tr('未交换', 'Not exchanged') }}
               </button>
             </div>
           </div>
@@ -198,20 +198,20 @@
           <div class="cfw-section-title">{{ advancedTitles.cloud }}</div>
           <div class="cfw-info-list">
             <div class="cfw-info-row">
-              <span>云端昵称</span>
+              <span>{{ tr('云端昵称', 'Cloud Alias') }}</span>
               <span>{{ contact.cloudNick || contact.name }}</span>
             </div>
             <div class="cfw-info-row">
-              <span>关系与隐私层</span>
+              <span>{{ tr('关系与隐私层', 'Privacy Layer') }}</span>
               <span>{{ relationStatusText }}</span>
             </div>
             <div class="cfw-info-row">
-              <span>结识来源服务器</span>
+              <span>{{ tr('结识来源服务器', 'Origin Server') }}</span>
               <span>{{ originServerLabel }}</span>
             </div>
             <div class="cfw-info-row">
-              <span>在线状态</span>
-              <span>{{ contact.online ? (contact.mode || '在线') : '离线' }}</span>
+              <span>{{ tr('在线状态', 'Status') }}</span>
+              <span>{{ contact.online ? (contact.mode || t('common.online')) : t('common.offline') }}</span>
             </div>
           </div>
         </div>
@@ -224,7 +224,7 @@
 import { computed } from 'vue';
 import { ChevronRight, MessageCircle, MoreHorizontal, Phone, ShieldCheck, Sparkles, UserPlus } from 'lucide-vue-next';
 import { CONTACT_ACTION_TIERS, CONTACT_DETAIL_TIERS } from '../config/uiSchema';
-import { avatarGradient, bumpUI, closeUiModal, eng, openUiModal, uiStore } from '../store';
+import { avatarGradient, bumpUI, closeUiModal, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const props = defineProps({
   contact: { type: Object, required: true },
@@ -253,15 +253,15 @@ const primaryLabels = computed(() => {
 const advancedTitles = computed(() => {
   const list = CONTACT_DETAIL_TIERS.advanced || [];
   return {
-    local: list.find(x => x.group === 'local-layer')?.title || '本地身份层',
-    cloud: list.find(x => x.group === 'cloud-layer')?.title || '云端绑定层'
+    local: tr(list.find(x => x.group === 'local-layer')?.title || '本地身份层', 'Local Identity Layer'),
+    cloud: tr(list.find(x => x.group === 'cloud-layer')?.title || '云端绑定层', 'Cloud Binding Layer')
   };
 });
 
 const displayName = computed(() => isLocal.value ? (props.contact.localNick || props.contact.name) : (props.contact.cloudNick || props.contact.name));
 const statusLine = computed(() => props.contact.group
-  ? `群聊 · ${(props.contact.members?.length || 0) + 1} 人`
-  : (props.contact.online ? (props.contact.mode || '在线') : '离线'));
+  ? tr(`群聊 · ${(props.contact.members?.length || 0) + 1} 人`, `Group · ${(props.contact.members?.length || 0) + 1} members`)
+  : (props.contact.online ? (props.contact.mode || t('common.online')) : t('common.offline')));
 const postCount = computed(() => Array.isArray(props.contact.space?.posts) ? props.contact.space.posts.length : 0);
 
 const alreadyLocal = computed(() => {

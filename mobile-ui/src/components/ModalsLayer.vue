@@ -83,7 +83,7 @@
           <template v-for="domain in settingsDomains" :key="domain.id">
             <!-- 域 1：云端服务器管理 -->
             <section v-if="domain.id === 'servers'" class="cfw-settings-domain">
-              <div class="cfw-section-title" style="margin:2px 2px 8px">{{ uiLang === 'en' ? 'Cloud Servers' : domain.title }}</div>
+              <div class="cfw-section-title" style="margin:2px 2px 8px">{{ tr(domain.title, i18nT('settings.server')) }}</div>
               <div v-if="joinedServers.length" class="cfw-inset-list" style="margin-bottom:10px">
                 <div
                   v-for="s in joinedServers"
@@ -96,10 +96,10 @@
                     <div class="cfw-provider-name">
                       <span class="cfw-ellipsis">{{ s.cloudNick }}</span>
                       <span class="cfw-pill-tag" :class="{ neutral: !isCurServer(s.url) }">
-                        {{ isCurServer(s.url) ? (uiLang === 'en' ? 'Active' : '当前') : (uiLang === 'en' ? 'Joined' : '已接入') }}
+                        {{ isCurServer(s.url) ? tr('当前', 'Active') : tr('已接入', 'Joined') }}
                       </span>
                     </div>
-                    <div class="cfw-provider-sub cfw-ellipsis">{{ srvLabel(s.url) }}{{ s.bootstrapped ? (uiLang === 'en' ? ' · Discoverable' : ' · 公开可搜') : '' }}</div>
+                    <div class="cfw-provider-sub cfw-ellipsis">{{ srvLabel(s.url) }}{{ s.bootstrapped ? tr(' · 公开可搜', ' · Discoverable') : '' }}</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;flex:none">
                     <button
@@ -109,14 +109,14 @@
                       data-action="switch-ws"
                       :data-ws-id="'cloud:' + normKey(s.url)"
                       @click="switchServerWs(s.url)"
-                    >切换</button>
+                    >{{ tr('切换', 'Switch') }}</button>
                     <button
                       class="cfw-btn sm"
                       type="button"
                       data-action="open-server-detail"
                       :data-server-url="s.url"
                       @click="openServerDetail(s.url, 'settings')"
-                    >管理 <ChevronRight :size="13" /></button>
+                    >{{ tr('管理', 'Manage') }} <ChevronRight :size="13" /></button>
                   </div>
                 </div>
               </div>
@@ -125,35 +125,35 @@
                   <div class="cfw-provider-ic"><Globe :size="17" /></div>
                   <div class="cfw-provider-meta">
                     <div class="cfw-provider-name">
-                      <span>尚未接入任何云服务器</span>
-                      <span class="cfw-pill-tag neutral">纯本地模式</span>
+                      <span>{{ tr('尚未接入任何云服务器', 'No Cloud Server Connected') }}</span>
+                      <span class="cfw-pill-tag neutral">{{ tr('纯本地模式', 'Local Only') }}</span>
                     </div>
-                    <div class="cfw-provider-sub">仅本地 P2P 直连，零云端串联；可按需新增云服。</div>
+                    <div class="cfw-provider-sub">{{ tr('仅本地 P2P 直连，零云端串联；可按需新增云服。', 'Direct P2P only with zero cloud link. Join any server anytime.') }}</div>
                   </div>
                 </div>
               </div>
               <button class="cfw-btn primary full" style="padding:11px" type="button" data-action="open-cloud-join" @click="openCloudJoin('settings')">
-                <Plus :size="16" /> 增加云服务器
+                <Plus :size="16" /> {{ i18nT('cloud.join') }}
               </button>
             </section>
 
             <!-- 域 2：本地数据与安全（唯一权威入口） -->
             <section v-else-if="domain.id === 'local-data'" class="cfw-settings-domain">
-              <div class="cfw-section-title" style="margin:14px 2px 8px">{{ domain.title }}</div>
+              <div class="cfw-section-title" style="margin:14px 2px 8px">{{ tr(domain.title, i18nT('settings.security')) }}</div>
               <div class="cfw-inset-list">
                 <button class="cfw-list-row" type="button" data-action="open-local-backup" @click="openBackup('export')">
                   <HardDriveDownload :size="18" style="color:var(--tg-accent-ink);flex:none" />
                   <div class="cfw-row-main">
-                    <div class="cfw-row-title" style="font-size:14.5px">本地密码迁移包（导出 / 离线导入）</div>
-                    <div class="cfw-row-sub" style="font-size:12px">密码绝不上云，离线跨设备还原身份</div>
+                    <div class="cfw-row-title" style="font-size:14.5px">{{ tr('本地密码迁移包（导出 / 离线导入）', i18nT('settings.backup') + ' / ' + i18nT('settings.restore')) }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('密码绝不上云，离线跨设备还原身份', 'Password stays offline; restore keys across devices') }}</div>
                   </div>
                   <ChevronRight :size="16" style="color:var(--tg-muted)" />
                 </button>
                 <button class="cfw-list-row" type="button" data-action="account-switch" @click="openAcctSwitch">
                   <Users :size="18" style="color:var(--tg-accent-ink);flex:none" />
                   <div class="cfw-row-main">
-                    <div class="cfw-row-title" style="font-size:14.5px">本机独立身份库（多本地账户）</div>
-                    <div class="cfw-row-sub" style="font-size:12px">密钥、好友与聊天记录完全隔离</div>
+                    <div class="cfw-row-title" style="font-size:14.5px">{{ tr('本机独立身份库（多本地账户）', i18nT('settings.account')) }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('密钥、好友与聊天记录完全隔离', 'Isolated keys, contacts, and chat history per account') }}</div>
                   </div>
                   <ChevronRight :size="16" style="color:var(--tg-muted)" />
                 </button>
@@ -162,78 +162,78 @@
 
             <!-- 域 3：外观与通用 -->
             <section v-else-if="domain.id === 'appearance'" class="cfw-settings-domain">
-              <div class="cfw-section-title" style="margin:14px 2px 8px">多样界面风格</div>
+              <div class="cfw-section-title" style="margin:14px 2px 8px">{{ tr('多样界面风格', i18nT('settings.appearance')) }}</div>
               <div class="cfw-style-grid">
                 <button class="cfw-style-card" :class="{ active: uiStore.theme === 'paper' }" type="button" data-action="set-theme" data-theme="paper" @click="setTheme('paper')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#dceaf5,#2481cc)"></span>
-                  <span>浅海 · 白昼</span>
+                  <span>{{ tr('浅海 · 白昼', 'Ocean Day') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: uiStore.theme === 'deep' }" type="button" data-action="set-theme" data-theme="deep" @click="setTheme('deep')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#0e1621,#2b5278)"></span>
-                  <span>深海 · 夜航</span>
+                  <span>{{ tr('深海 · 夜航', 'Deep Night') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: uiStore.theme === 'forest' }" type="button" data-action="set-theme" data-theme="forest" @click="setTheme('forest')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#d7ede2,#16805a)"></span>
-                  <span>翠林 · 青岚</span>
+                  <span>{{ tr('翠林 · 青岚', 'Forest') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: uiStore.theme === 'sunset' }" type="button" data-action="set-theme" data-theme="sunset" @click="setTheme('sunset')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#fce7d6,#d96b27)"></span>
-                  <span>暖阳 · 琥珀</span>
+                  <span>{{ tr('暖阳 · 琥珀', 'Amber') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: uiStore.theme === 'sakura' }" type="button" data-action="set-theme" data-theme="sakura" @click="setTheme('sakura')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#fbe2ee,#c84b82)"></span>
-                  <span>樱落 · 微光</span>
+                  <span>{{ tr('樱落 · 微光', 'Sakura') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: uiStore.theme === 'graphite' }" type="button" data-action="set-theme" data-theme="graphite" @click="setTheme('graphite')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#101214,#6373e8)"></span>
-                  <span>极简 · 石墨</span>
+                  <span>{{ tr('极简 · 石墨', 'Graphite') }}</span>
                 </button>
               </div>
 
-              <div class="cfw-section-title" style="margin:6px 2px 8px">聊天背景与自定义壁纸（仅存本机）</div>
+              <div class="cfw-section-title" style="margin:6px 2px 8px">{{ tr('聊天背景与自定义壁纸（仅存本机）', 'Chat Wallpaper (On-device Only)') }}</div>
               <div class="cfw-style-grid">
                 <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'wave' }" type="button" @click="pickWallpaper('wave')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#dceaf5,#ddf0ec)"></span>
-                  <span>默认波纹</span>
+                  <span>{{ tr('默认波纹', 'Wave') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'minimal' }" type="button" @click="pickWallpaper('minimal')">
                   <span class="cfw-style-swatch" style="background:#eef2f7"></span>
-                  <span>极简纯色</span>
+                  <span>{{ tr('极简纯色', 'Minimal') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'dots' }" type="button" @click="pickWallpaper('dots')">
                   <span class="cfw-style-swatch" style="background:radial-gradient(#64748b 1.2px,#f1f5f9 1.2px);background-size:6px 6px"></span>
-                  <span>星点网格</span>
+                  <span>{{ tr('星点网格', 'Dots') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'aurora' }" type="button" @click="pickWallpaper('aurora')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(135deg,#0f2027,#2c5364)"></span>
-                  <span>极光流光</span>
+                  <span>{{ tr('极光流光', 'Aurora') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'dusk' }" type="button" @click="pickWallpaper('dusk')">
                   <span class="cfw-style-swatch" style="background:linear-gradient(145deg,#fbd3e9,#f9e2c8,#cfe2f3)"></span>
-                  <span>暮色云霞</span>
+                  <span>{{ tr('暮色云霞', 'Dusk') }}</span>
                 </button>
                 <button class="cfw-style-card" :class="{ active: mobileWallpaper.id === 'custom' }" type="button" @click="onCustomWallpaperCardClick">
                   <span
                     class="cfw-style-swatch"
                     :style="mobileWallpaper.hasCustom ? { backgroundImage: 'var(--tg-chat-custom-bg)', backgroundSize: 'cover', backgroundPosition: 'center' } : { background: 'linear-gradient(135deg,#38bdf8,#818cf8)' }"
                   ></span>
-                  <span>自定义图片</span>
+                  <span>{{ tr('自定义图片', 'Custom Photo') }}</span>
                 </button>
               </div>
               <div class="cfw-inset-list" style="margin-bottom:10px">
                 <div class="cfw-setting-row">
                   <div class="cfw-row-main">
-                    <div class="cfw-row-title" style="font-size:13.5px">背景柔暗度（{{ mobileWallpaper.dim }}%）</div>
+                    <div class="cfw-row-title" style="font-size:13.5px">{{ tr(`背景柔暗度（${mobileWallpaper.dim}%）`, `Wallpaper Dimming (${mobileWallpaper.dim}%)`) }}</div>
                     <input type="range" min="0" max="65" :value="mobileWallpaper.dim" style="width:100%" @input="onMobileWpDim($event.target.value)" />
                   </div>
                   <div v-if="mobileWallpaper.hasCustom" style="display:flex;gap:6px;flex:none">
-                    <button class="cfw-btn primary sm" type="button" @click="openMobileWallpaperPicker">换图</button>
-                    <button class="cfw-btn sm" type="button" @click="resetMobileWallpaper">重置</button>
+                    <button class="cfw-btn primary sm" type="button" @click="openMobileWallpaperPicker">{{ tr('换图', 'Change') }}</button>
+                    <button class="cfw-btn sm" type="button" @click="resetMobileWallpaper">{{ tr('重置', 'Reset') }}</button>
                   </div>
                 </div>
               </div>
 
-              <div class="cfw-section-title" style="margin:6px 2px 8px">当前工作区自定义头像（与其它账户隔离）</div>
+              <div class="cfw-section-title" style="margin:6px 2px 8px">{{ tr('当前工作区自定义头像（与其它账户隔离）', 'Workspace Avatar (Isolated)') }}</div>
               <div class="cfw-inset-list" style="margin-bottom:10px">
                 <div class="cfw-setting-row">
                   <span class="cfw-avatar sm" style="flex:none">
@@ -241,18 +241,18 @@
                     <img v-else src="assets/mascot-whale-hero.jpg" alt="默认头像" />
                   </span>
                   <div class="cfw-row-main">
-                    <div class="cfw-row-title" style="font-size:14px">自定义头像</div>
-                    <div class="cfw-row-sub" style="font-size:12px">自动居中裁切为正方形，仅作用于当前工作区</div>
+                    <div class="cfw-row-title" style="font-size:14px">{{ tr('自定义头像', 'Custom Avatar') }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('自动居中裁切为正方形，仅作用于当前工作区', 'Auto-cropped square, scoped to current workspace') }}</div>
                   </div>
                   <div style="display:flex;gap:6px;flex:none">
-                    <button class="cfw-btn primary sm" type="button" @click="openMobileAvatarPicker">选图</button>
-                    <button v-if="mobileCustomAvatar" class="cfw-btn sm" type="button" @click="resetMobileAvatar">恢复</button>
+                    <button class="cfw-btn primary sm" type="button" @click="openMobileAvatarPicker">{{ tr('选图', 'Pick') }}</button>
+                    <button v-if="mobileCustomAvatar" class="cfw-btn sm" type="button" @click="resetMobileAvatar">{{ tr('恢复', 'Reset') }}</button>
                   </div>
                 </div>
               </div>
 
               <!-- 后台保活与消息提醒优化（Android 原生 + 移动通用） -->
-              <div class="cfw-section-title" style="margin:6px 2px 8px">后台保活与消息提醒</div>
+              <div class="cfw-section-title" style="margin:6px 2px 8px">{{ i18nT('settings.keepalive') }}</div>
               <div class="cfw-inset-list" style="margin-bottom:8px">
                 <template v-if="androidStatus">
                   <div class="cfw-setting-row">
@@ -395,7 +395,7 @@
               </div>
 
               <!-- 手机视频通话默认清晰度与帧率（支持通话内实时切档 + Opus FEC 弱网防丢包） -->
-              <div class="cfw-section-title" style="margin:10px 2px 8px">视频通话清晰度与抗丢包</div>
+              <div class="cfw-section-title" style="margin:10px 2px 8px">{{ tr('视频通话清晰度与抗丢包', 'Video Call Quality & FEC') }}</div>
               <div class="cfw-segmented" style="margin-bottom:4px">
                 <button
                   v-for="p in callQualityPresets"
@@ -407,9 +407,21 @@
                   @click="setCallVideoPreset(p.key)"
                 >{{ p.label }}</button>
               </div>
-              <p style="margin:4px 4px 2px;font-size:11.5px;color:var(--tg-muted)">
-                默认开启 Opus 带内前向纠错（FEC）、硬件 H264 优先与弱网丢包自适应降档保流畅。
+              <p style="margin:4px 4px 12px;font-size:11.5px;color:var(--tg-muted)">
+                {{ tr('默认开启 Opus 带内前向纠错（FEC）、硬件 H264 优先与弱网丢包自适应降档保流畅。', 'Opus in-band FEC, hardware H264, and adaptive bitrate are enabled by default.') }}
               </p>
+
+              <!-- 30 秒新手引导重放入口 -->
+              <div class="cfw-inset-list" style="margin-bottom:6px">
+                <button class="cfw-list-row" type="button" data-action="replay-onboarding" @click="replayOnboarding">
+                  <Sparkles :size="18" style="color:var(--tg-accent-ink);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14.5px">{{ i18nT('onboard.replay') }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('3 步回顾身份隔离、本地恢复与 Android 保活技巧', '3-step recap: identity isolation, backup & Android keepalive') }}</div>
+                  </div>
+                  <ChevronRight :size="16" style="color:var(--tg-muted)" />
+                </button>
+              </div>
             </section>
           </template>
         </template>
@@ -764,15 +776,15 @@
         <!-- 2. 聊天列表右上统一新建菜单 -->
         <template v-else-if="modal.type === 'quick-compose'">
           <div class="cfw-sheet-head">
-            <h3>快速操作</h3>
-            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+            <h3>{{ tr('快速操作', 'Quick Actions') }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
           </div>
           <div class="cfw-inset-list">
             <button class="cfw-list-row" type="button" data-action="add-contact" @click="openAddContact">
               <UserPlus :size="18" style="color:var(--tg-accent-ink);flex:none" />
               <div class="cfw-row-main">
-                <div class="cfw-row-title" style="font-size:14.5px">{{ uiLang === 'en' ? 'Add Contact' : '添加联系人' }}</div>
-                <div class="cfw-row-sub" style="font-size:12px">{{ isLocal ? '查看本地直连好友说明或接入云服' : '公开可搜名片或搜索服务器成员' }}</div>
+                <div class="cfw-row-title" style="font-size:14.5px">{{ i18nT('contacts.add') }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ isLocal ? tr('查看本地直连好友说明或接入云服', 'Local P2P guide or connect to a cloud server') : tr('公开可搜名片或搜索服务器成员', 'Manage discoverable card or search server members') }}</div>
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
@@ -780,7 +792,7 @@
               <QrCode :size="18" style="color:var(--tg-accent-ink);flex:none" />
               <div class="cfw-row-main">
                 <div class="cfw-row-title" style="font-size:14.5px">{{ i18nT('qr.myCard') }}</div>
-                <div class="cfw-row-sub" style="font-size:12px">{{ uiLang === 'en' ? 'Share friend, server, or group QR' : '分享我的名片、服务器或群聊二维码' }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ tr('分享我的名片、服务器或群聊二维码', 'Share friend, server, or group QR') }}</div>
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
@@ -788,23 +800,23 @@
               <ScanLine :size="18" style="color:var(--tg-accent-ink);flex:none" />
               <div class="cfw-row-main">
                 <div class="cfw-row-title" style="font-size:14.5px">{{ i18nT('qr.scanOrPaste') }}</div>
-                <div class="cfw-row-sub" style="font-size:12px">{{ uiLang === 'en' ? 'Paste cfw:// link or scan QR photo' : '一键识别 cfw:// 邀请链接或扫码图片' }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ tr('一键识别 cfw:// 邀请链接或扫码图片', 'Paste cfw:// link or scan QR photo') }}</div>
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
             <button class="cfw-list-row" type="button" data-action="open-search" @click="openSearch">
               <Search :size="18" style="color:var(--tg-accent-ink);flex:none" />
               <div class="cfw-row-main">
-                <div class="cfw-row-title" style="font-size:14.5px">{{ isLocal ? '查找本地联系人' : '搜索服务器成员' }}</div>
-                <div class="cfw-row-sub" style="font-size:12px">{{ isLocal ? '仅在已放行的本地信任好友中查找' : '按完整昵称查询当前服务器已自举成员' }}</div>
+                <div class="cfw-row-title" style="font-size:14.5px">{{ isLocal ? tr('查找本地联系人', 'Find Local Contacts') : tr('搜索服务器成员', 'Search Server Members') }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ isLocal ? tr('仅在已放行的本地信任好友中查找', 'Search trusted local P2P contacts only') : tr('按完整昵称查询当前服务器已公开成员', 'Search discoverable members on current server') }}</div>
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
             <button class="cfw-list-row" type="button" data-action="create-group" @click="openCreateGroup">
               <Users :size="18" style="color:var(--tg-accent-ink);flex:none" />
               <div class="cfw-row-main">
-                <div class="cfw-row-title" style="font-size:14.5px">创建加密群聊</div>
-                <div class="cfw-row-sub" style="font-size:12px">选择当前工作区好友建群并发送验证码邀请</div>
+                <div class="cfw-row-title" style="font-size:14.5px">{{ i18nT('contacts.newGroup') }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ tr('选择当前工作区好友建群并发送验证码邀请', 'Select contacts to create an E2E encrypted group') }}</div>
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
@@ -912,28 +924,28 @@
         <!-- 2b. 创建群聊 -->
         <template v-else-if="modal.type === 'create-group'">
           <div class="cfw-sheet-head">
-            <h3>创建加密群聊</h3>
-            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+            <h3>{{ i18nT('contacts.newGroup') }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
           </div>
           <form id="createGroupForm" @submit.prevent="onCreateGroup">
             <div class="cfw-field">
-              <label for="groupNameInput">群聊名称</label>
-              <input id="groupNameInput" v-model="groupNameDraft" maxlength="24" placeholder="例如：核心讨论组（留空使用默认群名）" />
+              <label for="groupNameInput">{{ tr('群聊名称', 'Group Name') }}</label>
+              <input id="groupNameInput" v-model="groupNameDraft" maxlength="24" :placeholder="tr('例如：核心讨论组（留空使用默认群名）', 'e.g. Core Team (optional)')" />
             </div>
             <div class="cfw-field">
-              <label>邀请当前工作区成员（{{ groupMemberIds.length }} 已选）</label>
+              <label>{{ i18nT('group.inviteMore') }}（{{ groupMemberIds.length }}）</label>
               <div v-if="groupCandidates.length" class="cfw-inset-list" style="max-height:200px;overflow-y:auto">
                 <label v-for="f in groupCandidates" :key="f.id" class="cfw-list-row" style="cursor:pointer">
                   <input type="checkbox" :value="f.id" v-model="groupMemberIds" style="width:18px;height:18px;accent-color:var(--tg-accent);flex:none" />
                   <div class="cfw-row-main">
                     <div class="cfw-row-title cfw-ellipsis">{{ isLocal ? (f.localNick || f.name) : (f.cloudNick || f.name) }}</div>
-                    <div class="cfw-row-sub">{{ f.online ? '在线' : '离线' }}</div>
+                    <div class="cfw-row-sub">{{ f.online ? i18nT('common.online') : i18nT('common.offline') }}</div>
                   </div>
                 </label>
               </div>
-              <p v-else style="font-size:12.5px;color:var(--tg-muted);margin:6px 0 0">当前工作区暂无可邀请好友，你仍可先创建空群稍后邀请。</p>
+              <p v-else style="font-size:12.5px;color:var(--tg-muted);margin:6px 0 0">{{ tr('当前工作区暂无可邀请好友，你仍可先创建空群稍后邀请。', 'No contacts to invite yet; you can still create the group and invite later.') }}</p>
             </div>
-            <button class="cfw-btn primary full" type="submit" data-action="submit-create-group">创建群聊</button>
+            <button class="cfw-btn primary full" type="submit" data-action="submit-create-group">{{ i18nT('contacts.newGroup') }}</button>
           </form>
         </template>
 
@@ -1075,8 +1087,8 @@
         <!-- 6. 空间独立发布动态弹窗 -->
         <template v-else-if="modal.type === 'space-compose'">
           <div class="cfw-sheet-head">
-            <h3>发布动态</h3>
-            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+            <h3>{{ i18nT('space.publish') }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
           </div>
           <div class="cfw-field" style="margin-bottom:10px">
             <textarea
@@ -1084,19 +1096,19 @@
               v-model="spacePostDraft"
               rows="4"
               maxlength="280"
-              placeholder="写下这一刻（仅同步至当前工作区好友）…"
+              :placeholder="i18nT('space.placeholder')"
             ></textarea>
           </div>
           <div v-if="state.spaceDraftImg" style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
             <img :src="state.spaceDraftImg" alt="配图" style="width:68px;height:68px;border-radius:11px;object-fit:cover;border:0.5px solid var(--tg-sep)" />
-            <button class="cfw-btn sm" type="button" data-action="clear-space-img" @click="clearSpaceImg">移除配图</button>
+            <button class="cfw-btn sm" type="button" data-action="clear-space-img" @click="clearSpaceImg">{{ tr('移除配图', 'Remove Photo') }}</button>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <button class="cfw-btn sm" type="button" data-action="pick-space-img" @click="pickSpaceImg">
-              <ImagePlus :size="15" /> 添加配图
+              <ImagePlus :size="15" /> {{ tr('添加配图', 'Add Photo') }}
             </button>
             <button class="cfw-btn primary" style="padding:10px 18px" type="button" data-action="publish-space-post" @click="publishSpacePost">
-              <Send :size="14" /> 发布动态
+              <Send :size="14" /> {{ i18nT('space.publish') }}
             </button>
           </div>
         </template>
@@ -1380,46 +1392,174 @@
             </div>
             <div style="display:flex;flex-direction:column;gap:8px">
               <button class="cfw-btn full" type="button" data-action="mob-reply" :data-idx="modal.payload.idx" @click="replyMsg(modal.payload.idx)">
-                <Reply :size="16" /> {{ uiLang === 'en' ? 'Reply' : '引用回复' }}
+                <Reply :size="16" /> {{ tr('引用回复', i18nT('chat.reply')) }}
               </button>
               <button v-if="canCopySheetMsg" class="cfw-btn full" type="button" data-action="mob-copy" :data-idx="modal.payload.idx" @click="copyMsg(modal.payload.idx)">
-                <Copy :size="16" /> {{ uiLang === 'en' ? 'Copy Text' : '复制文字' }}
+                <Copy :size="16" /> {{ i18nT('chat.copyText') }}
               </button>
               <button v-if="canEditSheetMsg" class="cfw-btn full" type="button" data-action="mob-edit" :data-idx="modal.payload.idx" @click="startInlineMsgEdit">
-                <Pencil :size="16" /> ✏️ {{ uiLang === 'en' ? 'Edit Message' : '编辑消息' }}
+                <Pencil :size="16" /> ✏️ {{ tr('编辑消息', i18nT('msg.edit')) }}
+              </button>
+              <button class="cfw-btn full" type="button" data-action="mob-batch-select" :data-idx="modal.payload.idx" @click="enterBatchFromSheet">
+                <CheckSquare :size="16" /> ☑️ {{ i18nT('batch.select') }}
               </button>
               <button v-if="canRecallSheetMsg" class="cfw-btn danger full" type="button" data-action="mob-recall" :data-idx="modal.payload.idx" @click="recallMsg(modal.payload.idx)">
-                <Undo2 :size="16" /> {{ uiLang === 'en' ? 'Recall' : '撤回消息' }}
+                <Undo2 :size="16" /> {{ tr('撤回消息', i18nT('chat.recall')) }}
               </button>
             </div>
           </template>
+        </template>
+
+        <!-- 9b. 批量合并转发目标选择弹窗 -->
+        <template v-else-if="modal.type === 'batch-forward'">
+          <div class="cfw-sheet-head">
+            <h3>{{ i18nT('batch.forwardTitle') }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
+          </div>
+          <p style="margin:0 0 12px;font-size:12.5px;color:var(--tg-muted)">
+            {{ i18nT('batch.selected', { count: batchSelectedCount }) }} · {{ tr('将以端到端加密聊天记录形式按时间顺序合并转发', 'Selected messages will be sent chronologically as an E2E merged transcript') }}
+          </p>
+          <div v-if="batchForwardTargets.length" class="cfw-inset-list" style="max-height:320px;overflow-y:auto">
+            <button
+              v-for="f in batchForwardTargets"
+              :key="f.id"
+              class="cfw-list-row"
+              type="button"
+              data-action="batch-forward-target"
+              :data-target-id="f.id"
+              @click="submitBatchForward(f.id)"
+            >
+              <div class="cfw-avatar sm" :style="((!f.group && f.space?.avatarImg) || f.whale) ? {} : { background: avatarGradient(f.id) }">
+                <img v-if="!f.group && f.space?.avatarImg" :src="f.space.avatarImg" :alt="f.name" />
+                <img v-else-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+                <span v-else>{{ String((isLocal ? (f.localNick || f.name) : (f.cloudNick || f.name)) || '?').slice(0, 1).toUpperCase() }}</span>
+              </div>
+              <div class="cfw-row-main">
+                <div class="cfw-row-title-wrap">
+                  <span class="cfw-row-title cfw-ellipsis">{{ isLocal ? (f.localNick || f.name) : (f.cloudNick || f.name) }}</span>
+                  <span v-if="f.group" class="cfw-pill-tag neutral">{{ tr('群', 'Group') }}</span>
+                </div>
+                <div class="cfw-row-sub">{{ f.group ? tr('加密群聊', 'Encrypted Group') : (f.online ? i18nT('common.online') : i18nT('common.offline')) }}</div>
+              </div>
+              <Send :size="16" style="color:var(--tg-accent-ink);flex:none" />
+            </button>
+          </div>
+          <div v-else class="cfw-empty-state" style="padding:20px 10px">
+            <p style="margin:0;font-size:13px;color:var(--tg-muted)">{{ tr('当前工作区暂无可转发的联系人或群聊', 'No contacts or groups available to forward to') }}</p>
+          </div>
+        </template>
+
+        <!-- 9c. 30 秒交互式新手引导弹窗（3 步含 Android 后台保活指引） -->
+        <template v-else-if="modal.type === 'onboarding'">
+          <div class="cfw-sheet-head" style="margin-bottom:8px">
+            <h3>🐳 {{ i18nT('onboard.title') }}</h3>
+            <button class="cfw-btn ghost sm" type="button" data-action="onboard-skip" @click="finishOnboarding">
+              {{ i18nT('onboard.skip') }}
+            </button>
+          </div>
+
+          <div class="onboard-card" data-testid="onboarding-card">
+            <div class="onboard-steps-dots" aria-hidden="true">
+              <span v-for="s in 3" :key="s" class="onboard-dot" :class="{ active: onboardStep === s, done: onboardStep > s }"></span>
+            </div>
+
+            <!-- Step 1: 本地身份 vs 云端服务器隔离 -->
+            <div v-if="onboardStep === 1" class="onboard-step-body">
+              <div class="onboard-icon-badge">🛡️</div>
+              <h4 class="onboard-step-title">{{ tr('1. 本地身份与云端服务器彻底隔离', '1. Local Identity vs. Cloud Isolation') }}</h4>
+              <p class="onboard-step-desc">
+                {{ tr('你的 X25519 私钥和本地自称仅保存在本机，永不上传任何服务器。每个加入的云端服务器都拥有独立的马甲昵称与联系人列表，互不串号。', 'Your X25519 keys and local alias stay strictly on this device. Every cloud server you join uses an isolated alias and contact list.') }}
+              </p>
+              <div class="onboard-tip-box">
+                <strong>💡 {{ i18nT('onboard.step1Title') }}</strong>
+                <span>{{ i18nT('onboard.step1Body') }}</span>
+              </div>
+            </div>
+
+            <!-- Step 2: 本地恢复密码与端到端加密 -->
+            <div v-else-if="onboardStep === 2" class="onboard-step-body">
+              <div class="onboard-icon-badge">🔐</div>
+              <h4 class="onboard-step-title">{{ tr('2. 本地恢复密码与端到端加密', '2. Local Recovery Password & E2E Chats') }}</h4>
+              <p class="onboard-step-desc">
+                {{ i18nT('onboard.step2Body') }}
+              </p>
+              <div class="onboard-tip-box">
+                <strong>📦 {{ i18nT('term.recoveryKey') }}</strong>
+                <span>{{ tr('随时可在「设置 → 本地密码迁移包」导出离线加密备份（.cfwbackup.json），换机离线一键还原身份与好友。', 'Export an offline encrypted backup (.cfwbackup.json) anytime in Settings to restore your identity and contacts on another device.') }}</span>
+              </div>
+            </div>
+
+            <!-- Step 3: 快速上手 + Android 后台保活白名单小贴士 -->
+            <div v-else class="onboard-step-body">
+              <div class="onboard-icon-badge">🔋</div>
+              <h4 class="onboard-step-title">{{ tr('3. 快速上手与 Android 后台保活', '3. Quick Start & Android Keepalive Tips') }}</h4>
+              <p class="onboard-step-desc">
+                {{ i18nT('onboard.step3Body') }}
+              </p>
+              <div class="onboard-tip-box keepalive">
+                <strong>📱 {{ tr('Android 后台收信不掉线小贴士', 'Android Background Keepalive Tip') }}</strong>
+                <span>{{ tr('建议在「设置 → 后台保活与通知」中开启「忽略电池优化白名单」，并在小米/vivo/华为/OPPO/三星系统管家中允许后台高耗电与自启动，防止息屏断连。', 'Enable Battery Optimization Whitelist in Settings → Background Keepalive, and allow unrestricted background activity in your OEM power settings so messages arrive reliably.') }}</span>
+                <div v-if="androidStatus" style="display:flex;gap:6px;margin-top:8px">
+                  <button v-if="!androidStatus.batteryIgnored" class="cfw-btn primary sm" type="button" @click="requestBatteryWhitelist">{{ tr('一键放行白名单', 'Allow Whitelist') }}</button>
+                  <button class="cfw-btn sm" type="button" @click="openOemBgSettings">{{ tr('厂商后台设置', 'OEM Settings') }}</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="onboard-nav-row">
+              <button
+                v-if="onboardStep > 1"
+                class="cfw-btn"
+                style="flex:1"
+                type="button"
+                data-action="onboard-prev"
+                @click="onboardStep--"
+              >{{ i18nT('onboard.prev') }}</button>
+              <button
+                v-if="onboardStep < 3"
+                class="cfw-btn primary"
+                style="flex:1.5"
+                type="button"
+                data-action="onboard-next"
+                @click="onboardStep++"
+              >{{ i18nT('onboard.next') }} ({{ onboardStep }}/3)</button>
+              <button
+                v-else
+                class="cfw-btn primary"
+                style="flex:1.5"
+                type="button"
+                data-action="onboard-done"
+                @click="finishOnboarding"
+              >✨ {{ i18nT('onboard.done') }}</button>
+            </div>
+          </div>
         </template>
 
         <!-- 10. 会话信息面板（点查看联系人档案打开独立弹窗，不销毁 state.chatId！） -->
         <template v-else-if="modal.type === 'chat-info' && activeChatFriend">
           <div class="cfw-sheet-head">
             <h3>{{ isLocal ? (activeChatFriend.localNick || activeChatFriend.name) : (activeChatFriend.cloudNick || activeChatFriend.name) }}</h3>
-            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
           </div>
-          <p style="margin:0 0 12px;font-size:13px;color:var(--tg-muted)">{{ activeChatFriend.online ? (activeChatFriend.mode || '在线') : '离线' }} · 端到端加密会话</p>
+          <p style="margin:0 0 12px;font-size:13px;color:var(--tg-muted)">{{ activeChatFriend.online ? (activeChatFriend.mode || i18nT('common.online')) : i18nT('common.offline') }} · {{ tr('端到端加密会话', 'End-to-End Encrypted Chat') }}</p>
           <div style="display:flex;flex-direction:column;gap:8px">
             <button v-if="activeChatFriend.group" class="cfw-btn primary full" type="button" @click="openGroupManageFromInfo(activeChatFriend)">
-              <Settings :size="16" /> 群设置与梁山角色治理
+              <Settings :size="16" /> {{ tr('群设置与梁山角色治理', i18nT('group.manage')) }}
             </button>
             <button v-if="activeChatFriend.group" class="cfw-btn full" type="button" data-action="share-group-qr" @click="openQrShare('group', { gid: activeChatFriend.groupId || activeChatFriend.id })">
               <QrCode :size="16" /> {{ i18nT('qr.shareGroup') }}
             </button>
             <button v-if="activeChatFriend.group && hasCloudDriveMod" class="cfw-btn full" type="button" @click="openGroupDriveFromInfo(activeChatFriend)">
-              <Cloud :size="16" /> 群加密云盘
+              <Cloud :size="16" /> {{ i18nT('mod.cloudDrive') }}
             </button>
             <button v-if="!activeChatFriend.group" class="cfw-btn full" type="button" data-action="open-chat-contact" :data-contact-id="activeChatFriend.id" @click="peekChatContact(activeChatFriend.id)">
-              <User :size="16" /> 查看联系人档案
+              <User :size="16" /> {{ tr('查看联系人档案', 'View Contact Profile') }}
             </button>
             <button class="cfw-btn full" type="button" data-action="toggle-pin" :data-chat-id="activeChatFriend.id" @click="togglePin(activeChatFriend.id)">
-              <Pin :size="16" /> {{ activeChatSession?.pinned ? '取消置顶会话' : '置顶此会话' }}
+              <Pin :size="16" /> {{ activeChatSession?.pinned ? tr('取消置顶会话', 'Unpin Chat') : tr('置顶此会话', 'Pin Chat') }}
             </button>
             <button class="cfw-btn danger full" type="button" data-action="clear-chat-msgs" :data-chat-id="activeChatFriend.id" @click="clearMsgs(activeChatFriend.id)">
-              <Trash2 :size="16" /> 清空本机聊天记录
+              <Trash2 :size="16" /> {{ tr('清空本机聊天记录', 'Clear Local Chat History') }}
             </button>
           </div>
         </template>
@@ -1427,8 +1567,8 @@
         <!-- 10b. 群治理与梁山会议角色管理弹窗 -->
         <template v-else-if="modal.type === 'group-manage' && managedGroup">
           <div class="cfw-sheet-head">
-            <h3>群设置与梁山角色治理</h3>
-            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+            <h3>{{ tr('群设置与梁山角色治理', i18nT('group.manage')) }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
           </div>
 
           <!-- 会议状态 & 云端账本卡片 -->
@@ -1436,62 +1576,62 @@
             <div class="cfw-gm-status-top">
               <strong>{{ managedGroupMeeting.label }}</strong>
               <button class="cfw-btn sm" type="button" @click="syncManagedGroupNow">
-                <RefreshCw :size="13" /> 同步账本
+                <RefreshCw :size="13" /> {{ tr('同步账本', 'Sync Ledger') }}
               </button>
             </div>
             <div class="cfw-gm-status-sub">
-              <span>账本模式：{{ managedGroup.ledgerMode === 'cloud' ? '☁️ 云端密文账本常驻（服务端零明文）' : '🏔️ 纯端到端梁山会议（多主持离线收敛）' }}</span>
+              <span>{{ tr('账本模式：', 'Ledger Mode: ') }}{{ managedGroup.ledgerMode === 'cloud' ? tr('☁️ 云端密文账本常驻（服务端零明文）', '☁️ ' + i18nT('group.cloudLedger')) : tr('🏔️ 纯端到端梁山会议（多主持离线收敛）', '🏔️ E2E Liangshan Meeting (Multi-Host)') }}</span>
             </div>
             <div class="cfw-gm-vc-row">
-              <span>入群验证码：<b style="font-family:monospace;letter-spacing:1px">{{ managedGroup.vc || '—' }}</b></span>
+              <span>{{ tr('入群验证码：', 'Join Code: ') }}<b style="font-family:monospace;letter-spacing:1px">{{ managedGroup.vc || '—' }}</b></span>
               <button class="cfw-btn ghost sm" style="padding:3px 8px" type="button" @click="copyGroupVc(managedGroup.vc)">
-                <Copy :size="13" /> 复制
+                <Copy :size="13" /> {{ i18nT('common.copy') }}
               </button>
             </div>
           </div>
 
           <!-- 主持人端侧披露提示 -->
           <div v-if="isSelfManagedHost" class="cfw-gate-notice info" style="margin-bottom:12px">
-            <strong>🎙️ 主持人责任与网络提示</strong>
-            <p>你当前具有本群主持身份（{{ managedSelfRoleLabel }}）。本机在线时将参与开会主持与加密账本同步；本地 P2P 模式下直连端点仅对群内受信任成员可见。非群主/管理员的主持人可随时点击下方「退出主持」。</p>
+            <strong>🎙️ {{ tr('主持人责任与网络提示', 'Host Role Notice') }}</strong>
+            <p>{{ tr(`你当前具有本群主持身份（${managedSelfRoleLabel}）。本机在线时将参与开会主持与加密账本同步；本地 P2P 模式下直连端点仅对群内受信任成员可见。非群主/管理员的主持人可随时点击下方「结束主持」。`, `You are a host (${managedSelfRoleLabel}) in this group. When online, your device helps sync the encrypted group ledger.`) }}</p>
           </div>
 
           <!-- 群名与公告编辑（群主/管理员可编辑，普通成员只读） -->
           <form v-if="canManageTargetGroup && !managedGroup.disbanded" class="cfw-gm-form" @submit.prevent="saveManagedGroupInfo">
             <div class="cfw-field">
-              <label for="gmGroupName">群聊名称</label>
+              <label for="gmGroupName">{{ tr('群聊名称', 'Group Name') }}</label>
               <input id="gmGroupName" v-model="gmNameDraft" maxlength="32" required />
             </div>
             <div class="cfw-field">
-              <label for="gmGroupAnn">群公告（最多 300 字）</label>
-              <textarea id="gmGroupAnn" v-model="gmAnnDraft" rows="2" maxlength="300" placeholder="写一句群公告…"></textarea>
+              <label for="gmGroupAnn">{{ i18nT('group.announcement') }}（{{ tr('最多 300 字', 'max 300 chars') }}）</label>
+              <textarea id="gmGroupAnn" v-model="gmAnnDraft" rows="2" maxlength="300" :placeholder="tr('写一句群公告…', 'Write a group announcement…')"></textarea>
             </div>
-            <button class="cfw-btn primary full" type="submit" style="margin-bottom:12px">保存群资料并同步全群</button>
+            <button class="cfw-btn primary full" type="submit" style="margin-bottom:12px">{{ tr('保存群资料并同步全群', i18nT('common.save')) }}</button>
           </form>
           <div v-else class="cfw-info-list" style="margin-bottom:12px">
-            <div class="cfw-info-row"><span>群名称</span><span>{{ managedGroup.name }}</span></div>
-            <div class="cfw-info-row"><span>群公告</span><span>{{ managedGroup.announcement || '暂无群公告' }}</span></div>
+            <div class="cfw-info-row"><span>{{ tr('群名称', 'Group Name') }}</span><span>{{ managedGroup.name }}</span></div>
+            <div class="cfw-info-row"><span>{{ i18nT('group.announcement') }}</span><span>{{ managedGroup.announcement || tr('暂无群公告', 'None') }}</span></div>
           </div>
 
           <!-- 邀请更多好友（群主/管理员） -->
           <div v-if="canManageTargetGroup && !managedGroup.disbanded && invitableGroupFriends.length" style="margin-bottom:14px">
             <div class="cfw-section-title" style="margin-top:0">
-              <span>邀请更多好友加入（{{ gmInviteFps.length }} 已选）</span>
-              <button class="cfw-btn primary sm" type="button" :disabled="!gmInviteFps.length" @click="submitGroupExtraInvites">发送邀请</button>
+              <span>{{ i18nT('group.inviteMore') }}（{{ gmInviteFps.length }}）</span>
+              <button class="cfw-btn primary sm" type="button" :disabled="!gmInviteFps.length" @click="submitGroupExtraInvites">{{ tr('发送邀请', 'Invite') }}</button>
             </div>
             <div class="cfw-inset-list" style="max-height:130px;overflow-y:auto">
               <label v-for="fr in invitableGroupFriends" :key="fr.fp" class="cfw-list-row" style="cursor:pointer;padding:8px 12px">
                 <input type="checkbox" :value="fr.fp" v-model="gmInviteFps" style="width:17px;height:17px;accent-color:var(--tg-accent);flex:none" />
                 <span class="cfw-ellipsis" style="font-size:13.5px;flex:1">{{ isLocal ? (fr.localNick || fr.name) : (fr.cloudNick || fr.name) }}</span>
-                <small style="color:var(--tg-muted)">{{ fr.online ? '在线' : '离线' }}</small>
+                <small style="color:var(--tg-muted)">{{ fr.online ? i18nT('common.online') : i18nT('common.offline') }}</small>
               </label>
             </div>
           </div>
 
-          <!-- 完整成员名册与梁山角色管理 -->
+          <!-- 完整成员名册与梁山角色管理 + 成员禁言 -->
           <div class="cfw-section-title" style="margin-top:4px">
-            <span>群成员名册（{{ managedGroupRoster.length }} 人）</span>
-            <span style="font-size:11.5px;font-weight:500">🛡️ 管理员 {{ managedAdminCount }}/3 · 🎙️ 主持不限</span>
+            <span>{{ tr(`群成员名册（${managedGroupRoster.length} 人）`, `Members (${managedGroupRoster.length})`) }}</span>
+            <span style="font-size:11.5px;font-weight:500">🛡️ {{ i18nT('group.roleAdmin') }} {{ managedAdminCount }}/3 · 🎙️ {{ i18nT('group.roleHost') }}</span>
           </div>
           <div class="cfw-inset-list" style="margin-bottom:14px">
             <div v-for="mem in managedGroupRoster" :key="mem.fp" class="cfw-gm-member-row">
@@ -1499,42 +1639,60 @@
                 <div class="cfw-row-main">
                   <div class="cfw-row-title-wrap">
                     <span class="cfw-row-title cfw-ellipsis" style="font-size:14px">
-                      {{ mem.nick || mem.fp.slice(0, 10) }}{{ mem.isMe ? '（我）' : '' }}
+                      {{ mem.nick || mem.fp.slice(0, 10) }}{{ mem.isMe ? tr('（我）', ' (You)') : '' }}
                     </span>
                     <span class="cfw-role-pill" :class="'role-' + mem.role">{{ mem.roleLabel }}</span>
+                    <span v-if="mem.muted" class="mute-pill" data-testid="member-muted-badge">
+                      🔇 {{ i18nT('group.mutedBadge') }}<template v-if="mem.muteUntilLabel"> · {{ mem.muteUntilLabel }}</template>
+                    </span>
                   </div>
                   <div class="cfw-row-sub" style="font-size:11.5px">
                     <span class="cfw-status-dot" :class="{ online: mem.online }" style="margin-right:4px"></span>
-                    {{ mem.online ? '在线' : '离线' }} · {{ mem.fp.slice(0, 11) }}…
+                    {{ mem.online ? i18nT('common.online') : i18nT('common.offline') }} · {{ mem.fp.slice(0, 11) }}…
                   </div>
                 </div>
               </div>
-              <div v-if="!managedGroup.disbanded && (mem.canToggleAdmin || mem.canToggleHost || mem.canStepDownHost || mem.canKick)" class="cfw-gm-member-acts">
+              <div v-if="!managedGroup.disbanded && (mem.canToggleAdmin || mem.canToggleHost || mem.canStepDownHost || mem.canMute || mem.canKick)" class="cfw-gm-member-acts">
                 <button
                   v-if="mem.canToggleAdmin"
                   class="cfw-btn sm"
                   type="button"
                   :disabled="mem.role !== 'admin' && managedAdminCount >= 3"
                   @click="toggleMemberAdmin(mem)"
-                >{{ mem.role === 'admin' ? '撤管理员' : (managedAdminCount >= 3 ? '管理员已满(3/3)' : '设管理员') }}</button>
+                >{{ mem.role === 'admin' ? tr('撤管理员', 'Remove Admin') : (managedAdminCount >= 3 ? tr('管理员已满(3/3)', 'Max Admins (3/3)') : tr('设管理员', 'Make Admin')) }}</button>
                 <button
                   v-if="mem.canToggleHost"
                   class="cfw-btn sm"
                   type="button"
                   @click="toggleMemberHost(mem)"
-                >{{ mem.role === 'host' ? '撤主持人' : '设主持人' }}</button>
+                >{{ mem.role === 'host' ? tr('撤主持人', 'Remove Host') : tr('设主持人', 'Make Host') }}</button>
                 <button
                   v-if="mem.canStepDownHost"
                   class="cfw-btn sm"
                   type="button"
                   @click="stepDownSelfHost"
-                >退出主持</button>
+                >{{ i18nT('group.stepDownHost') }}</button>
+                <template v-if="mem.canMute">
+                  <button
+                    v-if="mem.muted"
+                    class="cfw-btn primary sm"
+                    type="button"
+                    data-action="unmute-member"
+                    :data-fp="mem.fp"
+                    @click="muteTargetMember(mem, null)"
+                  >🔊 {{ i18nT('group.unmute') }}</button>
+                  <template v-else>
+                    <button class="cfw-btn sm" type="button" data-action="mute-member-10m" :data-fp="mem.fp" @click="muteTargetMember(mem, 600)">🔇 {{ tr('10分', '10m') }}</button>
+                    <button class="cfw-btn sm" type="button" data-action="mute-member-1h" :data-fp="mem.fp" @click="muteTargetMember(mem, 3600)">🔇 {{ tr('1时', '1h') }}</button>
+                    <button class="cfw-btn sm" type="button" data-action="mute-member-forever" :data-fp="mem.fp" @click="muteTargetMember(mem, 0)">🔇 {{ tr('永久', '∞') }}</button>
+                  </template>
+                </template>
                 <button
                   v-if="mem.canKick"
                   class="cfw-btn danger sm"
                   type="button"
                   @click="kickTargetMember(mem)"
-                >踢出群聊</button>
+                >{{ i18nT('group.kick') }}</button>
               </div>
             </div>
           </div>
@@ -1542,10 +1700,10 @@
           <!-- 群底部危险动作 -->
           <div style="display:flex;flex-direction:column;gap:8px">
             <button v-if="isSelfManagedOwner && !managedGroup.disbanded" class="cfw-btn danger full" type="button" @click="onDisbandManagedGroup">
-              <Trash2 :size="15" /> 解散群聊
+              <Trash2 :size="15" /> {{ i18nT('group.disband') }}
             </button>
             <button v-else class="cfw-btn danger full" type="button" @click="onLeaveManagedGroup">
-              <Trash2 :size="15" /> 退出并删除群聊
+              <Trash2 :size="15" /> {{ tr('退出并删除群聊', 'Leave & Delete Group') }}
             </button>
           </div>
         </template>
@@ -1599,52 +1757,52 @@
         <!-- 11. 本地密码迁移包（自动响应 payload.tab === 'import'） -->
         <template v-else-if="modal.type === 'local-backup'">
           <div class="cfw-sheet-head">
-            <h3>本地密码迁移包</h3>
-            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+            <h3>{{ tr('本地密码迁移包', i18nT('settings.backup')) }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
           </div>
           <p style="margin:0 0 12px;font-size:12.5px;color:var(--tg-muted);line-height:1.55">
-            本地密码绝不发往服务器。导出文件含 X25519 私钥、指纹与好友列表，可在 Windows 与 Android 之间离线互导。
+            {{ tr('本地密码绝不发往服务器。导出文件含 X25519 私钥、指纹与好友列表，可在 Windows 与 Android 之间离线互导。', 'Your local recovery password is never sent to any server. Export contains your encrypted X25519 keys & contacts for offline transfer between Windows and Android.') }}
           </p>
           <div class="cfw-segmented" style="margin-bottom:14px">
-            <button class="cfw-seg-btn" :class="{ active: backupTab === 'export' }" type="button" data-action="backup-tab-export" @click="backupTab = 'export'">导出迁移包</button>
-            <button class="cfw-seg-btn" :class="{ active: backupTab === 'import' }" type="button" data-action="backup-tab-import" @click="backupTab = 'import'">离线导入迁移包</button>
+            <button class="cfw-seg-btn" :class="{ active: backupTab === 'export' }" type="button" data-action="backup-tab-export" @click="backupTab = 'export'">{{ i18nT('settings.backup') }}</button>
+            <button class="cfw-seg-btn" :class="{ active: backupTab === 'import' }" type="button" data-action="backup-tab-import" @click="backupTab = 'import'">{{ i18nT('settings.restore') }}</button>
           </div>
           <form v-if="backupTab === 'export'" id="mobileBackupExportForm" @submit.prevent="onExportBackup">
             <div class="cfw-field">
-              <label for="mobBackupExportPwd">导出加密密码（至少 8 位）</label>
-              <input id="mobBackupExportPwd" type="password" minlength="8" placeholder="输入本地密码" required />
+              <label for="mobBackupExportPwd">{{ i18nT('term.recoveryKey') }}（{{ tr('至少 8 位', 'min 8 chars') }}）</label>
+              <input id="mobBackupExportPwd" type="password" minlength="8" :placeholder="tr('输入本地密码', 'Enter recovery password')" required />
             </div>
-            <button class="cfw-btn primary full" type="submit" style="padding:12px">导出迁移包（.cfwbackup.json）</button>
+            <button class="cfw-btn primary full" type="submit" style="padding:12px">{{ i18nT('settings.backup') }}（.cfwbackup.json）</button>
           </form>
           <form v-else id="mobileBackupImportForm" @submit.prevent="onImportBackup">
             <div class="cfw-field">
-              <label for="mobBackupImportFile">导入迁移包文件</label>
+              <label for="mobBackupImportFile">{{ tr('导入迁移包文件', 'Backup File') }}</label>
               <input id="mobBackupImportFile" type="file" accept=".json,.cfwbackup,application/json" required />
             </div>
             <div class="cfw-field">
-              <label for="mobBackupImportPwd">导出时的本地密码</label>
-              <input id="mobBackupImportPwd" type="password" minlength="8" placeholder="输入本地密码" required />
+              <label for="mobBackupImportPwd">{{ i18nT('term.recoveryKey') }}</label>
+              <input id="mobBackupImportPwd" type="password" minlength="8" :placeholder="tr('输入本地密码', 'Enter recovery password')" required />
             </div>
-            <button class="cfw-btn primary full" type="submit" style="padding:12px">离线导入并还原身份</button>
+            <button class="cfw-btn primary full" type="submit" style="padding:12px">{{ i18nT('settings.restore') }}</button>
           </form>
         </template>
 
         <!-- 12. 多本地账户隔离 -->
         <template v-else-if="modal.type === 'account-switch'">
           <div class="cfw-sheet-head">
-            <h3>本机多账户隔离</h3>
-            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" aria-label="关闭" @click="close"><X :size="18" /></button>
+            <h3>{{ tr('本机多账户隔离', i18nT('settings.account')) }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
           </div>
           <div class="cfw-info-list" style="margin-bottom:12px">
             <div v-for="a in localAccounts" :key="a.id" class="cfw-info-row">
-              <span style="color:var(--tg-ink)"><b>{{ a.nick || a.label || a.id }}</b><br /><small style="color:var(--tg-muted)">{{ a.fp || '尚未初始化密钥' }}</small></span>
-              <span v-if="a.id === activeAccountId" class="cfw-pill-tag">当前</span>
-              <button v-else class="cfw-btn sm" type="button" @click="switchLocalAcct(a.id)">切换</button>
+              <span style="color:var(--tg-ink)"><b>{{ a.nick || a.label || a.id }}</b><br /><small style="color:var(--tg-muted)">{{ a.fp || tr('尚未初始化密钥', 'Keys not initialized') }}</small></span>
+              <span v-if="a.id === activeAccountId" class="cfw-pill-tag">{{ tr('当前', 'Active') }}</span>
+              <button v-else class="cfw-btn sm" type="button" @click="switchLocalAcct(a.id)">{{ tr('切换', 'Switch') }}</button>
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:8px">
-            <button class="cfw-btn primary full" type="button" @click="createLocalAcct">新建本地独立账户</button>
-            <button class="cfw-btn danger full" type="button" @click="resetLocal">仅清除当前账户并重注册</button>
+            <button class="cfw-btn primary full" type="button" @click="createLocalAcct">{{ tr('新建本地独立账户', 'New Local Account') }}</button>
+            <button class="cfw-btn danger full" type="button" @click="resetLocal">{{ tr('仅清除当前账户并重注册', 'Reset Current Local Account') }}</button>
           </div>
         </template>
 
@@ -1859,13 +2017,13 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import {
-  Activity, BatteryCharging, Bell, Check, ChevronLeft, ChevronRight, Cloud, Copy, Download, Eye, EyeOff, Folder, FolderInput,
+  Activity, BatteryCharging, Bell, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, Eye, EyeOff, Folder, FolderInput,
   FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, KeyRound, MessageCircle,
   Moon, Pencil, Pin, Plus, QrCode, Radio, RefreshCw, Reply, ScanLine, Search, Send, Server, Settings, Share2, Shield,
-  Smartphone, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
+  Smartphone, Sparkles, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
 } from 'lucide-vue-next';
 import { CONTACT_ACTION_TIERS, SETTINGS_DOMAINS } from '../config/uiSchema';
-import { avatarGradient, bumpUI, closeUiModal, eng, loadDevices, openUiModal, resolveUiDialog, uiStore } from '../store';
+import { avatarGradient, bumpUI, closeUiModal, eng, loadDevices, openUiModal, resolveUiDialog, tr, uiStore } from '../store';
 import ContactDetailContent from './ContactDetailContent.vue';
 
 const modal = computed(() => uiStore.modal);
@@ -2112,6 +2270,16 @@ const prefillFriendBusy = ref(false);
 const msgEditingMode = ref(false);
 const msgEditDraft = ref('');
 const msgEditInputEl = ref(null);
+const onboardStep = ref(1);
+
+const batchSelectedCount = computed(() => {
+  void uiStore.tick;
+  return Array.isArray(state.value.batchSelectedMids) ? state.value.batchSelectedMids.length : 0;
+});
+const batchForwardTargets = computed(() => {
+  void uiStore.tick;
+  return (state.value.friends || []).filter(f => f && !f.removedByPeer);
+});
 
 const qrShareData = computed(() => {
   void uiStore.tick;
@@ -2190,6 +2358,8 @@ watch(() => modal.value, (m) => {
     gmInviteFps.value = [];
   } else if (t === 'cloud-drive') {
     loadDriveFiles();
+  } else if (t === 'onboarding') {
+    onboardStep.value = Math.max(1, Math.min(3, Number(m?.payload?.step) || 1));
   }
 });
 
@@ -2274,10 +2444,10 @@ const isSelfManagedOwner = computed(() => managedSelfRole.value === 'owner');
 const isSelfManagedHost = computed(() => ['owner', 'admin', 'host'].includes(managedSelfRole.value));
 const canManageTargetGroup = computed(() => managedSelfRole.value === 'owner' || managedSelfRole.value === 'admin');
 const managedSelfRoleLabel = computed(() => {
-  if (managedSelfRole.value === 'owner') return '群主';
-  if (managedSelfRole.value === 'admin') return '管理员';
-  if (managedSelfRole.value === 'host') return '主持人';
-  return '成员';
+  if (managedSelfRole.value === 'owner') return i18nT('group.roleOwner');
+  if (managedSelfRole.value === 'admin') return i18nT('group.roleAdmin');
+  if (managedSelfRole.value === 'host') return i18nT('group.roleHost');
+  return i18nT('group.roleMember');
 });
 const managedAdminCount = computed(() => Array.isArray(managedGroup.value?.admins) ? managedGroup.value.admins.length : 0);
 const managedGroupRoster = computed(() => {
@@ -2293,10 +2463,21 @@ const managedGroupRoster = computed(() => {
     .filter(rec => rec && rec.fp)
     .map(rec => {
       const role = GP ? (GP.getMemberRole(g, rec.fp) || 'member') : (rec.fp === g.ownerFp ? 'owner' : 'member');
-      const roleLabel = role === 'owner' ? '👑 群主' : role === 'admin' ? '🛡️ 管理员' : role === 'host' ? '🎙️ 主持人' : '成员';
+      const roleLabel = role === 'owner'
+        ? `👑 ${i18nT('group.roleOwner')}`
+        : role === 'admin'
+          ? `🛡️ ${i18nT('group.roleAdmin')}`
+          : role === 'host'
+            ? `🎙️ ${i18nT('group.roleHost')}`
+            : i18nT('group.roleMember');
       const isMe = rec.fp === myFp;
       const fHit = (state.value.friends || []).find(x => x && !x.group && x.fp === rec.fp);
       const online = isMe || !!(fHit && fHit.online) || !!(rec.code && onlineCodes[String(rec.code).trim()]);
+      const muteState = GP && typeof GP.isMemberMuted === 'function' ? GP.isMemberMuted(g, rec.fp) : { muted: false, until: null, remainingSec: 0 };
+      const muteUntilLabel = muteState.muted
+        ? (muteState.until === 0 ? tr('永久', '∞') : new Date(muteState.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+        : '';
+      const canMute = !isMe && (myRole === 'owner' || (myRole === 'admin' && role !== 'owner' && role !== 'admin'));
       return {
         fp: rec.fp,
         nick: rec.nick || (fHit && (isLocal.value ? (fHit.localNick || fHit.name) : (fHit.cloudNick || fHit.name))) || rec.fp.slice(0, 10),
@@ -2304,6 +2485,9 @@ const managedGroupRoster = computed(() => {
         roleLabel,
         isMe,
         online,
+        muted: !!muteState.muted,
+        muteUntilLabel,
+        canMute,
         canToggleAdmin: myRole === 'owner' && !isMe && role !== 'owner',
         canToggleHost: (myRole === 'owner' || myRole === 'admin') && !isMe && role !== 'owner' && role !== 'admin',
         canStepDownHost: isMe && role === 'host',
@@ -2845,6 +3029,32 @@ function stepDownSelfHost() {
   const g = managedGroup.value;
   if (!g || !state.value.me?.fp) return;
   eng()?.setGroupMemberRole?.(g.groupId || g.id, state.value.me.fp, { host: false });
+  bumpUI();
+}
+function muteTargetMember(mem, durationSec) {
+  const g = managedGroup.value;
+  if (!g || !mem) return;
+  eng()?.setGroupMemberMute?.(g.groupId || g.id, mem.fp, durationSec);
+  bumpUI();
+}
+function enterBatchFromSheet() {
+  const m = sheetMsg.value;
+  const idx = Number(modal.value?.payload?.idx);
+  const key = (m && m.mid) ? String(m.mid) : ('idx:' + idx);
+  eng()?.enterBatchMode?.(key);
+  bumpUI();
+}
+async function submitBatchForward(targetChatId) {
+  if (!targetChatId) return;
+  await eng()?.batchMergeForward?.(targetChatId);
+  bumpUI();
+}
+function replayOnboarding() {
+  eng()?.openOnboardingModal?.(true);
+  bumpUI();
+}
+function finishOnboarding() {
+  eng()?.completeOnboarding?.();
   bumpUI();
 }
 async function kickTargetMember(mem) {

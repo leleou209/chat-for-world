@@ -22,7 +22,7 @@
 import { computed } from 'vue';
 import { Folder, MessageCircle, Sparkles, Users } from 'lucide-vue-next';
 import { NAV_PAGES } from '../config/uiSchema';
-import { eng, uiStore } from '../store';
+import { eng, t, uiStore } from '../store';
 
 defineProps({
   activePage: { type: String, default: 'chat' },
@@ -37,17 +37,10 @@ const iconMap = {
   files: Folder
 };
 
-const uiLang = computed(() => {
-  void uiStore.tick;
-  return eng()?.state?.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
-});
-
 function tabLabel(nav) {
-  if (window.CFWi18n && typeof window.CFWi18n.t === 'function') {
-    const key = 'nav.' + nav.id;
-    const translated = window.CFWi18n.t(key, {}, uiLang.value);
-    if (translated && translated !== key) return translated;
-  }
+  const key = 'nav.' + nav.id;
+  const translated = t(key);
+  if (translated && translated !== key) return translated;
   return nav.label;
 }
 
