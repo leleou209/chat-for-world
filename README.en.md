@@ -159,24 +159,9 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[docs/MOD_DEVELOPMENT.md](docs/
 
 ---
 
-## Competitive positioning
-
-| Dimension | **Chat for World** | Signal | SimpleX Chat | Matrix | Session |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Sign-up barrier | **No phone number, no email** (local root identity; optional email-gate mod) | Phone number required | No phone number | No phone number | No phone number |
-| Server form | **Ultra-light micro-server**: Linux VPS / Cloudflare Workers free tier, self-host in ~3 min | Official centralized hosting | Official queue network | Heavy Homeserver | Decentralized node network |
-| Identity model | **1 local privacy root + N isolated cloud personas** | Single phone-number identity | Single identity (multiple addresses) | Single Homeserver identity | Single node/on-chain identity |
-| Privacy disclosure | Honest tiers: zero-retention core; out-of-E2EE features are **default-off Level 2 mods** with a half-tier notice | Minimal metadata but centralized | Strong anonymous queues | Federated, spread metadata | Strong anonymity |
-| Group encryption | PGP-style single ciphertext + per-member key envelopes | Sender Keys | Queue forwarding | Megolm | Multi-recipient sealed messages |
-| Forward secrecy | **Double Ratchet not implemented yet** (static X25519 + AES-256-GCM, fresh IV/AAD per message) | Double Ratchet | Periodic key rotation | OLM / Megolm | Implemented |
-
-> The difference is about trade-offs, not perfection: we push server cost toward zero, make cloud capabilities knowingly pluggable, and honestly label the crypto boundaries that are not implemented yet.
-
----
-
 ## Documentation
 
-- **Deployment & operations**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [server/ENVIRONMENTS.md](server/ENVIRONMENTS.md)
+- **Deployment & operations**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md)
 - **Mod SDK**: [docs/MOD_DEVELOPMENT.md](docs/MOD_DEVELOPMENT.md)
 - **Security & privacy disclosures**: [SECURITY.md](SECURITY.md) · [docs/protocol-schema.md](docs/protocol-schema.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)

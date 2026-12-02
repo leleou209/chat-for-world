@@ -95,7 +95,9 @@ jobs:
           java-version: "21"
 
       - name: Install mobile-ui dependencies
-        run: npm install
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
         working-directory: mobile-ui
 
       - name: Build debug APK
