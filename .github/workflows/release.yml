@@ -92,8 +92,14 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Install mobile-ui dependencies
+        run: npm install
+        working-directory: mobile-ui
+
       - name: Build debug APK
-        run: npm run build:android
+        run: |
+          chmod +x android/gradlew
+          npm run build:android
 
       - name: Build release APK (only when signing secrets are configured)
         if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
@@ -143,7 +149,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.os }}
-          path: client/dist/**
+          path: |
+            client/dist/*.exe
+            client/dist/*.zip
+            client/dist/*.AppImage
+            client/dist/*.deb
           if-no-files-found: error
           retention-days: 14
 

@@ -90,22 +90,30 @@ await runTest('cfw version bump --dry-run obeys 0.000 gen/feature/patch/internal
   assert.equal(syncRes.status, 0, `sync --check failed: ${syncRes.stderr || syncRes.stdout}`);
 
   const curExt = CFWVersion.external;
+  const esc = s => s.replace('.', '\\.');
   const rInternal = runCfw(['version', 'bump', 'internal', '--dry-run']);
   assert.equal(rInternal.status, 0, rInternal.stderr || rInternal.stdout);
-  assert.match(rInternal.stdout, new RegExp(`v${curExt.replace('.', '\\.')} -> v${curExt.replace('.', '\\.')} \\(unchanged externally\\)`));
+  assert.match(rInternal.stdout, new RegExp(`v${esc(curExt)} -> v${esc(curExt)} \\(unchanged externally\\)`));
   assert.match(rInternal.stdout, /versionCode\s*:\s*\d+\s*->\s*\d+/);
 
-  const rPatch = runCfw(['version', 'bump', 'patch', '--dry-run']);
-  assert.equal(rPatch.status, 0, rPatch.stderr || rPatch.stdout);
-  assert.match(rPatch.stdout, /v0\.20 -> v0\.21/);
+  if (CFWVersion.patch < 9) {
+    const expPatch = `${CFWVersion.gen}.${CFWVersion.feature}${CFWVersion.patch + 1}`;
+    const rPatch = runCfw(['version', 'bump', 'patch', '--dry-run']);
+    assert.equal(rPatch.status, 0, rPatch.stderr || rPatch.stdout);
+    assert.match(rPatch.stdout, new RegExp(`v${esc(curExt)} -> v${esc(expPatch)}`));
+  }
 
-  const rFeature = runCfw(['version', 'bump', 'feature', '--dry-run']);
-  assert.equal(rFeature.status, 0, rFeature.stderr || rFeature.stdout);
-  assert.match(rFeature.stdout, /v0\.20 -> v0\.30/);
+  if (CFWVersion.feature < 9) {
+    const expFeature = `${CFWVersion.gen}.${CFWVersion.feature + 1}0`;
+    const rFeature = runCfw(['version', 'bump', 'feature', '--dry-run']);
+    assert.equal(rFeature.status, 0, rFeature.stderr || rFeature.stdout);
+    assert.match(rFeature.stdout, new RegExp(`v${esc(curExt)} -> v${esc(expFeature)}`));
+  }
 
+  const expGen = `${CFWVersion.gen + 1}.00`;
   const rGen = runCfw(['version', 'bump', 'gen', '--dry-run']);
   assert.equal(rGen.status, 0, rGen.stderr || rGen.stdout);
-  assert.match(rGen.stdout, /v0\.20 -> v1\.00/);
+  assert.match(rGen.stdout, new RegExp(`v${esc(curExt)} -> v${esc(expGen)}`));
 });
 
 // ── 3. Ed25519 Manifest Signing, Verification & Tamper Rejection ─────────────
