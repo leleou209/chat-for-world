@@ -51,7 +51,9 @@ const E2E_SUITES = [
   // Sprint 5：运维与指标回归（可信代理 CIDR / #upstream 解析 / /metrics 鉴权 / DX 脚手架）
   'test-ops-and-metrics.mjs',
   // Sprint 6：桌面 / 移动端 / Android 体验与隐私防线契约
-  'test-sprint6-ux-and-privacy.mjs'
+  'test-sprint6-ux-and-privacy.mjs',
+  // Sprint 7：跨端本地加密备份 v2 互通与防篡改
+  'test-backup-v2.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);

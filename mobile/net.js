@@ -332,15 +332,46 @@
     persistStoredIdentity(JSON.stringify({ privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, fp, deviceId }));
     return NET.identity;
   };
-  // G3-I01：端侧本地密码加密迁移包（cfw-local-backup-v1，与桌面端 client/local-backup.js 逐字节互通）
+  // G3-I01：端侧本地密码加密迁移包。
+  // v1 与桌面端 client/local-backup.js 逐字节互通；v2 仅在显式包含历史数据时追加本机
+  // chats / groups / blockedPeers 字段，PBKDF2(210000, SHA-256) + AES-256-GCM 字节格式不变。
+  // v2 历史字段形状与桌面端 client/local-backup.js 对齐：chats 为 {sid: messages[]}，
+  // blockedPeers 为 {key: {fp?, cloudNick?, name?, at?}}；同时兼容数组入参。
+  function normalizeBackupChats(chats) {
+    if (!chats) return {};
+    if (Array.isArray(chats)) {
+      const out = {};
+      chats.forEach(item => { if (item && item.id) out[item.id] = Array.isArray(item.messages) ? item.messages : []; });
+      return out;
+    }
+    return typeof chats === 'object' ? chats : {};
+  }
+  function normalizeBackupBlocked(blocked) {
+    if (!blocked) return {};
+    if (Array.isArray(blocked)) {
+      const out = {};
+      blocked.forEach(item => {
+        if (!item) return;
+        const key = String(item.fp || item.cloudNick || item.name || '');
+        if (key) out[key] = { ...(out[key] || {}), ...item };
+      });
+      return out;
+    }
+    return typeof blocked === 'object' ? blocked : {};
+  }
   NET.exportLocalBackup = async function (password, extra = {}) {
     if (typeof password !== 'string' || password.length < 8) throw new Error('本地密码至少需要 8 位');
     const id = await NET.ensureIdentity();
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await passwordKey(password, salt, ['encrypt']);
+    const chatsPayload = normalizeBackupChats(extra.chats);
+    const groupsPayload = Array.isArray(extra.groups) ? extra.groups : [];
+    const blockedPayload = normalizeBackupBlocked(extra.blockedPeers);
+    const hasHistory = Object.keys(chatsPayload).length > 0 || groupsPayload.length > 0 || Object.keys(blockedPayload).length > 0;
+    const includeHistory = extra.includeHistory === true || hasHistory;
     const payload = {
-      v: 1,
+      v: includeHistory ? 2 : 1,
       privateJwk: { kty: 'OKP', crv: 'X25519', x: id.publicJwk.x, d: id.privateJwk.d },
       publicJwk: { kty: 'OKP', crv: 'X25519', x: id.publicJwk.x },
       fp: id.fp,
@@ -348,10 +379,15 @@
       friends: Array.isArray(extra.friends) ? extra.friends : [],
       servers: Array.isArray(extra.servers) ? extra.servers : []
     };
+    if (includeHistory) {
+      payload.chats = chatsPayload;
+      payload.groups = groupsPayload;
+      payload.blockedPeers = blockedPayload;
+    }
     const clear = new TextEncoder().encode(JSON.stringify(payload));
     const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, clear);
     return {
-      format: 'cfw-local-backup-v1',
+      format: includeHistory ? 'cfw-local-backup-v2' : 'cfw-local-backup-v1',
       kdf: 'PBKDF2-SHA256',
       iterations: 210000,
       cipher: 'AES-256-GCM',
@@ -365,8 +401,8 @@
   NET.importLocalBackup = async function (backup, password) {
     if (typeof password !== 'string' || password.length < 8) throw new Error('本地密码至少需要 8 位');
     const obj = typeof backup === 'string' ? JSON.parse(backup) : backup;
-    if (!obj || obj.format !== 'cfw-local-backup-v1' || !obj.salt || !obj.iv || !obj.ct) {
-      throw new Error('不是有效的 chat for world 本地迁移包（cfw-local-backup-v1）');
+    if (!obj || (obj.format !== 'cfw-local-backup-v1' && obj.format !== 'cfw-local-backup-v2') || !obj.salt || !obj.iv || !obj.ct) {
+      throw new Error('不是有效的 chat for world 本地迁移包（v1/v2）');
     }
     if (obj.kdf && obj.kdf !== 'PBKDF2-SHA256') throw new Error('不支持的迁移包 KDF 算法');
     if (obj.cipher && obj.cipher !== 'AES-256-GCM') throw new Error('不支持的迁移包加密算法');
@@ -400,9 +436,13 @@
     persistStoredIdentity(JSON.stringify({ privateJwk: NET.identity.privateJwk, publicJwk: NET.identity.publicJwk, fp, deviceId }));
     return {
       identity: NET.identity,
+      version: obj.format === 'cfw-local-backup-v2' ? 2 : 1,
       localNick: typeof parsed.localNick === 'string' ? parsed.localNick : '',
       friends: Array.isArray(parsed.friends) ? parsed.friends : [],
-      servers: Array.isArray(parsed.servers) ? parsed.servers : []
+      servers: Array.isArray(parsed.servers) ? parsed.servers : [],
+      chats: parsed.chats !== undefined ? parsed.chats : {},
+      groups: Array.isArray(parsed.groups) ? parsed.groups : [],
+      blockedPeers: parsed.blockedPeers !== undefined ? parsed.blockedPeers : {}
     };
   };
   NET.getDeviceInfo = async function () {

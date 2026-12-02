@@ -5,7 +5,9 @@
 
 const crypto = require('crypto');
 
-const FORMAT = 'cfw-local-backup-v1';
+const FORMAT = 'cfw-local-backup-v1'; // 保留：旧测试与移动端互通沿用 v1
+const FORMAT_V2 = 'cfw-local-backup-v2'; // 完整迁移包：额外携带聊天记录/群名册/黑名单
+const MAX_HISTORY_INLINE_BYTES = 256 * 1024; // 单条消息内联 base64 媒体超过该体积时在导出层轻量剥离
 const KDF = 'PBKDF2-SHA256';
 const ITERATIONS = 210000;
 const CIPHER = 'AES-256-GCM';
@@ -17,7 +19,42 @@ function computeFpFromX25519Pub(pubB64url) {
     .slice(0, 16).toUpperCase().match(/../g).join(':');
 }
 
-function sealLocalBackup({ privateJwk, publicJwk, fp, localNick, friends, servers }, password) {
+/* 历史记录导出轻量化：仅剥离超大内联 base64 媒体，保留文本/时间戳/附件元信息/群名册/设置。 */
+function stripLargeHistoryMedia(record) {
+  const out = {};
+  for (const [key, value] of Object.entries(record || {})) {
+    if (typeof value === 'string' && value.length > MAX_HISTORY_INLINE_BYTES && /^data:/i.test(value)) {
+      out[key] = null;
+      out.__mediaStripped = true;
+    } else {
+      out[key] = Array.isArray(value) ? value.slice() : value;
+    }
+  }
+  return out;
+}
+function normalizeChatsForExport(chats) {
+  if (!chats) return null;
+  if (Array.isArray(chats)) return chats.map(stripLargeHistoryMedia);
+  if (typeof chats === 'object') {
+    const out = {};
+    for (const [sid, list] of Object.entries(chats)) {
+      out[sid] = Array.isArray(list) ? list.map(stripLargeHistoryMedia) : list;
+    }
+    return out;
+  }
+  return null;
+}
+
+function sealLocalBackup(input, password) {
+  const { privateJwk, publicJwk, fp, localNick, friends, servers } = input || {};
+  const rawChats = input && input.chats;
+  const rawGroups = input && Array.isArray(input.groups) ? input.groups : [];
+  const rawBlocked = input && input.blockedPeers && typeof input.blockedPeers === 'object' ? input.blockedPeers : {};
+  const hasChats = !!(rawChats && (Array.isArray(rawChats) ? rawChats.length > 0 : Object.keys(rawChats).length > 0));
+  const hasGroups = rawGroups.length > 0;
+  const hasBlocked = Object.keys(rawBlocked).length > 0;
+  const useV2 = input && input.includeHistory === true || hasChats || hasGroups || hasBlocked;
+
   if (typeof password !== 'string' || password.length < 8) {
     throw new Error('本地密码至少需要 8 位');
   }
@@ -32,7 +69,7 @@ function sealLocalBackup({ privateJwk, publicJwk, fp, localNick, friends, server
   const key = crypto.pbkdf2Sync(password, salt, ITERATIONS, 32, 'sha256');
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const payload = {
-    v: 1,
+    v: useV2 ? 2 : 1,
     privateJwk: { kty: 'OKP', crv: 'X25519', x: publicJwk.x, d: privateJwk.d },
     publicJwk: { kty: 'OKP', crv: 'X25519', x: publicJwk.x },
     fp: derivedFp,
@@ -40,11 +77,16 @@ function sealLocalBackup({ privateJwk, publicJwk, fp, localNick, friends, server
     friends: Array.isArray(friends) ? friends : [],
     servers: Array.isArray(servers) ? servers : []
   };
+  if (useV2) {
+    payload.chats = normalizeChatsForExport(rawChats) || {};
+    payload.groups = rawGroups.slice();
+    payload.blockedPeers = Object.assign({}, rawBlocked);
+  }
   const clear = Buffer.from(JSON.stringify(payload), 'utf8');
   const ct = Buffer.concat([cipher.update(clear), cipher.final(), cipher.getAuthTag()]);
 
   return {
-    format: FORMAT,
+    format: useV2 ? FORMAT_V2 : FORMAT,
     kdf: KDF,
     iterations: ITERATIONS,
     cipher: CIPHER,
@@ -61,8 +103,8 @@ function openLocalBackup(backup, password) {
     throw new Error('本地密码至少需要 8 位');
   }
   const obj = typeof backup === 'string' ? JSON.parse(backup) : backup;
-  if (!obj || obj.format !== FORMAT || !obj.salt || !obj.iv || !obj.ct) {
-    throw new Error('不是有效的 chat for world 本地迁移包（cfw-local-backup-v1）');
+  if (!obj || (obj.format !== FORMAT && obj.format !== FORMAT_V2) || !obj.salt || !obj.iv || !obj.ct) {
+    throw new Error('不是有效的 chat for world 本地迁移包（cfw-local-backup-v1/v2）');
   }
   const iterations = Number(obj.iterations) || ITERATIONS;
   if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 2000000) {
@@ -93,14 +135,19 @@ function openLocalBackup(backup, password) {
   if ((obj.fp && obj.fp !== derivedFp) || (parsed.fp && parsed.fp !== derivedFp)) {
     throw new Error('迁移包身份指纹校验失败，已拒绝导入');
   }
-  return {
+  const result = {
     privateJwk: { kty: 'OKP', crv: 'X25519', x: parsed.publicJwk.x, d: parsed.privateJwk.d },
     publicJwk: { kty: 'OKP', crv: 'X25519', x: parsed.publicJwk.x },
     fp: derivedFp,
     localNick: typeof parsed.localNick === 'string' ? parsed.localNick : '',
     friends: Array.isArray(parsed.friends) ? parsed.friends : [],
-    servers: Array.isArray(parsed.servers) ? parsed.servers : []
+    servers: Array.isArray(parsed.servers) ? parsed.servers : [],
+    version: Number(parsed.v) === 2 ? 2 : 1
   };
+  if (parsed.chats !== undefined) result.chats = parsed.chats;
+  if (parsed.groups !== undefined) result.groups = parsed.groups;
+  if (parsed.blockedPeers !== undefined) result.blockedPeers = parsed.blockedPeers;
+  return result;
 }
 
-module.exports = { FORMAT, ITERATIONS, computeFpFromX25519Pub, sealLocalBackup, openLocalBackup };
+module.exports = { FORMAT, FORMAT_V2, ITERATIONS, computeFpFromX25519Pub, sealLocalBackup, openLocalBackup };

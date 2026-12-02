@@ -5322,6 +5322,30 @@ function addServer(){
   input.value='';renderServers();persistState();
   toast('已添加，点「注册马甲」即可为该服创建独立身份');
 }
+function collectDesktopBackupScope(){
+  const st=ensureWsStore();
+  const chats={};
+  const groups=[];
+  if(st&&st.workspaces){
+    Object.values(st.workspaces).forEach(w=>{
+      if(!w)return;
+      if(w.sessions){
+        Object.entries(w.sessions).forEach(([sid,s])=>{
+          if(!s||!Array.isArray(s.msgs)||!s.msgs.length)return;
+          if(!chats[sid])chats[sid]=[];
+          s.msgs.forEach(m=>{
+            chats[sid].push({who:m.who,text:m.text,ts:m.ts,from:m.from||null,mid:m.mid||null,burned:!!m.burned,
+              img:(typeof m.img==='string'?m.img:null),file:m.file||null,stickerId:m.stickerId||null,audio:(typeof m.audio==='string'?m.audio:null)});
+          });
+        });
+      }
+      (w.friends||[]).filter(f=>f&&f.group).forEach(g=>{
+        groups.push({id:g.id||g.fp,name:g.name,vc:g.vc||'',roster:g.roster||{},announcement:g.announcement||''});
+      });
+    });
+  }
+  return {chats,groups,blockedPeers:Object.assign({},blockedPeers||{})};
+}
 async function exportDesktopLocalBackup(){
   const pwd=$('backupExportPwd')?$('backupExportPwd').value:'';
   if(pwd.length<8){toast('请输入至少 8 位的本地密码','err');return}
@@ -5334,6 +5358,11 @@ async function exportDesktopLocalBackup(){
       friends:localFriends.map(f=>({name:f.localNick||f.name,fp:f.fp,code:f.code,pub:f.pub,sign:f.space&&f.space.sign||''})),
       servers:(me.servers||[]).filter(s=>s&&s.url&&s.code).map(s=>({name:s.name,url:s.url,cloudNick:s.cloudNick||'',code:s.code,credentialCode:s.credentialCode||null}))
     };
+    const scopeEl=$('backupIncludeHistory');
+    if(scopeEl&&scopeEl.checked){
+      const scope=collectDesktopBackupScope();
+      Object.assign(extra,{chats:scope.chats,groups:scope.groups,blockedPeers:scope.blockedPeers,includeHistory:true});
+    }
     const pkg=await window.cfw.identity.exportBackup(pwd,extra);
     const blob=new Blob([JSON.stringify(pkg,null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob);
@@ -5404,10 +5433,69 @@ async function importDesktopLocalBackup(){
         if(!targetSessions[fObj.sid])targetSessions[fObj.sid]={msgs:[],unread:0,pinned:false,lastT:Date.now()};
       });
     }
+    // v2 完整迁移包：合并聊天记录 / 群名册 / 黑名单（一律按 sid/fp 去重，不覆盖既有记录）
+    let restoredChats=false, restoredGroups=false, restoredBlocked=false;
+    const mergeSessions=(targetObj)=>{
+      if(!targetObj)return null;
+      if(Array.isArray(res.chats)){
+        res.chats.forEach(rec=>{
+          const sid=String((rec&&rec.sid)||(rec&&rec.id)||'');
+          if(!sid||!Array.isArray(rec.msgs))return;
+          if(!targetObj[sid])targetObj[sid]={msgs:[],unread:0,pinned:false,lastT:Date.now()};
+          rec.msgs.forEach(m=>{
+            if(!m||targetObj[sid].msgs.some(x=>x&&x.mid&&m.mid&&x.mid===m.mid))return;
+            targetObj[sid].msgs.push(Object.assign({},m,{who:m.who==='me'?'me':'them',ts:Number(m.ts)||Date.now()}));
+            restoredChats=true;
+          });
+        });
+      }else if(res.chats&&typeof res.chats==='object'){
+        Object.entries(res.chats).forEach(([sid,list])=>{
+          if(!Array.isArray(list))return;
+          if(!targetObj[sid])targetObj[sid]={msgs:[],unread:0,pinned:false,lastT:Date.now()};
+          list.forEach(m=>{
+            if(!m||targetObj[sid].msgs.some(x=>x&&x.mid&&m.mid&&x.mid===m.mid))return;
+            targetObj[sid].msgs.push(Object.assign({},m,{who:m.who==='me'?'me':'them',ts:Number(m.ts)||Date.now()}));
+            restoredChats=true;
+          });
+        });
+      }
+      return targetObj;
+    };
+    if(Array.isArray(res.groups)&&res.groups.length&&st&&st.workspaces){
+      Object.values(st.workspaces).forEach(w=>{
+        if(!w)return;
+        w.friends=w.friends||[];
+        res.groups.forEach(g=>{
+          if(!g||(!g.id&&!g.fp))return;
+          const key=g.id||g.fp;
+          const hit=w.friends.find(f=>f&&(f.id===key||f.fp===key));
+          if(hit){restoredGroups=true;return}
+          const fObj={name:g.name||'群聊',group:true,id:g.id||g.fp,fp:g.fp||('g:'+key),vc:g.vc||'',roster:g.roster||{},announcement:g.announcement||'',real:false,whale:true};
+          fObj.sid=friendId(fObj);
+          w.friends.push(fObj);
+          if(!w.sessions)w.sessions={};
+          if(!w.sessions[fObj.sid])w.sessions[fObj.sid]={msgs:[],unread:0,pinned:false,lastT:Date.now()};
+          restoredGroups=true;
+        });
+      });
+    }
+    if(res.blockedPeers&&typeof res.blockedPeers==='object'){
+      blockedPeers=blockedPeers||{};
+      Object.entries(res.blockedPeers).forEach(([k, v]) => {
+        if(v&&v.fp){blockedPeers[String(v.fp)]=v;restoredBlocked=true}
+        else if(k&&typeof v==='object'){blockedPeers[k]=v;restoredBlocked=true}
+      });
+      persistDesktopBlocklist();
+    }
     if(st&&st.activeId==='local'&&localWs){
+      mergeSessions(localWs.sessions);
       friends=localWs.friends;
       sessions=localWs.sessions;
+    }else{
+      mergeSessions(targetSessions);
     }
+    if(restoredChats)renderSessions();
+    renderDesktopBlocklist();
     // [P1] 导入新身份后强制重置网络层：断开旧连接 → 丢弃旧私钥派生的对称密钥/公钥缓存 → 以新 fp 重新认证连接
     if(window.NET){
       try{NET.stop&&NET.stop();}catch{};
@@ -5420,7 +5508,8 @@ async function importDesktopLocalBackup(){
     if(pwdEl)pwdEl.value='';if(fileEl)fileEl.value='';
     closeModal('m-backup-import');
     renderWorkspaceRail();renderIdentity();renderServers();renderSessions();renderPageSidebar();persistState();
-    toast('已离线还原本地身份至本地工作区（指纹 '+me.fp+'）','ok');
+    const fullRestore=res.version===2&&(restoredChats||restoredGroups||restoredBlocked||(res.chats&&Object.keys(res.chats||{}).length));
+    toast(fullRestore?('已恢复身份、联系人与聊天记录（指纹 '+me.fp+'）'):('已恢复身份与联系人（v1 轻量包 · 指纹 '+me.fp+'）'),'ok');
   }catch(err){toast('导入失败：'+err.message,'err');}
 }
 let clearArm=false,clearTimer=null;

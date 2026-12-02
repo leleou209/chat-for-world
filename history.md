@@ -7,6 +7,14 @@
 
 ### 2026-12-02
 
+- **端侧完整加密迁移包 `cfw-local-backup-v2` 跨端互通 + 桌面/Android 模拟器全链路真机实测与 UI 视觉修缮（Sprint 7：`37/37` 全绿）**（局部验证）
+  - **跨端完整迁移包 `cfw-local-backup-v2`（`client/local-backup.js`、`client/renderer/{index.html,js/app.js}`、`mobile/{net,app}.js`、`mobile-ui/src/components/ModalsLayer.vue`、`mobile/ui/f7-ui.{js,css}`、`scripts/{cfw,test-backup-v2}.mjs`）**：
+    - 保持 PBKDF2(210000, SHA-256) + AES-256-GCM 字节格式与 `cfw-local-backup-v1` 100% 向后兼容；导出界面新增默认勾选「包含本机聊天记录、群聊名册与黑名单（完整迁移包 v2）」，超大内嵌 media（>256KB）在导出层安全剥离以防内存溢出，导入时自动按 `mid`/`id` 去重合并恢复历史、群名册与黑名单。
+    - 新增第 37 项回归门禁 `scripts/test-backup-v2.mjs`（含 Node Crypto ↔ WebCrypto 真跨端双向互解、v1 兼容、错误密码与篡改拒收，共 32 条断言），`npm run check` 扩展至 `37/37` 全绿。
+  - **桌面 Electron 与 Android 模拟器 `cfw_api36` 真机终验与视觉修缮（`client/renderer/css/app.css`）**：
+    - 通过桌面端实拍发现并立即修复了 `#deskLockOverlay` 锁屏卡片与黑名单条目误用未定义 CSS 变量（`var(--surface)` / `var(--subtle)` / `var(--shadow-lg)`）导致锁屏卡片透明低对比度的视觉缺陷，统一收敛至主题变量 `var(--card)` / `var(--card2)` / `var(--sh-f)` 与暗色适配 `var(--warn-dim)`。
+    - 完成最新 Debug APK 构建与 `emulator-5554` 4 屏真机实测：验证 3 行 `<textarea>` 自适应增高不遮挡、单会话静音与去重副标题、黑名单/`FLAG_SECURE` 防截屏开关/省电与高实时两档保活、以及外部系统级 `am start -a ACTION_VIEW -d "cfw://join?server=https://demo.example.com"` 一次唤起并预填服务器地址，`logcat` 零崩溃且模拟器已干净关机。
+
 - **终端体验破局：双端 `cfw://` 系统深链 + 物理隐私屏/锁屏 + 用户级拉黑静音 + 手机多行输入与相机扫码（Sprint 6：`36/36` 全绿）**（局部验证）
   - **桌面端 Electron（`client/{main,preload}.js`、`client/renderer/{index.html,css/app.css,js/app.js}`）**：
     - 注册 OS 级 `cfw://` 协议深链（冷启动 `process.argv` / `second-instance` / `open-url` 捕获与 `consumePendingDeepLink()` 去重消费），支持未建号先缓存、进主页后自动唤起加入云服或加好友预填弹窗。

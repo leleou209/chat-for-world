@@ -4231,13 +4231,59 @@ async function exportMobileLocalBackup(event){
   try{
     snapshotMobileActiveWorkspace();
     const wss=ensureMobileWorkspaces();
-    const localFriends=(wss.local&&wss.local.friends||[]).filter(f=>f&&f.real&&!f.selfDevice);
-    // P1-3：严格只导出 localNick、本地信任好友与全部有效云端服务器清单
+    const localWs=wss.local||{};
+    const localFriends=(localWs.friends||[]).filter(f=>f&&f.real&&!f.selfDevice);
+    // P1-3：严格只导出 localNick、本地信任好友与全部有效云端服务器清单；v2 额外携带本机历史。
+    const includeHistory = typeof document==='undefined'
+      ? true
+      : (document.getElementById('mobBackupIncludeHistory')?.checked !== false); // 默认开启
+    const MAX_MEDIA_CHARS = 256 * 1024; // >256KB 的 raw data URL 剥离，防大对象内存溢出
+    let chats = [];
+    let groups = [];
+    if (includeHistory) {
+      const localSessions = localWs.sessions || {};
+      // 与桌面端 v2 字段形状一致：chats = { sid: messages[] }
+      chats = Object.entries(localSessions).reduce((acc, [sid, s]) => {
+        acc[sid] = (Array.isArray(s && s.messages) ? s.messages : []).map(m => {
+          const copy = { ...(m || {}) };
+          ['img', 'fileData', 'audio', 'dataUrl'].forEach(k => {
+            if (typeof copy[k] === 'string' && copy[k].length > MAX_MEDIA_CHARS) delete copy[k];
+          });
+          if (copy.attachment && typeof copy.attachment.dataUrl === 'string' && copy.attachment.dataUrl.length > MAX_MEDIA_CHARS) {
+            const att = { ...copy.attachment };
+            delete att.dataUrl;
+            copy.attachment = att;
+          }
+          return copy;
+        });
+        return acc;
+      }, {});
+      groups = (localWs.friends || []).filter(f => f && f.group).map(g => ({
+        id: g.id,
+        groupId: g.groupId || g.id,
+        name: g.name || '',
+        members: Array.isArray(g.members) ? g.members : [],
+        vc: g.vc || ''
+      }));
+    }
     const extra={
       localNick:state.me.localNick||'',
       friends:localFriends.map(f=>({name:f.localNick||f.name,fp:f.fp,code:f.code,pub:f.pub,sign:f.sign||''})),
-      servers:(state.servers||[]).filter(s=>s&&s.url&&s.code).map(s=>({name:friendlyServerLabel(s.url),url:s.url,cloudNick:s.cloudNick||'',code:s.code,credentialCode:s.credentialCode||null}))
+      servers:(state.servers||[]).filter(s=>s&&s.url&&s.code).map(s=>({name:friendlyServerLabel(s.url),url:s.url,cloudNick:s.cloudNick||'',code:s.code,credentialCode:s.credentialCode||null})),
+      includeHistory
     };
+    // 仅当开关开启（或确有历史数据）才携带 v2 字段；关闭时严格输出 v1 字节格式。
+    if(includeHistory){
+      extra.chats=chats;
+      extra.groups=groups;
+      // 与桌面端 v2 一致：{ key: {fp?, cloudNick?, name?, at?} }
+      extra.blockedPeers=(Array.isArray(state.blockedPeers)?state.blockedPeers:[]).reduce((acc,b)=>{
+        if(!b)return acc;
+        const key=String(b.fp||b.cloudNick||b.name||'');
+        if(key)acc[key]={...(acc[key]||{}),...b};
+        return acc;
+      },{});
+    }
     const pkg=await MobileNet.exportLocalBackup(pwd,extra);
     const json=JSON.stringify(pkg,null,2);
     const filename=`cfw-backup-${(state.me.localNick||'identity').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g,'_')}.cfwbackup.json`;
@@ -4288,12 +4334,50 @@ async function importMobileLocalBackup(event){
         if(!localWs.sessions[id])localWs.sessions[id]={unread:0,last:'已从迁移包还原',time:nowTime(),messages:[]};
       });
     }
+    if(res.version===2){
+      // v2：额外恢复本机聊天记录、群聊名册与纯本地黑名单。
+      // 兼容 v2 的两种形状：{sid: messages[]}（与桌面端一致）或 [{id,messages}]。
+      const chatMap=Array.isArray(res.chats)
+        ? res.chats.reduce((acc,c)=>{if(c&&c.id)acc[c.id]=Array.isArray(c.messages)?c.messages:[];return acc;},{})
+        : (res.chats&&typeof res.chats==='object'?res.chats:{});
+      Object.entries(chatMap).forEach(([sid,msgs])=>{
+        const list=Array.isArray(msgs)?msgs:[];
+        const prev=localWs.sessions[sid]||{unread:0,last:'已从迁移包还原',time:nowTime(),lastTs:Date.now(),messages:[]};
+        localWs.sessions[sid]={...prev,messages:list.length?list:(prev.messages||[])};
+      });
+      if(Array.isArray(res.groups)){
+        localWs.friends=localWs.friends||[];
+        res.groups.forEach(g=>{
+          if(!g||(!g.id&&!g.groupId))return;
+          const key=String(g.id||g.groupId);
+          const hit=localWs.friends.find(x=>x&&(x.id===key||(x.groupId&&String(x.groupId)===key)));
+          if(hit){hit.name=g.name||hit.name||'';hit.members=Array.isArray(g.members)?g.members:(hit.members||[]);if(g.vc)hit.vc=g.vc;}
+          else localWs.friends.push({id:'group-'+key.replace(/[^A-Za-z0-9]/g,'').slice(0,24),groupId:g.groupId||g.id,name:g.name||'加密群聊',group:true,members:Array.isArray(g.members)?g.members:[],vc:g.vc||'',online:false,real:false,whale:true,fp:g.groupId||g.id,mode:'主持人同步模式 · 端到端加密',space:{sign:'',posts:[]}});
+        });
+      }
+      // blockedPeers 兼容对象（桌面端 v2）与数组两种形状。
+      const blockedList=Array.isArray(res.blockedPeers)
+        ? res.blockedPeers
+        : Object.entries(res.blockedPeers||{}).map(([key,val])=>val&&typeof val==='object'
+            ? {...val,fp:val.fp||key,cloudNick:val.cloudNick||val.name||'',name:val.name||val.cloudNick||key}
+            : {fp:'',cloudNick:key,name:key,at:Date.now()});
+      if(blockedList.length){
+        state.blockedPeers=Array.isArray(state.blockedPeers)?state.blockedPeers:[];
+        blockedList.forEach(b=>{
+          if(!b||(!b.fp&&!b.cloudNick&&!b.name))return;
+          const hit=state.blockedPeers.find(x=>x&&((b.fp&&x.fp===b.fp)||(b.cloudNick&&x.cloudNick===b.cloudNick)||(b.name&&x.name===b.name)));
+          if(!hit)state.blockedPeers.unshift({fp:String(b.fp||''),cloudNick:String(b.cloudNick||b.name||''),name:String(b.name||b.cloudNick||''),at:Number(b.at)||Date.now()});
+        });
+      }
+    }
     state.friends=localWs.friends;
     state.sessions=localWs.sessions;
     if(window.MobileNet){MobileNet.keys={};MobileNet.sessionToken=null;MobileNet.sessionExpiresAt=0;}
     ensureMobileWorkspaces();
     persistNow();closeModal();render();
-    showToast(`已离线还原本地身份（指纹 ${state.me.fp}）`);
+    showToast(res.version===2
+      ? `已离线还原本机完整迁移包 v2（含聊天记录 / 群名册 / 黑名单，指纹 ${state.me.fp}）`
+      : `已离线还原本地身份（指纹 ${state.me.fp}）`);
   }catch(error){showToast(`导入失败：${error.message}`,true)}
 }
 function openRecovery(){

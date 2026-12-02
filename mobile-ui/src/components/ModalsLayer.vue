@@ -2325,6 +2325,13 @@
               <label for="mobBackupExportPwd">{{ i18nT('term.recoveryKey') }}（{{ tr('至少 8 位', 'min 8 chars') }}）</label>
               <input id="mobBackupExportPwd" type="password" minlength="8" :placeholder="tr('输入本地密码', 'Enter recovery password')" required />
             </div>
+            <div class="cfw-setting-row" style="margin-bottom:10px">
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:13.5px">{{ tr('包含本机聊天记录、群聊名册与黑名单（完整迁移包 v2）', 'Include chat history, groups & blocklist (Full v2)') }}</div>
+                <div class="cfw-row-sub" style="font-size:11.5px">{{ tr('大于 256KB 的图片/文件原图会被剥离以防爆内存，文本记录与群名册完整保留；关闭则导出精简 v1。', 'Raw media over 256KB is stripped to avoid memory spikes; text records and group roster are kept. Turn off for a compact v1.') }}</div>
+              </div>
+              <input type="checkbox" id="mobBackupIncludeHistory" class="cfw-check" checked />
+            </div>
             <button class="cfw-btn primary full" type="submit" style="padding:12px">{{ i18nT('settings.backup') }}（.cfwbackup.json）</button>
           </form>
           <form v-else id="mobileBackupImportForm" @submit.prevent="onImportBackup">
@@ -2337,6 +2344,9 @@
               <input id="mobBackupImportPwd" type="password" minlength="8" :placeholder="tr('输入本地密码', 'Enter recovery password')" required />
             </div>
             <button class="cfw-btn primary full" type="submit" style="padding:12px">{{ i18nT('settings.restore') }}</button>
+            <p style="margin:8px 2px 0;font-size:11.5px;color:var(--tg-muted);line-height:1.5">
+              {{ tr('兼容 v1 与 v2 迁移包；v2 会自动恢复本机聊天记录、群聊名册与黑名单。', 'Accepts v1 and v2 backups; v2 restores local chat history, group roster and blocklist automatically.') }}
+            </p>
           </form>
         </template>
 

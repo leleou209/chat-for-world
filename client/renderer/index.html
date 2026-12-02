@@ -912,6 +912,10 @@
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-upload"/></svg><span data-i18n="settings.backup">导出加密备份</span></h3>
     <div class="sub">使用本地密码离线加密私钥、指纹、好友与服务器清单，密码绝不发往服务器。</div>
     <div class="field"><label>本地加密密码（至少 8 位）</label><input id="backupExportPwd" type="password" minlength="8" placeholder="输入本地密码（至少 8 位）"></div>
+    <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--ink-2);margin-top:2px;line-height:1.5">
+      <input type="checkbox" id="backupIncludeHistory" checked style="margin-top:2px;flex-shrink:0">
+      <span>包含本机聊天记录、群聊名册与黑名单（完整迁移包 v2）<br><small style="color:var(--muted)">取消勾选时仅导出身份与联系人清单（v1 轻量包）；超大内联图片/文件会自动剥离，仅保留文本、时间戳与元信息。</small></span>
+    </label>
     <div class="dialog-actions">
       <button class="btn-ghost" type="button" onclick="closeModal('m-backup-export')">取消</button>
       <button class="btn-primary" type="button" style="flex:1" onclick="exportDesktopLocalBackup()">生成并导出迁移包</button>
