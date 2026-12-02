@@ -2,7 +2,11 @@
   "name": "chat-for-world-client",
   "version": "0.3.0",
   "description": "chat for world · 隐私 P2P 聊天（Electron 客户端）",
-  "author": "chat for world",
+  "homepage": "https://github.com/leleou209/chat-for-world",
+  "author": {
+    "name": "chat for world",
+    "email": "noreply@users.noreply.github.com"
+  },
   "private": true,
   "main": "main.js",
   "scripts": {
