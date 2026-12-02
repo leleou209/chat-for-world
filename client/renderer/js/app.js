@@ -9449,10 +9449,10 @@ function renderQrShareModal(mode='friend'){
 
   svgBox.classList.remove('empty');
   try{
-    svgBox.innerHTML=QR.renderQrSvg(uri,{size:220,ecc:'M',title:'chat for world invite QR'});
+    svgBox.innerHTML=QR.renderQrSvg(uri,{size:220,ecc:'M',title:'Chat for World invite QR'});
   }catch(_){
     try{
-      svgBox.innerHTML=QR.renderQrSvg(uri,{size:220,ecc:'L',title:'chat for world invite QR'});
+      svgBox.innerHTML=QR.renderQrSvg(uri,{size:220,ecc:'L',title:'Chat for World invite QR'});
     }catch(err){
       svgBox.classList.add('empty');
       svgBox.textContent='链接过长，无法编码为二维码，请直接复制下方链接。';

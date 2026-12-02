@@ -1,4 +1,4 @@
-# Security Policy — chat for world
+# Security Policy — Chat for World
 
 > 语言 / Language: 中文为主，附英文安全摘要（English summary included below for international security researchers）.
 
@@ -32,9 +32,9 @@
 
 我们选择在开源首日**坦诚公开当前版本的已知安全边界**，请部署者与高敏用户在评估风险时务必知情：
 
-| 维度 | 当前实现现状（v0.20） | 已知限制 / 非覆盖范围 | 后续演进路线 |
+| 维度 | 当前实现现状（v0.30） | 已知限制 / 非覆盖范围 | 后续演进路线 |
 | --- | --- | --- | --- |
-| **密钥协商与前向保密** | 静态 X25519 长期密钥派生成对会话密钥 + 每条消息随机 IV（AES-256-GCM） | **尚未实现 Double Ratchet（双棘轮）逐条前向保密（PFS）与泄密后自愈（PCS）**；若某端长期私钥在未来泄露，攻击者截获并留存的历史密文存在被事后解密的风险 | 下一大版本（v0.30 / v1.00 密码学里程碑）引入基于 X3DH + Double Ratchet 的会话棘轮 |
+| **密钥协商与前向保密** | 静态 X25519 长期密钥派生成对会话密钥 + 每条消息随机 IV（AES-256-GCM） | **尚未实现 Double Ratchet（双棘轮）逐条前向保密（PFS）与泄密后自愈（PCS）**；若某端长期私钥在未来泄露，攻击者截获并留存的历史密文存在被事后解密的风险 | 下一大版本（v1.00 密码学里程碑）引入基于 X3DH + Double Ratchet 的会话棘轮 |
 | **群聊规模与成员变更** | PGP 式单密文 + 每成员独立密钥头（`O(N)` 密钥头） | 适合私密小中型群组（建议 ≤ 100 人）；退群/踢人后立即轮换云端账本令牌并移出名册，但无法阻止已离线保存旧密文的前成员解密其仍在群内期间的历史消息 | 视社区需求评估 MLS（Messaging Layer Security）或 Sender Keys 扩展 |
 | **服务端元数据边界** | 服务端不保存明文内容与私钥 | 服务端仍可见**网络与路由元数据**（连接 IP、路由号、在线时间戳、密文包大小、群盲扇出目标数量）；请勿将其等同于洋葱路由/匿名网络（如 Tor） | 鼓励高敏用户结合自托管节点、私有网络或代理隧道使用 |
 | **Linux 本地热加载 `mods/`** | 服务端支持 `server/mods/` 本地 ESM 热加载 | **服主信任模型（Operator-Trust Model），非 OS/V8 强隔离沙箱**；第三方热加载 Mod 与主 Node 进程共享权限，服主只应安装经审计的可信源码 | 未来面向第三方不可信插件时评估 Worker Threads / 独立进程 / WASM 沙箱 |
@@ -44,7 +44,7 @@
 | **客户端运行环境** | Electron Desktop + Android WebView（严格 CSP + 禁 `file://`） | 若用户操作系统已被 rootkit / 恶意软件 / 恶意调试器攻破，任何应用层 E2E 均无法防御本机内存/截屏窃取 | 持续收紧 CSP、保持依赖精简与可复现构建校验 |
 
 ### English Summary (Known Limitations)
-- **Cryptography**: `v0.20` uses static X25519 ECDH + AES-256-GCM with per-message random IVs and AAD binding. **Double Ratchet (per-message Forward Secrecy & Post-Compromise Security) is NOT implemented yet** and is planned for the next major crypto milestone.
+- **Cryptography**: `v0.30` uses static X25519 ECDH + AES-256-GCM with per-message random IVs and AAD binding. **Double Ratchet (per-message Forward Secrecy & Post-Compromise Security) is NOT implemented yet** and is planned for the next major crypto milestone.
 - **Metadata**: Self-hosted servers and Cloudflare Workers relays never see message plaintext or private keys, but they do observe transport metadata (source IPs, routing IDs, timestamps, ciphertext sizes, fanout counts).
 - **Linux Local Mods (`mods/`)**: Hot-loaded Linux mods run under an **operator-trust model** in the Node.js host process—not an OS-level sandbox. Server operators must only load audited mods.
 - **Updates**: Official updates are verified via **offline Ed25519 signed manifests + SHA-256 artifact checksums** before launching OS installers, preventing compromised mirrors from serving trojanized binaries. Pure local mode never phones home automatically.
@@ -60,7 +60,7 @@
 
 - **请勿在公开 Issue 或 PR 中直接披露未修复的完整利用细节**；
 - 请通过 GitHub 仓库的 **Security Advisories（Private Vulnerability Reporting）** 提交：
-  1. 影响版本（如 `v0.20`）与受影响组件（Server / Desktop / Android / Mod）；
+  1. 影响版本（如 `v0.30`）与受影响组件（Server / Desktop / Android / Mod）；
   2. 最小复现步骤或 PoC；
   3. 影响评估与建议修补方向（如方便提供）。
 - **响应承诺**：我们会在 **72 小时内** 确认收到，在验证后优先发布安全补丁、更新回归门禁并在修复发布后致谢报告者（尊重匿名意愿）。

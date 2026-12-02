@@ -330,8 +330,8 @@ await gate('桌面/移动 net.js：加载共享脚本后走 shared 真源（不�
 });
 
 /* ── 5. 复跑既有 E2EE 回归 ──────────────────────────────── */
-await gate('复跑 scripts/test-e2ee-hardening.mjs（22 项 E2EE 回归）', async () => {
-  const out = execFileSync(process.execPath, [path.join(ROOT, 'scripts/test-e2ee-hardening.mjs')], {
+await gate('复跑 tests/test-e2ee-hardening.mjs（22 项 E2EE 回归）', async () => {
+  const out = execFileSync(process.execPath, [path.join(ROOT, 'tests/test-e2ee-hardening.mjs')], {
     cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
   });
   assert.match(out, /Summary: 22\/22 gates passed/, '既有 E2EE 回归必须 22/22 全绿');

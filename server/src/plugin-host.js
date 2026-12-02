@@ -544,7 +544,7 @@ export function createPlatformAdapter(env = {}) {
     backend: aiBackend,
     async complete({ prompt, systemPrompt = '', model = '', senderNick = '' }) {
       const cleanPrompt = String(prompt || '').trim();
-      const sys = systemPrompt || '你是 chat for world 隐私聊天的显式触发 AI 助手，回答简洁清晰。';
+      const sys = systemPrompt || '你是 Chat for World 隐私聊天的显式触发 AI 助手，回答简洁清晰。';
       // 1. Cloudflare Workers AI 原生绑定
       if (env && env.AI && typeof env.AI.run === 'function') {
         const targetModel = model || String(env.AI_MODEL || '@cf/meta/llama-3.1-8b-instruct');

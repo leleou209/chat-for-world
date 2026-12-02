@@ -1,14 +1,14 @@
-# chat for world 启动器
+# Chat for World 启动器
 
 `chat-for-world-launcher.exe` 用于后台启动桌面客户端：
 
-> 当前状态：**已写代码 + 局部验证**。统一状态“已写代码 / 局部验证 / 双设备通过 / 可发布”的定义见根目录 `plan.md`。启动器和托盘路径已在本机/便携包验证；Windows 干净机器安装、异常重启和双设备在线态仍属于 G2/G5 验收，不要仅凭启动器存在标记为“可发布”。
+> 可选的 Windows 后台启动器封装源码；日常桌面端安装与自动更新请优先使用 GitHub Releases 官方构建产物。
 
 - 只允许一个启动器实例运行；
 - 以 `--background` 启动已完成首启配置的客户端；
 - 主程序异常退出时自动重启；从托盘菜单选择“退出并下线”时正常结束。
 
 启动器可放在便携版 exe 旁边，也会自动查找默认安装目录：
-`%LOCALAPPDATA%\Programs\chat for world\chat for world.exe`。
+`%LOCALAPPDATA%\Programs\Chat for World\Chat for World.exe`。
 
 首次使用仍建议直接打开主程序完成向导，之后再把启动器的快捷方式放进 Windows 的“启动”文件夹。

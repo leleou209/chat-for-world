@@ -12,20 +12,18 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// 现状文件：描述「现在是什么」的文件。history.md 故意不在其中。
+// 现状文件：描述「现在是什么」的文件。
 const CURRENT_STATE = [
-  'readme.md', 'plan.md', 'stage-plan.md', 'agent.md',
-  'docs/protocol-schema.md', 'docs/product-scope.md', 'docs/issues.md',
-  'docs/rate-limits.md', 'docs/verification-template.md',
+  'README.md', 'AGENTS.md',
+  'docs/protocol-schema.md', 'docs/rate-limits.md',
   'server/src/dos.js', 'server/src/worker.js', 'server/src/shard.js', 'server/src/admin-do.js',
   'server/src/nick-index-do.js',
   'client/identity.js', 'client/renderer/js/app.js', 'client/renderer/js/net.js',
-  'client/renderer/index.html', 'client/joint-test.mjs',
+  'client/renderer/index.html',
   'mobile/app.js', 'mobile/net.js', 'mobile/README.md',
-  'demo.html',
-  'scripts/test-server-hardening.mjs', 'scripts/mutation-check-server.mjs', 'scripts/test-shard.mjs',
-  'scripts/test-cluster-admin.mjs', 'scripts/test-shard-routing.mjs', 'scripts/test-nick-index.mjs',
-  'scripts/test-user-sharding.mjs', 'scripts/lib/server-doubles.mjs',
+  'tests/test-server-hardening.mjs', 'scripts/dev/mutation-check-server.mjs', 'tests/test-shard.mjs',
+  'tests/test-cluster-admin.mjs', 'tests/test-shard-routing.mjs', 'tests/test-nick-index.mjs',
+  'tests/test-user-sharding.mjs', 'tests/lib/server-doubles.mjs',
 ];
 
 // 术语表自身是定义误称的地方，允许出现「曾同时指两个东西」这类描述。

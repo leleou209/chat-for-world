@@ -1,7 +1,7 @@
 {
-  "name": "chat for world",
-  "short_name": "chat for world",
-  "description": "chat for world 移动端轻量试用版",
+  "name": "Chat for World",
+  "short_name": "Chat for World",
+  "description": "Chat for World 移动端轻量版",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f4f8fb",

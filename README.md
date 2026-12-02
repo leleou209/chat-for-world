@@ -1,6 +1,6 @@
-# 🐳 chat for world
+# 🐳 Chat for World
 
-> 语言 / Language: [中文](readme.md) | [English](README.en.md)
+> 语言 / Language: [中文](README.md) | [English](README.en.md)
 
 > **极轻服务器 → 无限服务器与无限身份 → 自然长出跨服集群规范与热组合 Mods**
 >
@@ -17,7 +17,7 @@
 
 ### 第一性原理 / First Principles
 
-传统的即时通讯把所有用户塞进一座中心化巨塔，结果必然演变成「实名绑手机号 + 云端永久留存 + 单点审查与高昂运维成本」。`chat for world` 从另一条起点出发：
+传统的即时通讯把所有用户塞进一座中心化巨塔，结果必然演变成「实名绑手机号 + 云端永久留存 + 单点审查与高昂运维成本」。`Chat for World` 从另一条起点出发：
 
 1. **极轻服务器**：一套零依赖代码同时跑在 Cloudflare Workers 免费额度与低配 Linux VPS，人人都能 3 分钟拉起一台只管路由、不存明文的微服务器；
 2. **无限服务器与无限身份**：建服成本趋近于零后，用户天然拥有 `1 个本地隐私根身份 + N 个互不串联的云端服务器马甲`，本地直连与云端工作区物理隔离；
@@ -25,7 +25,7 @@
 
 ---
 
-## 核心理念 / Why chat for world?
+## 核心理念 / Why Chat for World?
 
 1. **端到端加密与本地主权（Privacy & Local-First）**
    - 客户端采用 **X25519 + AES-256-GCM** 端到端加密，默认**不收集手机号、不收集邮箱**；
@@ -99,7 +99,7 @@
 
 ## 竞品定位对比 / Competitive Positioning
 
-| 维度 | **chat for world** | Signal | SimpleX Chat | Matrix | Session |
+| 维度 | **Chat for World** | Signal | SimpleX Chat | Matrix | Session |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 注册门槛 | **零手机号、零邮箱**（本地根身份；云服可选邮箱门控 Mod） | 必须手机号 | 无需手机号 | 无需手机号 | 无需手机号 |
 | 服务器形态 | **极轻微服**：Linux VPS / Cloudflare Workers 免费额度，3 分钟自建 | 官方集中托管 | 官方集中队列 | 重型 Homeserver | 去中心化节点网络 |
@@ -198,7 +198,7 @@ npm run check:fast
 # 4. 完整验证门禁（19/19 静态守卫 + 全套 E2E 回归，与 CI 完全一致）
 npm run check
 
-# 5. 版本管理（0.000 四位规则：前 3 位对外展示如 v0.20，第 4 位仅内部迭代）与 Ed25519 签名发布
+# 5. 版本管理（0.000 四位规则：前 3 位对外展示如 v0.30，第 4 位仅内部迭代）与 Ed25519 签名发布
 npm run ver
 npm run version:bump -- internal   # gen | feature | patch | internal
 npm run release -- --notes "更新说明"
@@ -238,7 +238,7 @@ scripts/                统一 CLI 脚手架（cfw.mjs）与全套自动化验�
 - **Mod 插件开发 SDK**：[docs/MOD_DEVELOPMENT.md](docs/MOD_DEVELOPMENT.md) · [server/mods-example/hello-mod](server/mods-example/hello-mod/index.mjs)
 - **安全与隐私披露**：[SECURITY.md](SECURITY.md) · [docs/protocol-schema.md](docs/protocol-schema.md) · [docs/rate-limits.md](docs/rate-limits.md)
 - **开源贡献指南**：[CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
-- **研发工程日志**：[plan.md](plan.md) · [appeal.md](appeal.md) · [history.md](history.md) · [agent.md](agent.md)
+- **工程规范与自动化门禁**：[AGENTS.md](AGENTS.md) · [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md)
 
 ---
 

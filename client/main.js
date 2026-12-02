@@ -48,7 +48,7 @@ function createWindow() {
     show: !(backgroundMode && hasProfile),
     frame: false,
     autoHideMenuBar: true,
-    title: 'chat for world',
+    title: 'Chat for World',
     icon: path.join(__dirname, 'build', 'icon-v2.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -170,7 +170,7 @@ function buildUnreadBadgeImage(count) {
 function setUnreadBadge(count) {
   const n = Math.max(0, Number(count) || 0);
   try {
-    if (tray) tray.setToolTip(n > 0 ? ('chat for world · ' + n + ' 条未读') : 'chat for world');
+    if (tray) tray.setToolTip(n > 0 ? ('Chat for World · ' + n + ' 条未读') : 'Chat for World');
   } catch (_) {}
   if (process.platform !== 'win32') return;
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -188,9 +188,9 @@ function createTray() {
   const iconPath = path.join(__dirname, 'build', 'icon-v2.ico');
   const icon = nativeImage.createFromPath(iconPath);
   tray = new Tray(icon);
-  tray.setToolTip('chat for world');
+  tray.setToolTip('Chat for World');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开 chat for world', click: showMainWindow },
+    { label: '打开 Chat for World', click: showMainWindow },
     { type: 'separator' },
     { label: '退出并下线', click: () => { isQuitting = true; app.quit(); } }
   ]));

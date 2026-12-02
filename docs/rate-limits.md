@@ -9,7 +9,7 @@
 - 已写入 `server/src/dos.js`：RegistryDO、SignalDO、RelayDO 的入口限流。
 - 已写入 `server/src/worker.js`：`/signal/notify-add` 的边缘限流，覆盖外部请求在进入内部 DO 前的来源地址。
 - 已在本地 Wrangler 验证：正常身份请求返回 200；同一来源连续触发登录阈值后返回 429，并带 `Retry-After` 秒数。
-- 已由 `scripts/test-server-hardening.mjs` 固化为可失败门禁（并接入 `scripts/preflight.ps1`）：限流桶、管理路由可达性、连接槽位抢占三项均有负向断言。2026-09-30 的变异检查确认逐条撤掉修复时对应门禁全部转红。
+- 已由 `tests/test-server-hardening.mjs` 固化为可失败门禁（并接入 `npm run check`）：限流桶、管理路由可达性、连接槽位抢占三项均有负向断言。2026-09-30 的变异检查确认逐条撤掉修复时对应门禁全部转红。
 - 这不是全局 DDoS 防护，也不是跨 Durable Object 实例的精确计费统计。生产环境仍需结合 Cloudflare WAF、Analytics/告警和部署环境分别校准阈值。
 - 分片后限流桶的口径会变化：`rateBuckets` 是 DO 实例内存态，一旦按路由号分片，**身份级配额仍然精确**（同一身份永远落在同一分片），但 **IP 级配额会被分片数放大**。因此 IP 级上限应在 Cloudflare 边缘（WAF 速率规则）实现，不要指望 DO 内存桶给出全局答案。
 

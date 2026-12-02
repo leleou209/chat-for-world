@@ -1,10 +1,10 @@
 {
   "name": "chat-for-world-client",
   "version": "0.3.0",
-  "description": "chat for world · 隐私 P2P 聊天（Electron 客户端）",
+  "description": "Chat for World · 隐私 P2P 聊天（Electron 客户端）",
   "homepage": "https://github.com/leleou209/chat-for-world",
   "author": {
-    "name": "chat for world",
+    "name": "Chat for World",
     "email": "noreply@users.noreply.github.com"
   },
   "private": true,
@@ -16,9 +16,9 @@
   },
   "build": {
     "appId": "world.chatfor.app",
-    "productName": "chat for world",
+    "productName": "Chat for World",
     "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "identity.js", "local-backup.js", "appstore.js", "attachments.js", "profiles.js", "build/**/*", "renderer/**/*"],
+    "files": ["main.js", "preload.js", "identity.js", "local-backup.js", "appstore.js", "attachments.js", "profiles.js", "build/icon-v2.*", "renderer/**/*"],
     "linux": {
       "target": [{ "target": "AppImage", "arch": ["x64"] }, { "target": "deb", "arch": ["x64"] }],
       "category": "Network",

@@ -3,11 +3,11 @@
 // → 自举 → 1 路搜索 → 昵称+验证码加好友 → X25519+AES-GCM 真实端到端加密消息 → 第二台设备身份码登录
 // → 错字/暴力冷却/跨账号冒充/裸 fp 拦截 → 只读管理面与脱敏审计。
 import assert from 'node:assert/strict';
-import worker from '../server/src/worker.js';
-import { RegistryDO, SignalDO, RelayDO } from '../server/src/dos.js';
-import { AdminDO } from '../server/src/admin-do.js';
-import { NickIndexDO } from '../server/src/nick-index-do.js';
-import { AliasDO } from '../server/src/alias-do.js';
+import worker from '../../server/src/worker.js';
+import { RegistryDO, SignalDO, RelayDO } from '../../server/src/dos.js';
+import { AdminDO } from '../../server/src/admin-do.js';
+import { NickIndexDO } from '../../server/src/nick-index-do.js';
+import { AliasDO } from '../../server/src/alias-do.js';
 import {
   generateEphemeralX25519,
   deriveSharedKeyBytes,
@@ -15,9 +15,9 @@ import {
   generateCredentialCode,
   CRED_ALPHABET,
   AUTH_FAIL_LOCK_THRESHOLD
-} from '../server/src/auth.js';
-import { displayRouteId, parseRouteId } from '../server/src/shard.js';
-import { apiFor, out, namespaceFor } from './lib/server-doubles.mjs';
+} from '../../server/src/auth.js';
+import { displayRouteId, parseRouteId } from '../../server/src/shard.js';
+import { apiFor, out, namespaceFor } from '../../tests/lib/server-doubles.mjs';
 
 const ADMIN_TOKEN = 'exp-admin-secret-2026';
 const SESSION_SECRET = 'exp-session-hmac-secret-32bytes!';

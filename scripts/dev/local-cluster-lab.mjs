@@ -1,20 +1,20 @@
 // 本地真实集群实验室：直接运行真实的 server/src/worker.js + 6 个 Durable Objects，并托管图形化管理台 /console
-// 用法：node scripts/local-cluster-lab.mjs [port=8788]
+// 用法：node scripts/dev/local-cluster-lab.mjs [port=8788]
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import worker from '../server/src/worker.js';
-import { RegistryDO, SignalDO, RelayDO } from '../server/src/dos.js';
-import { AdminDO } from '../server/src/admin-do.js';
-import { NickIndexDO } from '../server/src/nick-index-do.js';
-import { AliasDO } from '../server/src/alias-do.js';
-import { namespaceFor } from './lib/server-doubles.mjs';
+import worker from '../../server/src/worker.js';
+import { RegistryDO, SignalDO, RelayDO } from '../../server/src/dos.js';
+import { AdminDO } from '../../server/src/admin-do.js';
+import { NickIndexDO } from '../../server/src/nick-index-do.js';
+import { AliasDO } from '../../server/src/alias-do.js';
+import { namespaceFor } from '../../tests/lib/server-doubles.mjs';
 
 const PORT = Number(process.argv[2] || 8788);
 const ADMIN_TOKEN = 'local-lab-admin-token';
 const SESSION_SECRET = 'local-lab-session-secret-0123456789abcdef';
-const root = path.resolve(import.meta.dirname, '..');
+const root = path.resolve(import.meta.dirname, '..', '..');
 const consoleHtml = fs.readFileSync(path.join(root, 'admin-console', 'index.html'), 'utf8');
 
 const sink = [];

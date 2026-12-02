@@ -1,5 +1,5 @@
 [Unit]
-Description=Chat For World Linux Micro-Server
+Description=Chat for World Linux Micro-Server
 After=network-online.target
 Wants=network-online.target
 

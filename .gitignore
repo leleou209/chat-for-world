@@ -1,13 +1,17 @@
-# Windows 系统文件
+# OS files
+.DS_Store
 Thumbs.db
 desktop.ini
 
-# 依赖与构建产物
+# Dependencies & build outputs
 node_modules/
 dist/
 out/
 release/
+release-artifacts/
 output/
+client/dist/
+server/dist/
 .wrangler/
 .wrangler-auth/
 .wrangler-auth*/
@@ -17,17 +21,28 @@ android/local.properties
 android/keystore.properties
 *.jks
 *.keystore
-.playwright-cli/
+*.apk
+*.aab
+*.exe
 
-# IDE / 编辑器本地配置
+# Logs, temp & local tooling
+*.log
+*.tmp
+*.bak
+*.corrupt.*
+.playwright-cli/
+.cli-assets/
+.mimocode-project-id
+
+# IDE / editor local config
 .vscode/
 *.code-workspace
 
-# 环境与密钥（严禁将真实部署配置或令牌提交到开源仓库）
+# Secrets & local deployment configs (NEVER commit to public repo)
 .dev.vars
-*.local
 .dev.vars*
 !.dev.vars.example
+*.local
 .env*
 !.env.example
 *.env
@@ -35,14 +50,6 @@ android/keystore.properties
 server/cfw.env
 server/wrangler.toml
 secrets.json
-*.apk
-*.exe
-*.aab
 
-# 陈旧全量副本（自带 .git）。它曾被 4f0dff9 以 gitlink(mode 160000) 扫进树，
-# 而仓库没有 .gitmodules —— clone 方只会得到一个空目录、git submodule 也无法还原。
-# 2026-09-30 已摘掉该索引条目。这个目录**仍然存在、内容未被动过**，只是不再入库；
-# 要重新加它之前先想清楚：它是主仓某个旧提交的全量拷贝，里面没有任何独有内容。
-chat for world - 副本/
-
+# Runtime data
 server/data/

@@ -1,4 +1,4 @@
-# 🐳 chat for world
+# 🐳 Chat for World
 
 > **Ultra-lightweight server → unlimited servers & isolated identities → emergent cross-server cluster protocols & hot-composable Mods.**
 >
@@ -9,13 +9,13 @@
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933.svg)](server/node-server.mjs)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20DO-F38020.svg)](server/wrangler.toml.example)
 
-[中文](readme.md) | **English**
+[中文](README.md) | **English**
 
 ---
 
 ## What it is
 
-`chat for world` is a privacy-first instant messaging system built around one idea: **make running a server so cheap that everyone can own one.** A single zero-dependency codebase runs both as a plain Linux Node.js micro-server and on Cloudflare Workers + Durable Objects. Because servers are cheap, users naturally get **one local privacy root identity + N isolated cloud personas** — local direct connections and cloud workspaces stay physically separated.
+`Chat for World` is a privacy-first instant messaging system built around one idea: **make running a server so cheap that everyone can own one.** A single zero-dependency codebase runs both as a plain Linux Node.js micro-server and on Cloudflare Workers + Durable Objects. Because servers are cheap, users naturally get **one local privacy root identity + N isolated cloud personas** — local direct connections and cloud workspaces stay physically separated.
 
 The same codebase also grows upward: a tree-shaped multi-core server for one operator, 1v1 peer federation between independent servers with valley-free routing, a joint trust wall, and a three-tier hot-composable Mod ecosystem.
 
@@ -161,7 +161,7 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[docs/MOD_DEVELOPMENT.md](docs/
 
 ## Competitive positioning
 
-| Dimension | **chat for world** | Signal | SimpleX Chat | Matrix | Session |
+| Dimension | **Chat for World** | Signal | SimpleX Chat | Matrix | Session |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Sign-up barrier | **No phone number, no email** (local root identity; optional email-gate mod) | Phone number required | No phone number | No phone number | No phone number |
 | Server form | **Ultra-light micro-server**: Linux VPS / Cloudflare Workers free tier, self-host in ~3 min | Official centralized hosting | Official queue network | Heavy Homeserver | Decentralized node network |
@@ -189,7 +189,7 @@ Licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE
 
 We disclose current limitations openly instead of implying perfection:
 
-- **No Double Ratchet yet.** `v0.20` uses static X25519 + AES-256-GCM; per-message forward secrecy and post-compromise security are planned for the next crypto milestone.
+- **No Double Ratchet yet.** `v0.30` uses static X25519 + AES-256-GCM; per-message forward secrecy and post-compromise security are planned for the next crypto milestone.
 - **Metadata is visible to your server.** Self-hosted nodes and Workers relays see IPs, routing IDs, timestamps and ciphertext sizes — this is not an anonymity network like Tor.
 - **Device revocation is routing-level, not cryptographic key revocation.** Switching devices or a leaked login credential requires moving to a fresh local account or rotating your recovery passphrase.
 - **`/app` code is served live by the operator.** A malicious operator could inject JavaScript; treat the web client as operator-trusted.

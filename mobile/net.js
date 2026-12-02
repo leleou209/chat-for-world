@@ -402,7 +402,7 @@
     if (typeof password !== 'string' || password.length < 8) throw new Error('本地密码至少需要 8 位');
     const obj = typeof backup === 'string' ? JSON.parse(backup) : backup;
     if (!obj || (obj.format !== 'cfw-local-backup-v1' && obj.format !== 'cfw-local-backup-v2') || !obj.salt || !obj.iv || !obj.ct) {
-      throw new Error('不是有效的 chat for world 本地迁移包（v1/v2）');
+      throw new Error('不是有效的 Chat for World 本地迁移包（v1/v2）');
     }
     if (obj.kdf && obj.kdf !== 'PBKDF2-SHA256') throw new Error('不支持的迁移包 KDF 算法');
     if (obj.cipher && obj.cipher !== 'AES-256-GCM') throw new Error('不支持的迁移包加密算法');

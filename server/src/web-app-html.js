@@ -7,7 +7,7 @@ export const WEB_APP_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>chat for world · 无痕临时云 App</title>
+<title>Chat for World · 无痕临时云 App</title>
 <style>
   :root {
     --bg: #f1f5f9;

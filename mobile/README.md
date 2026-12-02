@@ -1,4 +1,4 @@
-# chat for world · 移动端 Web/PWA 试用版
+# Chat for World · 移动端 Web/PWA
 
 这是 `mobile/` 的移动页面单一来源，既可部署为 Web/PWA，也会在 `android/` 构建时打进 WebView Debug APK。当前状态是**已写代码 + 局部验证**，不是最终原生 Android 客户端，也不能替代双设备验收。统一状态“已写代码 / 局部验证 / 双设备通过 / 可发布”的定义见根目录 `plan.md`。
 

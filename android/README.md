@@ -1,10 +1,10 @@
-# chat for world · Android WebView Debug APK
+# Chat for World · Android WebView APK
 
 ## 定位与状态
 
 本目录是 `mobile/` 移动 Web/PWA 的 Android WebView 封装，用于开发联调和真机试用；它**不是最终原生 Android 客户端**。页面资源在构建时从仓库根目录复制到 APK，修改 `mobile/` 后必须重新构建。
 
-当前状态：**已写代码 + 局部验证**。统一状态“已写代码 / 局部验证 / 双设备通过 / 可发布”的定义见根目录 `plan.md`；本目录不以 Debug APK 的可安装性宣称双设备通过或可发布。
+本目录为 **Chat for World** 的 Android WebView 原生封装壳（含 `AndroidKeyStore` 硬件加密存储、`KeepAliveService` 后台保活、`cfw://` 深度链接与 `UpdateFileProvider` 验签安装）。
 
 - 已有：首启注册/密码恢复、Cloudflare 搜索与加好友、聊天/通讯录/空间/文件四页、X25519/AES-GCM Web Crypto、WebRTC/Relay 信令代码、图片/文件消息的 `fileId` 元数据、IndexedDB 本地附件缓存、加密 envelope 与分块代码、前后台生命周期恢复、连接诊断。
 - 已定规则：每个账号最多 2 台 Windows + 2 台 Android；自有设备自动显示为“我的电脑 / 我的手机”，无邀请流程；文字离线消息不进服务器，`✓×` 阻塞任务只在本地等待对端上线。

@@ -53,7 +53,7 @@ public final class KeepAliveService extends Service {
     private static volatile String pendingSubtitle = null;
     private Handler handler;
     private PowerManager.WakeLock tickWakeLock;
-    private String currentTitle = "chat for world";
+    private String currentTitle = "Chat for World";
     private String currentSubtitle = "后台加密通道运行中 · 点击返回";
 
     private final Runnable heartbeatTask = new Runnable() {

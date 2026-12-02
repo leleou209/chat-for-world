@@ -358,7 +358,7 @@ public final class MainActivity extends Activity {
             @Override
             public boolean onJsConfirm(WebView view, String url, String message, final JsResult result) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("chat for world")
+                        .setTitle("Chat for World")
                         .setMessage(message)
                         .setPositiveButton("确定", (d, w) -> result.confirm())
                         .setNegativeButton("取消", (d, w) -> result.cancel())
@@ -375,7 +375,7 @@ public final class MainActivity extends Activity {
                 int pad = (int) (18 * getResources().getDisplayMetrics().density);
                 input.setPadding(pad, pad / 2, pad, pad / 2);
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("chat for world")
+                        .setTitle("Chat for World")
                         .setMessage(message)
                         .setView(input)
                         .setPositiveButton("确定", (d, w) -> result.confirm(String.valueOf(input.getText())))
@@ -464,7 +464,7 @@ public final class MainActivity extends Activity {
                 values.put(MediaStore.Images.Media.MIME_TYPE, mime);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     values.put(MediaStore.Images.Media.RELATIVE_PATH,
-                            Environment.DIRECTORY_PICTURES + "/chat for world");
+                            Environment.DIRECTORY_PICTURES + "/Chat for World");
                 }
                 Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
                 if (uri == null) return false;
@@ -664,7 +664,7 @@ public final class MainActivity extends Activity {
                         | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
                 PendingIntent pi = PendingIntent.getActivity(context, notifyId, launch, piFlags);
 
-                String safeTitle = (title == null || title.trim().isEmpty()) ? "chat for world" : title.trim();
+                String safeTitle = (title == null || title.trim().isEmpty()) ? "Chat for World" : title.trim();
                 String safeBody = body == null ? "" : body;
 
                 Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -785,7 +785,7 @@ public final class MainActivity extends Activity {
             context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .edit().putBoolean(PREF_KEEPALIVE_ENABLED, enabled).apply();
             if (enabled) {
-                KeepAliveService.start(context, "chat for world", "后台加密通道运行中 · 点击返回");
+                KeepAliveService.start(context, "Chat for World", "后台加密通道运行中 · 点击返回");
                 return true;
             } else {
                 KeepAliveService.stop(context);

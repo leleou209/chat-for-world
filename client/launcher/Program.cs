@@ -19,7 +19,7 @@ namespace ChatForWorldLauncher
                 var executable = FindClientExecutable();
                 if (executable == null)
                 {
-                    Console.Error.WriteLine("找不到 chat for world 主程序，请把启动器放在安装目录或便携版旁边。");
+                    Console.Error.WriteLine("找不到 Chat for World 主程序，请把启动器放在安装目录或便携版旁边。");
                     return 2;
                 }
 
@@ -49,9 +49,9 @@ namespace ChatForWorldLauncher
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             var candidates = new[]
             {
-                Path.Combine(root, "chat for world.exe"),
+                Path.Combine(root, "Chat for World.exe"),
                 Path.Combine(root, "chat-for-world-portable-0.1.0.exe"),
-                Path.Combine(local, "Programs", "chat for world", "chat for world.exe")
+                Path.Combine(local, "Programs", "Chat for World", "Chat for World.exe")
             };
             foreach (var candidate in candidates)
             {

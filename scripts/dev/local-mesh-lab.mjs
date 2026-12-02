@@ -1,23 +1,23 @@
 // 本地去中心化「服务器集群」实验室：
 // 1 个 6 核集群服务器 + 2 个 3 核集群服务器 + 5 个单核微服务器 = 8 个自治单元（合计 17 个微服务器核）
 // 另附 1 个纯运作器探针节点（CFW_ROLE=worker，port 8809）验证零管理入口隔离。
-// 用法：node scripts/local-mesh-lab.mjs
+// 用法：node scripts/dev/local-mesh-lab.mjs
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import worker from '../server/src/worker.js';
-import { RegistryDO, SignalDO, RelayDO } from '../server/src/dos.js';
-import { AdminDO } from '../server/src/admin-do.js';
-import { NickIndexDO } from '../server/src/nick-index-do.js';
-import { AliasDO } from '../server/src/alias-do.js';
-import { namespaceFor } from './lib/server-doubles.mjs';
-import { hasModule } from '../server/src/modules.js';
+import worker from '../../server/src/worker.js';
+import { RegistryDO, SignalDO, RelayDO } from '../../server/src/dos.js';
+import { AdminDO } from '../../server/src/admin-do.js';
+import { NickIndexDO } from '../../server/src/nick-index-do.js';
+import { AliasDO } from '../../server/src/alias-do.js';
+import { namespaceFor } from '../../tests/lib/server-doubles.mjs';
+import { hasModule } from '../../server/src/modules.js';
 
 const ADMIN_TOKEN = 'mesh-lab-admin-token';
 const SESSION_SECRET = 'mesh-lab-session-secret-0123456789abcdef';
-const root = path.resolve(import.meta.dirname, '..');
-const unitHtml = fs.readFileSync(path.join(root, 'admin-console', 'unit.html'), 'utf8');
+const root = path.resolve(import.meta.dirname, '..', '..');
+const unitHtml = fs.readFileSync(path.join(root, 'scripts', 'dev', 'unit.html'), 'utf8');
 
 const UNITS = [
   { id: 'cluster-6',  port: 8801, cores: 6, role: 'center', modules: 'center,federation', label: '6核集群服务器' },

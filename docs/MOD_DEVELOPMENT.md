@@ -1,6 +1,6 @@
 # Mod Development Handbook (`ModContract v1`)
 
-**chat for world** runs a unified, dual-base (**Linux Node.js** + **Cloudflare Workers**) modular server host implemented in `server/src/plugin-host.js`. Every module follows **`ModContract v1`** with strict sandboxing, fault isolation, and transparent Trust Wall disclosure.
+**Chat for World** runs a unified, dual-base (**Linux Node.js** + **Cloudflare Workers**) modular server host implemented in `server/src/plugin-host.js`. Every module follows **`ModContract v1`** with strict sandboxing, fault isolation, and transparent Trust Wall disclosure.
 
 ---
 
@@ -413,7 +413,7 @@ if __name__ == "__main__":
 
 ## 7. Trust Wall Transparency & Disclosure Rules
 
-**chat for world** enforces transparent capability disclosure so end-users and federated ≥10-core Trust Wall authorities can always inspect what extensions a server runs:
+**Chat for World** enforces transparent capability disclosure so end-users and federated ≥10-core Trust Wall authorities can always inspect what extensions a server runs:
 
 1. **Mandatory Public Disclosure (`GET /health` & `GET /plugins/manifest`):**
    - `yellowPlugins`: Lists every active `public` mod marked `trustLevel: 'yellow'`.

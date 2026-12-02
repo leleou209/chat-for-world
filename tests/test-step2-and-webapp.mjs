@@ -98,7 +98,7 @@ async function main() {
   {
     const longUri = Invite.buildServerJoinLink({
       server: 'https://chat.example.org',
-      name: 'Chat For World Open Source Community Server',
+      name: 'Chat for World Open Source Community Server',
       invite: 'OPEN-SOURCE-2026-AGPL'
     });
     const mat = Qr.encodeMatrix(longUri, { ecc: 'M' });

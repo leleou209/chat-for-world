@@ -104,7 +104,7 @@ function openLocalBackup(backup, password) {
   }
   const obj = typeof backup === 'string' ? JSON.parse(backup) : backup;
   if (!obj || (obj.format !== FORMAT && obj.format !== FORMAT_V2) || !obj.salt || !obj.iv || !obj.ct) {
-    throw new Error('不是有效的 chat for world 本地迁移包（cfw-local-backup-v1/v2）');
+    throw new Error('不是有效的 Chat for World 本地迁移包（cfw-local-backup-v1/v2）');
   }
   const iterations = Number(obj.iterations) || ITERATIONS;
   if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 2000000) {

@@ -180,7 +180,7 @@ function trimErrorOutput(res, maxLines = 18) {
 // ── Help ─────────────────────────────────────────────────────────────────────
 
 function cmdHelp() {
-  console.log(`chat for world · Developer CLI (node scripts/cfw.mjs)
+  console.log(`Chat for World · Developer CLI (node scripts/cfw.mjs)
 
 Usage:
   node scripts/cfw.mjs <command> [options]
@@ -530,8 +530,16 @@ function checkZeroPersonalInfraLeaks() {
     'mobile-gateway',
     'shared',
     'scripts',
+    'tests',
     'admin-console',
-    'demo.html'
+    'docs',
+    'README.md',
+    'README.en.md',
+    'AGENTS.md',
+    'CONTRIBUTING.md',
+    'SECURITY.md',
+    'CODE_OF_CONDUCT.md',
+    '.gitignore'
   ];
   const skipDirs = new Set(['node_modules', 'dist', '.wrangler', '.git', 'build', 'out', 'release']);
   const skipRelPaths = new Set(['server/wrangler.toml']);
@@ -630,7 +638,7 @@ function cmdCheck(args) {
   // E2E suites (skipped under --fast)
   if (!fast) {
     for (const suite of E2E_SUITES) {
-      const rel = `scripts/${suite}`;
+      const rel = `tests/${suite}`;
       const abs = path.join(ROOT, rel);
       if (!fs.existsSync(abs)) {
         if (OPTIONAL_SUITES.has(suite)) continue;
@@ -1440,8 +1448,8 @@ async function cmdRelease(args) {
   const v = formatVersionView(readVersionJson());
   const defaultKeyPath = path.join(os.homedir(), '.cfw', 'release-signing-key.json');
   const keyPath = getFlagValue(args, '--key', defaultKeyPath);
-  const notesZh = getFlagValue(args, '--notes', `chat for world v${v.external} 正式更新`);
-  const notesEn = getFlagValue(args, '--notes-en', `chat for world v${v.external} release`);
+  const notesZh = getFlagValue(args, '--notes', `Chat for World v${v.external} 正式更新`);
+  const notesEn = getFlagValue(args, '--notes-en', `Chat for World v${v.external} release`);
   const outDir = path.resolve(ROOT, getFlagValue(args, '--out', 'dist/release'));
   const baseDownloadUrl = getFlagValue(
     args,

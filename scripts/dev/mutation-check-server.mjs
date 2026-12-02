@@ -9,7 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const files = {
   dos: 'server/src/dos.js',
@@ -21,18 +21,18 @@ const files = {
   auth: 'server/src/auth.js'
 };
 const gates = {
-  hardening: 'scripts/test-server-hardening.mjs',
-  shard: 'scripts/test-shard.mjs',
-  cluster: 'scripts/test-cluster-admin.mjs',
-  routing: 'scripts/test-shard-routing.mjs',
-  lock: 'scripts/test-nick-index.mjs',
-  capacity: 'scripts/test-user-sharding.mjs',
-  alias: 'scripts/test-renumber.mjs',
-  searchVerify: 'scripts/test-search-verify.mjs',
-  adminApi: 'scripts/test-admin-api.mjs',
-  credAuth: 'scripts/test-credential-auth.mjs',
-  sessionAuth: 'scripts/test-session-auth.mjs',
-  relayForward: 'scripts/test-relay-forward.mjs'
+  hardening: 'tests/test-server-hardening.mjs',
+  shard: 'tests/test-shard.mjs',
+  cluster: 'tests/test-cluster-admin.mjs',
+  routing: 'tests/test-shard-routing.mjs',
+  lock: 'tests/test-nick-index.mjs',
+  capacity: 'tests/test-user-sharding.mjs',
+  alias: 'tests/test-renumber.mjs',
+  searchVerify: 'tests/test-search-verify.mjs',
+  adminApi: 'tests/test-admin-api.mjs',
+  credAuth: 'tests/test-credential-auth.mjs',
+  sessionAuth: 'tests/test-session-auth.mjs',
+  relayForward: 'tests/test-relay-forward.mjs'
 };
 const backups = {};
 for (const rel of Object.values(files)) backups[rel] = fs.readFileSync(path.join(root, rel), 'utf8');

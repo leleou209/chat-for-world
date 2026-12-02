@@ -333,7 +333,7 @@ function syncMobileKeepAliveStatus(){
     const bootSummary=bootList.length===1
       ?`「${bootList[0].nick}」账户已自举`
       :(bootList.length>1?`有 ${bootList.length} 个账户正在自举`:'');
-    const title='chat for world';
+    const title='Chat for World';
     let subtitle;
     if(unread>0&&bootSummary){
       subtitle=`有 ${unread} 条未读新消息 · ${bootSummary}`;
@@ -3779,7 +3779,7 @@ async function shareMobileAttachment(fileId){
   try{
     const response=await fetch(file.data),blob=await response.blob(),item=new File([blob],file.name||'文件',{type:blob.type||'application/octet-stream'});
     if(typeof navigator.canShare==='function'&&!navigator.canShare({files:[item]}))throw new Error('当前系统不支持文件分享');
-    await navigator.share({title:file.name||'chat for world',files:[item]});
+    await navigator.share({title:file.name||'Chat for World',files:[item]});
   }catch(error){if(error&&error.name==='AbortError')return;showToast('系统分享失败：'+(error&&error.message||'未知错误'),true)}
 }
 function mobileFileProgressBar(f){

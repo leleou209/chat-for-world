@@ -1,4 +1,4 @@
-# chat for world · 协议与数据模型基线
+# Chat for World · 协议与数据模型基线
 
 > 版本：Protocol v2 · 2026-12-02
 >

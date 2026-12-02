@@ -1,6 +1,6 @@
 # Self-Hosting & Topology Deployment Guide
 
-This guide walks through deploying **chat for world** in four progressively larger topologies — all from the exact same codebase, with **zero plaintext message storage** on the server:
+This guide walks through deploying **Chat for World** in four progressively larger topologies — all from the exact same codebase, with **zero plaintext message storage** on the server:
 
 1. **Single-Core Linux Server** (Docker Compose or bare `systemd`)
 2. **Cloudflare Workers Zero-Cost Deployment** (Standalone Center or Multi-Core Leaf)

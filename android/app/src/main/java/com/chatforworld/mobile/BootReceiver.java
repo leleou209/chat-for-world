@@ -27,7 +27,7 @@ public final class BootReceiver extends BroadcastReceiver {
             boolean keepAlive = prefs.getBoolean(PREF_KEEPALIVE_ENABLED, true);
             boolean bootAuto = prefs.getBoolean(PREF_BOOT_AUTOSTART, false);
             if (keepAlive && bootAuto) {
-                KeepAliveService.start(context, "chat for world", "后台保活已就绪 · 点击打开连接");
+                KeepAliveService.start(context, "Chat for World", "后台保活已就绪 · 点击打开连接");
             }
         } catch (Exception error) {
             Log.w("CfwBoot", "boot receiver failed: " + error.getMessage());

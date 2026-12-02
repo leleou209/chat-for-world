@@ -381,7 +381,7 @@ export default {
       try {
         await sendEmail({
           to: normalized,
-          subject: 'chat for world 注册验证码',
+          subject: 'Chat for World 注册验证码',
           text: `您的注册一次性验证码为：${otp}，${ttlMin} 分钟内有效。如非本人操作请忽略。`,
           otp
         });

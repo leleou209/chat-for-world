@@ -1,8 +1,8 @@
-# Contributing to chat for world / 贡献指南
+# Contributing to Chat for World / 贡献指南
 
-感谢你对 **chat for world** 的兴趣！本项目以 **GNU AGPL-3.0** 协议开源，致力于提供端到端加密、可自建、双底座（Linux Node.js + Cloudflare Workers）兼容的隐私通信基础设施。
+感谢你对 **Chat for World** 的兴趣！本项目以 **GNU AGPL-3.0** 协议开源，致力于提供端到端加密、可自建、双底座（Linux Node.js + Cloudflare Workers）兼容的隐私通信基础设施。
 
-Thank you for your interest in contributing to **chat for world**! This project is open-sourced under **GNU AGPL-3.0**, building an end-to-end encrypted, self-hostable messaging platform that runs identically on both **Linux Node.js** and **Cloudflare Workers**.
+Thank you for your interest in contributing to **Chat for World**! This project is open-sourced under **GNU AGPL-3.0**, building an end-to-end encrypted, self-hostable messaging platform that runs identically on both **Linux Node.js** and **Cloudflare Workers**.
 
 ---
 
@@ -80,7 +80,7 @@ node server/node-server.mjs
 
 ## 3. 编写与贡献 Mod / Mod Contribution Guide
 
-如果你想为 **chat for world** 开发新的扩展模块（内置 Level 2 Mod、Linux 本地热重载 Mod 或 Cloudflare 零重部署 Remote Interface Mod），请先完整阅读：
+如果你想为 **Chat for World** 开发新的扩展模块（内置 Level 2 Mod、Linux 本地热重载 Mod 或 Cloudflare 零重部署 Remote Interface Mod），请先完整阅读：
 
 - **[Mod 开发手册 / Mod Development Guide](docs/MOD_DEVELOPMENT.md)**
 

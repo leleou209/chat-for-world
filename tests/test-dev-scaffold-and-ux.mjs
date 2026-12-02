@@ -72,15 +72,15 @@ runTest('cfw.mjs new mod & new shared --dry-run succeed without mutating workspa
   assert.equal(fs.existsSync(path.join(ROOT, 'shared', 'smoke-helper.js')), false);
 });
 
-runTest('root package.json & lean agent.md exist with valid scripts', () => {
+runTest('root package.json & lean AGENTS.md exist with valid scripts', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.type, undefined, 'root package.json must NOT set "type": "module" (shared UMD compatibility)');
   for (const key of ['cfw', 'doctor', 'sync', 'check', 'check:fast', 'build:mobile', 'build:android', 'new:mod', 'new:shared']) {
     assert.ok(pkg.scripts && pkg.scripts[key], `missing npm script: ${key}`);
   }
-  const agentMd = fs.readFileSync(path.join(ROOT, 'agent.md'), 'utf8');
+  const agentMd = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
   const lines = agentMd.trim().split(/\r?\n/).length;
-  assert.ok(lines <= 120, `agent.md should stay concise (<=120 lines), got ${lines}`);
+  assert.ok(lines <= 120, `AGENTS.md should stay concise (<=120 lines), got ${lines}`);
   assert.match(agentMd, /npm run check/);
 });
 
