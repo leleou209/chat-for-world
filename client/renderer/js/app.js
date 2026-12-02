@@ -800,7 +800,7 @@ function wireDesktopNetHooks(){
   NET.hooks.onFriendAdd=netOnFriendAdd;
   NET.hooks.onSpace=netOnSpace;
   NET.hooks.onSpaceReq=netOnSpaceReq;
-  NET.hooks.onCallSignal=(fp,d)=>{ if(window.CFWCall)window.CFWCall.onSignal(fp,d); };
+  NET.hooks.onCallSignal=(fp,d)=>{ if(isPeerBlocked(fp))return; if(window.CFWCall)window.CFWCall.onSignal(fp,d); };
   NET.hooks.onDeviceRevoked=()=>{
     setDesktopNetPhase('offline',(wsStore&&wsStore.activeId)||'local','当前设备已被撤销授权，请重新登录',0);
     toast('当前设备已被其他设备撤销授权，连接已停止，请重新登录该服务器','err');
@@ -1003,6 +1003,7 @@ function renderWorkspaceRail(){
   const localActive=st.activeId==='local'?' active':'';
   const localTip=isEn?'Local Account (P2P Only)':'本地账户（仅 P2P）';
   rail.innerHTML=`<button class="ws-btn local-anchor${localActive}" title="${esc(localTip)}" aria-label="${esc(localTip)}" onclick="switchDesktopWorkspace('local')">${isEn?'Me':'本'}${localBadge}</button><div class="ws-sep"></div><div class="ws-rail-clouds">${cloudHtml}</div>`;
+  pushDesktopUnreadBadge();
   const activeWs=CFWWorkspaces.getActive(st);
   const nameEl=$('chromeAcctName'),metaEl=$('chromeMeta'),avEl=$('chromeAcctAv');
   const dotEl=document.querySelector('#window-chrome .chrome-status-dot');
@@ -1429,6 +1430,7 @@ async function wzFinish(){
   me={nick,localNick:nick,fp:realFp||genFp(),pub:realPub,deviceId:realDevice&&realDevice.deviceId||null,deviceLabel:realDevice&&realDevice.deviceLabel||'我的电脑',code:null,credentialCode:null,vc:'',cur:-1,bootstrapped:false,servers:[],space:{avatar:'whale',sign:'',avatarImg:null,posts:[]}};
   friends=[];sessions={};wsStore=null;
   if(window.cfw&&window.cfw.identity)await window.cfw.identity.set({nick}).catch(()=>{});
+  storeDesktopPasswordVerifier(password).catch(()=>{}); // 供快速锁屏验证（仅存本机）
   ensureWsStore();
   saveNow();
   enterApp();
@@ -1470,6 +1472,24 @@ function enterApp(){
     syncDesktopWorkspacePeers();
   }
   toast(activeWs&&activeWs.kind==='cloud'&&me.code?`已接入云端服务器「${activeWs.serverName}」`:'已进入本地账户（零云端串联 · 点左侧「＋」可按需接入独立云端马甲）', 'ok');
+  // Sprint 6：深链桥接 / 内容保护恢复 / 未读角标 / 快速锁屏快捷键
+  if (window.cfw && window.cfw.desktop) {
+    if (typeof window.cfw.desktop.onDeepLink === 'function') window.cfw.desktop.onDeepLink(dispatchDesktopDeepLink);
+    if (typeof window.cfw.desktop.setContentProtection === 'function') {
+      let prot = false;
+      try { prot = localStorage.getItem('cfw-content-protection') === '1'; } catch (_) {}
+      applyDesktopContentProtectionUI(prot);
+      window.cfw.desktop.setContentProtection(prot);
+    }
+    if (typeof window.cfw.desktop.setUnreadBadge === 'function') window.cfw.desktop.setUnreadBadge(aggregateDesktopUnread());
+    if (typeof window.cfw.desktop.onLockScreen === 'function') window.cfw.desktop.onLockScreen(() => lockDesktopNow());
+    if (typeof window.cfw.desktop.consumePendingDeepLink === 'function') {
+      window.cfw.desktop.consumePendingDeepLink().then(u => dispatchDesktopDeepLink(u)).catch(() => {});
+    }
+  }
+  if (pendingRendererDeepLink) { const u = pendingRendererDeepLink; pendingRendererDeepLink = null; setTimeout(() => dispatchDesktopDeepLink(u), 350); }
+  renderDesktopBlocklist();
+  pushDesktopUnreadBadge();
 }
 
 /* ================= 侧栏渲染 ================= */
@@ -1583,7 +1603,7 @@ function renderChatEmptyActions(){
     </button>
     ${clearHtml}`;
 }
-function renderSessions(){
+function renderSessions(){ pushDesktopUnreadBadge();
   const box=$('sessionList');
   const sessionCount=$('chatSessionCount');
   const allKeys=Object.keys(sessions);
@@ -2226,6 +2246,204 @@ function friend(n){
   return friends.find(f=>f.sid===n||f.name===n||friendId(f)===n);
 }
 
+/* ================= Sprint 6：深链 / 物理隐私 / 未读角标 / 本地黑名单 / TOFU 对比 ================= */
+const __deskSeenDeepLinks = new Set();
+let pendingRendererDeepLink = null;
+let deskLocked = false;
+
+function dispatchDesktopDeepLink(raw) {
+  const url = String(raw || '').trim();
+  if (!url) return;
+  if (__deskSeenDeepLinks.has(url)) return;
+  __deskSeenDeepLinks.add(url);
+  if (!me) { pendingRendererDeepLink = url; return; }
+  const P = window.CFWInviteLink;
+  const parsed = P && typeof P.parseInviteLink === 'function' ? P.parseInviteLink(url) : null;
+  if (!parsed || !parsed.ok) { toast('无法识别的 cfw:// 链接', 'err'); return; }
+  if (parsed.kind === 'join') {
+    const serverUrl = String(parsed.server || '').trim();
+    if (!serverUrl) { toast('加入链接缺少服务器地址', 'err'); return; }
+    openCloudJoinModal(serverUrl, '', { inviteCode: String(parsed.invite || ''), expandAdvanced: !!parsed.invite });
+  } else if (parsed.kind === 'friend') {
+    const nick = String(parsed.nick || '').trim();
+    const vc = String(parsed.vc || '').trim();
+    if (!nick) { toast('好友链接缺少昵称', 'err'); return; }
+    if (!curSrv()) { toast('请先接入云端服务器工作区再添加好友', 'err'); return; }
+    openFindWithPrefill(nick, vc);
+  } else if (parsed.kind === 'group') {
+    toast('群邀请链接请在移动端或网页版中使用', 'ok');
+  }
+}
+
+function openFindWithPrefill(nick, vc) {
+  if (!curSrv()) { toast('未连接服务器——请先在「设置」中连接', 'err'); return; }
+  const box = $('findResult'); if (box) box.innerHTML = '';
+  $('findName').value = nick || '';
+  window.__pendingQrFriendVc = vc || '';
+  openModal('m-find');
+  doSearch();
+}
+
+function aggregateDesktopUnread() {
+  try {
+    const st = ensureWsStore();
+    const list = st && window.CFWWorkspaces ? CFWWorkspaces.listWorkspaces(st) : [];
+    return list.reduce((sum, w) => sum + ((window.CFWWorkspaces && CFWWorkspaces.unreadCount(w)) || 0), 0);
+  } catch (_) { return 0; }
+}
+function pushDesktopUnreadBadge() {
+  if (!(window.cfw && window.cfw.desktop && window.cfw.desktop.setUnreadBadge)) return;
+  try { window.cfw.desktop.setUnreadBadge(aggregateDesktopUnread()); } catch (_) {}
+}
+
+function applyDesktopContentProtectionUI(enabled) {
+  const btn = $('contentProtectToggle');
+  if (btn) btn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+}
+function toggleDesktopContentProtection() {
+  let next = false;
+  try { next = localStorage.getItem('cfw-content-protection') !== '1'; } catch (_) { next = true; }
+  try { localStorage.setItem('cfw-content-protection', next ? '1' : '0'); } catch (_) {}
+  applyDesktopContentProtectionUI(next);
+  if (window.cfw && window.cfw.desktop && window.cfw.desktop.setContentProtection) {
+    window.cfw.desktop.setContentProtection(next);
+  }
+  toast(next ? '已开启窗口内容保护（防截屏/录屏）' : '已关闭窗口内容保护', 'ok');
+}
+
+/* 本地恢复密码校验器：仅存本机，用于快速锁屏；首次建号时写入 */
+async function desktopPasswordDigest(password, saltHex) {
+  const data = new TextEncoder().encode(String(saltHex || '') + ':' + String(password || ''));
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+}
+async function storeDesktopPasswordVerifier(password) {
+  try {
+    const salt = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+    const hash = await desktopPasswordDigest(password, salt);
+    localStorage.setItem('cfw-local-password-verifier', JSON.stringify({ salt, hash }));
+  } catch (_) {}
+}
+async function desktopPasswordConfigured() {
+  try { const raw = localStorage.getItem('cfw-local-password-verifier'); const o = raw && JSON.parse(raw); return !!(o && o.hash); } catch (_) { return false; }
+}
+async function verifyDesktopPassword(pw) {
+  try {
+    const raw = localStorage.getItem('cfw-local-password-verifier');
+    const o = raw && JSON.parse(raw);
+    if (!o || !o.hash) return false;
+    return (await desktopPasswordDigest(pw, o.salt)) === o.hash;
+  } catch (_) { return false; }
+}
+function lockDesktopNow() {
+  if (deskLocked) return;
+  deskLocked = true;
+  const ov = $('deskLockOverlay'); if (ov) ov.classList.remove('hidden');
+  const hint = $('deskLockHint');
+  const noPwBtn = $('deskLockNoPwBtn');
+  const pwdInput = $('deskLockPwd');
+  if (pwdInput) pwdInput.value = '';
+  desktopPasswordConfigured().then(ok => {
+    if (noPwBtn) noPwBtn.classList.toggle('hidden', ok);
+    if (hint) hint.textContent = ok ? '输入本地恢复密码解锁' : '尚未设置本地密码，可一键解锁（建议先到「本机账户与备份」设置本地密码）';
+    const focusEl = ok ? pwdInput : noPwBtn;
+    if (focusEl) focusEl.focus();
+  });
+}
+function hideDeskLock() { deskLocked = false; const ov = $('deskLockOverlay'); if (ov) ov.classList.add('hidden'); }
+async function unlockDesktopNow() {
+  const input = $('deskLockPwd');
+  const pw = input ? (input.value || '') : '';
+  if (!pw) { toast('请输入本地恢复密码', 'err'); return; }
+  if (!(await verifyDesktopPassword(pw))) { toast('密码不正确，请重试', 'err'); return; }
+  hideDeskLock();
+  toast('已解锁', 'ok');
+}
+function unlockDesktopWithoutPassword() {
+  hideDeskLock();
+  toast('已解锁；建议先设置本地恢复密码后再使用快速锁屏', 'ok');
+}
+
+/* 纯本地用户级黑名单（严格本机 localStorage，不上传服务端） */
+let blockedPeers = {};
+function isPeerBlocked(fpOrKey) {
+  const key = String(fpOrKey || '');
+  if (!key || !blockedPeers) return false;
+  return !!blockedPeers[key];
+}
+function loadDesktopBlocklist() {
+  try { const raw = localStorage.getItem('cfw-blocked-peers'); blockedPeers = raw ? (JSON.parse(raw) || {}) : {}; }
+  catch (_) { blockedPeers = {}; }
+}
+function persistDesktopBlocklist() {
+  try { localStorage.setItem('cfw-blocked-peers', JSON.stringify(blockedPeers || {})); } catch (_) {}
+}
+function blockDesktopPeer(keyOrFp) {
+  const f = friend(keyOrFp) || (friends || []).find(x => x && (x.fp === keyOrFp || friendId(x) === keyOrFp));
+  if (!f || !f.fp) { toast('仅支持拉黑真实联系人', 'err'); return; }
+  const fp = String(f.fp);
+  if (blockedPeers[fp]) { toast('该联系人已在黑名单中', 'ok'); return; }
+  blockedPeers[fp] = { fp, nick: String(f.cloudNick || f.name || fp.slice(0, 8)), at: Date.now() };
+  // 静默清理该联系人的待处理好友请求
+  if (Array.isArray(window.__deskPendingFriendReqs)) {
+    window.__deskPendingFriendReqs = window.__deskPendingFriendReqs.filter(r => String(r && r.fp) !== fp);
+  }
+  persistDesktopBlocklist();
+  renderDesktopBlocklist();
+  if (currentPage === 'contacts') renderContactsPage();
+  renderSessions();
+  toast('已拉黑「' + (f.cloudNick || f.name) + '」，其消息与来电将被静默忽略', 'ok');
+}
+function unblockDesktopPeer(fp) {
+  const key = String(fp || '');
+  if (blockedPeers && blockedPeers[key]) delete blockedPeers[key];
+  persistDesktopBlocklist();
+  renderDesktopBlocklist();
+  renderSessions();
+  if (currentPage === 'contacts') renderContactsPage();
+  toast('已解除拉黑', 'ok');
+}
+function renderDesktopBlocklist() {
+  const box = $('deskBlocklistBox');
+  if (!box) return;
+  const list = Object.values(blockedPeers || {});
+  if (!list.length) { box.innerHTML = '<div class="hint mut">尚未拉黑任何联系人。</div>'; return; }
+  box.innerHTML = list.sort((a, b) => (b.at || 0) - (a.at || 0)).map(e => (
+    '<div class="blocklist-item"><div class="bi-meta"><div class="bi-name">' + esc(e.nick || e.fp.slice(0, 10))
+    + '</div><div class="bi-sub">' + esc(String(e.fp).slice(0, 18)) + '…</div></div>'
+    + '<button class="btn-mini" onclick="unblockDesktopPeer(\'' + esc(e.fp) + '\')">解除拉黑</button></div>'
+  )).join('');
+}
+
+/* TOFU 公钥变更：新旧指纹并排对比 */
+let tofuCompareFp = null;
+async function renderTofuCompare(fp) {
+  const panel = $('tofuComparePanel');
+  if (!panel) return;
+  const f = friend(fp) || (friends || []).find(x => x && x.fp === fp);
+  if (!f || !f.pubAlert) { panel.classList.add('hidden'); panel.innerHTML = ''; tofuCompareFp = null; return; }
+  const oldKey = f.pubAlert.oldKey || f.pinnedPub || '';
+  const newKey = f.pubAlert.newKey || '';
+  let oldFp = '—', newFp = '—';
+  try { if (oldKey) oldFp = await fingerprintFromPub(oldKey); } catch (_) {}
+  try { if (newKey) newFp = await fingerprintFromPub(newKey); } catch (_) {}
+  panel.innerHTML = '<div class="tofu-title">⚠️ 公钥指纹变更对比</div>'
+    + '<div class="tofu-cols"><div class="tofu-col"><h4>旧钉扎指纹</h4><code>' + esc(oldFp) + '</code></div>'
+    + '<div class="tofu-col"><h4>当前新指纹</h4><code>' + esc(newFp) + '</code></div></div>'
+    + '<div class="tofu-note">常见原因：对方更换新设备未恢复备份；若对方未换机，则可能存在服务器中间人篡改，请线下核对指纹后再信任。</div>';
+  panel.classList.remove('hidden');
+}
+function toggleTofuCompare(fp) {
+  const panel = $('tofuComparePanel');
+  if (!panel) return;
+  if (tofuCompareFp === fp && !panel.classList.contains('hidden')) {
+    panel.classList.add('hidden'); tofuCompareFp = null; return;
+  }
+  tofuCompareFp = fp;
+  renderTofuCompare(fp);
+}
+loadDesktopBlocklist();
+
 /* ================= 联系人右键菜单（聊天/通讯录共用） ================= */
 function openContextMenu(e,n){
   const f=friend(n),menu=$('contactContext');
@@ -2252,6 +2470,7 @@ function contextAction(action){
     fMutedToggle(key);return;
   }
   if(action==='files'){filesFilter=key;showPage('files');return}
+  if(action==='block'){blockDesktopPeer(key);return}
   if(action==='remove'){
     removeDesktopContact(key);
   }
@@ -2434,7 +2653,7 @@ function renderChatStatusBanner(){
   if(!f){el.classList.add('hidden');el.innerHTML='';return;}
   if(f.pubAlert){
     el.className='chat-status-banner warn';
-    el.innerHTML=`<span class="csb-text">⚠️ 安全警报：对方加密公钥发生异常变更（防魔改服 MITM，已阻断自动替换），请核验指纹后决定</span><button type="button" class="csb-btn" onclick="trustDesktopChangedPeerKey('${esc(f.fp)}')">已核验·信任新公钥</button><button type="button" class="csb-btn" onclick="dismissDesktopChangedPeerKey('${esc(f.fp)}')">拒绝变更</button>`;
+    el.innerHTML=`<span class="csb-text">⚠️ 安全警报：对方加密公钥发生异常变更（防魔改服 MITM，已阻断自动替换），请核验指纹后决定</span><button type="button" class="csb-btn" onclick="toggleTofuCompare('${esc(f.fp)}')">查看新旧指纹对比</button><button type="button" class="csb-btn" onclick="trustDesktopChangedPeerKey('${esc(f.fp)}')">已核验·信任新公钥</button><button type="button" class="csb-btn" onclick="dismissDesktopChangedPeerKey('${esc(f.fp)}')">拒绝变更</button>`;
     return;
   }
   if(typeof isDemoFriend==='function'&&isDemoFriend(f)){
@@ -4050,6 +4269,7 @@ function friendCardHTML(f,isCur){
     <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="togglePin(\''+friendId(f)+'\')"><svg class="ic"><use href="#i-pin"/></svg>${fs&&fs.pinned?'取消置顶':'置顶会话'}</button>
     ${(canChat&&!f.group)?'<button class="btn-mini acc" style="flex:1;justify-content:center" onclick="inviteUI(\''+esc(f.fp||friendId(f))+'\',event)"><svg class="ic"><use href="#i-radio"/></svg>邀请入群</button>':''}
     <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="openSpace(\''+friendId(f)+'\')"><svg class="ic"><use href="#i-card"/></svg>查看空间</button>
+    ${(canChat&&!f.group&&!isPeerBlocked(f.fp))?'<button class="btn-mini" style="flex:1;justify-content:center;color:var(--danger)" onclick="blockDesktopPeer(\''+esc(friendId(f))+'\')"><svg class="ic"><use href="#i-shield"/></svg>拉黑此联系人</button>':''}
     ${(isCur&&canChat&&!f.online&&canDirect)?'<button class="btn-connect" onclick="directConnect()"><svg class="ic"><use href="#i-zap"/></svg>直连</button>':''}
   </div>`;
 }
@@ -4512,6 +4732,7 @@ function setTab(t){
   document.querySelectorAll('.set-tab').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
   document.querySelectorAll('.set-pane').forEach(el=>el.classList.toggle('hidden',el.id!=='sp-'+t));
   if(t==='id'){renderCloudWorkspaceSettings();refreshDevices();}
+  if(t==='privacy'){renderDesktopBlocklist();applyDesktopContentProtectionUI(false);try{applyDesktopContentProtectionUI(localStorage.getItem('cfw-content-protection')==='1');}catch(_){}}
   if(t==='srv')renderServers();
   if(t==='about'&&typeof renderAboutVersionCard==='function')renderAboutVersionCard();
 }
@@ -6040,6 +6261,7 @@ function findCloudPeerContext(fp,sourceApi){
   return null;
 }
 async function netOnMessage(fp,obj,ctx){
+  if(isPeerBlocked(fp))return; // 纯本地黑名单：静默忽略被拉黑者的所有帧
   if(!obj||typeof obj!=='object')return;
   const sourceApi=(ctx&&ctx.api)||API;
   const name=fpToSession(fp);
@@ -6427,6 +6649,10 @@ function netOnFriendAdd(fp,from,meta){
   if(!from)return;
   const senderFp=fp||from.fp;
   if(!senderFp)return;
+  if(isPeerBlocked(senderFp)){ // 黑名单：静默确认后丢弃，不弹窗、不入列表
+    if(window.NET&&NET.ackSignal&&meta&&meta.sigId)NET.ackSignal(meta.sigId,meta.ws);
+    return;
+  }
   const st=ensureWsStore();
   const curWs=activeWorkspace();
   const sourceApi=normalizeApi((meta&&meta.api)||(window.NET&&NET.api)||API);

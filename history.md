@@ -7,6 +7,19 @@
 
 ### 2026-12-02
 
+- **终端体验破局：双端 `cfw://` 系统深链 + 物理隐私屏/锁屏 + 用户级拉黑静音 + 手机多行输入与相机扫码（Sprint 6：`36/36` 全绿）**（局部验证）
+  - **桌面端 Electron（`client/{main,preload}.js`、`client/renderer/{index.html,css/app.css,js/app.js}`）**：
+    - 注册 OS 级 `cfw://` 协议深链（冷启动 `process.argv` / `second-instance` / `open-url` 捕获与 `consumePendingDeepLink()` 去重消费），支持未建号先缓存、进主页后自动唤起加入云服或加好友预填弹窗。
+    - 新增窗口内容保护开关（`win.setContentProtection` 防截屏/录屏）与 `Ctrl+Shift+L` 快速锁屏磨砂遮罩（`#deskLockOverlay`，凭本地密码解锁）；新增 Windows 任务栏未读红点角标（`setOverlayIcon`）与托盘跨工作区总未读提示。
+    - 落地纯本地用户级拉黑（`blockedPeers` 静默拦截消息/来电/好友申请，隐私页可解除）与 TOFU 公钥异常变更「新旧指纹并排对比」展开卡。
+  - **Android 原生壳（`android/app/src/main/{AndroidManifest.xml,java/com/chatforworld/mobile/{MainActivity,KeepAliveService}.java}`）**：
+    - 新增 `cfw://` 系统级 `<intent-filter>`（`singleTask`）与安全转义 `cfw-deep-link` 派发 + `consumePendingDeepLink()` 桥接。
+    - 新增持久化 `FLAG_SECURE` 物理隐私屏（`setPrivacyScreen` / `isPrivacyScreenEnabled`，防截屏与多任务明文缩略图）。
+    - `KeepAliveService` 升级为两档自适应保活策略：`balanced`（默认省电：5 分钟 `setAndAllowWhileIdle` 自愈 + 60s 息屏心跳）与 `aggressive`（高实时：30s 精确兜底 + 22s 心跳），Gradle Java 编译零错误。
+  - **移动端 Vue UI 与回归门禁（`mobile/app.js`、`mobile-ui/src/**`、`mobile/ui/f7-ui.{js,css}`、`scripts/{cfw,test-sprint6-ux-and-privacy}.mjs`）**：
+    - 聊天输入栏由单行 `<input>` 升级为 1–5 行自适应 `<textarea>`（含切换会话与草稿自动增高），释放手机端 Markdown 排版；补齐移动端单会话静音、纯本地 `blockedPeers` 拉黑管理、顶部头像跨工作区未读红点与 TOFU 新旧指纹对比。
+    - 接入 Android `cfw-deep-link` 消费、隐私屏开关与保活档位选择器；二维码导入页新增原生摄像头实时扫码（`getUserMedia` + `BarcodeDetector` 优雅降级、关闭自动释放视频轨）并重构建 `f7-ui`；新增 `scripts/test-sprint6-ux-and-privacy.mjs` 纳入 `npm run check`（`36/36` 全绿）。
+
 - **开源完成度补齐与自建运维真 Bug 清零（Sprint 5：`35/35` 全绿，`/console` 英文态实拍验收）**（局部验证）
   - **服务端运维真 Bug 修复、可观测性与容器加固（`server/node-server.mjs`、`server/src/worker.js`、`docker-compose.yml`、`docker-compose.dev.yml`、`server/cfw.env.example`、`server/systemd/cfw-server.service`）**：
     - 新增 `CFW_TRUSTED_PROXIES`（支持精确 IP、IPv4 CIDR 与 `::ffff:` 映射，默认仅信任环回地址）并在 `docker-compose.yml` 默认放行 Docker 内网网段，根治 Caddy 反代全服共桶限流隐患。

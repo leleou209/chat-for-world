@@ -147,11 +147,23 @@
     </Transition>
 
     <!-- TOFU 公钥异常变更安全阻断条（防魔改服 MITM） -->
-    <div v-if="activeFriend && activeFriend.pubAlert" class="cfw-inline-action-strip danger">
+    <div v-if="activeFriend && activeFriend.pubAlert" class="cfw-inline-action-strip danger cfw-pubalert">
       <span class="cfw-inline-strip-text">安全警报：对方加密公钥异常变更，请线下核对指纹后再继续</span>
       <div class="cfw-inline-strip-acts">
+        <button class="cfw-btn sm" type="button" @click="pubAlertExpanded = !pubAlertExpanded">{{ pubAlertExpanded ? '收起对比' : '查看对比' }}</button>
         <button class="cfw-btn sm primary" type="button" @click="trustChangedKey">已核验·信任</button>
         <button class="cfw-btn sm" type="button" @click="dismissChangedKey">拒绝</button>
+      </div>
+      <div v-if="pubAlertExpanded" class="cfw-pubalert-compare">
+        <div class="cfw-pubalert-col">
+          <div class="cfw-pubalert-label">旧钉扎指纹</div>
+          <code class="cfw-pubalert-fp">{{ pubAlertOldFp || '读取中…' }}</code>
+        </div>
+        <div class="cfw-pubalert-col">
+          <div class="cfw-pubalert-label">当前新指纹</div>
+          <code class="cfw-pubalert-fp new">{{ pubAlertNewFp || '读取中…' }}</code>
+        </div>
+        <p class="cfw-pubalert-hint">常见原因：对方换机或重装且未恢复加密备份，会生成新密钥；若对方确认设备未变，则存在服务器中间人风险。请用已信任的线下渠道核对两组指纹后再决定。</p>
       </div>
     </div>
 
@@ -540,16 +552,19 @@
         >
           <Flame :size="18" :stroke-width="2" />
         </button>
-        <input
+        <textarea
           v-show="!uiStore.voiceRecording"
           id="messageInput"
+          ref="composerInputRef"
           v-model="draftText"
+          rows="1"
           autocomplete="off"
           :disabled="isGroupComposerLocked"
           :placeholder="composerPlaceholder"
           @input="onMsgInput"
+          @keydown="onComposerKeydown"
           @click="dismissStickers"
-        />
+        ></textarea>
         <button
           v-show="!uiStore.voiceRecording"
           class="cfw-icon-btn"
@@ -675,7 +690,11 @@ const props = defineProps({
 });
 
 const msgListEl = ref(null);
+const composerInputRef = ref(null);
 const draftText = ref('');
+const pubAlertExpanded = ref(false);
+const pubAlertOldFp = ref('');
+const pubAlertNewFp = ref('');
 const hasDraft = computed(() => draftText.value.trim().length > 0);
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const lang = computed(() => {
@@ -1085,6 +1104,7 @@ watch(
     lastWsId = nextWs;
     lastChatId = nextId;
     draftText.value = nextId ? (uiStore.drafts[draftKey(nextWs, nextId)] || '') : '';
+    nextTick(autoGrowComposer);
   }
 );
 
@@ -1315,10 +1335,47 @@ function toggleStickers() { eng().state.stickerOpen = !eng().state.stickerOpen; 
 function setStickerTab(tab) { eng().state.stickerTab = tab; bumpUI(); }
 function toggleVoice() { eng()?.toggleMobileVoiceRecord(); }
 function cancelVoice() { eng()?.cancelMobileVoiceRecord?.(); }
+function formatFpForCompare(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^[0-9a-f]{64}$/i.test(s)) return s.replace(/(.{4})/g, '$1 ').trim();
+  return s.length > 48 ? s.slice(0, 48) + '…' : s;
+}
+async function refreshPubAlertFingerprints() {
+  const a = activeFriend.value?.pubAlert;
+  if (!a) { pubAlertOldFp.value = ''; pubAlertNewFp.value = ''; return; }
+  const fpOf = async key => {
+    try {
+      if (window.MobileNet && typeof window.MobileNet.fingerprintFromPub === 'function') {
+        const v = await window.MobileNet.fingerprintFromPub(key);
+        if (v) return String(v);
+      }
+    } catch {}
+    return String(key || '');
+  };
+  pubAlertOldFp.value = formatFpForCompare(await fpOf(a.oldKey));
+  pubAlertNewFp.value = formatFpForCompare(await fpOf(a.newKey));
+}
+watch(() => activeFriend.value?.pubAlert, () => { pubAlertExpanded.value = false; refreshPubAlertFingerprints(); }, { immediate: true });
+function autoGrowComposer() {
+  const el = composerInputRef.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  const next = Math.min(112, Math.max(36, el.scrollHeight || 36));
+  el.style.height = next + 'px';
+}
+function onComposerKeydown(ev) {
+  // 移动端回车默认换行；窄屏桌面浏览器支持 Ctrl/Cmd+Enter 发送。
+  if (ev.key === 'Enter' && !ev.shiftKey && (ev.ctrlKey || ev.metaKey)) {
+    ev.preventDefault();
+    onSend(ev);
+  }
+}
 function onMsgInput(ev) {
   draftText.value = ev.target.value;
   saveDraft(state.value.activeWsId || 'local', activeFriend.value?.id, draftText.value);
   if (ev.target.value.trim()) eng()?.sendTyping();
+  nextTick(autoGrowComposer);
 }
 function triggerSendHaptic() {
   try {

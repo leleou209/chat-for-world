@@ -215,6 +215,7 @@
       </div>
       <div id="connLog" class="hidden"></div>
       <div id="chatStatusBanner" class="chat-status-banner hidden" role="status" aria-live="polite"></div>
+      <div id="tofuComparePanel" class="tofu-compare hidden" role="region" aria-label="新旧指纹对比"></div>
       <div class="messages-stage">
         <div id="ledgerSyncPill" class="ledger-sync-pill hidden" role="status" aria-live="polite"></div>
         <div id="messages"></div>
@@ -301,6 +302,8 @@
   <button type="button" data-context-action="pin"><svg class="ic"><use href="#i-pin"/></svg><span>置顶会话</span></button>
   <button type="button" data-context-action="mute"><svg class="ic"><use href="#i-bell-off"/></svg><span>设置免打扰</span></button>
   <button type="button" data-context-action="files"><svg class="ic"><use href="#i-folder"/></svg>查看会话文件</button>
+  <div class="context-sep"></div>
+  <button type="button" class="danger" data-context-action="block"><svg class="ic"><use href="#i-shield"/></svg>拉黑此联系人</button>
   <div class="context-sep"></div>
   <button type="button" class="danger" data-context-action="remove"><svg class="ic"><use href="#i-trash"/></svg>从通讯录移除</button>
 </div>
@@ -730,6 +733,19 @@
             <div class="privacy-row"><svg class="ic"><use href="#i-shield"/></svg><div><b>本地身份与云端马甲严格隔离</b><small>本地昵称与私钥仅存本机；每个云端服务器使用独立马甲与好友列表。</small></div></div>
             <div class="privacy-row"><svg class="ic"><use href="#i-radio"/></svg><div><b>云端中继隐藏真实 IP</b><small>云端联系人默认经服务器加密中继防暴露 IP；仅双向同意加为直连好友后才开启 P2P。</small></div></div>
           </div>
+          <label style="margin-top:14px">物理隐私保护</label>
+          <div class="privacy-controls">
+            <div class="privacy-toggle-row">
+              <div class="privacy-toggle-meta"><b>防截屏与录屏保护（窗口内容保护）</b><small>平台支持时由操作系统阻止录屏/截屏工具捕获本窗口内容；状态仅存本机。</small></div>
+              <button type="button" class="switch" id="contentProtectToggle" role="switch" aria-checked="false" onclick="toggleDesktopContentProtection()"><span class="switch-knob"></span></button>
+            </div>
+            <div class="privacy-toggle-row">
+              <div class="privacy-toggle-meta"><b>快速锁屏</b><small>快捷键 Ctrl+Shift+L（macOS 为 Control+Shift+L）；需输入本地恢复密码解锁，未设置时可一键解锁。</small></div>
+              <button type="button" class="btn-mini" onclick="lockDesktopNow()">立即锁屏</button>
+            </div>
+          </div>
+          <label style="margin-top:14px">黑名单管理（纯本机，不上传服务端）</label>
+          <div id="deskBlocklistBox" class="blocklist-box"><div class="hint mut">尚未拉黑任何联系人。</div></div>
           <div class="hint mut" style="margin-top:12px">提示：如需开启「定时自动销毁新消息（阅后即焚）」或清空单个会话记录，请进入具体聊天后点击右上角「会话设置」图标。</div>
         </div>
         <div class="set-pane hidden" id="sp-about">
@@ -1068,5 +1084,17 @@
 <script src="js/version.js"></script>
 <script src="js/updater.js"></script>
 <script src="js/app.js"></script>
+<div id="deskLockOverlay" class="desk-lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="deskLockTitle">
+  <div class="desk-lock-card">
+    <div class="desk-lock-icon">🔒</div>
+    <h2 id="deskLockTitle">已锁屏</h2>
+    <p class="desk-lock-hint" id="deskLockHint">输入本地恢复密码解锁</p>
+    <input type="password" id="deskLockPwd" placeholder="本地恢复密码" autocomplete="current-password" onkeydown="if(event.key==='Enter')unlockDesktopNow()">
+    <div class="desk-lock-actions">
+      <button class="btn-primary" id="deskLockUnlockBtn" onclick="unlockDesktopNow()">解锁</button>
+      <button type="button" class="btn-mini hidden" id="deskLockNoPwBtn" onclick="unlockDesktopWithoutPassword()">未设密码 · 一键解锁</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>

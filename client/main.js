@@ -1,5 +1,5 @@
 // chat for world · Electron 主进程（B1 窗口骨架；B4 身份模块与 IPC）
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer, shell, powerSaveBlocker, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer, shell, powerSaveBlocker, powerMonitor, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -26,11 +26,15 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+// 深链暂存：窗口未就绪时先存这里，did-finish-load 后推送给渲染层（绝不丢链）。
+let pendingDeepLinkUrl = null;
 let keepAliveBlockerId = null;
 
 if (!hasSingleInstanceLock) {
   app.quit();
 }
+// 冷启动深链（Windows/Linux 会把 cfw:// 链接作为启动参数传入）
+pendingDeepLinkUrl = extractDeepLink(process.argv);
 
 function createWindow() {
   const saved = appstore.loadPublic();
@@ -55,6 +59,13 @@ function createWindow() {
   });
   mainWindow = win;
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.once('did-finish-load', () => {
+    if (pendingDeepLinkUrl) {
+      const url = pendingDeepLinkUrl;
+      pendingDeepLinkUrl = null;
+      try { win.webContents.send('cfw:deep-link', url); } catch (_) { pendingDeepLinkUrl = url; }
+    }
+  });
   win.on('show', () => notifyRendererResume('window-show'));
   win.on('restore', () => notifyRendererResume('window-restore'));
   win.on('close', (event) => {
@@ -122,12 +133,62 @@ function showMainWindow() {
   notifyRendererResume('tray-show');
 }
 
+/* ── OS 级 cfw:// 深度链接 ─────────────────────────────────── */
+function extractDeepLink(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  for (let i = args.length - 1; i >= 0; i--) {
+    const arg = String(args[i] || '');
+    if (/^cfw:\/\//i.test(arg)) return arg;
+  }
+  return null;
+}
+
+function deliverDeepLink(url) {
+  if (!url) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    pendingDeepLinkUrl = url; // 窗口还没建好：暂存，did-finish-load 后补发
+    return;
+  }
+  // 不在此处清空：即使推送早于渲染层挂载监听，渲染层仍可通过 consumePendingDeepLink() 取回；
+  // 渲染层按 URL 去重，重复消费不会二次弹窗。
+  try { mainWindow.webContents.send('cfw:deep-link', String(url)); } catch (_) {}
+  pendingDeepLinkUrl = url;
+}
+
+/* ── 托盘提示 & Windows 任务栏未读角标 ─────────────────────── */
+function buildUnreadBadgeImage(count) {
+  const n = Math.max(1, Math.min(999, Number(count) || 0));
+  const label = n > 99 ? '99+' : String(n);
+  const fontSize = label.length >= 3 ? 12 : 15;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">'
+    + '<circle cx="16" cy="16" r="16" fill="#dc2626"/>'
+    + '<text x="16" y="' + (label.length >= 3 ? 21 : 22) + '" font-size="' + fontSize + '" font-family="Arial, sans-serif" '
+    + 'font-weight="700" fill="#ffffff" text-anchor="middle">' + label + '</text></svg>';
+  return nativeImage.createFromDataURL('data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'));
+}
+
+function setUnreadBadge(count) {
+  const n = Math.max(0, Number(count) || 0);
+  try {
+    if (tray) tray.setToolTip(n > 0 ? ('chat for world · ' + n + ' 条未读') : 'chat for world');
+  } catch (_) {}
+  if (process.platform !== 'win32') return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    if (n > 0) {
+      mainWindow.setOverlayIcon(buildUnreadBadgeImage(n), n > 99 ? '99+ 条未读' : (n + ' 条未读'));
+    } else {
+      mainWindow.setOverlayIcon(null, '');
+    }
+  } catch (_) {}
+}
+
 function createTray() {
   if (tray) return;
   const iconPath = path.join(__dirname, 'build', 'icon-v2.ico');
   const icon = nativeImage.createFromPath(iconPath);
   tray = new Tray(icon);
-  tray.setToolTip('chat for world · 后台保活中');
+  tray.setToolTip('chat for world');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 chat for world', click: showMainWindow },
     { type: 'separator' },
@@ -146,11 +207,23 @@ app.on('web-contents-created', (event, contents) => {
 });
 
 if (hasSingleInstanceLock) {
-  app.on('second-instance', () => showMainWindow());
+  app.on('second-instance', (event, argv) => {
+    const url = extractDeepLink(argv);
+    showMainWindow();
+    if (url) deliverDeepLink(url);
+  });
 }
+// macOS：从 Dock/浏览器唤起 cfw:// 链接
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  showMainWindow();
+  deliverDeepLink(String(url || ''));
+});
 
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
+  // 注册 OS 级 cfw:// 协议（dev 模式下可能抛错，安全包裹）
+  try { app.setAsDefaultProtocolClient('cfw'); } catch (e) { console.warn('[main] setAsDefaultProtocolClient failed:', e && e.message || e); }
   try {
     const ALLOWED_PERMISSIONS = new Set(['media', 'display-capture', 'notifications']);
     if (session && session.defaultSession) {
@@ -279,6 +352,21 @@ app.whenReady().then(() => {
   ipcMain.on('window:close', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) win.close();
+  });
+  // 物理隐私保护：窗口内容保护（防录屏/截屏，平台支持时生效）
+  ipcMain.on('cfw:set-content-protection', (event, enabled) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    try {
+      if (typeof win.setContentProtection === 'function') win.setContentProtection(Boolean(enabled));
+    } catch (_) {}
+  });
+  // 托盘提示 + Windows 任务栏未读角标
+  ipcMain.on('cfw:set-unread-badge', (event, count) => setUnreadBadge(count));
+  ipcMain.handle('cfw:consume-pending-deep-link', () => {
+    const url = pendingDeepLinkUrl;
+    pendingDeepLinkUrl = null;
+    return url;
   });
   // B9：ECDH 派生与好友的对称密钥（X25519 + SHA256），交给渲染层做 AES-GCM
   ipcMain.handle('crypto:shared', (e, peerPubB64url) => {
@@ -566,6 +654,16 @@ app.whenReady().then(() => {
     await shell.openExternal(new URL(String(rawUrl).trim()).toString());
     return { ok: true };
   });
+  // 快速锁屏全局快捷键 Ctrl+Shift+L（macOS 同样可用 Control+Shift+L）
+  try {
+    if (globalShortcut && typeof globalShortcut.register === 'function') {
+      globalShortcut.register('CommandOrControl+Shift+L', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          try { mainWindow.webContents.send('cfw:lock-screen'); } catch (_) {}
+        }
+      });
+    }
+  } catch (e) { console.warn('[main] globalShortcut register failed:', e && e.message || e); }
   startKeepAliveBlocker();
   try {
     if (powerMonitor && typeof powerMonitor.on === 'function') {
@@ -581,6 +679,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  try { if (globalShortcut && typeof globalShortcut.unregisterAll === 'function') globalShortcut.unregisterAll(); } catch (_) {}
   stopKeepAliveBlocker();
   if (tray) {
     tray.destroy();

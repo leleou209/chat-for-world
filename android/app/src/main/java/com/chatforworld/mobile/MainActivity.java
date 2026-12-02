@@ -100,6 +100,8 @@ public final class MainActivity extends Activity {
     private static final String APP_PREFS = "cfw-native-prefs";
     private static final String PREF_KEEPALIVE_ENABLED = "keepalive_enabled";
     private static final String PREF_BOOT_AUTOSTART = "boot_autostart_enabled";
+    private static final String PREF_PRIVACY_SCREEN = "privacy_screen";
+    private static final int MAX_DEEP_LINK_LENGTH = 8192;
     private static final String CHANNEL_MSG_LEGACY = "cfw_msg_v1";
     private static final String CHANNEL_CALL_LEGACY = "cfw_call_v1";
     private static final String CHANNEL_MSG = "cfw_msg_v2";
@@ -125,6 +127,7 @@ public final class MainActivity extends Activity {
     private volatile Boolean lastReportedOnline = null;
     private volatile String lastReportedTransport = null;
     private volatile String pendingOpenChatId = null;
+    private volatile String pendingDeepLinkUrl = null;
     private PowerManager.WakeLock rxWakeLock;
 
     public static boolean isCurrentlyInForeground() {
@@ -155,6 +158,8 @@ public final class MainActivity extends Activity {
         getWindow().setFlags(
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        applyPrivacyScreenFlag(getSharedPreferences(APP_PREFS, MODE_PRIVATE)
+                .getBoolean(PREF_PRIVACY_SCREEN, false));
 
         webView = new WebView(this);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -189,6 +194,13 @@ public final class MainActivity extends Activity {
         registerNetworkCallback();
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                // 冷启动：页面 JS 就绪后再派发一次缓存的 cfw:// Deep Link（consumePendingDeepLink 仍是兜底）
+                if (pendingDeepLinkUrl != null) dispatchPendingDeepLink();
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request == null ? null : request.getUrl();
@@ -738,6 +750,37 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String consumePendingDeepLink() {
+            String url = activity.pendingDeepLinkUrl;
+            activity.pendingDeepLinkUrl = null;
+            return url == null ? "" : url;
+        }
+
+        @JavascriptInterface
+        public boolean setPrivacyScreen(boolean enabled) {
+            context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_PRIVACY_SCREEN, enabled).apply();
+            activity.runOnUiThread(() -> activity.applyPrivacyScreenFlag(enabled));
+            return enabled;
+        }
+
+        @JavascriptInterface
+        public boolean isPrivacyScreenEnabled() {
+            return context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(PREF_PRIVACY_SCREEN, false);
+        }
+
+        @JavascriptInterface
+        public boolean setKeepAliveMode(String mode) {
+            return KeepAliveService.setKeepAliveMode(context, mode);
+        }
+
+        @JavascriptInterface
+        public String getKeepAliveMode() {
+            return KeepAliveService.getKeepAliveMode(context);
+        }
+
+        @JavascriptInterface
         public boolean setKeepAliveEnabled(boolean enabled) {
             context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .edit().putBoolean(PREF_KEEPALIVE_ENABLED, enabled).apply();
@@ -776,10 +819,15 @@ public final class MainActivity extends Activity {
             boolean bootAutoPref = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .getBoolean(PREF_BOOT_AUTOSTART, false);
             String mfg = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.replace("\"", "").replace("\\", "");
+            boolean privacyScreen = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(PREF_PRIVACY_SCREEN, false);
+            String keepAliveMode = KeepAliveService.getKeepAliveMode(context);
             return "{\"notifGranted\":" + notifGranted
                     + ",\"batteryIgnored\":" + batteryIgnored
                     + ",\"keepAliveEnabled\":" + keepAlivePref
                     + ",\"keepAliveRunning\":" + KeepAliveService.isRunning()
+                    + ",\"keepAliveMode\":\"" + keepAliveMode + "\""
+                    + ",\"privacyScreen\":" + privacyScreen
                     + ",\"bootAutoStart\":" + bootAutoPref
                     + ",\"sdkInt\":" + Build.VERSION.SDK_INT
                     + ",\"manufacturer\":\"" + mfg + "\"}";
@@ -1588,8 +1636,48 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void applyPrivacyScreenFlag(boolean enabled) {
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static boolean isCfwDeepLink(String raw) {
+        return raw != null
+                && raw.length() <= MAX_DEEP_LINK_LENGTH
+                && raw.regionMatches(true, 0, "cfw://", 0, 6);
+    }
+
+    private void dispatchPendingDeepLink() {
+        final String url = pendingDeepLinkUrl;
+        if (url == null || url.isEmpty() || webView == null || isFinishing() || isDestroyed()) return;
+        // JSONObject.quote 保证 URL 作为 JSON/JS 字符串字面量安全转义，杜绝脚本注入
+        final String script = "window.dispatchEvent(new CustomEvent('cfw-deep-link',{detail:{url:"
+                + JSONObject.quote(url) + "}}))";
+        webView.postDelayed(() -> {
+            WebView activeWv = this.webView;
+            if (activeWv != null && !isFinishing() && !isDestroyed()
+                    && url.equals(pendingDeepLinkUrl)) {
+                try {
+                    activeWv.evaluateJavascript(script, null);
+                } catch (Exception ignored) {}
+            }
+        }, 150);
+    }
+
     private void handleLaunchIntent(Intent intent, boolean dispatchToWeb) {
         if (intent == null) return;
+        String deepLink = intent.getDataString();
+        if (isCfwDeepLink(deepLink)) {
+            pendingDeepLinkUrl = deepLink;
+            if (dispatchToWeb) dispatchPendingDeepLink();
+        }
         String chatId = intent.getStringExtra(EXTRA_OPEN_CHAT_ID);
         if (chatId == null || chatId.trim().isEmpty()) return;
         final String clean = chatId.trim();

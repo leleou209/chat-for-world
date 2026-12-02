@@ -1135,7 +1135,49 @@ body[data-theme="graphite"] .cfw-pill-tag.removed {
   font-size: 15px;
   outline: none;
 }
-.cfw-composer-pill input::placeholder { color: var(--tg-muted); }
+.cfw-composer-pill input::placeholder,
+.cfw-composer-pill textarea::placeholder { color: var(--tg-muted); }
+
+/* 自适应多行输入（1–5 行，最高 112px） */
+.cfw-composer-pill textarea {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  max-height: 112px;
+  padding: 8px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 20px;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+}
+
+/* TOFU 新旧指纹对比展开区 */
+.cfw-pubalert { flex-wrap: wrap; }
+.cfw-pubalert .cfw-inline-strip-text { flex: 1 1 100%; }
+.cfw-pubalert-compare { flex: 1 1 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.cfw-pubalert-col { min-width: 0; padding: 8px; border-radius: 10px; background: rgba(220, 38, 38, 0.08); border: 0.5px solid rgba(220, 38, 38, 0.25); }
+.cfw-pubalert-label { font-size: 11px; opacity: .8; margin-bottom: 4px; }
+.cfw-pubalert-fp { display: block; font-size: 11.5px; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cfw-pubalert-fp.new { color: #b91c1c; font-weight: 600; }
+.cfw-pubalert-hint { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11.5px; line-height: 1.5; opacity: .85; }
+
+/* 跨工作区未读红点（仅汇总非当前工作区） */
+.cfw-acct-btn .cfw-avatar { position: relative; }
+.cfw-acct-unread { position: absolute; top: -4px; right: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #ef4444; color: #fff; font-size: 10px; line-height: 17px; text-align: center; font-weight: 700; box-shadow: 0 0 0 2px var(--tg-surface, #fff); }
+
+/* 相机实时扫码预览 */
+.cfw-qr-cam-preview { position: relative; margin-bottom: 12px; border-radius: 14px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
+.cfw-qr-cam-preview video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cfw-qr-cam-close { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .55); color: #fff; display: flex; align-items: center; justify-content: center; }
+.cfw-qr-cam-hint { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; color: #fff; font-size: 11.5px; text-shadow: 0 1px 4px rgba(0, 0, 0, .6); }
+
+.cfw-list-row.danger-row .cfw-row-title { color: var(--tg-danger); }
 
 .cfw-send-orb {
   width: 42px;

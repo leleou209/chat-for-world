@@ -42,6 +42,26 @@ contextBridge.exposeInMainWorld('cfw', {
     maximize: () => ipcRenderer.send('window:toggle-maximize'),
     close: () => ipcRenderer.send('window:close')
   },
+  desktop: {
+    // OS 级 cfw:// 深链：主进程就绪后推送；渲染层也可主动拉取一次冷启动暂存
+    onDeepLink: (cb) => {
+      if (typeof cb !== 'function') return () => {};
+      const handler = (_event, url) => { try { cb(String(url || '')); } catch (_) {} };
+      ipcRenderer.on('cfw:deep-link', handler);
+      return () => ipcRenderer.removeListener('cfw:deep-link', handler);
+    },
+    consumePendingDeepLink: () => ipcRenderer.invoke('cfw:consume-pending-deep-link'),
+    // 物理隐私保护（防截屏/录屏）与未读角标
+    setContentProtection: (enabled) => ipcRenderer.send('cfw:set-content-protection', !!enabled),
+    setUnreadBadge: (count) => ipcRenderer.send('cfw:set-unread-badge', Number(count) || 0),
+    // 主进程全局快捷键触发的快速锁屏
+    onLockScreen: (cb) => {
+      if (typeof cb !== 'function') return () => {};
+      const handler = () => { try { cb(); } catch (_) {} };
+      ipcRenderer.on('cfw:lock-screen', handler);
+      return () => ipcRenderer.removeListener('cfw:lock-screen', handler);
+    }
+  },
   updater: {
     getVersion: () => ipcRenderer.invoke('updater:get-version'),
     fetchJson: (url) => ipcRenderer.invoke('updater:fetch-json', url),

@@ -5,6 +5,7 @@
         <img v-if="customAvatar" :src="customAvatar" alt="自定义头像" />
         <img v-else-if="isLocal || !isAuth" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
         <span v-else>{{ accountInitial }}</span>
+        <span v-if="otherWorkspaceUnread > 0" class="cfw-acct-unread">{{ otherWorkspaceUnread > 99 ? '99+' : otherWorkspaceUnread }}</span>
       </span>
       <span class="cfw-head-meta">
         <strong id="accountName">{{ accountTitle }}</strong>
@@ -45,6 +46,19 @@ defineProps({
 const customAvatar = computed(() => {
   void uiStore.tick;
   return eng()?.getMobileWorkspaceAvatar?.() || '';
+});
+// 跨工作区未读红点：只汇总“非当前工作区”的未读，避免与当前会话页重复计数。
+const otherWorkspaceUnread = computed(() => {
+  void uiStore.tick;
+  const st = eng()?.state;
+  if (!st) return 0;
+  const wss = st.workspaces || {};
+  let sum = 0;
+  Object.entries(wss).forEach(([id, w]) => {
+    if (id === st.activeWsId) return;
+    Object.values((w && w.sessions) || {}).forEach(session => { sum += Number(session && session.unread) || 0; });
+  });
+  return sum;
 });
 
 function openDrawer() { eng()?.openAccountDrawer(); }

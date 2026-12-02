@@ -220,6 +220,14 @@
                   </div>
                   <ChevronRight :size="16" style="color:var(--tg-muted)" />
                 </button>
+                <button class="cfw-list-row" type="button" data-action="open-blocked-peers" @click="openBlockedPeers">
+                  <Ban :size="18" style="color:var(--tg-danger);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14.5px">{{ tr('黑名单管理（查看与解除拉黑）', 'Blocked List (view & unblock)') }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ tr('纯本机生效，按指纹/昵称拦截消息、好友请求与来电', 'Local-only; drop messages, friend requests and calls by fingerprint/nickname') }}</div>
+                  </div>
+                  <ChevronRight :size="16" style="color:var(--tg-muted)" />
+                </button>
               </div>
             </section>
 
@@ -315,6 +323,35 @@
                       data-action="toggle-boot-autostart"
                       @click="toggleBootAutoStart"
                     ></button>
+                  </div>
+
+                  <div v-if="supportsPrivacyScreen" class="cfw-setting-row">
+                    <Shield :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                    <div class="cfw-row-main">
+                      <div class="cfw-row-title" style="font-size:14px">{{ tr('防截屏与多任务隐私屏（FLAG_SECURE）', 'Privacy Screen (FLAG_SECURE)') }}</div>
+                      <div class="cfw-row-sub" style="font-size:12px">{{ tr('开启后最近任务预览与截屏仅显示空白，敏感聊天不被偷窥。', 'Blur/hide recents preview and block screenshots for sensitive chats.') }}</div>
+                    </div>
+                    <button
+                      class="cfw-switch"
+                      :class="{ on: privacyScreenOn }"
+                      type="button"
+                      role="switch"
+                      :aria-checked="privacyScreenOn"
+                      data-action="toggle-privacy-screen"
+                      @click="togglePrivacyScreen"
+                    ></button>
+                  </div>
+
+                  <div v-if="supportsKeepAliveMode" class="cfw-setting-row">
+                    <Radio :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                    <div class="cfw-row-main">
+                      <div class="cfw-row-title" style="font-size:14px">{{ tr('后台保活模式', 'Keepalive Mode') }}</div>
+                      <div class="cfw-row-sub" style="font-size:12px">{{ tr('省电推荐：允许系统适度休眠；高实时：更积极保活，耗电略增。', 'Balanced lets the system sleep more; High-realtime stays online at slightly higher battery cost.') }}</div>
+                    </div>
+                    <div class="cfw-segmented" style="flex:none;min-width:132px">
+                      <button class="cfw-seg-btn" :class="{ active: keepAliveMode === 'balanced' }" type="button" @click="setKaMode('balanced')">{{ tr('省电推荐', 'Balanced') }}</button>
+                      <button class="cfw-seg-btn" :class="{ active: keepAliveMode === 'high' }" type="button" @click="setKaMode('high')">{{ tr('高实时', 'High') }}</button>
+                    </div>
                   </div>
                 </template>
 
@@ -1968,6 +2005,29 @@
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
+            <button class="cfw-list-row" type="button" data-action="toggle-chat-mute" :data-chat-id="activeChatFriend.id" @click="toggleChatMute(activeChatFriend.id)">
+              <BellOff :size="17" style="color:var(--tg-accent-ink);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">{{ tr('静音此会话（免打扰）', 'Mute This Chat') }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">
+                  {{ activeChatFriend.muted ? tr('已静音 · 新消息不再提醒，未读仍累计', 'Muted · alerts off, unread still counted') : tr('开启后该会话新消息不再弹出提醒', 'Silence alerts for new messages in this chat') }}
+                </div>
+              </div>
+              <span class="cfw-switch" :class="{ on: !!activeChatFriend.muted }"></span>
+            </button>
+            <button
+              v-if="!activeChatFriend.group && activeChatFriend.real"
+              class="cfw-list-row danger-row"
+              type="button"
+              :data-fp="activeChatFriend.fp"
+              @click="toggleBlockActiveContact"
+            >
+              <Ban :size="17" style="color:var(--tg-danger);flex:none" />
+              <div class="cfw-row-main">
+                <div class="cfw-row-title" style="font-size:14.5px">{{ isContactBlocked(activeChatFriend) ? tr('解除拉黑此联系人', 'Unblock This Contact') : tr('拉黑此联系人', 'Block This Contact') }}</div>
+                <div class="cfw-row-sub" style="font-size:12px">{{ tr('纯本机生效，绝不上传云端；拉黑后其消息、好友请求与来电都会被静默丢弃。', 'Local-only, never uploaded. Messages, friend requests and calls from this contact are silently dropped.') }}</div>
+              </div>
+            </button>
           </div>
 
           <!-- 定时自动销毁新消息（阅后即焚）专属设置区 -->
@@ -2299,6 +2359,25 @@
           </div>
         </template>
 
+        <!-- 12b. 本机黑名单管理（纯本地，绝不上云） -->
+        <template v-else-if="modal.type === 'blocked-peers'">
+          <div class="cfw-sheet-head">
+            <h3>{{ tr('黑名单管理', 'Blocked List') }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="close"><X :size="18" /></button>
+          </div>
+          <p style="margin:0 0 12px;font-size:12.5px;color:var(--tg-muted)">{{ tr('拉黑只保存在本机，不会同步到任何云端工作区；对应联系人发来的消息、好友请求与来电都会被静默丢弃。', 'Blocking is stored only on this device and never synced to any cloud workspace; messages, friend requests and calls from the contact are silently dropped.') }}</p>
+          <div v-if="blockedPeers.length" class="cfw-info-list" style="margin-bottom:12px">
+            <div v-for="(b, i) in blockedPeers" :key="b.fp || b.cloudNick || i" class="cfw-info-row">
+              <span style="color:var(--tg-ink);text-align:left;min-width:0">
+                <b class="cfw-ellipsis">{{ b.cloudNick || b.name || tr('未知联系人', 'Unknown contact') }}</b>
+                <br /><small style="color:var(--tg-muted);word-break:break-all">{{ b.fp || '—' }}</small>
+              </span>
+              <button class="cfw-btn sm" type="button" @click="unblockPeer(b)">{{ tr('解除拉黑', 'Unblock') }}</button>
+            </div>
+          </div>
+          <div v-else style="text-align:center;padding:18px;color:var(--tg-muted);font-size:13px">{{ tr('黑名单为空', 'Blocked list is empty') }}</div>
+        </template>
+
         <!-- 13. 设备管理（2+2） -->
         <template v-else-if="modal.type === 'devices'">
           <div class="cfw-sheet-head">
@@ -2413,10 +2492,19 @@
             ></textarea>
           </div>
 
-          <div style="display:flex;gap:8px;margin-bottom:12px">
-            <button class="cfw-btn" style="flex:1" type="button" data-action="pick-qr-photo" :disabled="qrScanBusy" @click="openQrPhotoPicker">
+          <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+            <button class="cfw-btn primary" style="width:100%" type="button" data-action="start-qr-camera" :disabled="qrScanBusy" @click="startQrCamera">
+              <Camera :size="15" /> {{ uiLang === 'en' ? 'Open Camera to Scan' : '打开摄像头实时扫码' }}
+            </button>
+            <button class="cfw-btn" style="width:100%" type="button" data-action="pick-qr-photo" :disabled="qrScanBusy" @click="openQrPhotoPicker">
               <ImagePlus :size="15" /> {{ qrScanBusy ? (uiLang === 'en' ? 'Scanning…' : '识别中…') : i18nT('qr.scanPhoto') }}
             </button>
+          </div>
+
+          <div v-if="qrCamActive" class="cfw-qr-cam-preview">
+            <video ref="qrCamVideoRef" autoplay playsinline muted></video>
+            <button class="cfw-qr-cam-close" type="button" :aria-label="i18nT('common.close')" @click="stopQrCamera"><X :size="16" /></button>
+            <div class="cfw-qr-cam-hint">{{ uiLang === 'en' ? 'Align a cfw:// QR code in the frame' : '将 cfw:// 二维码对准取景框' }}</div>
           </div>
 
           <div v-if="qrScanMessage" class="cfw-gate-notice warn" style="margin-bottom:10px">
@@ -2508,9 +2596,9 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
-  Activity, AlertTriangle, BatteryCharging, Bell, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, Flame, Folder, FolderInput,
+  Activity, AlertTriangle, BatteryCharging, Ban, Bell, BellOff, Camera, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, Flame, Folder, FolderInput,
   FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, Info, KeyRound, MessageCircle,
   Moon, Pencil, Pin, Plus, Puzzle, QrCode, Radio, RefreshCw, Reply, ScanLine, Search, Send, Server, Settings, Share2, Shield, ShieldCheck,
   Smartphone, Sparkles, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
@@ -2886,12 +2974,23 @@ const qrImportInput = ref('');
 const qrScanInputRef = ref(null);
 const qrScanBusy = ref(false);
 const qrScanMessage = ref('');
+const qrCamVideoRef = ref(null);
+const qrCamStream = ref(null);
+const qrCamActive = ref(false);
+let qrCamRafId = null;
+const privacyScreenOn = ref(!!(typeof eng()?.getMobilePrivacyScreenPref === 'function' && eng().getMobilePrivacyScreenPref()));
+const keepAliveMode = ref(eng()?.getMobileKeepAliveMode?.() || 'balanced');
 const friendVcDraft = ref('');
 const prefillFriendBusy = ref(false);
 const msgEditingMode = ref(false);
 const msgEditDraft = ref('');
 const msgEditInputEl = ref(null);
 const onboardStep = ref(1);
+
+const nativeBridge = computed(() => window.CfwNative || window.CFWNative || null);
+const supportsPrivacyScreen = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setPrivacyScreen === 'function'));
+const supportsKeepAliveMode = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setKeepAliveMode === 'function'));
+const blockedPeers = computed(() => { void uiStore.tick; return eng()?.getMobileBlockedPeers?.() || []; });
 
 const batchSelectedCount = computed(() => {
   void uiStore.tick;
@@ -4052,6 +4151,86 @@ async function applyPrefilledFriendInvite() {
 function peekChatContact(id) { openUiModal('contact-profile', { contactId: id, returnTo: 'chat-info' }); }
 function backToChatInfo() { eng()?.openMobileChatInfoSheet(); }
 function togglePin(id) { close(); eng()?.toggleMobilePin(id); }
+function toggleChatMute(id) { close(); eng()?.toggleMobileMute?.(id); }
+function isContactBlocked(f) { void uiStore.tick; return !!eng()?.isMobileBlockedContact?.(f); }
+function toggleBlockActiveContact() {
+  const f = activeChatFriend.value;
+  if (!f) return;
+  if (isContactBlocked(f)) eng()?.unblockMobilePeer?.(f.fp || f.cloudNick || f.name);
+  else eng()?.blockMobilePeer?.(f);
+  bumpUI();
+}
+function openBlockedPeers() { openUiModal('blocked-peers'); }
+function unblockPeer(b) { eng()?.unblockMobilePeer?.(b.fp || b.cloudNick || b.name); bumpUI(); }
+function togglePrivacyScreen() {
+  privacyScreenOn.value = !privacyScreenOn.value;
+  eng()?.setMobilePrivacyScreen?.(privacyScreenOn.value);
+}
+function setKaMode(mode) {
+  keepAliveMode.value = mode === 'high' ? 'high' : 'balanced';
+  eng()?.setMobileKeepAliveMode?.(keepAliveMode.value);
+}
+async function startQrCamera() {
+  if (qrCamActive.value) { stopQrCamera(); return; }
+  qrScanMessage.value = '';
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+    qrScanMessage.value = tr('当前环境不支持摄像头访问，请改用相册选图', 'Camera access is unsupported here; pick an image instead');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    qrCamStream.value = stream;
+    qrCamActive.value = true;
+    await nextTick();
+    const video = qrCamVideoRef.value;
+    if (video) { video.srcObject = stream; try { await video.play(); } catch {} }
+    let detector = null;
+    try {
+      if (typeof window !== 'undefined' && 'BarcodeDetector' in window) detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+    } catch { detector = null; }
+    if (detector) {
+      const tick = async () => {
+        if (!qrCamActive.value) return;
+        try {
+          const codes = await detector.detect(video);
+          const hit = (codes || []).map(c => c && c.rawValue).find(v => typeof v === 'string' && v.trim());
+          if (hit) {
+            const val = hit.trim();
+            stopQrCamera();
+            if (/^cfw:\/\//i.test(val) || val.includes('#cfw=')) {
+              qrImportInput.value = val;
+              qrScanMessage.value = '';
+              nextTick(() => applyQrImportNow());
+            } else {
+              qrScanMessage.value = tr('识别到的不是 cfw:// 邀请码，请重试', 'That QR code is not a cfw:// invite link');
+            }
+            return;
+          }
+        } catch {}
+        qrCamRafId = requestAnimationFrame(() => tick());
+      };
+      qrCamRafId = requestAnimationFrame(() => tick());
+    } else {
+      qrScanMessage.value = tr('当前环境不支持 BarcodeDetector，已保留相册选图入口', 'BarcodeDetector is unavailable; the photo picker remains available');
+      stopQrCamera();
+    }
+  } catch {
+    qrScanMessage.value = tr('无法打开摄像头（权限被拒或设备不可用）', 'Cannot open camera (permission denied or unavailable)');
+    stopQrCamera();
+  }
+}
+function stopQrCamera() {
+  qrCamActive.value = false;
+  if (qrCamRafId) { cancelAnimationFrame(qrCamRafId); qrCamRafId = null; }
+  if (qrCamStream.value) {
+    try { qrCamStream.value.getTracks().forEach(track => { try { track.stop(); } catch {} }); } catch {}
+    qrCamStream.value = null;
+  }
+  const v = qrCamVideoRef.value;
+  if (v) v.srcObject = null;
+}
+watch(() => modal.value, (m) => { if (!m) stopQrCamera(); });
+onBeforeUnmount(() => stopQrCamera());
 function clearMsgs(id) { eng()?.clearChatSession(id); }
 function assignFolder(fileKey, folderId) { eng()?.assignFileFolder(fileKey, folderId); }
 function createAndMove(fileKey) { eng()?.createFolderAndMove(fileKey); }

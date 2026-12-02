@@ -17,10 +17,13 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
+import java.util.Locale;
+
 /**
  * 轻量前台保活服务：
  * 1. 提升进程优先级，避免退到后台或息屏后被 Android Cached Apps Freezer 瞬间冻结。
- * 2. 通过原生主线程 Handler 每 22 秒触发一次 MainActivity.onKeepAliveTick()：
+ * 2. 通过原生主线程 Handler 周期触发一次 MainActivity.onKeepAliveTick()：
+ *    balanced（默认省电）息屏退避至 60s / aggressive（高实时）保持 22s；
  *    优先直接驱动原生 Java TLS/WebSocket 通道发送心跳（即使息屏或 WebView 挂起也持续保活），
  *    随后辅助唤醒 WebView 进行上层状态检查，绕过 Chromium 后台定时器节流。
  * 3. 用户从最近任务主动划掉应用时在 onTaskRemoved 中体面退出，不流氓驻留。
@@ -33,11 +36,19 @@ public final class KeepAliveService extends Service {
     private static final String ACTION_STOP = "com.chatforworld.mobile.action.KEEPALIVE_STOP";
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_SUBTITLE = "subtitle";
-    private static final long TICK_INTERVAL_MS = 22_000L;
-    private static final long BG_ALARM_INTERVAL_MS = 30_000L;
+    /** 与 MainActivity.APP_PREFS 指向同一个 SharedPreferences 文件。 */
+    public static final String PREFS_NAME = "cfw-native-prefs";
+    public static final String PREF_KEEP_ALIVE_MODE = "keep_alive_mode";
+    public static final String MODE_BALANCED = "balanced";
+    public static final String MODE_AGGRESSIVE = "aggressive";
+    private static final long TICK_INTERVAL_MS = 22_000L;              // aggressive: 22s compact heartbeat
+    private static final long BALANCED_SCREEN_OFF_INTERVAL_MS = 60_000L; // balanced: 60s when screen is off
+    private static final long BG_ALARM_INTERVAL_MS = 30_000L;          // aggressive: 30s exact fallback
+    private static final long BALANCED_BG_ALARM_INTERVAL_MS = 300_000L; // balanced: 5min inexact fallback
     private static final int ALARM_REQ_CODE = 1099;
 
     private static volatile boolean running = false;
+    private static volatile KeepAliveService runningInstance = null;
     private static volatile String pendingTitle = null;
     private static volatile String pendingSubtitle = null;
     private Handler handler;
@@ -58,13 +69,61 @@ public final class KeepAliveService extends Service {
                 Log.w("CfwKeepAlive", "heartbeat tick failed: " + error.getMessage());
             }
             if (running && handler != null) {
-                handler.postDelayed(this, TICK_INTERVAL_MS);
+                handler.postDelayed(this, heartbeatIntervalMs());
             }
         }
     };
 
     public static boolean isRunning() {
         return running;
+    }
+
+    public static String normalizeKeepAliveMode(String mode) {
+        return MODE_AGGRESSIVE.equalsIgnoreCase(String.valueOf(mode == null ? "" : mode).trim())
+                ? MODE_AGGRESSIVE
+                : MODE_BALANCED;
+    }
+
+    public static String getKeepAliveMode(Context context) {
+        if (context == null) return MODE_BALANCED;
+        String mode = context.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(PREF_KEEP_ALIVE_MODE, MODE_BALANCED);
+        return normalizeKeepAliveMode(mode);
+    }
+
+    /**
+     * 持久化保活档位并即时刷新运行中的调度参数。
+     * balanced = 默认省电档；aggressive = 高实时档。
+     */
+    public static boolean setKeepAliveMode(Context context, String mode) {
+        if (context == null) return false;
+        String raw = String.valueOf(mode == null ? "" : mode).trim().toLowerCase(Locale.US);
+        if (!MODE_BALANCED.equals(raw) && !MODE_AGGRESSIVE.equals(raw)) return false;
+        Context app = context.getApplicationContext();
+        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(PREF_KEEP_ALIVE_MODE, raw).apply();
+        KeepAliveService instance = runningInstance;
+        if (instance != null) instance.rescheduleHeartbeat();
+        if (running && !MainActivity.isCurrentlyInForeground()) {
+            scheduleBackgroundAlarm(app);
+        }
+        return true;
+    }
+
+    private long heartbeatIntervalMs() {
+        if (MODE_AGGRESSIVE.equals(getKeepAliveMode(this))) return TICK_INTERVAL_MS;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return BALANCED_SCREEN_OFF_INTERVAL_MS;
+        } catch (Exception ignored) {}
+        return TICK_INTERVAL_MS;
+    }
+
+    private void rescheduleHeartbeat() {
+        if (!running || handler == null) return;
+        handler.removeCallbacks(heartbeatTask);
+        handler.postDelayed(heartbeatTask, heartbeatIntervalMs());
     }
 
     public static void start(Context context, String title, String subtitle) {
@@ -124,15 +183,27 @@ public final class KeepAliveService extends Service {
             AlarmManager am = (AlarmManager) context.getApplicationContext().getSystemService(Context.ALARM_SERVICE);
             if (am == null) return;
             PendingIntent pi = buildAlarmPendingIntent(context, true);
-            long triggerAt = SystemClock.elapsedRealtime() + BG_ALARM_INTERVAL_MS;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (am.canScheduleExactAlarms()) {
+            boolean aggressive = MODE_AGGRESSIVE.equals(getKeepAliveMode(context));
+            long triggerAt = SystemClock.elapsedRealtime()
+                    + (aggressive ? BG_ALARM_INTERVAL_MS : BALANCED_BG_ALARM_INTERVAL_MS);
+            if (aggressive) {
+                // 高实时档：保留原有 30s 精确兜底（含 S+ 精确闹钟权限回退）
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (am.canScheduleExactAlarms()) {
+                        am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                    } else {
+                        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
                 } else {
-                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
                 }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                return;
+            }
+            // 默认省电档：5 分钟非精确 setIdle 兜底，显著降低 Doze 唤醒与耗电焦虑
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
             } else {
                 am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
             }
@@ -156,6 +227,7 @@ public final class KeepAliveService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        runningInstance = this;
         handler = new Handler(Looper.getMainLooper());
         ensureChannel();
     }
@@ -183,7 +255,7 @@ public final class KeepAliveService extends Service {
             startForegroundCompat(notif);
             if (handler != null) {
                 handler.removeCallbacks(heartbeatTask);
-                handler.postDelayed(heartbeatTask, TICK_INTERVAL_MS);
+                handler.postDelayed(heartbeatTask, heartbeatIntervalMs());
             }
             if (!MainActivity.isCurrentlyInForeground()) {
                 scheduleBackgroundAlarm(this);
@@ -196,7 +268,7 @@ public final class KeepAliveService extends Service {
             if (ACTION_START.equals(action)) {
                 if (handler != null) {
                     handler.removeCallbacks(heartbeatTask);
-                    handler.postDelayed(heartbeatTask, TICK_INTERVAL_MS);
+                    handler.postDelayed(heartbeatTask, heartbeatIntervalMs());
                 }
                 if (!MainActivity.isCurrentlyInForeground()) {
                     scheduleBackgroundAlarm(this);
@@ -297,6 +369,7 @@ public final class KeepAliveService extends Service {
 
     private void stopSelfClean() {
         running = false;
+        if (runningInstance == this) runningInstance = null;
         if (handler != null) handler.removeCallbacks(heartbeatTask);
         cancelBackgroundAlarm(this);
         releaseWakeLock();
@@ -320,6 +393,7 @@ public final class KeepAliveService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (runningInstance == this) runningInstance = null;
         if (handler != null) handler.removeCallbacks(heartbeatTask);
         releaseWakeLock();
         super.onDestroy();
