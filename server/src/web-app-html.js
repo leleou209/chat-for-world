@@ -1,5 +1,6 @@
 // chat for world · 无痕临时云 App (Web) 纯 JS 字符串模块
-// 严禁任何 Node.js 内置模块导入，严禁持久化存储或浏览器 Cookie API；仅使用 RAM 与 sessionStorage 关窗即毁。
+// 严禁任何 Node.js 内置模块导入，严禁持久化存储或浏览器 Cookie API；私钥/令牌等秘密仅留 RAM，
+// sessionStorage 只允许保存非敏感 UI 偏好（关窗即毁）。
 
 export const WEB_APP_HTML = `<!doctype html>
 <html lang="zh-CN">
@@ -778,9 +779,18 @@ export const WEB_APP_HTML = `<!doctype html>
   let burnTickTimer = null;
   let wsConnected = false;
 
+  // 隐私硬化：sessionStorage 仅保留非敏感 UI 偏好。
+  // privateJwk / sessionToken / 好友与消息缓存一律只存内存（刷新即失），杜绝 XSS/取证读取会话秘密。
+  const EPHEMERAL_UI_KEYS = ['lang', 'apiBase', 'activeChatId', 'burnSec'];
+  function persistablePrefs() {
+    const prefs = {};
+    for (const key of EPHEMERAL_UI_KEYS) prefs[key] = state[key];
+    return prefs;
+  }
+
   function saveEphemeral() {
     try {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(state));
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(persistablePrefs()));
     } catch { /* RAM-only fallback */ }
   }
 
@@ -790,10 +800,13 @@ export const WEB_APP_HTML = `<!doctype html>
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        state = Object.assign(freshState(), parsed);
-        if (!Array.isArray(state.friends)) state.friends = [];
-        if (!Array.isArray(state.pendingReqs)) state.pendingReqs = [];
-        if (!state.messages || typeof state.messages !== 'object') state.messages = {};
+        // 白名单回填：历史版本残留的 identity / sessionToken 等敏感字段一律丢弃
+        for (const key of EPHEMERAL_UI_KEYS) {
+          if (parsed[key] !== undefined) state[key] = parsed[key];
+        }
+        state.identity = null;
+        state.sessionToken = null;
+        state.sessionExpiresAt = 0;
         return true;
       }
     } catch { /* ignore */ }

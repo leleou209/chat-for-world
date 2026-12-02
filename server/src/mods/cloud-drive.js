@@ -7,6 +7,30 @@ function randomHex(byteLen = 6) {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// 'default' 是私聊/个人云盘的保留房间：服务端没有房间成员表，无法校验群成员身份，
+// 因此只对这类保留房间做严格的上传者校验，避免私有文件被任意登录用户下载。
+const PRIVATE_ROOM_ID = 'default';
+
+function normalizeRoomId(raw) {
+  return String(raw == null ? '' : raw).trim().slice(0, 64);
+}
+
+// 最小化投影：未指定房间的「我的文件」列表不暴露 uploaderCode（自己的记录不需要它），
+// 其余字段（fileId/roomId/name/mime/sha256/size/iv/createdAt/expiresAt）客户端下载与展示都需要。
+function publicDriveMeta(meta) {
+  return {
+    fileId: meta.fileId,
+    roomId: meta.roomId,
+    name: meta.name,
+    mime: meta.mime,
+    sha256: meta.sha256,
+    size: meta.size,
+    iv: meta.iv,
+    createdAt: meta.createdAt,
+    expiresAt: meta.expiresAt
+  };
+}
+
 export default {
   contractVersion: 1,
   id: 'cloud-drive',
@@ -31,7 +55,7 @@ export default {
     if (subPath === '/upload' && method === 'POST') {
       let body = null;
       try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid json body' }, 400); }
-      const roomId = String((body && body.roomId) || 'default').trim().slice(0, 64);
+      const roomId = normalizeRoomId(body && body.roomId) || 'default';
       const cipherB64 = String((body && body.cipherB64) || '').trim();
       const name = String((body && body.name) || 'encrypted.bin').trim().slice(0, 128);
       const mime = String((body && body.mime) || 'application/octet-stream').trim().slice(0, 64);
@@ -64,21 +88,47 @@ export default {
     }
 
     if (subPath === '/list' && method === 'GET') {
-      const roomId = String(url.searchParams.get('roomId') || '').trim();
+      const roomId = normalizeRoomId(url.searchParams.get('roomId'));
+      const myCode = String((auth.session && auth.session.code) || '');
       const idx = (await kv.get('cloud-drive-idx')) || { files: {} };
       const now = Date.now();
-      const list = Object.values(idx.files || {})
-        .filter(f => f && f.expiresAt > now && (!roomId || f.roomId === roomId))
-        .sort((a, b) => b.createdAt - a.createdAt);
-      return json({ ok: true, backend: blob.backend, files: list }, 200);
+      const all = Object.values(idx.files || {}).filter(f => f && f.expiresAt > now);
+      let files;
+      if (!roomId) {
+        // 未指定房间：只返回上传者本人的记录并最小化字段，杜绝「一次请求枚举全服所有 room 元数据」。
+        files = all
+          .filter(f => f.uploaderCode && myCode && f.uploaderCode === myCode)
+          .map(publicDriveMeta);
+      } else if (roomId === PRIVATE_ROOM_ID) {
+        // 私聊/个人保留房间：只有上传者本人可见。
+        files = all
+          .filter(f => f.roomId === PRIVATE_ROOM_ID && f.uploaderCode && myCode && f.uploaderCode === myCode)
+          .map(publicDriveMeta);
+      } else {
+        // 群/会话房间：服务端没有房间成员表，按 roomId 限定范围返回（不再允许不带 roomId 的全量枚举）。
+        files = all.filter(f => f.roomId === roomId);
+      }
+      files.sort((a, b) => b.createdAt - a.createdAt);
+      return json({ ok: true, backend: blob.backend, files }, 200);
     }
 
     if (subPath === '/download' && method === 'GET') {
       const fileId = String(url.searchParams.get('fileId') || '').trim();
+      const roomId = normalizeRoomId(url.searchParams.get('roomId'));
       if (!fileId) return json({ ok: false, error: 'fileId required' }, 400);
       const idx = (await kv.get('cloud-drive-idx')) || { files: {} };
       const meta = idx.files && idx.files[fileId];
       if (!meta || meta.expiresAt <= Date.now()) return json({ ok: false, error: 'file not found or expired' }, 404);
+      const myCode = String((auth.session && auth.session.code) || '');
+      const isUploader = Boolean(meta.uploaderCode && myCode && meta.uploaderCode === myCode);
+      // 私聊/个人保留房间的文件只有上传者本人可下载。
+      if (meta.roomId === PRIVATE_ROOM_ID && !isUploader) {
+        return json({ ok: false, error: 'private_room_forbidden' }, 403);
+      }
+      // 调用方声明了房间时必须与文件所属房间一致，防止跨房间取件与 roomId 猜测。
+      if (roomId && roomId !== meta.roomId) {
+        return json({ ok: false, error: 'room_mismatch' }, 403);
+      }
       const blobRes = await blob.get(`cloud-drive/${fileId}`);
       if (!blobRes) return json({ ok: false, error: 'blob payload missing' }, 404);
       return json({ ok: true, file: meta, cipherB64: blobRes.dataB64, backend: blob.backend }, 200);

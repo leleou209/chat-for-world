@@ -22,6 +22,13 @@ const SHARED_FILES = [
   'updater.js'
 ];
 
+// 仅桌面端使用的共享模块：mobile/ 不引用它们（mobile-ui 的 Vue 源直接 import shared/），
+// 因此只校验 desktop 目标，不强行拷贝进 mobile/。
+const DESKTOP_ONLY_FILES = ['ui-schema.js'];
+
+const ALL_FILES = [...SHARED_FILES, ...DESKTOP_ONLY_FILES];
+const MOBILE_SKIPPED = new Set(DESKTOP_ONLY_FILES);
+
 const TARGET_DIRS = [
   path.join('client', 'renderer', 'js'),
   'mobile'
@@ -34,7 +41,7 @@ function readNormalized(filePath) {
 const drifted = [];
 const synced = [];
 
-for (const fileName of SHARED_FILES) {
+for (const fileName of ALL_FILES) {
   const srcPath = path.join(rootDir, 'shared', fileName);
   if (!fs.existsSync(srcPath)) {
     console.error(`[sync-shared-clients] Missing source file: ${path.relative(rootDir, srcPath)}`);
@@ -43,6 +50,7 @@ for (const fileName of SHARED_FILES) {
   const srcContent = readNormalized(srcPath);
 
   for (const relDir of TARGET_DIRS) {
+    if (relDir === 'mobile' && MOBILE_SKIPPED.has(fileName)) continue;
     const destPath = path.join(rootDir, relDir, fileName);
     const relDest = path.relative(rootDir, destPath);
     const exists = fs.existsSync(destPath);
@@ -67,7 +75,8 @@ if (checkOnly) {
     console.error('Run `node scripts/sync-shared-clients.mjs` to update.');
     process.exit(1);
   }
-  console.log(`[sync-shared-clients] OK: all ${SHARED_FILES.length * TARGET_DIRS.length} synced client copies match shared/.`);
+  const expectedPairs = ALL_FILES.length * TARGET_DIRS.length - DESKTOP_ONLY_FILES.length;
+  console.log(`[sync-shared-clients] OK: all ${expectedPairs} synced client copies match shared/.`);
   process.exit(0);
 }
 

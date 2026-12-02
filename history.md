@@ -5,6 +5,19 @@
 > **状态口径（自 B42/G43 起统一）**：历史中的“完成”只说明代码建构或当时的局部验收。产品成熟度必须按 `plan.md` 的四级状态判断：`已写代码`、`局部验证`、`双设备通过`、`可发布`。历史不改写当时事实；如与当前产品状态冲突，以最新活动计划和状态审计为准。
 > **归档提示**：本文件只保留 **2026-11-26 之后**的近期开发经历。更早的建构史（**2026-08-30 – 2026-10-21**，含 B1–B42、建构 1–117 与集群前中期设计细节）已迁至 [docs/olddoc/history-2026-08-30-to-2026-10-21.md](docs/olddoc/history-2026-08-30-to-2026-10-21.md)；归档索引见 [docs/olddoc/README.md](docs/olddoc/README.md)。
 
+### 2026-12-02
+
+- **安全边界收口与全量门禁补齐（Sprint 1：`28/28` 全绿）**（局部验证）
+  - **客户端 E2EE 与隐私加固（`client/renderer/js/{net,app}.js`、`mobile/net.js`、`server/src/web-app-html.js`、`scripts/test-e2ee-hardening.mjs`）**：
+    - 1v1 AES-256-GCM 密文信封补齐明文头与 AAD 绑定（收发指纹、`mid`/`ts` 或 nonce），解密侧强制校验期望发送方、接收方、时间戳窗口与 IV 重放，拒绝恶意服务器反射与重放攻击。
+    - 音视频通话 SDP/ICE 信令改为密文封装（`call-enc`）传输，不再以明文经过 `SignalDO`。
+    - `/app` 无痕临时云端 `privateJwk` 与 `sessionToken` 严格仅留内存，不再写入 `sessionStorage`。
+    - 桌面端云盘文件密钥从明文 `localStorage` 迁移至加密安全存储并清理旧键；在线导入本地备份后强制重置 `NET` 密钥缓存并重连认证。
+  - **服务端权限与构建/CI 门禁补齐（`server/src/mods/cloud-drive.js`、`server/src/worker.js`、`mobile-gateway/_worker.js`、`scripts/{sync-shared-clients,cfw}.mjs`、`docs/rate-limits.md`、`scripts/test-cloud-drive-auth.mjs`）**：
+    - `cloud-drive` `/list` 与 `/download` 增加私有房间上传者校验与全服枚举阻断，最小化公开元数据；`/admin/reset` 与 `/admin/prune` 统一走 `requireExternalAdmin` 常量时间鉴权。
+    - 收窄 `mobile-gateway/_worker.js` 公网代理白名单，移除 `federation`/`cluster` 控制面路径；对齐 `docs/rate-limits.md` 与 `dos.js` 的 WS 顶替语义。
+    - 将 `ui-schema.js` 纳入桌面同步校验、`buildAndroid()` 联动 `buildMobile()`，并将 6 个核心安全套件与 2 个新增回归测试并入 `npm run check`（28/28 PASS）；新增 `AGENTS.md` / `CLAUDE.md` 引导至 `agent.md`。
+
 ### 2026-11-29
 
 - **建构 171 · 入网即激发主动探网（绿色插件自动连网 / 黄色降分插件待大服审批）+ 小服接同伴担保探测 + 跨大网 2 跳公开摘要同步 + 分层 Cron 巡检与老用户高危离线撤离（`v0.1.171`）**（局部验证）

@@ -4949,6 +4949,15 @@ async function importDesktopLocalBackup(){
       friends=localWs.friends;
       sessions=localWs.sessions;
     }
+    // [P1] 导入新身份后强制重置网络层：断开旧连接 → 丢弃旧私钥派生的对称密钥/公钥缓存 → 以新 fp 重新认证连接
+    if(window.NET){
+      try{NET.stop&&NET.stop();}catch{};
+      try{NET.keys={};NET.peerPubs={};NET.cloudPeerPubs={};}catch{};
+      NET.setMe({code:me.code||null,fp:me.fp,pub:me.pub,nick:me.nick,deviceId:me.deviceId});
+      if(me.code){
+        try{NET.init({code:me.code,fp:me.fp,deviceId:me.deviceId});}catch{};
+      }
+    }
     if(pwdEl)pwdEl.value='';if(fileEl)fileEl.value='';
     closeModal('m-backup-import');
     renderWorkspaceRail();renderIdentity();renderServers();renderSessions();renderPageSidebar();persistState();
@@ -5127,6 +5136,8 @@ function seed(){
     }
     if (window.cfw.appstore) {
       const st = await window.cfw.appstore.load();
+      // 云盘密钥：只从 safeStorage 加密的 app-state 恢复（历史明文 localStorage 由 loadCloudDriveKeys 平滑迁移）
+      if (st && st.data && st.data.driveKeys && typeof st.data.driveKeys === 'object') _cloudDriveKeysCache = st.data.driveKeys;
       const sgMigrated = !!(st && st.data && migrateLegacySgPort(st.data));
       const savedMe = st && st.data && st.data.me;
       if (savedMe && (savedMe.fp || savedMe.localNick || savedMe.nick || savedMe.code)) {
@@ -5206,6 +5217,8 @@ function seed(){
         }).map(task => ({...task, paused:task.kind==='attachment'&&task.paused===true})) : [];
         MIDSEQ = st.data.midSeq || 0;
         window.__restored = true;
+        // 启动即完成云盘密钥从明文 localStorage → 加密 app-state 的一次性迁移
+        try { loadCloudDriveKeys(); } catch (e) {}
         enterApp();
         if (sgMigrated) { try { saveNow(); } catch (e) {} }
         hydrateAttachmentMessages().then(()=>{renderSessions();renderFilesPage();}).catch(()=>{});
@@ -5279,7 +5292,8 @@ function saveNow(){ // 立即写盘：全量持久化 workspaces + activeId + �
         payload:task.payload||null,attempts:task.attempts||0,nextAt:task.nextAt||0,
         paused:task.kind==='attachment'&&task.paused===true,createdAt:task.createdAt||Date.now()
       })),
-      midSeq:MIDSEQ
+      midSeq:MIDSEQ,
+      driveKeys:(_cloudDriveKeysCache&&typeof _cloudDriveKeysCache==='object')?_cloudDriveKeysCache:undefined
     };
     window.cfw.appstore.save(slim).catch(()=>{});
   }catch(e){}
@@ -6643,6 +6657,7 @@ const groupRosterPresence={}; // fp -> boolean
 const _cfwGroupWsBound=new WeakSet();
 const CLOUD_DRIVE_KEYS_STORAGE='cfw_cloud_drive_keys_v1';
 let _cloudDriveKeysCache=null;
+let _cloudDriveKeysMigrated=false;
 let _cjGateDebounceTimer=null;
 let _ledgerSyncPillTimer=null;
 let _currentCloudDriveRoomId='';
@@ -8040,17 +8055,45 @@ async function triggerDesktopAiBot(promptText,{mode='group',group=null,sessionId
 }
 
 /* ---------- 8. 加密云盘 Modal (cloud-drive · AES-256-GCM) ---------- */
+function isSafeDriveFileKey(fileId){
+  const s=String(fileId||'');
+  return !!s&&s.length<=256&&!['__proto__','prototype','constructor'].includes(s);
+}
+function sanitizeDriveKeyMap(raw){
+  const out={};
+  if(!raw||typeof raw!=='object')return out;
+  Object.keys(raw).forEach(fileId=>{
+    if(!isSafeDriveFileKey(fileId))return;
+    const info=raw[fileId];
+    if(!info||typeof info!=='object'||typeof info.keyB64!=='string'||!info.keyB64)return;
+    out[String(fileId)]={keyB64:String(info.keyB64),ivB64:String(info.ivB64||''),name:String(info.name||''),mime:String(info.mime||'')};
+  });
+  return out;
+}
 function loadCloudDriveKeys(){
-  if(_cloudDriveKeysCache)return _cloudDriveKeysCache;
-  try{_cloudDriveKeysCache=JSON.parse(localStorage.getItem(CLOUD_DRIVE_KEYS_STORAGE)||'{}')||{};}
-  catch{_cloudDriveKeysCache={};}
+  if(_cloudDriveKeysCache&&_cloudDriveKeysMigrated)return _cloudDriveKeysCache;
+  // 与移动端 vault 策略对齐：密钥只存 safeStorage 加密的 app-state；
+  // 历史版本的明文 localStorage 键在此一次性迁移并立即清除。
+  let legacy=null;
+  try{legacy=localStorage.getItem(CLOUD_DRIVE_KEYS_STORAGE);}catch{}
+  const restored=sanitizeDriveKeyMap(_cloudDriveKeysCache);
+  if(legacy!==null){
+    let legacyMap={};
+    try{legacyMap=sanitizeDriveKeyMap(JSON.parse(legacy));}catch{legacyMap={};}
+    _cloudDriveKeysCache=Object.assign({},legacyMap,restored);
+    try{localStorage.removeItem(CLOUD_DRIVE_KEYS_STORAGE);}catch{}
+    persistState();
+  }else{
+    _cloudDriveKeysCache=restored;
+  }
+  _cloudDriveKeysMigrated=true;
   return _cloudDriveKeysCache;
 }
 function rememberCloudDriveKey(fileId,info){
-  if(!fileId||!info||!info.keyB64)return;
+  if(!isSafeDriveFileKey(fileId)||!info||!info.keyB64)return;
   const map=loadCloudDriveKeys();
   map[String(fileId)]={keyB64:String(info.keyB64),ivB64:String(info.ivB64||''),name:String(info.name||''),mime:String(info.mime||'')};
-  try{localStorage.setItem(CLOUD_DRIVE_KEYS_STORAGE,JSON.stringify(map));}catch{}
+  persistState();
 }
 function getCurrentCloudDriveRoom(){
   const f=current?friend(current):null;

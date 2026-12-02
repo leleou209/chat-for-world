@@ -2498,9 +2498,10 @@ export default {
 
     // 管理面只接受 Cloudflare Secret 里的令牌，绝不把令牌写进客户端或仓库。
     if (path === '/admin/reset' && request.method === 'POST') {
+      // 与全文件其余管理面同一条常量时间校验（requireExternalAdmin），不再本地写第二份比较。
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
       const expected = String(env.ADMIN_RESET_TOKEN || '');
-      const provided = String(request.headers.get('x-admin-token') || '');
-      if (!expected || !provided || provided !== expected) return json({ ok: false, error: 'unauthorized' }, 401);
       if (String(env.CFW_ENV || 'dev') === 'production' && String(request.headers.get('x-admin-confirm') || '') !== 'reset-production') {
         return json({ ok: false, error: 'production reset requires x-admin-confirm: reset-production' }, 403);
       }
@@ -2538,9 +2539,10 @@ export default {
 
     // 仅清理服务端登记、排队信令和临时路由元数据；默认 dry-run，且至少要求六个月以前。
     if (path === '/admin/prune' && request.method === 'POST') {
+      // 同上：常量时间校验只保留 requireExternalAdmin 一份实现。
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
       const expected = String(env.ADMIN_RESET_TOKEN || '');
-      const provided = String(request.headers.get('x-admin-token') || '');
-      if (!expected || !provided || provided !== expected) return json({ ok: false, error: 'unauthorized' }, 401);
       let body;
       try { body = await request.json(); } catch (e) { return json({ ok: false, error: 'invalid json' }, 400); }
       const cutoff = Number(body && body.before);

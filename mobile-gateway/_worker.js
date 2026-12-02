@@ -12,7 +12,9 @@ export default {
   async fetch(request, env) {
     const origin = String(env.CFW_ORIGIN || '').trim().replace(/\/$/, '');
     const incoming = new URL(request.url);
-    const apiPath = /^\/(health|registry|signal|relay|trust|federation|cluster|plugins)(\/|$)/.test(incoming.pathname);
+    // 只代理移动端必需路径：健康自报、注册/信令/中继、群评分墙、功能插件、mux 单连接复用与版本检查。
+    // federation/cluster 是控制面路径，移动端与客户端都不使用，一律不代理（回落到静态资源 404）。
+    const apiPath = /^\/(health|registry|signal|relay|trust|plugins|mux|version)(\/|$)/.test(incoming.pathname);
     if (apiPath && request.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,

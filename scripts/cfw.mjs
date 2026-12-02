@@ -31,7 +31,16 @@ const E2E_SUITES = [
   'test-mux-transport.mjs',
   'test-symmetric-protocol.mjs',
   'test-dev-scaffold-and-ux.mjs',
-  'test-version-and-updater.mjs'
+  'test-version-and-updater.mjs',
+  // 核心安全回归（无外网、纯 Node 22+）：认证/管理面/分片/搜索/换号/云盘越权
+  'test-session-auth.mjs',
+  'test-admin-api.mjs',
+  'test-credential-auth.mjs',
+  'test-user-sharding.mjs',
+  'test-search-verify.mjs',
+  'test-renumber.mjs',
+  'test-cloud-drive-auth.mjs',
+  'test-e2ee-hardening.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);
@@ -956,7 +965,14 @@ function buildMobile() {
   return res.status === 0 ? 0 : (res.status || 1);
 }
 
-function buildAndroid() {
+function buildAndroid(options = {}) {
+  // Android APK 打包的是 mobile/ 的 Vue bundle。单独运行 `npm run build:android` 时，
+  // 若 mobile 从未构建或停留在旧版，就会把旧 bundle 静默打进 APK。这里强制先构建 mobile；
+  // `build:all` 已经先跑过 buildMobile，用 skipMobile 避免重复构建。
+  if (!options.skipMobile) {
+    const mobileCode = buildMobile();
+    if (mobileCode !== 0) return mobileCode;
+  }
   const androidDir = path.join(ROOT, 'android');
   const gradlewName = IS_WIN ? 'gradlew.bat' : './gradlew';
   const gradlewFile = path.join(androidDir, IS_WIN ? 'gradlew.bat' : 'gradlew');
@@ -1045,7 +1061,7 @@ function cmdBuild(args) {
     if (code !== 0) return code;
   }
   if (target === 'android' || target === 'all') {
-    const code = buildAndroid();
+    const code = buildAndroid({ skipMobile: target === 'all' });
     if (code !== 0) return code;
   }
   if (target === 'android-release') {
