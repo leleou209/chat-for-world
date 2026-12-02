@@ -169,7 +169,7 @@ await runTest('Ed25519 manifest verification passes valid signatures and rejects
 });
 
 // ── 4. Privacy-First Dual-Source checkForUpdates ─────────────────────────────
-await runTest('checkForUpdates enforces local privacy guard, server mirror priority & tamper fallback', async () => {
+await runTest('checkForUpdates enforces local privacy guard, GitHub-first priority, stale-mirror guard & server fallback', async () => {
   // Pure local mode (allowNetwork: false) -> ZERO network calls
   let calls = 0;
   const skipped = await CFWUpdater.checkForUpdates({
@@ -181,60 +181,110 @@ await runTest('checkForUpdates enforces local privacy guard, server mirror prior
   assert.equal(skipped.reason, 'local_privacy_guard');
   assert.equal(calls, 0);
 
-  // Signed manifest from server mirror succeeds BEFORE GitHub is ever called
+  // Default GitHub-first: signed GitHub release-manifest.json succeeds BEFORE server mirror is ever called
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const pubX = publicKey.export({ format: 'jwk' }).x;
   const goodManifest = signManifestWithKey({
     schema: CFWUpdater.MANIFEST_SCHEMA,
-    version: '0.21',
-    semver: '0.2.1',
+    version: '0.31',
+    semver: '0.3.1',
     protocol: 2,
     minClientVersion: '0.10',
     channel: 'stable',
     publishedAt: '2026-12-01T00:00:00.000Z',
-    notes: { 'zh-CN': '镜像更新', en: 'Mirror update' },
+    notes: { 'zh-CN': '官方更新', en: 'Official update' },
     assets: {
       'win-setup': {
-        fileName: 'chat-for-world-setup-0.2.1.exe',
+        fileName: 'chat-for-world-setup-0.3.1.exe',
         size: 50000000,
         sha256: 'c'.repeat(64),
-        url: 'https://example.com/chat-for-world-setup-0.2.1.exe'
+        url: 'https://example.com/chat-for-world-setup-0.3.1.exe'
       }
     }
   }, privateKey);
 
-  const visited = [];
-  const resMirror = await CFWUpdater.checkForUpdates({
-    currentVersion: '0.20',
+  const visitedGh = [];
+  const resGhFirst = await CFWUpdater.checkForUpdates({
+    currentVersion: '0.30',
     platform: 'win-setup',
     serverUrls: ['https://cfw-sg.example.com'],
     publicKeyX: pubX,
     fetchJson: async (url) => {
-      visited.push(url);
-      if (url === 'https://cfw-sg.example.com/version') {
-        return { ok: true, version: '0.21', protocol: 2, minClientVersion: '0.10', releaseManifest: goodManifest };
+      visitedGh.push(url);
+      if (url.endsWith('/release-manifest.json')) {
+        return goodManifest;
       }
-      throw new Error('should_not_hit_github');
+      throw new Error('should_not_hit_server_when_github_verified');
     }
   });
-  assert.equal(resMirror.ok, true);
-  assert.equal(resMirror.verified, true);
-  assert.equal(resMirror.hasUpdate, true);
-  assert.equal(resMirror.latestVersion, '0.21');
-  assert.equal(resMirror.asset.sha256, 'c'.repeat(64));
-  assert.deepEqual(visited, ['https://cfw-sg.example.com/version']);
+  assert.equal(resGhFirst.ok, true);
+  assert.equal(resGhFirst.verified, true);
+  assert.equal(resGhFirst.source, 'github-release-manifest');
+  assert.equal(resGhFirst.hasUpdate, true);
+  assert.equal(resGhFirst.latestVersion, '0.31');
+  assert.equal(resGhFirst.asset.sha256, 'c'.repeat(64));
+  assert.equal(visitedGh.length, 1);
+  assert.ok(visitedGh[0].includes('github.com/'));
 
-  // Compromised server mirror returns tampered manifest -> rejected, falls back to verified GitHub manifest!
+  // When GitHub is unreachable, automatically falls back to verified server mirror!
+  const visitedFallback = [];
+  const resServerFallback = await CFWUpdater.checkForUpdates({
+    currentVersion: '0.30',
+    platform: 'win-setup',
+    serverUrls: ['https://cfw-sg.example.com'],
+    publicKeyX: pubX,
+    fetchJson: async (url) => {
+      visitedFallback.push(url);
+      if (url.includes('github.com')) throw new Error('network_timeout');
+      if (url === 'https://cfw-sg.example.com/version') {
+        return { ok: true, version: '0.31', protocol: 2, minClientVersion: '0.10', releaseManifest: goodManifest };
+      }
+      throw new Error('unexpected');
+    }
+  });
+  assert.equal(resServerFallback.ok, true);
+  assert.equal(resServerFallback.verified, true);
+  assert.equal(resServerFallback.source, 'server-0');
+  assert.equal(resServerFallback.latestVersion, '0.31');
+  assert.ok(visitedFallback[0].includes('github.com/'));
+  assert.equal(visitedFallback[visitedFallback.length - 1], 'https://cfw-sg.example.com/version');
+
+  // Stale server mirror (v0.20) MUST NOT shadow newer GitHub API release (v0.30)
+  const staleServerManifest = signManifestWithKey({ ...goodManifest, version: '0.20', semver: '0.2.0' }, privateKey);
+  const resNoShadow = await CFWUpdater.checkForUpdates({
+    currentVersion: '0.20',
+    platform: 'android-apk',
+    serverUrls: ['https://stale-mirror.example.com'],
+    publicKeyX: pubX,
+    fetchJson: async (url) => {
+      if (url.endsWith('/release-manifest.json')) throw new Error('HTTP 404');
+      if (url.includes('api.github.com')) {
+        return { tag_name: 'v0.30', html_url: 'https://github.com/leleou209/chat-for-world/releases/tag/v0.30', body: 'v0.30 notes' };
+      }
+      if (url === 'https://stale-mirror.example.com/version') {
+        return { ok: true, version: '0.20', releaseManifest: staleServerManifest };
+      }
+      throw new Error('unexpected');
+    }
+  });
+  assert.equal(resNoShadow.ok, true);
+  assert.equal(resNoShadow.source, 'github-api');
+  assert.equal(resNoShadow.advisoryOnly, true);
+  assert.equal(resNoShadow.hasUpdate, true);
+  assert.equal(resNoShadow.latestVersion, '0.30');
+
+  // Explicit server-first mode: tampered server mirror is rejected and falls back to verified GitHub manifest!
   const tampered = JSON.parse(JSON.stringify(goodManifest));
   tampered.assets['win-setup'].url = 'https://evil.example.com/trojan.exe';
   const resFallback = await CFWUpdater.checkForUpdates({
-    currentVersion: '0.20',
+    currentVersion: '0.30',
     platform: 'win-setup',
+    sourcePreference: 'server-first',
     serverUrls: ['https://compromised.example.com'],
     publicKeyX: pubX,
     fetchJson: async (url) => {
       if (url.includes('compromised.example.com')) {
-        return { ok: true, version: '0.21', releaseManifest: tampered };
+        return { ok: true, version: '0.31', releaseManifest: tampered };
       }
       if (url.endsWith('/release-manifest.json')) {
         return goodManifest;
@@ -245,26 +295,7 @@ await runTest('checkForUpdates enforces local privacy guard, server mirror prior
   assert.equal(resFallback.ok, true);
   assert.equal(resFallback.verified, true);
   assert.equal(resFallback.source, 'github-release-manifest');
-  assert.equal(resFallback.asset.url, 'https://example.com/chat-for-world-setup-0.2.1.exe');
-
-  // Unverified GitHub API fallback -> advisoryOnly: true, verified: false
-  const resAdvisory = await CFWUpdater.checkForUpdates({
-    currentVersion: '0.20',
-    platform: 'win-setup',
-    serverUrls: [],
-    publicKeyX: pubX,
-    fetchJson: async (url) => {
-      if (url.includes('api.github.com')) {
-        return { tag_name: 'v0.22', html_url: 'https://github.com/leleou209/chat-for-world/releases/tag/v0.22', body: 'Notes' };
-      }
-      throw new Error('404');
-    }
-  });
-  assert.equal(resAdvisory.ok, true);
-  assert.equal(resAdvisory.verified, false);
-  assert.equal(resAdvisory.advisoryOnly, true);
-  assert.equal(resAdvisory.hasUpdate, true);
-  assert.equal(resAdvisory.latestVersion, '0.22');
+  assert.equal(resFallback.asset.url, 'https://example.com/chat-for-world-setup-0.3.1.exe');
 });
 
 // ── 5. Live Server Worker /health, /version & /admin/release-manifest ────────

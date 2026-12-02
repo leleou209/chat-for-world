@@ -361,7 +361,7 @@
     return null;
   }
 
-  function buildSourceList({ serverUrls = [], repo = 'leleou209/chat-for-world', customManifestUrl = '' } = {}) {
+  function buildSourceList({ serverUrls = [], repo = 'leleou209/chat-for-world', customManifestUrl = '', sourcePreference = 'github-first' } = {}) {
     const sources = [];
     const seen = new Set();
     const push = (id, label, url, kind) => {
@@ -370,34 +370,48 @@
       sources.push({ id, label, url, kind });
     };
 
-    // 1. 优先使用用户已连接的服务器 `/version` 镜像（解决国内访问 GitHub 慢/断连）
-    for (let i = 0; i < serverUrls.length; i++) {
-      const origin = normalizeOriginUrl(serverUrls[i]);
-      if (origin) {
-        push(`server-${i}`, `Server Mirror (${origin})`, `${origin}/version`, 'server-mirror');
+    const pushCustom = () => {
+      if (customManifestUrl) {
+        push('custom', 'Custom Mirror', customManifestUrl, 'custom-manifest');
       }
-    }
+    };
 
-    // 2. 用户自定义镜像源（如手动配置）
-    if (customManifestUrl) {
-      push('custom', 'Custom Mirror', customManifestUrl, 'custom-manifest');
-    }
+    const pushGithub = () => {
+      const cleanRepo = String(repo || 'leleou209/chat-for-world').trim();
+      if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanRepo)) {
+        push(
+          'github-release-manifest',
+          'GitHub Releases',
+          `https://github.com/${cleanRepo}/releases/latest/download/release-manifest.json`,
+          'manifest'
+        );
+        push(
+          'github-api',
+          'GitHub API',
+          `https://api.github.com/repos/${cleanRepo}/releases/latest`,
+          'github-api'
+        );
+      }
+    };
 
-    // 3. 官方 GitHub Releases 兜底
-    const cleanRepo = String(repo || 'leleou209/chat-for-world').trim();
-    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanRepo)) {
-      push(
-        'github-release-manifest',
-        'GitHub Releases',
-        `https://github.com/${cleanRepo}/releases/latest/download/release-manifest.json`,
-        'manifest'
-      );
-      push(
-        'github-api',
-        'GitHub API',
-        `https://api.github.com/repos/${cleanRepo}/releases/latest`,
-        'github-api'
-      );
+    const pushServers = () => {
+      for (let i = 0; i < serverUrls.length; i++) {
+        const origin = normalizeOriginUrl(serverUrls[i]);
+        if (origin) {
+          push(`server-${i}`, `Server Mirror (${origin})`, `${origin}/version`, 'server-mirror');
+        }
+      }
+    };
+
+    // 默认 GitHub Releases 优先（避免陈旧或未部署更新的服务器镜像遮蔽官方新版），连不上 GitHub 时自动回退已连服务器 /version。
+    if (sourcePreference === 'server-first') {
+      pushServers();
+      pushCustom();
+      pushGithub();
+    } else {
+      pushCustom();
+      pushGithub();
+      pushServers();
     }
 
     return sources;
@@ -407,7 +421,7 @@
    * 隐私优先的双源更新检查：
    *  - 默认绝不自动调用；调用方应在用户手动点击「检查更新」或显式允许连服检查时传入参数。
    *  - 若 `allowNetwork === false`（例如纯本地模式下后台检查），直接零请求返回 `{ ok: true, skipped: true, reason: 'local_privacy_guard' }`。
-   *  - 优先尝试已连服务器 `/version` 返回的官方签名清单；若未配置或超时则回退 GitHub Releases。
+   *  - 默认优先查询 GitHub Releases 官方源；若 GitHub 不可达或未提供签名清单，自动回退已连服务器 `/version` 镜像（也可通过 `sourcePreference: 'server-first'` 切换服务器优先）。
    *  - 任何签名清单必须通过 Ed25519 验签才会被采信；若仅拿到 GitHub API 未签名 release 摘要，会明确标记 `verified: false, advisoryOnly: true`（仅允许打开网页查看，不允许自动下载安装）。
    */
   async function checkForUpdates(opts = {}) {
@@ -418,6 +432,7 @@
       serverUrls = [],
       repo,
       customManifestUrl = '',
+      sourcePreference = 'github-first',
       allowNetwork = true,
       fetchJson,
       publicKeyX,
@@ -461,7 +476,7 @@
           }
         };
 
-    const sources = buildSourceList({ serverUrls, repo: targetRepo, customManifestUrl });
+    const sources = buildSourceList({ serverUrls, repo: targetRepo, customManifestUrl, sourcePreference });
     const errors = [];
     let advisoryCandidate = null;
 
@@ -484,6 +499,11 @@
           const sigRes = await verifyManifestSignature(manifest, { publicKeyX, publicKeySpkiB64, verifyEd25519 });
           if (sigRes.verified) {
             const latestVer = formatExternalVersion(manifest.version);
+            // 若官方 GitHub API 已发现更高版本，不得让陈旧的服务器镜像清单遮蔽新版
+            if (advisoryCandidate && compareExternalVersions(latestVer, advisoryCandidate.latestVersion) < 0) {
+              errors.push({ source: src.id, url: src.url, error: `stale_server_manifest:${latestVer}<${advisoryCandidate.latestVersion}` });
+              continue;
+            }
             const hasUpdate = compareExternalVersions(localVer, latestVer) < 0;
             const asset = selectPlatformAsset(manifest, platform);
             return {
@@ -504,15 +524,18 @@
           }
           errors.push({ source: src.id, url: src.url, error: `manifest_verify_failed:${sigRes.reason}` });
         } else if (data && data.version) {
-          // 服务端未缓存签名清单，但有服务自身版本信息，记录兼容性并继续尝试下一源
-          advisoryCandidate = advisoryCandidate || {
-            source: src.id,
-            sourceLabel: src.label,
-            latestVersion: formatExternalVersion(data.version),
-            htmlUrl: `https://github.com/${targetRepo}/releases`,
-            notes: { 'zh-CN': '', en: '' },
-            compatibility: checkCompatibility({ external: localVer, protocol: localProto }, data)
-          };
+          // 服务端未缓存签名清单，但有服务自身版本信息；仅在尚未拿到更新的官方版本时作为兜底记录
+          const srvVer = formatExternalVersion(data.version);
+          if (!advisoryCandidate || compareExternalVersions(advisoryCandidate.latestVersion, srvVer) < 0) {
+            advisoryCandidate = {
+              source: src.id,
+              sourceLabel: src.label,
+              latestVersion: srvVer,
+              htmlUrl: `https://github.com/${targetRepo}/releases`,
+              notes: { 'zh-CN': '', en: '' },
+              compatibility: checkCompatibility({ external: localVer, protocol: localProto }, data)
+            };
+          }
         }
         continue;
       }
@@ -548,13 +571,15 @@
         const parsed = parseVersion(data.tag_name);
         if (parsed) {
           const latestVer = formatExternalVersion(parsed);
-          advisoryCandidate = {
-            source: src.id,
-            sourceLabel: src.label,
-            latestVersion: latestVer,
-            htmlUrl: isSafeHttpsUrl(data.html_url) ? data.html_url : `https://github.com/${targetRepo}/releases`,
-            notes: { 'zh-CN': String(data.body || ''), en: String(data.body || '') }
-          };
+          if (!advisoryCandidate || compareExternalVersions(advisoryCandidate.latestVersion, latestVer) <= 0) {
+            advisoryCandidate = {
+              source: src.id,
+              sourceLabel: src.label,
+              latestVersion: latestVer,
+              htmlUrl: isSafeHttpsUrl(data.html_url) ? data.html_url : `https://github.com/${targetRepo}/releases`,
+              notes: { 'zh-CN': String(data.body || ''), en: String(data.body || '') }
+            };
+          }
         }
       }
     }

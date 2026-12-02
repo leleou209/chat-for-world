@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class NativeHttpClient {
     private static final String TAG = "CfwNative";
-    private static final String USER_AGENT = "ChatForWorld-Android-Native/0.1.178";
+    private static final String USER_AGENT = "ChatForWorld-Android-Native/0.30";
 
     private static final int POOL_THREADS = 6;
     private static final int MAX_QUEUE_SIZE = 256;
