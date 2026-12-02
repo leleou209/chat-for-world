@@ -176,10 +176,17 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
-      - name: Download all build artifacts
+      - name: Download Android APK artifact
         uses: actions/download-artifact@v4
         with:
-          path: release-artifacts
+          name: android-apk
+          path: release-artifacts/android
+
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: release-artifacts/desktop
           merge-multiple: true
 
       - name: Collect artifacts and generate SHA256SUMS.txt
