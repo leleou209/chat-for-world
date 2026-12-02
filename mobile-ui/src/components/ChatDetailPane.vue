@@ -2,7 +2,7 @@
   <div class="cfw-chat-wrap chat-detail">
     <!-- 单层 54px Telegram 聊天顶栏（手机端自动含安全区，平板端与左栏 54px 完美齐平） -->
     <header class="cfw-chat-head sub-head">
-      <button v-if="!isTablet" class="cfw-back-btn" type="button" data-action="chat-back" aria-label="返回" @click="goBack">
+      <button v-if="!isTablet" class="cfw-back-btn" type="button" data-action="chat-back" :aria-label="tr('返回', 'Back')" @click="goBack">
         <ChevronLeft :size="24" :stroke-width="2.2" />
         <span v-if="otherUnread > 0" class="cfw-back-badge">{{ otherUnread > 99 ? '99+' : otherUnread }}</span>
       </button>
@@ -20,6 +20,21 @@
             {{ subText }}<span v-if="activeFriend.typing" class="cfw-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           </p>
         </div>
+      </button>
+
+      <!-- 定时自动销毁新消息已开启时的顶栏紧凑徽标（点击直达会话设置） -->
+      <button
+        v-if="activeBurnSec > 0"
+        class="cfw-head-burn-badge"
+        type="button"
+        data-action="open-chat-burn-settings"
+        data-testid="chat-head-burn-badge"
+        :aria-label="tr('定时自动销毁新消息：' + burnBadgeShort + ' · 点击调整', 'Auto-delete new messages: ' + burnBadgeShort + ' · Tap to adjust')"
+        :title="tr('定时自动销毁新消息已开启（' + burnBadgeShort + '）· 点击进入会话设置', 'Auto-delete enabled (' + burnBadgeShort + ') · Tap for Chat Settings')"
+        @click="openChatInfo"
+      >
+        <span>🔥</span>
+        <span>{{ burnBadgeShort }}</span>
       </button>
 
       <button class="cfw-icon-btn" type="button" data-action="toggle-chat-search" :aria-label="t('chat.search')" :title="t('chat.search')" @click="toggleSearch">
@@ -41,8 +56,8 @@
           class="cfw-icon-btn"
           type="button"
           data-action="open-group-manage"
-          :aria-label="t('group.manage')"
-          :title="'⚙️ ' + t('group.manage')"
+          :aria-label="tr('群聊与会话设置', 'Group & Chat Settings')"
+          :title="tr('群聊与会话设置', 'Group & Chat Settings')"
           @click="openGroupSettings"
         >
           <Settings :size="19" :stroke-width="1.9" />
@@ -71,10 +86,20 @@
         >
           <Video :size="19" :stroke-width="1.9" />
         </button>
+        <button
+          class="cfw-icon-btn"
+          type="button"
+          data-action="open-chat-settings"
+          :aria-label="tr('会话设置', 'Chat Settings')"
+          :title="tr('会话设置', 'Chat Settings')"
+          @click="openChatInfo"
+        >
+          <MoreVertical :size="19" :stroke-width="1.9" />
+        </button>
       </template>
     </header>
 
-    <!-- 梁山会议状态栏 + 一键同步账本 + 群公告速览（仅群聊） -->
+    <!-- 主持人同步状态栏 + 一键同步账本 + 群公告速览（仅群聊） -->
     <div v-if="activeFriend && activeFriend.group" class="cfw-group-meeting-bar">
       <button
         class="cfw-meeting-pill"
@@ -436,7 +461,7 @@
       </button>
     </div>
 
-    <!-- 群禁言 / 梁山休会肃静锁定条 -->
+    <!-- 群禁言 / 主持人离线暂停锁定条 -->
     <div v-if="isGroupComposerLocked && !batchMode" class="cfw-quiet-lock-bar" :class="{ 'is-muted': isGroupMuted }" data-testid="group-lock-bar">
       <span>{{ groupLockNoticeText }}</span>
     </div>
@@ -449,22 +474,6 @@
       <button class="cfw-icon-btn" style="width:28px;height:28px" type="button" data-action="mob-reply-clear" :aria-label="t('common.cancel')" @click="clearReply">
         <X :size="15" />
       </button>
-    </div>
-
-    <!-- 阅后即焚定时选择器浮条 -->
-    <div v-if="burnPickerOpen && !isGroupComposerLocked && !batchMode" class="cfw-burn-picker-bar" role="radiogroup" :aria-label="i18nT('burn.label')">
-      <span class="cfw-burn-picker-label">🔥 {{ i18nT('burn.label') }}</span>
-      <div class="cfw-burn-picker-opts">
-        <button
-          v-for="opt in burnPresetOptions"
-          :key="opt.sec"
-          class="cfw-burn-opt-btn"
-          :class="{ active: composerBurnSec === opt.sec }"
-          type="button"
-          :data-burn-sec="opt.sec"
-          @click="selectBurnSec(opt.sec)"
-        >{{ opt.label }}</button>
-      </div>
     </div>
 
     <!-- 多选批量操作底栏（替换输入框） -->
@@ -512,25 +521,11 @@
       </div>
     </div>
 
-    <!-- Telegram 悬浮智能输入栏：左回形针 + 即焚定时胶囊 + 可选即焚媒体 + 中间宽胶囊（内嵌笑脸 / 录音脉冲条） + 右侧 Mic/Send 智能切换 -->
+    <!-- Telegram 悬浮智能输入栏：左回形针 + 可选即焚媒体 + 宽敞全宽输入框（内嵌笑脸 / 录音脉冲条） + 右侧 Mic/Send 智能切换 -->
     <form v-else id="composer" class="cfw-composer" :class="{ 'drawer-open': state.stickerOpen, locked: isGroupComposerLocked }" @submit.prevent="onSend">
       <div class="cfw-composer-pill" :class="{ recording: uiStore.voiceRecording }">
         <button v-show="!uiStore.voiceRecording" class="cfw-icon-btn" style="width:36px;height:36px" type="button" data-action="pick-file" :aria-label="t('chat.sendFile')" :disabled="isGroupComposerLocked" @click="pickFile">
           <Paperclip :size="20" :stroke-width="1.9" />
-        </button>
-        <button
-          v-show="!uiStore.voiceRecording"
-          class="burn-pill-btn"
-          :class="{ active: composerBurnSec > 0 }"
-          type="button"
-          data-action="toggle-burn-timer"
-          :aria-label="i18nT('burn.label')"
-          :title="composerBurnSec > 0 ? burnPillLabel : i18nT('burn.off')"
-          :disabled="isGroupComposerLocked"
-          @click="toggleBurnPicker"
-        >
-          <span>🔥</span>
-          <span>{{ burnPillLabel }}</span>
         </button>
         <button
           v-if="hasMediaRelay && !uiStore.voiceRecording"
@@ -672,7 +667,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronLeft, Clock, Cloud, Download, FileText, Flame, Forward, Mic, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Trash2, Video, WifiOff, X } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronLeft, Clock, Cloud, Download, FileText, Flame, Forward, Mic, MoreVertical, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Trash2, Video, WifiOff, X } from 'lucide-vue-next';
 import { avatarGradient, bumpUI, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const props = defineProps({
@@ -690,33 +685,12 @@ const lang = computed(() => {
 function i18nT(key, params = {}) {
   return window.CFWi18n?.t ? window.CFWi18n.t(key, params, lang.value) : key;
 }
-const composerBurnSec = computed(() => {
-  void uiStore.tick;
-  return Number(state.value.composerBurnSec) || 0;
-});
-const burnPickerOpen = ref(false);
-const burnPresetOptions = computed(() => [
-  { sec: 0, label: lang.value === 'en' ? 'Off' : '关闭' },
-  { sec: 10, label: '10s' },
-  { sec: 30, label: '30s' },
-  { sec: 300, label: '5m' },
-  { sec: 3600, label: '1h' }
-]);
 function formatBurnShort(sec) {
   const n = Number(sec) || 0;
-  if (n <= 0) return lang.value === 'en' ? 'Burn' : '即焚';
+  if (n <= 0) return '';
   if (n >= 3600) return Math.round(n / 3600) + 'h';
   if (n >= 60) return Math.round(n / 60) + 'm';
   return n + 's';
-}
-const burnPillLabel = computed(() => formatBurnShort(composerBurnSec.value));
-function toggleBurnPicker() {
-  burnPickerOpen.value = !burnPickerOpen.value;
-}
-function selectBurnSec(sec) {
-  eng()?.setComposerBurnSec?.(sec);
-  burnPickerOpen.value = false;
-  bumpUI();
 }
 const isLocal = computed(() => state.value.activeWsId === 'local');
 const stickers = computed(() => { void uiStore.tick; return window.CFWStickers || null; });
@@ -727,6 +701,17 @@ const activeFriend = computed(() => {
   const hit = (state.value.friends || []).find(f => f.id === state.value.chatId) || null;
   return hit ? { ...hit } : null;
 });
+
+const activeBurnSec = computed(() => {
+  void uiStore.tick;
+  const fid = activeFriend.value?.id;
+  const sess = fid ? state.value.sessions?.[fid] : null;
+  if (sess && sess.burnSec !== undefined && sess.burnSec !== null) {
+    return Number(sess.burnSec) || 0;
+  }
+  return Number(state.value.composerBurnSec) || 0;
+});
+const burnBadgeShort = computed(() => formatBurnShort(activeBurnSec.value));
 
 const friendAvatarStyle = computed(() => {
   const f = activeFriend.value;
@@ -777,9 +762,9 @@ const meetingPillText = computed(() => {
   const m = groupMeeting.value;
   let base = '';
   if (m.mode === 'cloud') base = '☁️ ' + tr('云端账本常驻 · 24h 在线', t('group.cloudLedger'));
-  else if (m.mode === 'meeting') base = '🟢 ' + tr(`开会中 · ${(m.onlineHosts || []).length || 1} 位主持在线`, `${t('group.meetingActive')} · ${(m.onlineHosts || []).length || 1}`);
+  else if (m.mode === 'meeting') base = '🟢 ' + tr(`主持人同步中 · ${(m.onlineHosts || []).length || 1} 位主持在线`, `Host Sync Active · ${(m.onlineHosts || []).length || 1}`);
   else if (m.mode === 'disbanded') base = '🚫 ' + tr('群聊已解散', 'Group Disbanded');
-  else base = '🔇 ' + tr('休会肃静 · 等待主持人上线', t('group.meetingQuiet'));
+  else base = '🔇 ' + tr('等待主持人上线同步', 'Host Sync Paused · Waiting for host');
   return m.muted ? `${base} · 🔇 ${t('group.mutedBadge')}` : base;
 });
 
@@ -797,7 +782,7 @@ const groupLockNoticeText = computed(() => {
   if (groupMeeting.value.mode === 'disbanded') {
     return tr('🚫 该群聊已解散 · 仅可查阅历史消息', '🚫 This group has been disbanded · Read-only history');
   }
-  return tr('🔇 当前休会肃静 · 等待群主/管理员/主持人上线开会', `🔇 ${t('group.meetingQuiet')}`);
+  return tr('🔇 当前等待主持人上线 · 群主/管理员/主持人上线后即可同步发言', '🔇 Waiting for a host · Sending unlocks when an owner/admin/host is online');
 });
 
 const composerPlaceholder = computed(() => {

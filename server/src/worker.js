@@ -6,8 +6,10 @@ import { AliasDO } from './alias-do.js';
 import { routingInstanceFor, LEGACY_INSTANCE, nickShardOf, legacyCodeKey, aliasShardOf, parseRouteId, MAX_SERVER_NUMBER } from './shard.js';
 import {
   validateCredentialCode, checkAuthCooldown, recordAuthFailure, clearAuthFailures,
-  verifySessionToken, extractSessionToken, timingSafeEqualStr
+  verifySessionToken, extractSessionToken
 } from './auth.js';
+// 公共基础工具单一实现（JSON/CORS、内部头、常量时间比较），见 server/src/runtime/base.js。
+import { jsonResponse as json, internalHeaders, timingSafeEqualStr } from './runtime/base.js';
 import { hasModule, nodeCapabilities, isSystemModEnabled } from './modules.js';
 import {
   handleFederation,
@@ -404,10 +406,6 @@ async function routerTargets(env) {
  * 一条不能省的规则：**锁不可用就拒绝注册，绝不静默跳过唯一性检查**。
  * 跳过会让重名账号进得来，而 K04b 之后没有任何别的地方能发现它——那时每台 UserDO 只看得见自己。
  */
-function internalHeaders(env) {
-  return { 'content-type': 'application/json; charset=utf-8', 'x-internal-admin': String(env.ADMIN_RESET_TOKEN || '') };
-}
-
 /** 注册表目前仍是单实例；K04b 分片时只改这一个函数，别处一律经它取。 */
 function registryInstance(env) {
   return env.REGISTRY.get(env.REGISTRY.idFromName('global'));
@@ -490,6 +488,81 @@ async function aliasTarget(env, code) {
   // 回给客户端的 previousCode 用**它自己提交的原样**：`588 459` 与 `588459` 都是同一个旧号，
   // UI 要显示用户认得的那一串，而不是内部规范形。
   return { code: info.routeId, previousCode: String(code).trim(), renumbered: true, state: info.state };
+}
+
+/**
+ * 批量解析一组可能是旧码的地址：按 aliasShardOf 分桶，每桶只发一次 /resolve-batch。
+ * 返回 Map<原始 code, aliasTarget 同形结果>；非旧码原样返回且不产生任何 DO 调用。
+ * leased 状态的「顺路 commit」语义与 aliasTarget 单条版一致（仅 leased 这一稀有路径会多打两次内部调用）。
+ */
+async function aliasTargets(env, codes) {
+  const list = (Array.isArray(codes) ? codes : [])
+    .map(c => String(c == null ? '' : c).trim())
+    .filter(Boolean);
+  const out = new Map();
+  const groups = new Map(); // bucket -> [{ code, old }]
+  for (const code of list) {
+    const old = legacyCodeKey(code);
+    if (old === null) { out.set(code, { code }); continue; }
+    const bucket = aliasShardOf(old);
+    if (bucket === null) { out.set(code, { code }); continue; }
+    let group = groups.get(bucket);
+    if (!group) { group = []; groups.set(bucket, group); }
+    group.push({ code, old });
+  }
+  if (groups.size === 0) return out;
+  if (!env.ALIAS) {
+    // 目录未绑定：与 aliasResolve 的 fail-open 口径一致，旧码按原路径走 global。
+    for (const group of groups.values()) {
+      for (const item of group) out.set(item.code, { code: item.code, unbound: true });
+    }
+    return out;
+  }
+  const leased = [];
+  await Promise.all([...groups.entries()].map(async ([bucket, group]) => {
+    try {
+      const instance = env.ALIAS.get(env.ALIAS.idFromName('alias-' + bucket));
+      const response = await instance.fetch(new Request('https://internal/alias/resolve-batch', {
+        method: 'POST',
+        headers: internalHeaders(env),
+        body: JSON.stringify({ targets: group.map(item => item.old) })
+      }));
+      const body = await response.json().catch(() => null);
+      const resolvedMap = body && body.ok === true && body.resolved && typeof body.resolved === 'object'
+        ? body.resolved
+        : null;
+      if (!resolvedMap) throw new Error((body && body.error) || 'alias batch lookup failed');
+      for (const item of group) {
+        const r = resolvedMap[item.old];
+        if (!r || r.ok !== true) {
+          out.set(item.code, { error: (r && r.error) || 'alias batch item failed' });
+          continue;
+        }
+        if (r.found !== true) { out.set(item.code, { code: item.code }); continue; }
+        if (r.state === 'expired') {
+          out.set(item.code, { expired: true, old: item.old, expiredAt: r.expiredAt || null });
+          continue;
+        }
+        if (!r.routeId) { out.set(item.code, { error: 'alias entry has no route id' }); continue; }
+        out.set(item.code, { code: r.routeId, previousCode: item.code, renumbered: true, state: r.state, _old: item.old });
+        if (r.state === 'leased') leased.push({ item, routeId: r.routeId });
+      }
+    } catch (error) {
+      const message = String(error && error.message || error);
+      for (const item of group) out.set(item.code, { error: message });
+    }
+  }));
+  // leased → commit 的单条语义保持不变：回查账号墓碑，命中才顺路提交别名。
+  await Promise.all(leased.map(async ({ item, routeId }) => {
+    try {
+      const account = await registryAsk(env, '/account?code=' + encodeURIComponent(item.code), item.code);
+      const hint = account.body && account.body.renumberedTo;
+      if (hint === routeId) {
+        await aliasCall(env, item.old, '/commit', { old: item.old, routeId }).catch(() => null);
+      }
+    } catch { /* best-effort commit */ }
+  }));
+  return out;
 }
 
 function expiredAliasResponse(old) {
@@ -1598,19 +1671,6 @@ function responseHeaders(upstream) {
   };
 }
 
-function json(obj, status = 200) {
-  return new Response(JSON.stringify(obj), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization,x-admin-token',
-      'access-control-expose-headers': 'retry-after'
-    }
-  });
-}
-
 async function handleRelayPresence(request, env) {
   const auth = await requireSessionAuth(request, env);
   if (auth.error) return auth.error;
@@ -1785,10 +1845,12 @@ async function handleFanout(kind, request, env) {
 
   const ns = kind === 'signal' ? env.SIGNAL : env.RELAY;
   const fwdHeaders = forwardClientHeaders(request);
+  // 按 aliasShardOf 分桶批量解析别名：每桶 1 次 /resolve-batch，替代逐目标 /resolve。
+  const aliasMap = await aliasTargets(env, uniqueTargets);
 
   const results = await Promise.all(uniqueTargets.map(async rawTarget => {
     try {
-      const target = await aliasTarget(env, rawTarget);
+      const target = aliasMap.get(rawTarget) || { code: rawTarget };
       if (target.expired) {
         return { to: rawTarget, resolvedTo: rawTarget, ok: false, status: 410, delivered: false, queued: false, error: 'recipient-renumbered' };
       }

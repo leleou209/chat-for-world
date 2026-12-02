@@ -38,13 +38,19 @@
 | **群聊规模与成员变更** | PGP 式单密文 + 每成员独立密钥头（`O(N)` 密钥头） | 适合私密小中型群组（建议 ≤ 100 人）；退群/踢人后立即轮换云端账本令牌并移出名册，但无法阻止已离线保存旧密文的前成员解密其仍在群内期间的历史消息 | 视社区需求评估 MLS（Messaging Layer Security）或 Sender Keys 扩展 |
 | **服务端元数据边界** | 服务端不保存明文内容与私钥 | 服务端仍可见**网络与路由元数据**（连接 IP、路由号、在线时间戳、密文包大小、群盲扇出目标数量）；请勿将其等同于洋葱路由/匿名网络（如 Tor） | 鼓励高敏用户结合自托管节点、私有网络或代理隧道使用 |
 | **Linux 本地热加载 `mods/`** | 服务端支持 `server/mods/` 本地 ESM 热加载 | **服主信任模型（Operator-Trust Model），非 OS/V8 强隔离沙箱**；第三方热加载 Mod 与主 Node 进程共享权限，服主只应安装经审计的可信源码 | 未来面向第三方不可信插件时评估 Worker Threads / 独立进程 / WASM 沙箱 |
-| **客户端运行环境** | Electron Desktop + Android WebView（严格 CSP + 禁 `file://`） | 若用户操作系统已被 rootkit / 恶意软件 / 恶意调试器攻破，任何应用层 E2EE 均无法防御本机内存/截屏窃取 | 持续收紧 CSP、保持依赖精简与可复现构建校验 |
+| **设备撤销边界**<br>Device Revocation Boundary | 设备退出/解绑时在路由层移除该设备的工作区会话与路由宣告 | **路由级撤销，并非密码学密钥吊销**：已泄露的长期私钥不会被密码学手段失效；换机或登录凭证（`credentialCode`）泄露时，必须更换本地账户或迁移恢复口令并重新协商会话密钥 | 后续结合 X3DH + Double Ratchet 与会话密钥轮换降低长期密钥泄露影响 |
+| **`/app` 无痕网页端代码来源**<br>Ephemeral Web Client Code Origin | 浏览器打开 `/app` 时由服主服务器实时下发页面代码，关闭标签页即销毁会话态 | 无法防御恶意服主向 `/app` 注入 JS——网页端本质是「服主可信」模型；高敏用户应优先使用官方 Desktop/Android 客户端或自审自建节点 | 评估 Subresource Integrity、独立静态托管或社区审计构建产物 |
+| **移动端本地附件分块**<br>Mobile Local Attachment Chunks | Android 本地附件以分块形式缓存在应用沙箱内 | 依赖 **Android / iOS 应用沙箱**隔离，而非独立的落盘加密层；root / 越狱设备或系统级备份读取可绕过该保护（已禁用 `android:allowBackup`） | 评估先按文件信封加密后再落盘 |
+| **客户端运行环境** | Electron Desktop + Android WebView（严格 CSP + 禁 `file://`） | 若用户操作系统已被 rootkit / 恶意软件 / 恶意调试器攻破，任何应用层 E2E 均无法防御本机内存/截屏窃取 | 持续收紧 CSP、保持依赖精简与可复现构建校验 |
 
 ### English Summary (Known Limitations)
 - **Cryptography**: `v0.20` uses static X25519 ECDH + AES-256-GCM with per-message random IVs and AAD binding. **Double Ratchet (per-message Forward Secrecy & Post-Compromise Security) is NOT implemented yet** and is planned for the next major crypto milestone.
 - **Metadata**: Self-hosted servers and Cloudflare Workers relays never see message plaintext or private keys, but they do observe transport metadata (source IPs, routing IDs, timestamps, ciphertext sizes, fanout counts).
 - **Linux Local Mods (`mods/`)**: Hot-loaded Linux mods run under an **operator-trust model** in the Node.js host process—not an OS-level sandbox. Server operators must only load audited mods.
 - **Updates**: Official updates are verified via **offline Ed25519 signed manifests + SHA-256 artifact checksums** before launching OS installers, preventing compromised mirrors from serving trojanized binaries. Pure local mode never phones home automatically.
+- **Device revocation**: Device logout/unbind is **routing-level, not cryptographic key revocation**. It removes a device's workspace session and route announcements, but it does not invalidate an already-compromised long-term private key. If you switch devices or suspect a `credentialCode` leak, migrate to a fresh local account or rotate your recovery passphrase and re-establish session keys.
+- **`/app` ephemeral web client**: Its page code is served live by the server operator, so a malicious operator can inject JavaScript into `/app`. Treat the web client as operator-trusted; high-sensitivity users should prefer the official Desktop/Android clients or self-audit their own node.
+- **Mobile local attachments**: Attachment chunks rely on the **Android / iOS application sandbox** rather than an independent on-disk encryption layer. Rooted/jailbroken devices or OS-level backup extraction can bypass this protection (`android:allowBackup` is disabled).
 
 ---
 

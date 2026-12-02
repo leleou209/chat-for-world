@@ -22,8 +22,14 @@ services:
     image: chat-for-world-server:latest
     container_name: cfw-server
     restart: unless-stopped
+    # Optional env file. Compose v2 standard syntax: a missing file is non-fatal
+    # (`required: false`), so the stack boots out of the box — the server then
+    # auto-generates local secrets in DATA_DIR/secrets.json on first start.
+    # Production recommendation: cp server/cfw.env.example server/cfw.env and set
+    # CFW_NODE_ID, CFW_PUBLIC_URL plus strong random secrets before going live.
     env_file:
-      - ./server/cfw.env
+      - path: ./server/cfw.env
+        required: false
     environment:
       PORT: "8787"
       HOST: "0.0.0.0"

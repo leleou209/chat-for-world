@@ -1849,7 +1849,7 @@ body[data-theme="graphite"] .cfw-space-banner::after {
 .cfw-react-pill { transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1); }
 .cfw-react-pill:active { transform: scale(1.14); }
 
-/* ===== 建构 160：Harness 风格厂商卡片中枢 + 渐进式弹窗折叠区 ===== */
+/* ===== 建构 160：服务器卡片中枢 + 渐进式弹窗折叠区 ===== */
 .cfw-provider-grid {
   display: flex;
   flex-direction: column;
@@ -3023,7 +3023,7 @@ body[data-theme="graphite"] .cfw-bg-opt-btn.primary {
   cursor: pointer;
 }
 
-/* ===== 升级版 E2E 群聊（梁山会议 + 多主持账本补录滑入流光）& 统一 6-Mod UI ===== */
+/* ===== 升级版 E2E 群聊（主持人同步模式 + 多主持账本补录滑入流光）& 统一 6-Mod UI ===== */
 @keyframes cfw-ledger-slide-in {
   0% { opacity: 0; transform: translate3d(-14px, 6px, 0) scale(0.97); }
   65% { opacity: 1; transform: translate3d(2px, 0, 0) scale(1); }
@@ -4210,4 +4210,266 @@ body[data-theme="graphite"] .cfw-compat-banner {
 }
 .cfw-compat-banner-btn:active {
   opacity: 0.82;
+}
+
+/* ==================== Mobile UX Polish: Chat Header Burn Badge, Chat Settings & Split Settings ==================== */
+.cfw-chat-head .cfw-icon-btn {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+.cfw-head-burn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(239, 68, 68, 0.34);
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+.cfw-head-burn-badge:active {
+  transform: scale(0.94);
+}
+.dark .cfw-head-burn-badge,
+body[data-theme="deep"] .cfw-head-burn-badge,
+body[data-theme="graphite"] .cfw-head-burn-badge {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fca5a5;
+}
+
+/* Chat Settings: Auto-delete New Messages Card */
+.cfw-burn-settings-card {
+  padding: 13px 14px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: var(--tg-surface-soft);
+  border: 1px solid var(--tg-sep);
+}
+.cfw-burn-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.cfw-burn-settings-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--tg-ink);
+}
+.cfw-burn-settings-help {
+  margin: 0 0 11px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tg-muted);
+}
+.cfw-burn-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.cfw-burn-preset-btn {
+  height: 35px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-sep);
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+.cfw-burn-preset-btn:active {
+  transform: scale(0.96);
+}
+.cfw-burn-preset-btn.active {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.25);
+}
+
+/* Chat Settings: Separated Clear / Destroy Danger Card */
+.cfw-chat-danger-card {
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: rgba(239, 68, 68, 0.05);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+}
+.dark .cfw-chat-danger-card,
+body[data-theme="deep"] .cfw-chat-danger-card,
+body[data-theme="graphite"] .cfw-chat-danger-card {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(248, 113, 113, 0.28);
+}
+.cfw-chat-danger-head {
+  margin-bottom: 10px;
+}
+.cfw-chat-danger-head strong {
+  display: block;
+  font-size: 13.5px;
+  color: #dc2626;
+  margin-bottom: 3px;
+}
+.dark .cfw-chat-danger-head strong,
+body[data-theme="deep"] .cfw-chat-danger-head strong,
+body[data-theme="graphite"] .cfw-chat-danger-head strong {
+  color: #fca5a5;
+}
+.cfw-chat-danger-head p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--tg-muted);
+}
+.cfw-btn.danger-solid {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+.cfw-btn.danger-solid:active {
+  opacity: 0.88;
+}
+
+/* Split Settings Scope Switcher: Local & General vs Current Cloud Server */
+.cfw-settings-scope-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--tg-surface-soft);
+  border: 1px solid var(--tg-sep);
+}
+.cfw-settings-scope-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--tg-muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.cfw-settings-scope-tab.active {
+  background: var(--tg-surface);
+  color: var(--tg-accent-ink);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+.cfw-scope-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--tg-muted);
+  opacity: 0.6;
+}
+.cfw-scope-dot.online {
+  background: #22c55e;
+  opacity: 1;
+}
+.cfw-scope-dot.connecting {
+  background: #f59e0b;
+  opacity: 1;
+}
+.cfw-scope-dot.offline {
+  background: #ef4444;
+  opacity: 0.9;
+}
+.cfw-settings-scope-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.cfw-settings-scope-banner.local {
+  background: var(--tg-surface-soft);
+  border: 1px solid var(--tg-sep);
+  color: var(--tg-muted);
+}
+.cfw-settings-scope-banner.cloud {
+  background: var(--tg-accent-soft);
+  border: 1px solid rgba(36, 129, 204, 0.25);
+  color: var(--tg-accent-ink);
+}
+.cfw-cloud-guide-card {
+  padding: 15px 14px;
+  border-radius: 16px;
+  background: var(--tg-surface-soft);
+  border: 1.5px dashed var(--tg-accent);
+  margin-bottom: 10px;
+}
+.cfw-cloud-guide-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 10px;
+}
+.cfw-cloud-guide-desc {
+  margin: 0 0 13px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--tg-muted);
+}
+.cfw-mod-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cfw-mod-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--tg-surface-soft);
+  border: 1px solid var(--tg-sep);
+  color: var(--tg-accent-ink);
+}
+.cfw-mod-chip.yellow {
+  border-color: rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.08);
+  color: #b45309;
+}
+.dark .cfw-mod-chip.yellow,
+body[data-theme="deep"] .cfw-mod-chip.yellow,
+body[data-theme="graphite"] .cfw-mod-chip.yellow {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.14);
+}
+.cfw-pill-tag.warn {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+.dark .cfw-pill-tag.warn,
+body[data-theme="deep"] .cfw-pill-tag.warn,
+body[data-theme="graphite"] .cfw-pill-tag.warn {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fca5a5;
 }

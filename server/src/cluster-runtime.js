@@ -1,5 +1,4 @@
 // chat for world · 多核服务器（集群大服）跨核骨干共用高速路、探活同步与严格逻辑树多跳转发运行时
-import { timingSafeEqualStr } from './auth.js';
 import { parseNodeConfig, hasModule, isSystemModEnabled } from './modules.js';
 import { parseRouteId } from './shard.js';
 import {
@@ -18,16 +17,18 @@ import {
   validateNoSiblingInterconnect,
   computeTopologyDisableImpact
 } from './cluster-topology.js';
+// 公共基础工具单一实现，见 server/src/runtime/base.js（cluster 预设保持原 CORS 头不变）。
+import {
+  jsonResponse,
+  internalHeaders,
+  fetchWithTimeout as baseFetchWithTimeout,
+  randomHex,
+  timingSafeEqualStr
+} from './runtime/base.js';
 
 const centerTopoCache = new WeakMap();  // env -> TopologyState
 const workerSyncCache = new WeakMap();  // env -> compiled NextHopTable pushed by Center
 const highwayStatsMap = new WeakMap();  // env -> Backbone Shared Highway runtime stats
-
-function randomHex(byteLen = 4) {
-  const buf = new Uint8Array(byteLen);
-  crypto.getRandomValues(buf);
-  return [...buf].map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 function getHighwayStats(env) {
   if (!env || typeof env !== 'object') {
@@ -59,25 +60,14 @@ function topologyModDisabledResponse() {
   }, 503);
 }
 
+// cluster 面响应：保留原本「可附加 extraHeaders」的调用形状，构造委托给 runtime/base.js。
 function json(obj, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(obj), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-cluster-token',
-      'access-control-expose-headers': 'retry-after,x-cfw-cluster-path',
-      ...extraHeaders
-    }
-  });
+  return jsonResponse(obj, status, 'cluster', extraHeaders);
 }
 
-function internalHeaders(env) {
-  return {
-    'content-type': 'application/json; charset=utf-8',
-    'x-internal-admin': String((env && env.ADMIN_RESET_TOKEN) || '')
-  };
+// cluster 面探活/同步跳点沿用拆分前的 4.5s 默认超时，实现复用 runtime/base.js。
+function fetchWithTimeout(url, init) {
+  return baseFetchWithTimeout(url, init, 4500);
 }
 
 export function clusterSecretFor(env, overrideSecret = '') {
@@ -94,16 +84,6 @@ export function requireClusterAuth(request, env) {
     return json({ ok: false, error: 'unauthorized cluster internal call' }, 401);
   }
   return null;
-}
-
-async function fetchWithTimeout(url, init, timeoutMs = 4500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function listAdminMembers(env) {

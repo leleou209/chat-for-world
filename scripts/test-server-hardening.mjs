@@ -1,6 +1,6 @@
 // chat for world · 服务端加固回归门禁
 // 覆盖本轮 P0 修复：管理面公共分发绕过、昵称路径全表扫描（>1000 记录正确性悬崖）、
-// prune/reset 游标分页、WebSocket 抢占型 DoS、路由号随机源。
+// prune/reset 游标分页、WebSocket 半开自锁（无条件顶替）、路由号随机源。
 //
 // 门禁纪律：每条断言都先做阳性自检——先证明夹具确实能把“被替代的旧写法”压红，
 // 否则断言只是在通过一个空夹具，什么也没钉住。
@@ -74,7 +74,10 @@ globalThis.WebSocketPair = FakeWebSocketPair;
 // 只替换 101 这一条分支，其余响应仍走真实实现，这样 /ws 的判定逻辑仍是在真实处理函数上验收的。
 const RealResponse = globalThis.Response;
 globalThis.Response = function Response(body, init) {
-  if (init && init.status === 101) return { status: 101, webSocket: init.webSocket };
+  if (init && init.status === 101) {
+    // 101 假响应也要带 json()：夹具若对升级响应误用 json()，报的会是「不是函数」而不是语义问题。
+    return { status: 101, webSocket: init.webSocket, json: async () => JSON.parse(body == null ? 'null' : String(body)) };
+  }
   return new RealResponse(body, init);
 };
 globalThis.Response.prototype = RealResponse.prototype;
@@ -148,9 +151,11 @@ await gate('G-01b Worker 公共分发不再转发 /reset 与 /prune', async () =
   calls.length = 0;
   const ok = await json(await worker.fetch(request('/registry/identity', 'POST', { fp: 'g01b-fp' }), env));
   assert.equal(ok.body.ok, true);
-  // K04b 起新注册是两跳：先向 AdminDO 取候选台号，再在那一台铸号。按**路径**断而不是只数条数，
-  // 因为「两跳」这件事本身就是这条用例要守住的东西——将来谁把 allocate 省掉，这里就会变形。
-  assert.deepEqual(calls.map(call => call.path), ['/admin/allocate', '/registry/identity'],
+  // K04b 起新注册是一条多跳管线：先读插件门状态（注册门禁），再向 AdminDO 取候选台号，
+  // 落到那一台铸号，成功后回记 consume。仍按**路径序列**断言：省掉 allocate、铸号不落在
+  // 候选台、成功后漏记账这三类退化都会当场现形，而只数调用条数会把它们都盖过去。
+  assert.deepEqual(calls.map(call => call.path),
+    ['/admin/plugin/state', '/admin/allocate', '/registry/identity', '/admin/consume'],
     '新注册没有走「取候选台号 → 落到该台」这两跳');
 });
 
@@ -293,39 +298,47 @@ await gate('G-03 prune 与 reset 分页处理超过一页的键', async () => {
   assert.equal(routerPrune.body.deleted, 1200, `SignalDO 只清理了 ${routerPrune.body.deleted} 条暂存`);
 });
 
-/* ------------------- G-04 WebSocket 抢占型 DoS ------------------- */
+/* ------------------- G-04 WebSocket 半开自锁与无条件顶替 ------------------- */
 
-await gate('G-04 存活连接期间拒绝同设备抢占，旧连接断开后允许接管', async () => {
+await gate('G-04 同设备重连无条件顶替旧连接，其他设备不受影响', async () => {
   const router = new SignalDO(state(), {});
-  // deviceId 必须满足服务端的 DEVICE_ID_RE（前缀后至少 8 个字符），否则 400 会被误当成抢占封堵。
+  // deviceId 必须满足服务端的 DEVICE_ID_RE（前缀后至少 8 个字符），否则 400 会被误当成顶替失败。
   const primary = 'win:first-device';
   const siblingDevice = 'android:first-phone';
+  const key = `g04-code|${primary}`;
   const open = (deviceId) => router.fetch(new Request(
     `https://hardening.test/signal/ws?code=g04-code&deviceId=${encodeURIComponent(deviceId)}`));
 
   const first = await open(primary);
   assert.equal(first.status, 101, '首次连接未建立');
-  const entry = router.sockets.get(`g04-code|${primary}`);
-  assert.ok(entry && entry.ws, '连接未登记为 {ws,lastSeen} 记录');
+  const firstEntry = router.sockets.get(key);
+  assert.ok(firstEntry && firstEntry.ws, '连接未登记为 {ws,lastSeen} 记录');
 
-  // 攻击者持有同一路由号尝试顶替：必须被拒，且受害者连接不能被关闭。
-  const hijack = await json(await open(primary));
-  assert.equal(hijack.status, 409, '同一 code|deviceId 的存活连接被抢占，定向 DoS 仍然成立');
-  assert.equal(entry.ws.closedWith, null, '受害者连接在抢占尝试中被关闭');
-  assert.equal(entry.ws.readyState, 1);
+  // 口径（docs/rate-limits.md §连接槽位与顶替）：同 code|deviceId 的新连接**无条件顶替**
+  // 旧连接，旧连接收 Close 1000 replaced，不再回 409——半开旧连接若继续占住登记位，
+  // 合法重连会在 90s stale 宽限期内自锁，那才是真正成立的定向 DoS。
+  const takeover = await open(primary);
+  assert.equal(takeover.status, 101, '同设备重连被拒（409 抢占语义已废弃，会造成半开自锁）');
+  assert.equal(firstEntry.ws.closedWith && firstEntry.ws.closedWith.code, 1000, '被顶替的旧连接没有收到 1000 replaced');
+  assert.equal(firstEntry.ws.readyState, 3, '旧连接仍处于打开态，客户端侧会留下幽灵套接字');
+  const secondEntry = router.sockets.get(key);
+  assert.ok(secondEntry && secondEntry.ws, '顶替后登记项丢失');
+  assert.notEqual(secondEntry, firstEntry, '顶替后仍指向旧连接，deliver 会把消息打进已关闭的套接字');
+  // 旧连接的 close 回调不得删掉新登记：cleanup 以「登记项仍是自己」为前提。
+  assert.equal(router.sockets.get(key), secondEntry, '旧连接 close 时误删了新登记');
 
   // 同账号其他设备不受影响（自有设备多端在线是产品规则）。
   const sibling = await open(siblingDevice);
   assert.equal(sibling.status, 101, '同账号其他设备被误拒');
 
-  // 旧连接关闭后接管窗口必须重新打开，否则崩溃后的合法重连被永久锁死。
-  entry.ws.close(1006, 'client gone');
-  assert.equal(router.sockets.get(`g04-code|${primary}`), undefined, 'close 事件未回收登记项');
+  // 当前连接关闭后接管窗口必须重新打开，否则崩溃后的合法重连被永久锁死。
+  secondEntry.ws.close(1006, 'client gone');
+  assert.equal(router.sockets.get(key), undefined, 'close 事件未回收登记项');
   const after = await open(primary);
   assert.equal(after.status, 101, '旧连接已断开却仍拒绝重连');
 
   // 阳性自检：ping/pong 是活性来源，而不是“有没有业务消息”。
-  const held = router.sockets.get(`g04-code|${primary}`);
+  const held = router.sockets.get(key);
   assert.equal(typeof held.ws.ping, 'function', '假句柄缺少 ping，活性维持路径没被覆盖');
   const seeded = Date.now() - 10 * 60 * 1000;
   held.lastSeen = seeded;
@@ -392,7 +405,7 @@ await gate('G-06 dos.js 不再用 Math.random 发放路由号', async () => {
 
 const failed = gates.filter(item => !item.ok);
 console.log(`\n汇总：${gates.length - failed.length}/${gates.length} 通过`
-  + `｜夹具=分页存储(${PAGE}键/页)｜覆盖=G01管理面绕过,G02昵称扫描,G03分页清理,G04连接抢占,G05随机码,G06源码检查`);
+  + `｜夹具=分页存储(${PAGE}键/页)｜覆盖=G01管理面绕过,G02昵称扫描,G03分页清理,G04连接顶替,G05随机码,G06源码检查`);
 if (failed.length) {
   console.log('失败项：' + failed.map(item => item.name).join(' · '));
   process.exitCode = 1;

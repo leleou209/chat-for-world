@@ -29,7 +29,7 @@
   <div class="chrome-actions">
     <button type="button" class="chrome-control chrome-qr-btn" id="chromeQrShareBtn" onclick="openQrShareModal()" title="我的二维码" data-i18n-title="qr.myCard" aria-label="我的二维码"><svg class="ic"><use href="#i-qr"/></svg></button>
     <button type="button" class="chrome-control chrome-qr-btn" id="chromeQrImportBtn" onclick="openQrImportModal()" title="扫码 / 粘贴邀请链接" data-i18n-title="qr.scanOrPaste" aria-label="扫码或粘贴邀请链接"><svg class="ic"><use href="#i-scan"/></svg></button>
-    <button type="button" class="chrome-control chrome-global-gear" id="chromeGlobalSettings" onclick="openGlobalSettings()" title="全局设置（不论账号）" data-i18n-title="settings.title" aria-label="全局设置"><svg class="ic"><use href="#i-sliders"/></svg></button>
+    <button type="button" class="chrome-control chrome-global-gear" id="chromeGlobalSettings" onclick="openGlobalSettings()" title="全局设置（不论账号）" data-i18n-title="settings.title" aria-label="全局设置"><svg class="ic"><use href="#i-gear"/></svg></button>
     <button type="button" class="chrome-control" data-window-action="minimize" aria-label="最小化"><svg class="ic"><use href="#i-minimize"/></svg></button>
     <button type="button" class="chrome-control" data-window-action="maximize" aria-label="最大化"><svg class="ic"><use href="#i-maximize"/></svg></button>
     <button type="button" class="chrome-control close" data-window-action="close" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
@@ -55,6 +55,7 @@
   <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0110.7-3.7M18 9v4l2 3H4l2-3V9M10 20h4M3 3l18 18"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 00-14.6-4L4 9"/><path d="M4 4v5h5M4 13a8 8 0 0014.6 4L20 15"/><path d="M20 20v-5h-5"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h.01a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51h.01a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.01a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></symbol>
   <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M5.6 18.4a9 9 0 010-12.8M18.4 5.6a9 9 0 010 12.8"/></symbol>
   <symbol id="i-card" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.2" cy="11" r="1.8"/><path d="M13.5 9.5H18M13.5 13H18M6.5 15.8c.8-1.2 2.6-1.2 3.4 0"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></symbol>
@@ -127,25 +128,27 @@
 <!-- 首启向导（纯本地账户创建 · 零远端请求） -->
 <div id="wizard" class="anchor">
   <div class="ocean-bubbles" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-  <span class="dev-tag" style="top:16px;right:22px">本地账户向导 · 零云端串联</span>
-  <div class="float-card fc1"><span class="fc-t"><svg class="ic"><use href="#i-lock"/></svg>本地优先</span>首启仅建本地身份 · 绝不上传云端<b>Local-First</b></div>
-  <div class="float-card fc2"><span class="fc-t"><span class="dot on" style="width:9px;height:9px"></span>P2P 直连</span>端到端加密 · 服务器只见密文<b>AES-256 · DTLS</b></div>
+  <div class="float-card fc1" id="wizFloat1"><span class="fc-t"><svg class="ic"><use href="#i-lock"/></svg><span id="wizFc1Title">本地优先</span></span><span id="wizFc1Body">首启仅建本地身份 · 绝不上传云端</span><b>Local-First</b></div>
+  <div class="float-card fc2" id="wizFloat2"><span class="fc-t"><svg class="ic"><use href="#i-shield"/></svg><span id="wizFc2Title">端到端加密</span></span><span id="wizFc2Body">端到端加密 · 密钥永不离本机</span><b>X25519 · AES-256-GCM</b></div>
   <div class="wiz-card rise">
-    <div class="wiz-hero-banner" aria-hidden="true"></div>
+    <div class="wiz-lang-toggle" role="group" aria-label="Language">
+      <button type="button" class="wiz-lang-btn sel" data-lang="zh-CN" onclick="setDesktopLang('zh-CN',{silent:true})">中文</button>
+      <button type="button" class="wiz-lang-btn" data-lang="en" onclick="setDesktopLang('en',{silent:true})">English</button>
+    </div>
     <div class="brand"><div class="mark-ring"><img class="mark" src="img/mascot-whale-hero.jpg" alt="" onerror="this.outerHTML='<svg class=&quot;mark&quot; viewBox=&quot;0 0 120 96&quot;><use href=&quot;#i-whale&quot;/></svg>'"></div><div class="logo serif">chat <em>for</em> world</div></div>
-    <div class="logo-sub">本 地 优 先 · 严 格 隔 离 · 端 到 端 加 密</div>
+    <div class="logo-sub" id="wizLogoSub">本 地 优 先 · 严 格 隔 离 · 端 到 端 加 密</div>
 
     <div id="wz1">
-      <div class="wz-title">创建本机本地账户</div>
-      <div class="wz-sub">此步骤<b>不会连接任何云端服务器</b>。本地昵称与密码只保存在本机；进入后可在左侧随时按需接入独立的云端服务器马甲。</div>
+      <div class="wz-title" id="wzTitle">创建本机本地账户</div>
+      <div class="wz-sub" id="wzSub">此步骤<b>不会连接任何云端服务器</b>。本地昵称与密码只保存在本机；进入后可在左侧随时按需接入独立的云端服务器马甲。</div>
       <input id="wzNick" placeholder="本地昵称（2–16 个字符，仅用于本机与已引入本地的好友）" oninput="wz1Check()">
       <div class="hint mut" id="wzNickHint">本地资料与云端服务器完全隔离，绝不会自动填入任何云端注册表</div>
       <input id="wzPassword" type="password" placeholder="本地密码（至少 8 位）" oninput="wz1Check()" style="margin-top:10px">
       <input id="wzPasswordConfirm" type="password" placeholder="确认本地密码" oninput="wz1Check()" style="margin-top:8px">
       <div class="hint mut" id="wzPasswordHint">本地密码仅用于本机身份保护与加密迁移包导出，绝不发往服务器</div>
       <div class="wz-btns">
-        <button class="btn-ghost" type="button" onclick="openWizBackupImport()">离线导入迁移包</button>
-        <button class="btn-primary" id="wz1Next" disabled onclick="wzFinish(true)">创建本地账户并进入</button>
+        <button class="btn-ghost wz-import-btn" id="wzImportBtn" type="button" onclick="openWizBackupImport()"><svg class="ic"><use href="#i-download"/></svg><span>导入本地备份</span></button>
+        <button class="btn-primary wz-create-btn" id="wz1Next" disabled onclick="wzFinish(true)">创建本地账户并进入</button>
       </div>
     </div>
   </div>
@@ -178,27 +181,29 @@
         <span class="empty-ripple r2" aria-hidden="true"></span>
         <img class="empty-art-img" src="img/empty-ocean-whale.jpg" alt="泡泡鲸" onerror="this.outerHTML='<svg class=&quot;empty-mascot&quot; viewBox=&quot;0 0 120 96&quot;><use href=&quot;#i-whale&quot;/></svg>'">
       </div>
-      <div class="ec-pill" data-i18n="chat.noActiveChat">选择一个会话开始端到端加密聊天</div>
+      <div class="ec-pill" data-i18n="chat.noActiveChat">从左侧选择一个会话开始加密聊天</div>
+      <div id="chatEmptyActions" class="empty-quick-grid"></div>
     </div>
     <div id="chatBox" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
       <div class="chat-head anchor">
-        <span class="dev-tag">L2 · 传输状态 · 点名字弹资料卡</span>
         <div class="avatar chat-head-av" id="peerHeadAv" onclick="togglePeerCard(event)" title="查看资料"></div>
         <div class="chat-head-meta">
           <div class="chat-head-row1">
             <div class="name" id="peerName" onclick="togglePeerCard(event)" style="cursor:pointer">—</div>
             <span class="badge" id="peerBadge">—</span>
-            <span class="grp-meeting-pill hidden" id="grpMeetingPill" onclick="openGroupManageModal()" title="梁山会议状态 · 点击管理群聊与主持人"></span>
+            <span class="grp-meeting-pill hidden" id="grpMeetingPill" onclick="openGroupManageModal()" title="群聊同步状态 · 点击管理群聊与主持人"></span>
+            <button type="button" class="chat-burn-pill hidden" id="chatBurnPill" onclick="openChatSettingsModal()" title="定时自动销毁新消息已开启 · 点击调整"></button>
           </div>
           <span class="ch-sign" id="peerSign"></span>
         </div>
         <div class="chat-head-actions">
-          <button class="at-btn hidden" type="button" id="btnGroupManage" onclick="openGroupManageModal()" title="群聊管理、公告与梁山角色" data-i18n-title="group.manage"><svg class="ic"><use href="#i-sliders"/></svg></button>
+          <button class="at-btn hidden" type="button" id="btnGroupManage" onclick="openGroupManageModal()" title="群聊管理、公告与成员角色" data-i18n-title="group.manage"><svg class="ic"><use href="#i-contacts"/></svg></button>
           <button class="at-btn hidden" type="button" id="btnCloudDrive" onclick="openCloudDriveModal()" title="加密云盘 (AES-256-GCM)" data-i18n-title="mod.cloudDrive"><svg class="ic"><use href="#i-folder"/></svg></button>
           <button class="at-btn" type="button" id="btnBatchSelect" onclick="enterBatchSelectMode()" title="多选消息" data-i18n-title="batch.select"><svg class="ic"><use href="#i-checks"/></svg></button>
           <button class="at-btn" type="button" id="btnVoiceCall" onclick="startDesktopCall('audio')" title="P2P 加密语音通话"><svg class="ic"><use href="#i-phone"/></svg></button>
           <button class="at-btn" type="button" id="btnVideoCall" onclick="startDesktopCall('video')" title="P2P 加密视频通话"><svg class="ic"><use href="#i-video"/></svg></button>
           <button class="at-btn" type="button" id="btnChatSearch" onclick="toggleDesktopChatSearch()" title="搜索聊天记录 (Ctrl+F)" data-i18n-title="chat.search"><svg class="ic"><use href="#i-search"/></svg></button>
+          <button class="at-btn" type="button" id="btnChatSettings" onclick="openChatSettingsModal()" title="会话设置（定时销毁、免打扰、清空记录）" aria-label="会话设置"><svg class="ic"><use href="#i-sliders"/></svg></button>
           <button type="button" class="e2e" id="peerE2eBtn" onclick="togglePeerCard(event)" title="端到端加密（X25519 + AES-256-GCM）：服务器无法解密内容 · 点击核对公钥指纹"><svg class="ic"><use href="#i-lock"/></svg></button>
         </div>
       </div>
@@ -239,18 +244,10 @@
         </div>
       </div>
       <div class="composer anchor">
-        <span class="dev-tag">L3 · 发送（加密后入通道）· 附件 · 回执 ✓/✓✓</span>
         <div class="composer-pill">
           <label class="at-btn" title="发送图片" data-i18n-title="chat.sendImage"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
           <label class="at-btn" title="发送文件" data-i18n-title="chat.sendFile"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
           <label class="at-btn hidden" id="btnBurnMedia" title="发送阅后即焚加密媒体 (AES-256-GCM)" data-i18n-title="mod.burnMedia"><span class="burn-ic-emoji" aria-hidden="true">🔥</span><input type="file" accept="audio/*,video/*" hidden onchange="attachBurnMedia(this)"></label>
-          <select id="burnTimerSel" class="burn-timer-sel" onchange="onDesktopBurnTimerChange(this.value)" title="阅后即焚定时销毁" aria-label="阅后即焚定时销毁">
-            <option value="0">🔥 关闭</option>
-            <option value="10">🔥 10 秒</option>
-            <option value="30">🔥 30 秒</option>
-            <option value="300">🔥 5 分钟</option>
-            <option value="3600">🔥 1 小时</option>
-          </select>
           <textarea id="msgInput" rows="1" placeholder="输入消息，支持 Markdown 与代码块…" data-i18n-placeholder="chat.placeholder" oninput="onDesktopMsgInput()" onkeydown="onDesktopMsgKeydown(event)"></textarea>
           <div id="voiceRecBar" class="voice-rec-bar hidden" aria-live="polite">
             <span class="vrec-dot" aria-hidden="true"></span>
@@ -425,12 +422,12 @@
   </div>
 </div>
 
-<!-- 群聊管理与梁山会议角色弹窗 -->
+<!-- 群聊管理与成员角色弹窗 -->
 <div class="modal hidden" id="m-group-manage">
   <div class="dialog anchor gm-dialog" style="width:540px">
     <button class="close" onclick="closeModal('m-group-manage')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg><span data-i18n="group.manage">群管理</span></h3>
-    <div class="sub" id="gmSubHeader">端到端单密文多信封加密 · 群主/管理员/主持人在线开会时自动多主持账本收敛。</div>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-contacts"/></svg><span data-i18n="group.manage">群管理</span></h3>
+    <div class="sub" id="gmSubHeader">端到端加密群聊 · 群主、管理员或主持人在线时自动同步群消息记录。</div>
     <div class="gm-meta-strip">
       <span id="gmMeetingStatus" class="grp-meeting-pill"></span>
       <span class="gm-code-chip" title="点击复制群验证码" onclick="copyCurrentGroupVc()">群验证码：<code id="gmVcText">—</code></span>
@@ -464,7 +461,7 @@
       </div>
     </div>
     <div class="field" style="margin-bottom:8px">
-      <label id="gmRosterLabel">群成员与梁山角色</label>
+      <label id="gmRosterLabel">群成员与角色</label>
       <div id="gmRosterList" class="gm-roster-list"></div>
     </div>
     <div class="dialog-actions gm-footer-actions" id="gmFooterActions"></div>
@@ -559,61 +556,64 @@
   </div>
 </div>
 
-<!-- 设置弹窗（分栏：外观/服务器/身份/数据） -->
+<!-- 设置弹窗（分组：本机与通用设置 / 云端服务器工作区） -->
 <div class="modal hidden" id="m-settings">
-  <div class="dialog anchor" style="width:580px">
-    <span class="dev-tag">L4 · 设置（分栏）</span>
+  <div class="dialog anchor settings-dialog">
     <button class="close" onclick="closeModal('m-settings')"><svg class="ic"><use href="#i-x"/></svg></button>
-    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg><span data-i18n="settings.title">设置</span></h3>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-gear"/></svg><span data-i18n="settings.title">设置</span></h3>
     <div class="set-wrap">
       <div class="set-tabs">
-        <div class="set-tab sel" data-t="look" onclick="setTab('look')" data-i18n="settings.appearance">外观与主题</div>
-        <div class="set-tab" data-t="srv" onclick="setTab('srv')" data-i18n="settings.server">服务器与插件</div>
-        <div class="set-tab" data-t="id" onclick="setTab('id')" data-i18n="settings.account">账号与身份</div>
-        <div class="set-tab" data-t="data" onclick="setTab('data')" data-i18n="settings.security">隐私与安全</div>
-        <div class="set-tab" data-t="about" onclick="setTab('about')" data-i18n="settings.about">关于与版本</div>
+        <div class="set-group-hd" id="setGrpLocalHd">本机与通用设置</div>
+        <button type="button" class="set-tab sel" data-t="look" onclick="setTab('look')" data-i18n="settings.appearance">外观与主题</button>
+        <button type="button" class="set-tab" data-t="data" onclick="setTab('data')" id="setTabLocalBackup">本机账户与备份</button>
+        <button type="button" class="set-tab" data-t="privacy" onclick="setTab('privacy')" data-i18n="settings.security">隐私与安全</button>
+        <button type="button" class="set-tab" data-t="about" onclick="setTab('about')" data-i18n="settings.about">关于与版本</button>
+        <div class="set-group-sep"></div>
+        <div class="set-group-hd" id="setGrpCloudHd">云端服务器工作区</div>
+        <button type="button" class="set-tab" data-t="srv" onclick="setTab('srv')" id="setTabServerMgr">服务器管理</button>
+        <button type="button" class="set-tab" data-t="id" onclick="setTab('id')" id="setTabCloudWs">当前云服与插件</button>
       </div>
       <div class="set-body">
         <div class="set-pane" id="sp-look">
           <label>多样界面风格</label>
           <div class="theme-row">
             <div class="theme-card" data-t="paper" onclick="setTheme('paper')">
-              <span class="sw" style="background:linear-gradient(145deg,#dceaf5,#ddf0ec)"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#2481cc"></span></span>
+              <span class="sw" style="background:linear-gradient(145deg,#dceaf5,#ddf0ec)"><span style="position:absolute;left:5px;top:5px;width:12px;height:8px;border-radius:2px;background:#2481cc"></span></span>
               <span>浅海 · 白昼</span>
             </div>
             <div class="theme-card" data-t="deep" onclick="setTheme('deep')">
-              <span class="sw" style="background:#0e1621"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#2b5278"></span></span>
+              <span class="sw" style="background:#0e1621"><span style="position:absolute;left:5px;top:5px;width:12px;height:8px;border-radius:2px;background:#2b5278"></span></span>
               <span>深海 · 夜航</span>
             </div>
             <div class="theme-card" data-t="forest" onclick="setTheme('forest')">
-              <span class="sw" style="background:linear-gradient(145deg,#d7ede2,#ecf6f0)"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#16805a"></span></span>
+              <span class="sw" style="background:linear-gradient(145deg,#d7ede2,#ecf6f0)"><span style="position:absolute;left:5px;top:5px;width:12px;height:8px;border-radius:2px;background:#16805a"></span></span>
               <span>翠林 · 青岚</span>
             </div>
             <div class="theme-card" data-t="sunset" onclick="setTheme('sunset')">
-              <span class="sw" style="background:linear-gradient(145deg,#fce7d6,#fff5ec)"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#d96b27"></span></span>
+              <span class="sw" style="background:linear-gradient(145deg,#fce7d6,#fff5ec)"><span style="position:absolute;left:5px;top:5px;width:12px;height:8px;border-radius:2px;background:#d96b27"></span></span>
               <span>暖阳 · 琥珀</span>
             </div>
             <div class="theme-card" data-t="sakura" onclick="setTheme('sakura')">
-              <span class="sw" style="background:linear-gradient(145deg,#fbe2ee,#fff5f9)"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#c84b82"></span></span>
+              <span class="sw" style="background:linear-gradient(145deg,#fbe2ee,#fff5f9)"><span style="position:absolute;left:5px;top:5px;width:12px;height:8px;border-radius:2px;background:#c84b82"></span></span>
               <span>樱落 · 微光</span>
             </div>
             <div class="theme-card" data-t="graphite" onclick="setTheme('graphite')">
-              <span class="sw" style="background:#101214"><span style="position:absolute;left:6px;top:6px;width:15px;height:10px;border-radius:3px;background:#6373e8"></span></span>
+              <span class="sw" style="background:#101214"><span style="position:absolute;left:5px;top:5px;width:12px;height:8px;border-radius:2px;background:#6373e8"></span></span>
               <span>极简 · 石墨</span>
             </div>
           </div>
 
           <label style="margin-top:14px">聊天背景与自定义壁纸（仅存本机，不上传云端）</label>
           <div class="wp-row">
-            <button type="button" class="wp-card" data-wp="wave" onclick="setWallpaper('wave')"><span class="wp-sw" style="background:linear-gradient(145deg,#dceaf5,#ddf0ec)"></span>默认波纹</button>
-            <button type="button" class="wp-card" data-wp="minimal" onclick="setWallpaper('minimal')"><span class="wp-sw" style="background:#eef2f7"></span>极简纯色</button>
-            <button type="button" class="wp-card" data-wp="dots" onclick="setWallpaper('dots')"><span class="wp-sw" style="background:radial-gradient(#64748b 1.2px,#f1f5f9 1.2px);background-size:6px 6px"></span>星点网格</button>
-            <button type="button" class="wp-card" data-wp="aurora" onclick="setWallpaper('aurora')"><span class="wp-sw" style="background:linear-gradient(135deg,#0f2027,#2c5364)"></span>极光流光</button>
-            <button type="button" class="wp-card" data-wp="dusk" onclick="setWallpaper('dusk')"><span class="wp-sw" style="background:linear-gradient(145deg,#fbd3e9,#f9e2c8,#cfe2f3)"></span>暮色云霞</button>
-            <button type="button" class="wp-card" data-wp="custom" onclick="triggerCustomWallpaperUpload()"><span class="wp-sw" style="background:linear-gradient(135deg,#38bdf8,#818cf8)"></span>自定义图片</button>
+            <button type="button" class="wp-card" data-wp="wave" onclick="setWallpaper('wave')"><span class="wp-sw" style="background:linear-gradient(145deg,#dceaf5,#ddf0ec)"></span><span>默认波纹</span></button>
+            <button type="button" class="wp-card" data-wp="minimal" onclick="setWallpaper('minimal')"><span class="wp-sw" style="background:#eef2f7"></span><span>极简纯色</span></button>
+            <button type="button" class="wp-card" data-wp="dots" onclick="setWallpaper('dots')"><span class="wp-sw" style="background:radial-gradient(#64748b 1.2px,#f1f5f9 1.2px);background-size:6px 6px"></span><span>星点网格</span></button>
+            <button type="button" class="wp-card" data-wp="aurora" onclick="setWallpaper('aurora')"><span class="wp-sw" style="background:linear-gradient(135deg,#0f2027,#2c5364)"></span><span>极光流光</span></button>
+            <button type="button" class="wp-card" data-wp="dusk" onclick="setWallpaper('dusk')"><span class="wp-sw" style="background:linear-gradient(145deg,#fbd3e9,#f9e2c8,#cfe2f3)"></span><span>暮色云霞</span></button>
+            <button type="button" class="wp-card" data-wp="custom" onclick="triggerCustomWallpaperUpload()"><span class="wp-sw" style="background:linear-gradient(135deg,#38bdf8,#818cf8)"></span><span>自定义图片</span></button>
           </div>
           <input type="file" id="customWallpaperInput" accept="image/*" class="hidden" onchange="handleCustomWallpaperFile(this)">
-          <div id="customWallpaperCtrl" style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--muted)">
+          <div id="customWallpaperCtrl" class="custom-wp-ctrl hidden">
             <span>背景柔暗度</span>
             <input type="range" id="wpDimSlider" min="0" max="65" value="22" style="flex:1;padding:0;border:0;background:transparent" oninput="setWallpaperDim(this.value)">
             <button type="button" class="btn-mini" onclick="triggerCustomWallpaperUpload()">换图</button>
@@ -658,7 +658,7 @@
           <div class="srv-hub-head">
             <div>
               <label style="margin:0">已接入的云端服务器</label>
-              <div class="hint mut" style="margin-top:2px">管理与编辑直接在厂商卡片上进行；每个云服拥有独立马甲、联系人与空间。</div>
+              <div class="hint mut" style="margin-top:2px">管理与编辑直接在服务器卡片上进行；每个云服拥有独立马甲、联系人与空间。</div>
             </div>
           </div>
           <div id="srvList" class="provider-grid"></div>
@@ -667,35 +667,46 @@
           </div>
         </div>
         <div class="set-pane hidden" id="sp-id">
+          <div id="cloudWsLocalGuide" class="cloud-ws-guide hidden">
+            <div class="cloud-ws-guide-ic"><svg class="ic"><use href="#i-radio"/></svg></div>
+            <div class="cloud-ws-guide-title" id="cloudWsGuideTitle">当前处于纯本地模式（仅 P2P）</div>
+            <div class="cloud-ws-guide-desc" id="cloudWsGuideDesc">尚未连接到云端服务器工作区。接入云端服务器后，可在此管理该服独立马甲、已启用的服务器插件（Mods）、路由号与已登录设备。</div>
+            <button type="button" class="btn-primary" style="margin-top:6px" onclick="closeModal('m-settings');openCloudJoinModal()"><svg class="ic"><use href="#i-plus"/></svg><span data-i18n="cloud.join">加入服务器</span></button>
+          </div>
+          <div id="cloudWsDetailPane">
+            <div id="cloudWsActiveSummary" class="cloud-ws-summary"></div>
+            <label style="margin-top:12px" id="cloudWsModsLabel">当前服务器已启用插件（Mods）</label>
+            <div id="cloudWsModsList" class="cloud-mods-list"></div>
+            <label style="margin-top:14px">当前工作区路由号</label>
+            <div class="row">
+              <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
+              <button class="btn-mini" type="button" onclick="copyText(displayRouteId(me&&me.code||''))"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+            </div>
+            <div class="hint mut">公开分片路由地址，仅在当前云端工作区生效；本地账户无需云端路由号。</div>
+            <label style="margin-top:14px">12 位身份码凭证（CFW）</label>
+            <div class="row">
+              <input id="setCredCode" readonly style="font-family:var(--mono);letter-spacing:1.5px">
+              <button class="btn-mini" type="button" onclick="copyText(me&&me.credentialCode||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+            </div>
+            <div class="hint mut">用于新设备或重装后接入同一云端身份，已自动保存在本机，请勿泄露给陌生人。</div>
+            <div style="margin-top:12px">
+              <button class="btn-mini acc" type="button" style="width:100%;justify-content:center;padding:9px 12px" onclick="openCloudCredLogin()"><svg class="ic"><use href="#i-radio"/></svg>使用 12 位身份码凭证登录已有云端身份…</button>
+            </div>
+            <label style="margin-top:14px">已登录设备</label>
+            <div id="deviceList" class="device-list"><div class="hint mut">本地账户不连云端，无云端设备槽位。</div></div>
+            <button class="btn-mini" style="margin-top:8px" onclick="refreshDevices()"><svg class="ic"><use href="#i-refresh"/></svg>刷新设备</button>
+            <div class="hint mut">每个云端账号最多 2 台 Windows 与 2 台 Android；可重命名或撤销其他设备。</div>
+          </div>
+        </div>
+        <div class="set-pane hidden" id="sp-data">
           <label>本机公钥指纹（fp）</label>
           <div class="row">
             <input id="setFp" readonly style="font-family:var(--mono);letter-spacing:1px">
             <button class="btn-mini" type="button" onclick="copyText(me&&me.fp||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
           </div>
-          <div class="hint mut">本机 X25519 公钥的 SHA-256 摘要，跨工作区唯一标识本机密钥。</div>
-          <label style="margin-top:14px">当前工作区路由号</label>
-          <div class="row">
-            <input id="setCode" readonly style="font-family:var(--mono);letter-spacing:2px">
-            <button class="btn-mini" type="button" onclick="copyText(displayRouteId(me&&me.code||''))"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
-          </div>
-          <div class="hint mut">公开分片路由地址，仅在云端工作区生效；本地账户无需云端路由号。</div>
-          <label style="margin-top:14px">12 位身份码凭证（CFW）</label>
-          <div class="row">
-            <input id="setCredCode" readonly style="font-family:var(--mono);letter-spacing:1.5px">
-            <button class="btn-mini" type="button" onclick="copyText(me&&me.credentialCode||'')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
-          </div>
-          <div class="hint mut">用于新设备或重装后接入同一云端身份，已自动保存在本机，请勿泄露给陌生人。</div>
-          <div style="margin-top:14px">
-            <button class="btn-mini acc" type="button" style="width:100%;justify-content:center;padding:9px 12px" onclick="openCloudCredLogin()"><svg class="ic"><use href="#i-radio"/></svg>使用 12 位身份码凭证登录已有云端身份…</button>
-          </div>
-          <label style="margin-top:16px">已登录设备</label>
-          <div id="deviceList" class="device-list"><div class="hint mut">本地账户不连云端，无云端设备槽位。</div></div>
-          <button class="btn-mini" style="margin-top:8px" onclick="refreshDevices()"><svg class="ic"><use href="#i-refresh"/></svg>刷新设备</button>
-          <div class="hint mut">每个云端账号最多 2 台 Windows 与 2 台 Android；可重命名或撤销其他设备。</div>
-        </div>
-        <div class="set-pane hidden" id="sp-data">
-          <label>本地密码加密迁移包（跨设备离线迁移）</label>
-          <div style="font-size:12px;color:var(--muted);line-height:1.7;margin-bottom:12px">本地密码永不发往服务器；可在 Windows 与 Android 之间离线导出或导入加密迁移包（含 X25519 私钥、指纹、好友与服务器列表）。</div>
+          <div class="hint mut">本机 X25519 公钥的 SHA-256 摘要，密钥永不离开本机设备。</div>
+          <label style="margin-top:14px">本地密码加密迁移包（跨设备离线迁移）</label>
+          <div style="font-size:12px;color:var(--muted);line-height:1.65;margin-bottom:10px">本地密码永不发往服务器；可在 Windows 与 Android 之间离线导出或导入加密迁移包（含 X25519 私钥、指纹、好友与服务器列表）。</div>
           <div class="action-card-grid">
             <button class="action-card" type="button" onclick="openModal('m-backup-export')">
               <svg class="ic"><use href="#i-upload"/></svg>
@@ -708,9 +719,18 @@
               <small>选择备份文件并输入密码还原身份</small>
             </button>
           </div>
-          <label style="margin-top:18px" data-i18n="settings.clearCache">清理本地缓存</label>
-          <div style="font-size:12px;color:var(--muted);line-height:1.7">聊天记录、好友档案与个人空间加密存放于本机，不上传。</div>
-          <button class="btn-mini" id="clearBtn" style="margin-top:10px" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg><span data-i18n="settings.clearCache">清理本地缓存</span></button>
+          <div class="row" style="margin-top:14px;justify-content:space-between;flex-wrap:wrap">
+            <button class="btn-mini" type="button" onclick="closeModal('m-settings');openAccounts()"><svg class="ic"><use href="#i-user"/></svg>切换本机多账号库…</button>
+            <button class="btn-mini" id="clearBtn" onclick="clearDemo(this)"><svg class="ic"><use href="#i-trash"/></svg><span data-i18n="settings.clearCache">清理本地缓存</span></button>
+          </div>
+        </div>
+        <div class="set-pane hidden" id="sp-privacy">
+          <div class="privacy-summary-card">
+            <div class="privacy-row"><svg class="ic"><use href="#i-lock"/></svg><div><b>端到端加密（X25519 + AES-256-GCM）</b><small>所有聊天正文与文件均在本机加密，服务器仅转发密文、无法解密。</small></div></div>
+            <div class="privacy-row"><svg class="ic"><use href="#i-shield"/></svg><div><b>本地身份与云端马甲严格隔离</b><small>本地昵称与私钥仅存本机；每个云端服务器使用独立马甲与好友列表。</small></div></div>
+            <div class="privacy-row"><svg class="ic"><use href="#i-radio"/></svg><div><b>云端中继隐藏真实 IP</b><small>云端联系人默认经服务器加密中继防暴露 IP；仅双向同意加为直连好友后才开启 P2P。</small></div></div>
+          </div>
+          <div class="hint mut" style="margin-top:12px">提示：如需开启「定时自动销毁新消息（阅后即焚）」或清空单个会话记录，请进入具体聊天后点击右上角「会话设置」图标。</div>
         </div>
         <div class="set-pane hidden" id="sp-about">
           <div class="about-update-card" id="aboutUpdateCard">
@@ -761,29 +781,33 @@
   <div class="dialog anchor" style="width:480px">
     <button class="close" onclick="closeModal('m-cloud-join')"><svg class="ic"><use href="#i-x"/></svg></button>
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-radio"/></svg><span data-i18n="cloud.join">加入服务器</span></h3>
-    <div class="sub">每个云端服务器拥有独立马甲与联系人。下方展示大服联合评分墙（核数、功能件、安全级与 30 天高危黑名单）。</div>
-    <div class="desk-tw-box" id="deskTrustWallBox">
-      <div class="desk-tw-bar">
-        <input id="deskTrustWallSearch" type="text" placeholder="搜索评分墙服务器名 / 域名 / 功能件…" oninput="renderDesktopTrustWall()">
-        <button class="btn-mini" type="button" onclick="fetchDesktopTrustWall()">刷新评分墙</button>
-      </div>
-      <div class="desk-tw-list" id="deskTrustWallList"></div>
-    </div>
-    <div class="hint mut" style="margin-bottom:10px;font-size:12px">填写自建服务器 https:// 地址，或粘贴 cfw://join 邀请链接一键接入</div>
+    <div class="sub" id="cjModalSub">每个云端服务器拥有独立马甲与联系人，互不互通。粘贴 <code>cfw://join</code> 链接或输入服务器地址即可加入。</div>
     <div class="field">
-      <label>服务器名称（仅本机备注）</label>
-      <input id="cjServerName" maxlength="24" placeholder="例如：自建服务器 / 团队节点">
-    </div>
-    <div class="field">
-      <label>服务器地址</label>
-      <input id="cjServerUrl" placeholder="https://… 或 wss://…" style="font-family:var(--mono);font-size:12px" oninput="scheduleInspectCloudJoinGates()" onchange="inspectCloudJoinGates(true)">
+      <label id="cjUrlLabel">服务器地址或邀请链接（必填）</label>
+      <input id="cjServerUrl" placeholder="粘贴 cfw://join?... 或输入 https://example.com" style="font-family:var(--mono);font-size:12px" oninput="onCloudJoinUrlInput()" onchange="inspectCloudJoinGates(true)">
     </div>
     <div id="cjGateArea" class="cj-gate-area hidden"></div>
     <div class="field">
-      <label>本服独立云端昵称（必填，绝不复用本地昵称）</label>
+      <label id="cjNickLabel">本服独立云端昵称（必填，绝不复用本地昵称）</label>
       <input id="cjCloudNick" minlength="2" maxlength="16" placeholder="为该服务器另起一个独立昵称（2–16 字符）">
     </div>
-    <details class="adv-disclosure">
+    <div class="field">
+      <label id="cjNameLabel">服务器备注名（选填，留空自动按域名生成）</label>
+      <input id="cjServerName" maxlength="24" placeholder="留空将自动从地址生成名称">
+    </div>
+    <details class="adv-disclosure tw-disclosure" id="deskTrustWallDisclosure">
+      <summary><span id="deskTrustWallSummary">从公开服务器目录发现节点</span><span id="deskTrustWallCount" class="tw-count-pill"></span></summary>
+      <div class="adv-disclosure-body" style="margin-top:8px;padding-top:8px">
+        <div class="desk-tw-box" id="deskTrustWallBox" style="margin-bottom:0">
+          <div class="desk-tw-bar">
+            <input id="deskTrustWallSearch" type="text" placeholder="搜索公开服务器目录（名称 / 域名 / 功能件）…" oninput="renderDesktopTrustWall()">
+            <button class="btn-mini" type="button" onclick="fetchDesktopTrustWall()">刷新目录</button>
+          </div>
+          <div class="desk-tw-list" id="deskTrustWallList"></div>
+        </div>
+      </div>
+    </details>
+    <details class="adv-disclosure" style="margin-top:8px">
       <summary>高级选项：加好友验证码 / 12 位身份码凭证登录</summary>
       <div class="adv-disclosure-body">
         <div class="field">
@@ -802,6 +826,65 @@
     <div class="dialog-actions" style="margin-top:16px">
       <button class="btn-ghost" type="button" onclick="closeModal('m-cloud-join')">取消</button>
       <button class="btn-primary" id="cjSubmitBtn" type="button" style="flex:1" onclick="submitCloudJoin()">注册 / 登录并接入此云服</button>
+    </div>
+  </div>
+</div>
+
+<!-- 会话设置弹窗（定时自动销毁新消息 / 置顶免打扰 / 清空与销毁会话） -->
+<div class="modal hidden" id="m-chat-settings">
+  <div class="dialog anchor chat-settings-dialog" style="width:470px">
+    <button class="close" onclick="closeModal('m-chat-settings')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg><span id="csModalTitle">会话设置</span></h3>
+    <div class="sub" id="csModalSub">针对当前会话独立生效，不会影响其他聊天。</div>
+
+    <div class="cs-section">
+      <div class="cs-section-head">
+        <div class="cs-section-title" id="csBurnTitle">🔥 定时自动销毁新消息（阅后即焚）</div>
+      </div>
+      <div class="cs-section-desc" id="csBurnDesc">开启后，本会话新发出的消息会在倒计时结束后自动在双端抹除，不影响历史聊天记录。</div>
+      <div class="cs-control-row">
+        <label for="burnTimerSel" id="csBurnLabel">自动销毁倒计时</label>
+        <select id="burnTimerSel" class="cs-select" onchange="onDesktopBurnTimerChange(this.value)" aria-label="定时自动销毁新消息">
+          <option value="0">关闭</option>
+          <option value="10">10 秒</option>
+          <option value="60">1 分钟</option>
+          <option value="300">5 分钟</option>
+          <option value="3600">1 小时</option>
+          <option value="86400">24 小时</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="cs-section">
+      <div class="cs-section-title" id="csPrefTitle">会话偏好</div>
+      <label class="cs-toggle-row">
+        <div>
+          <b id="csPinLabel">置顶此会话</b>
+          <small id="csPinSub">将当前会话固定在左侧列表顶部</small>
+        </div>
+        <input type="checkbox" id="csPinToggle" class="cs-switch" onchange="toggleChatSettingsPin(this.checked)">
+      </label>
+      <label class="cs-toggle-row">
+        <div>
+          <b id="csMuteLabel">消息免打扰</b>
+          <small id="csMuteSub">新消息不再弹出桌面提醒</small>
+        </div>
+        <input type="checkbox" id="csMuteToggle" class="cs-switch" onchange="toggleChatSettingsMute(this.checked)">
+      </label>
+      <div id="csGroupManageRow" class="cs-group-row hidden">
+        <button type="button" class="btn-mini acc" style="width:100%;justify-content:center;padding:8px 12px" onclick="closeModal('m-chat-settings');openGroupManageModal()">
+          <svg class="ic"><use href="#i-contacts"/></svg><span id="csGroupManageBtnText">打开群聊管理、公告与成员角色…</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="cs-section cs-danger-zone">
+      <div class="cs-section-title danger" id="csDangerTitle">清理与销毁本会话</div>
+      <div class="cs-section-desc" id="csDangerDesc">立即清空本机记录或彻底移除会话，此操作仅针对已有数据且不可撤销。</div>
+      <div class="cs-danger-actions">
+        <button type="button" class="btn-mini" id="csClearHistoryBtn" onclick="clearCurrentChatHistory()"><svg class="ic"><use href="#i-trash"/></svg><span id="csClearHistoryText">清空本机聊天记录</span></button>
+        <button type="button" class="btn-mini danger" id="csDestroyChatBtn" onclick="destroyCurrentChatSession()"><svg class="ic"><use href="#i-trash"/></svg><span id="csDestroyChatText">销毁本会话</span></button>
+      </div>
     </div>
   </div>
 </div>
@@ -966,35 +1049,6 @@
       </div>
     </div>
   </div>
-</div>
-
-<button id="devToggle" onclick="toggleDev()">🛠 开发标注</button>
-
-<div id="devPanel">
-  <div class="feat" id="devIdentity"><div class="fn">本机身份：读取中…</div></div>
-  <h4>MVP 功能清单（引导开发）</h4>
-    <div class="ps">每项显示当前实现状态；后缀为对应拓扑层（见 readme.md）。</div>
-  <div class="feat"><div class="fn">✓ 首启向导：昵称（必填）→ 服务器（官方/自建/可跳过）→ 加好友教程</div><div class="fm">L4 · 本地账号入口</div></div>
-  <div class="feat"><div class="fn">✓ 路由号：服务器发放、本地持久化、仅面向服务器识别</div><div class="fm">服务端发放 · L3 身份</div></div>
-  <div class="feat"><div class="fn">✓ 验证码：仅存在于自举弹窗（单次自举使用），不公示在界面；换码重发即作废旧码</div><div class="fm">L3 身份 · 加好友门槛</div></div>
-  <div class="feat"><div class="fn">✓ 添加联系人：自举与搜索统一收进添加联系人飞页；已自举可在管理窗口取消或更新</div><div class="fm">服务端 · 注册表 DO / L3</div></div>
-  <div class="feat"><div class="fn">✓ 搜索：完整昵称精确匹配，昵称绑定服务器身份，验证码只用于确认好友</div><div class="fm">服务端 · 注册表 DO / L4</div></div>
-  <div class="feat"><div class="fn">✓ 加好友：昵称 + 验证码校验，交换标记 key 指纹防冒名</div><div class="fm">L3 信任 · 信令 DO</div></div>
-  <div class="feat"><div class="fn">✓ 端到端加密文字聊天 + 送达/已读回执（✓/✓✓）</div><div class="fm">L3 消息协议 / L2 通道</div></div>
-  <div class="feat"><div class="fn">◐ 附件：聊天与晒晒支持图片/文件（本地缓存 + 加密分块；断点、校验和双设备验收进行中）</div><div class="fm">L3 消息协议 / L2 · 局部验证</div></div>
-  <div class="feat"><div class="fn">✓ 星标收藏：消息可打星，身份栏菜单统一查看（仅存本机）</div><div class="fm">L4 / L3</div></div>
-    <div class="feat"><div class="fn">✓ 群聊：群会话（成员署名/群资料卡/群验证码）；协议规划中</div><div class="fm">L3 · 规划中</div></div>
-  <div class="feat"><div class="fn">✓ 身份栏（TG式，侧栏底部）与资料弹卡（QQ式，点头像弹出）</div><div class="fm">L4 布局范式</div></div>
-  <div class="feat"><div class="fn">✓ 连接模式指示：P2P 直连 / 中转 / 离线</div><div class="fm">L2 传输层</div></div>
-  <div class="feat"><div class="fn">✓ 凭 IP + 标记 key 直连重连，key 不符即拒绝</div><div class="fm">L2 / L3</div></div>
-  <div class="feat"><div class="fn">✓ IP 失效回退服务器按昵称重定位</div><div class="fm">L2 / L3 · 注册表 DO</div></div>
-  <div class="feat"><div class="fn">✓ 好友档案：昵称 / 标记 key / 最近 IP / 上次在线</div><div class="fm">L3 好友档案</div></div>
-  <div class="feat"><div class="fn">✓ 个人空间：默认头像=泡泡鲸变体×6 / 图片上传 + 签名 + 晒晒动态，朋友可看</div><div class="fm">L3 空间 · P2P 同步</div></div>
-  <div class="feat"><div class="fn">✓ 多服务器接入：添加 / 切换，身份与空间本地不变</div><div class="fm">L4 设置</div></div>
-  <div class="feat"><div class="fn">✓ 聊天记录本地加密存储（不上传）</div><div class="fm">L3 存储</div></div>
-  <div class="feat"><div class="fn">✓ 视觉资产：SVG 功能图标、chat-globe logo、吉祥物「泡泡鲸」</div><div class="fm">L4 · 初稿，正式版待定稿</div></div>
-  <div class="feat"><div class="fn">○ 体验优化规划：撤回 · 引用回复 · 表情回应 · 置顶/免打扰 · 本地全文搜索 · 双主题与缩放 · 托盘通知 · 定时销毁</div><div class="fm">L4 · 待排期</div></div>
-  <div class="feat"><div class="fn">○ 群聊协议完善 / 断点续传与暂停 / 语音视频</div><div class="fm">MVP 后候选</div></div>
 </div>
 
 <div id="toasts"></div>

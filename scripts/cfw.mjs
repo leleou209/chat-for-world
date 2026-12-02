@@ -42,7 +42,10 @@ const E2E_SUITES = [
   'test-cloud-drive-auth.mjs',
   'test-e2ee-hardening.mjs',
   'test-server-protocol-and-limits.mjs',
-  'test-ui-perf-and-envelope.mjs'
+  'test-ui-perf-and-envelope.mjs',
+  'test-keepalive-and-reconnect.mjs',
+  'test-alias-batch-and-base.mjs',
+  'test-server-hardening.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);

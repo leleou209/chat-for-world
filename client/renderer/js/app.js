@@ -184,17 +184,25 @@ function selectDesktopWallServer(endpoint,name,status,nodeId){
 }
 function renderDesktopTrustWall(){
   const box=$('deskTrustWallList');if(!box)return;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   const q=String($('deskTrustWallSearch')?.value||'').trim().toLowerCase();
   if(/^https?:\/\//i.test(q)){
     const hit=(desktopTrustWall.servers||[]).find(s=>s&&s.endpoint&&normalizeApi(s.endpoint)===normalizeApi(q));
     if(!hit||hit.status==='unverified')reportDesktopTrustSighting(q,'search',hit?hit.nodeId:'');
   }
-  const list=(desktopTrustWall.servers||[]).filter(s=>{
+  const allServers=Array.isArray(desktopTrustWall.servers)?desktopTrustWall.servers:[];
+  const cntEl=$('deskTrustWallCount');
+  if(cntEl){
+    cntEl.textContent=allServers.length
+      ?(isEn?(allServers.length+' listed'):(allServers.length+' 个节点'))
+      :(isEn?'Empty':'暂无节点');
+  }
+  const list=allServers.filter(s=>{
     if(!q)return true;
     return String(s.name||'').toLowerCase().includes(q)||String(s.nodeId||'').toLowerCase().includes(q)||String(s.endpoint||'').toLowerCase().includes(q)||(Array.isArray(s.modules)&&s.modules.some(m=>String(m).toLowerCase().includes(q)));
   });
   if(!list.length){
-    box.innerHTML='<div style="padding:10px;text-align:center;font-size:12px;color:var(--muted)">未在评分墙匹配到节点，可在下方手动输入私有服地址</div>';
+    box.innerHTML='<div style="padding:10px;text-align:center;font-size:12px;color:var(--muted)">'+esc(isEn?'No public directory servers found. Paste a cfw://join link or server URL above.':'暂无公开目录节点，可直接在上方粘贴 cfw://join 链接或输入服务器地址')+'</div>';
     return;
   }
   const badgeTxt=s=>s.status==='high-risk'||findDesktopBlacklistedEntry(s.endpoint,s.nodeId)?'高危封锁':s.status==='warning'?'预警降档':s.status==='newborn'?'新生观察':s.status==='verified'?'大服认证':'陌生未核验';
@@ -977,21 +985,24 @@ function runChromeAcctMenuAction(actionId){
 function renderWorkspaceRail(){
   const rail=$('wsRail');if(!rail||!me)return;
   const st=ensureWsStore();if(!st)return;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   const list=CFWWorkspaces.listWorkspaces(st);
   const localWs=list.find(w=>w.kind==='local');
   const clouds=list.filter(w=>w.kind==='cloud');
+  const addTip=isEn?'Connect New Cloud Server Workspace':'接入新云服务器工作区';
   const cloudHtml=clouds.map(w=>{
     const active=st.activeId===w.id?' active':'';
     const unread=CFWWorkspaces.unreadCount(w);
     const badge=unread?`<span class="ws-badge">${unread>99?'99+':unread}</span>`:'';
     const label=(w.cloudNick||w.serverName||'云').slice(0,2);
-    const tip=`云端账户：${w.serverName}${w.cloudNick?' · '+w.cloudNick:''}\n${w.serverUrl}`;
+    const tip=`${isEn?'Cloud Workspace':'云端服务器工作区'}：${w.serverName}${w.cloudNick?' · '+w.cloudNick:''}\n${w.serverUrl}`;
     return `<button class="ws-btn round${active}" title="${esc(tip)}" onclick="switchDesktopWorkspace('${esc(w.id)}')">${esc(label)}${badge}</button>`;
-  }).join('')+`<button class="ws-btn round add" title="接入新的云端服务器账户（独立马甲）" onclick="openCloudJoinModal()">＋</button>`;
+  }).join('')+`<button class="ws-btn round add" title="${esc(addTip)}" aria-label="${esc(addTip)}" onclick="openCloudJoinModal()">＋</button>`;
   const localUnread=localWs?CFWWorkspaces.unreadCount(localWs):0;
   const localBadge=localUnread?`<span class="ws-badge">${localUnread>99?'99+':localUnread}</span>`:'';
   const localActive=st.activeId==='local'?' active':'';
-  rail.innerHTML=`<div class="ws-rail-clouds">${cloudHtml}</div><div class="ws-sep"></div><button class="ws-btn local-anchor${localActive}" title="我的本地账户（仅 P2P 直连 + 本机全部文件）" onclick="switchDesktopWorkspace('local')">本${localBadge}</button>`;
+  const localTip=isEn?'Local Account (P2P Only)':'本地账户（仅 P2P）';
+  rail.innerHTML=`<button class="ws-btn local-anchor${localActive}" title="${esc(localTip)}" aria-label="${esc(localTip)}" onclick="switchDesktopWorkspace('local')">${isEn?'Me':'本'}${localBadge}</button><div class="ws-sep"></div><div class="ws-rail-clouds">${cloudHtml}</div>`;
   const activeWs=CFWWorkspaces.getActive(st);
   const nameEl=$('chromeAcctName'),metaEl=$('chromeMeta'),avEl=$('chromeAcctAv');
   const dotEl=document.querySelector('#window-chrome .chrome-status-dot');
@@ -1002,15 +1013,15 @@ function renderWorkspaceRail(){
   }
   if(metaEl&&activeWs){
     if(isLocal){
-      metaEl.textContent='本地账户 · 仅 P2P';
+      metaEl.textContent=isEn?'Local Account · P2P Only':'本地账户 · 仅 P2P';
     }else if(me.code&&wsOpen){
-      metaEl.textContent=`${activeWs.serverName} · 已连 · 加密中继`;
+      metaEl.textContent=`${activeWs.serverName} · ${isEn?'Connected · Encrypted Relay':'已连 · 加密中继'}`;
     }else if(me.code&&desktopNetState.wsId===activeWs.id&&desktopNetState.phase==='timeout'){
-      metaEl.textContent=`${activeWs.serverName} · 加载超时`;
+      metaEl.textContent=`${activeWs.serverName} · ${isEn?'Connection Timeout':'加载超时'}`;
     }else if(me.code&&desktopNetState.wsId===activeWs.id&&desktopNetState.phase==='offline'){
-      metaEl.textContent=`${activeWs.serverName} · 暂不可达`;
+      metaEl.textContent=`${activeWs.serverName} · ${isEn?'Unreachable':'暂不可达'}`;
     }else{
-      metaEl.textContent=`${activeWs.serverName} · ${me.code?'连接中…':'未连通'}`;
+      metaEl.textContent=`${activeWs.serverName} · ${me.code?(isEn?'Connecting…':'连接中…'):(isEn?'Disconnected':'未连通')}`;
     }
   }
   if(dotEl){
@@ -1022,6 +1033,7 @@ function renderWorkspaceRail(){
     setAvatar(avEl,activeWs.space);
   }
   renderChatStatusBanner();
+  if(typeof renderChatEmptyActions==='function')renderChatEmptyActions();
 }
 function switchDesktopWorkspace(targetId){
   const st=ensureWsStore();if(!st||!st.workspaces[targetId])return;
@@ -1337,13 +1349,34 @@ document.addEventListener('keydown',e=>{
 window.addEventListener('resize',hideContextMenu);
 
 /* ================= 首启向导（纯本地优先 · 铁律 2） ================= */
+function applyWizardI18n(){
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  document.querySelectorAll('.wiz-lang-btn').forEach(el=>el.classList.toggle('sel',el.dataset.lang===(isEn?'en':'zh-CN')));
+  if($('wizFc1Title'))$('wizFc1Title').textContent=isEn?'Local-First':'本地优先';
+  if($('wizFc1Body'))$('wizFc1Body').textContent=isEn?'Creates local identity only · zero cloud sign-up':'首启仅建本地身份 · 绝不上传云端';
+  if($('wizFc2Title'))$('wizFc2Title').textContent=isEn?'End-to-End Encrypted':'端到端加密';
+  if($('wizFc2Body'))$('wizFc2Body').textContent=isEn?'End-to-end encrypted · keys never leave this device':'端到端加密 · 密钥永不离本机';
+  if($('wizLogoSub'))$('wizLogoSub').textContent=isEn?'LOCAL-FIRST · STRICT ISOLATION · E2E ENCRYPTED':'本 地 优 先 · 严 格 隔 离 · 端 到 端 加 密';
+  if($('wzTitle'))$('wzTitle').textContent=isEn?'Create Local Account':'创建本机本地账户';
+  if($('wzSub'))$('wzSub').innerHTML=isEn
+    ?'This step <b>never contacts any cloud server</b>. Your local nickname and password stay strictly on this device; you can add isolated cloud servers anytime from the left rail.'
+    :'此步骤<b>不会连接任何云端服务器</b>。本地昵称与密码只保存在本机；进入后可在左侧随时按需接入独立的云端服务器马甲。';
+  if($('wzNick'))$('wzNick').placeholder=isEn?'Local nickname (2–16 characters, local-only)':'本地昵称（2–16 个字符，仅用于本机与已引入本地的好友）';
+  if($('wzPassword'))$('wzPassword').placeholder=isEn?'Local password (at least 8 characters)':'本地密码（至少 8 位）';
+  if($('wzPasswordConfirm'))$('wzPasswordConfirm').placeholder=isEn?'Confirm local password':'确认本地密码';
+  const impSpan=document.querySelector('#wzImportBtn span');
+  if(impSpan)impSpan.textContent=isEn?'Import Backup':'导入本地备份';
+  if($('wz1Next'))$('wz1Next').textContent=isEn?'Create Local Account':'创建本地账户并进入';
+  if($('wzNick')&&$('wzPassword')&&$('wzPasswordConfirm'))wz1Check();
+}
 function wz1Check(){
   const nick=$('wzNick').value.trim(),pw=$('wzPassword').value,pwc=$('wzPasswordConfirm').value,h=$('wzNickHint'),hp=$('wzPasswordHint');
-  if(nick.length<2||nick.length>16){h.textContent='本地昵称需要 2–16 个字符';h.className='hint mut';}
-  else{h.textContent='本地昵称格式可用 ✓（仅存本机，绝不会自动上传到任何云端服务器）';h.className='hint ok';}
-  if(pw&&pw.length<8){hp.textContent='本地密码至少需要 8 位';hp.className='hint err';}
-  else if(pwc&&pw!==pwc){hp.textContent='两次输入的本地密码不一致';hp.className='hint err';}
-  else{hp.textContent='本地密码仅用于本机身份保护与加密迁移包导出，绝不发往服务器';hp.className='hint mut';}
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  if(nick.length<2||nick.length>16){h.textContent=isEn?'Local nickname must be 2–16 characters':'本地昵称需要 2–16 个字符';h.className='hint mut';}
+  else{h.textContent=isEn?'Nickname looks good ✓ (stays on this device only, never uploaded)':'本地昵称格式可用 ✓（仅存本机，绝不会自动上传到任何云端服务器）';h.className='hint ok';}
+  if(pw&&pw.length<8){hp.textContent=isEn?'Local password must be at least 8 characters':'本地密码至少需要 8 位';hp.className='hint err';}
+  else if(pwc&&pw!==pwc){hp.textContent=isEn?'Passwords do not match':'两次输入的本地密码不一致';hp.className='hint err';}
+  else{hp.textContent=isEn?'Used only to protect local keys and encrypted backups — never sent to any server':'本地密码仅用于本机身份保护与加密迁移包导出，绝不发往服务器';hp.className='hint mut';}
   $('wz1Next').disabled=!(nick.length>=2&&nick.length<=16&&pw.length>=8&&pw===pwc);
 }
 function openWizBackupImport(){
@@ -1482,12 +1515,73 @@ function renderIdentity(){
   if(bootBtn){bootBtn.innerHTML='<svg class="ic"><use href="#i-radio"/></svg>'+(s&&s.bootstrapped?'已公开':'公开名片');bootBtn.title=(s&&s.bootstrapped)?'管理公开名片或设为私密':'把云端昵称+验证码发布到当前服务器'}
   renderWorkspaceRail();
   renderFavCount();
+  if(typeof renderCloudWorkspaceSettings==='function')renderCloudWorkspaceSettings();
   const menu=$('chromeAcctMenu');
   if(menu&&!menu.classList.contains('hidden'))renderChromeAcctMenu();
 }
 function filterDesktopSessions(q){
   desktopSessionSearch=String(q||'').trim().toLowerCase();
   renderSessions();
+}
+function isDemoFriend(f){
+  if(!f)return false;
+  if(f.demo)return true;
+  if(!f.real&&!f.selfDevice&&(f.name==='泡泡鲸测试群'||f.name==='青野'||f.name==='Kite'))return true;
+  return false;
+}
+function hasDemoSessions(){
+  return (friends||[]).some(f=>isDemoFriend(f));
+}
+function clearDemoSessions(){
+  const demoIds=new Set((friends||[]).filter(f=>isDemoFriend(f)).map(f=>friendId(f)));
+  const demoNames=new Set((friends||[]).filter(f=>isDemoFriend(f)).map(f=>f.name));
+  if(!demoIds.size){toast(window.CFWi18n&&CFWi18n.getLang()==='en'?'No demo chats to clear':'当前没有示例会话');return;}
+  friends=(friends||[]).filter(f=>!isDemoFriend(f));
+  Object.keys(sessions||{}).forEach(k=>{
+    if(demoIds.has(k)||demoNames.has(k))delete sessions[k];
+  });
+  if(current&&(demoIds.has(current)||demoNames.has(current))){
+    current=null;
+    if($('chatBox'))$('chatBox').classList.add('hidden');
+    if($('chatEmpty'))$('chatEmpty').classList.remove('hidden');
+  }
+  renderSessions();
+  renderContactsSidebar();
+  if(currentPage==='contacts')renderContactsPage();
+  renderWorkspaceRail();
+  renderChatEmptyActions();
+  persistState();
+  toast(window.CFWi18n&&CFWi18n.getLang()==='en'?'Demo chats cleared':'已清空示例会话','ok');
+}
+function openEmptyAddFriends(){
+  if(activeWorkspace()?.kind==='cloud')openAddContact();
+  else openQrImportModal();
+}
+function renderChatEmptyActions(){
+  const box=$('chatEmptyActions');if(!box)return;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const isCloud=activeWorkspace()?.kind==='cloud';
+  const hasDemo=hasDemoSessions();
+  const clearHtml=hasDemo
+    ?`<div class="empty-quick-clear-wrap"><button type="button" class="btn-mini" onclick="clearDemoSessions()"><svg class="ic"><use href="#i-trash"/></svg>${esc(isEn?'Clear Demo Chats':'清理示例对话')}</button></div>`
+    :'';
+  box.innerHTML=`
+    <button type="button" class="empty-quick-card" onclick="openCloudJoinModal()">
+      <span class="empty-quick-ic"><svg class="ic"><use href="#i-radio"/></svg></span>
+      <b>${esc(isEn?'Join Cloud Server':'接入云服务器')}</b>
+      <small>${esc(isEn?'Connect via cfw://join link or URL':'粘贴邀请链接或地址接入节点')}</small>
+    </button>
+    <button type="button" class="empty-quick-card" onclick="openQrShareModal('friend')">
+      <span class="empty-quick-ic"><svg class="ic"><use href="#i-qr"/></svg></span>
+      <b>${esc(isEn?'My Invite Card':'复制我的邀请名片')}</b>
+      <small>${esc(isEn?'Share QR code or cfw:// link':'生成名片二维码与邀请链接')}</small>
+    </button>
+    <button type="button" class="empty-quick-card" onclick="openEmptyAddFriends()">
+      <span class="empty-quick-ic"><svg class="ic"><use href="#i-contacts"/></svg></span>
+      <b>${esc(isEn?'Add Friends':'添加好友')}</b>
+      <small>${esc(isCloud?(isEn?'Search nickname or scan QR':'搜索昵称或扫码添加'):(isEn?'Scan QR or paste invite link':'扫码或粘贴好友邀请链接'))}</small>
+    </button>
+    ${clearHtml}`;
 }
 function renderSessions(){
   const box=$('sessionList');
@@ -1513,6 +1607,8 @@ function renderSessions(){
   }
   sorted.forEach(n=>{
     const s=sessions[n],f=friend(n),label=f?f.name:n;
+    const isDemo=isDemoFriend(f);
+    const demoBadge=isDemo?`<span class="sess-demo-tag">${isEn?'Demo':'示例'}</span>`:'';
     const lastMsg=s.msgs&&s.msgs.length?s.msgs[s.msgs.length-1]:null;
     const draftStr=(current!==n&&s.draft&&String(s.draft).trim())?String(s.draft).trim().replace(/\s+/g,' '):'';
     const prevTxt=draftStr
@@ -1523,7 +1619,7 @@ function renderSessions(){
     d.dataset.sid=n;
     d.innerHTML=`<div class="av-wrap"><div class="avatar">${avatarHTML(f||{},label)}</div>${f&&f.online?'<span class="av-online" title="在线"></span>':''}</div>
       <div class="meta">
-        <div class="n"><b>${esc(label)}${f&&f.muted?'<svg class="ic sess-mute" title="已免打扰"><use href="#i-bell-off"/></svg>':''}</b><span>${lastMsg&&lastMsg.t?esc(lastMsg.t):''}</span></div>
+        <div class="n"><b>${esc(label)}${demoBadge}${f&&f.muted?'<svg class="ic sess-mute" title="已免打扰"><use href="#i-bell-off"/></svg>':''}</b><span>${lastMsg&&lastMsg.t?esc(lastMsg.t):''}</span></div>
         <div class="prev-row">
           <div class="prev">${prevTxt}</div>
           <span class="prev-icons">
@@ -1536,6 +1632,7 @@ function renderSessions(){
     d.oncontextmenu=e=>{e.preventDefault();openContextMenu(e,n)};
     box.appendChild(d);
   });
+  renderChatEmptyActions();
   persistState(); // B12：任何会话/好友变化都会触发防抖存档
 }
 
@@ -2340,6 +2437,12 @@ function renderChatStatusBanner(){
     el.innerHTML=`<span class="csb-text">⚠️ 安全警报：对方加密公钥发生异常变更（防魔改服 MITM，已阻断自动替换），请核验指纹后决定</span><button type="button" class="csb-btn" onclick="trustDesktopChangedPeerKey('${esc(f.fp)}')">已核验·信任新公钥</button><button type="button" class="csb-btn" onclick="dismissDesktopChangedPeerKey('${esc(f.fp)}')">拒绝变更</button>`;
     return;
   }
+  if(typeof isDemoFriend==='function'&&isDemoFriend(f)){
+    const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+    el.className='chat-status-banner info';
+    el.innerHTML=`<span class="csb-text">${esc(isEn?'Demo chat (local preview) — feel free to send test messages here.':'这是本地示例对话，可直接发消息体验聊天与加密交互。')}</span><button type="button" class="csb-btn" onclick="clearDemoSessions()">${esc(isEn?'Clear Demo Chats':'清空示例会话')}</button>`;
+    return;
+  }
   if(f.group&&window.CFWGroupProtocol&&typeof CFWGroupProtocol.isMemberMuted==='function'){
     const selfMute=CFWGroupProtocol.isMemberMuted(f,me&&me.fp||'');
     if(selfMute&&selfMute.muted){
@@ -2441,9 +2544,15 @@ function renderChatHeaderSub(){
   }else{
     signEl.classList.remove('typing-live');
     if(f.group){
-      signEl.textContent=f.announcement?('公告：'+f.announcement):'端到端加密群聊 · 梁山会议协议';
+      const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+      if(typeof isDemoFriend==='function'&&isDemoFriend(f)){
+        signEl.textContent=isEn?'Local demo group · ready to test messaging':'离线示例群聊 · 可直接发消息体验';
+      }else{
+        signEl.textContent=f.announcement?((isEn?'Notice: ':'公告：')+f.announcement):(isEn?'E2E Encrypted Group · Host Sync Mode':'端到端加密群聊 · 主持人同步模式');
+      }
     }else{
-      signEl.textContent=(f.space&&f.space.sign)?f.space.sign:'端到端加密通道';
+      const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+      signEl.textContent=(f.space&&f.space.sign)?f.space.sign:(isEn?'End-to-End Encrypted Channel':'端到端加密通道');
     }
   }
 }
@@ -2485,6 +2594,7 @@ function openSession(n){
     clearDesktopReply();
   }
   renderBadge();renderMessages({scrollMode:'bottom'});renderSessions();renderWorkspaceRail();
+  if(typeof syncBurnTimerForCurrentSession==='function')syncBurnTimerForCurrentSession();
   $('connLog').classList.add('hidden');
   renderChatStatusBanner();
   updateScrollBottomBtn();
@@ -2504,12 +2614,15 @@ function formatDesktopMuteNotice(muteInfo){
 function formatMeetingPillLabel(meeting){
   const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   if(!meeting)return '';
-  if(!isEn)return (meeting.mode==='cloud'?'☁️ ':'')+(meeting.label||'');
+  if(!isEn){
+    const raw=String(meeting.label||'').replace(/梁山会议/g,'主持人同步').replace(/梁山/g,'主持人');
+    return (meeting.mode==='cloud'?'☁️ ':'')+raw;
+  }
   let base='';
   if(meeting.mode==='disbanded')base='Group Disbanded';
   else if(meeting.mode==='cloud')base='☁️ '+tDesk('group.cloudLedger','Cloud Sync Ledger');
-  else if(meeting.mode==='meeting')base=tDesk('group.meetingActive','Liangshan Meeting Active')+(meeting.onlineHosts&&meeting.onlineHosts.length?' ('+meeting.onlineHosts.length+')':'');
-  else base=tDesk('group.meetingQuiet','No Active Meeting Host');
+  else if(meeting.mode==='meeting')base='Host Sync Active'+(meeting.onlineHosts&&meeting.onlineHosts.length?' ('+meeting.onlineHosts.length+')':'');
+  else base='Waiting for Host';
   if(meeting.muted)base+=' · 🔇 '+tDesk('group.mutedBadge','Muted');
   return base;
 }
@@ -3568,6 +3681,13 @@ function send(){
   if(burnSec>0&&typeof ensureBurnTicker==='function')ensureBurnTicker();
   // 升级版 PGP 风格单密文多信封群聊 + 核心盲扇出 + 云端密文账本双写
   if(f&&f.group){
+    if(typeof isDemoFriend==='function'&&isDemoFriend(f)){
+      m.receipt='read';
+      persistState();
+      if(current)renderMessages();
+      botReply(current);
+      return;
+    }
     const myGroupNick=currentDisplayNick();
     const targetSession=current;
     const isExplicitBot=/^@(?:bot|ai|助手)\b/i.test(v)&&typeof hasActiveMod==='function'&&hasActiveMod('ai-bot');
@@ -3960,7 +4080,7 @@ function groupCardHTML(f){
     <div style="min-width:0"><div class="pc-n">${esc(f.name)}</div>${badgeHTML(f)}</div></div>
   ${meeting?'<div style="margin-top:8px"><span class="grp-meeting-pill '+esc(meeting.muted?'muted':meeting.mode)+'">'+esc(formatMeetingPillLabel(meeting))+'</span></div>':''}
   ${f.announcement?'<div class="pc-sign">📢 '+esc(f.announcement)+'</div>':''}
-  <span class="pc-sec">成员（${rosterEntries.length}）· 梁山角色与在线状态</span>
+  <span class="pc-sec">成员（${rosterEntries.length}）· 角色与在线状态</span>
   <div class="pc-members">${rosterEntries.map(rec=>{
     const isMe=me&&rec.fp===me.fp;
     const label=isMe?(currentDisplayNick()+'（我）'):(rec.nick||fpToName(rec.fp)||rec.fp.slice(0,8));
@@ -3973,7 +4093,7 @@ function groupCardHTML(f){
   }).join('')}</div>
   <div class="pc-kv" style="margin-top:9px"><span>群验证码（拉人用）</span><span class="v" title="点击复制" onclick="copyText(cardF().vc)">${esc(f.vc||'')}</span></div>
   <div class="pc-btns" style="margin-top:10px">
-    <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="hidePeerCard();openGroupManageModal()"><svg class="ic"><use href="#i-sliders"/></svg>管理群聊与角色</button>
+    <button class="btn-mini acc" style="flex:1;justify-content:center" onclick="hidePeerCard();openGroupManageModal()"><svg class="ic"><use href="#i-contacts"/></svg>管理群聊与角色</button>
   </div>`;
 }
 async function directConnect(){
@@ -4292,8 +4412,65 @@ function openSettings(){
   if(!me)return;
   closeChromeAcctMenu();
   renderIdentity();renderServers();renderLook();
+  renderCloudWorkspaceSettings();
   if(typeof renderAboutVersionCard==='function')renderAboutVersionCard();
   openModal('m-settings');
+}
+function renderCloudWorkspaceSettings(){
+  const guide=$('cloudWsLocalGuide'),detail=$('cloudWsDetailPane');
+  if(!guide||!detail)return;
+  const ws=activeWorkspace();
+  const isCloud=!!(ws&&ws.kind==='cloud');
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  guide.classList.toggle('hidden',isCloud);
+  detail.classList.toggle('hidden',!isCloud);
+  if(!isCloud){
+    if($('cloudWsGuideTitle'))$('cloudWsGuideTitle').textContent=isEn?'Pure Local Mode (P2P Only)':'当前处于纯本地模式（仅 P2P）';
+    if($('cloudWsGuideDesc'))$('cloudWsGuideDesc').textContent=isEn
+      ?'You are not connected to any cloud server workspace yet. Join a cloud server to configure its isolated alias, enabled Mods, routing ID, and linked devices.'
+      :'尚未连接到云端服务器工作区。接入云端服务器后，可在此管理该服独立马甲、已启用的服务器插件（Mods）、路由号与已登录设备。';
+    return;
+  }
+  const sum=$('cloudWsActiveSummary');
+  if(sum){
+    const s=curSrv();
+    const alias=ws.cloudNick||(s&&s.cloudNick)||'—';
+    const srvName=ws.serverName||(s&&s.name)||friendlyServerLabel(ws.serverUrl||API);
+    const srvUrl=ws.serverUrl||(s&&s.url)||API||'';
+    const pubState=(s&&s.bootstrapped)||ws.bootstrapped?(isEn?'Public Card':'已公开名片'):(isEn?'Private':'私密');
+    sum.innerHTML=`
+      <div class="provider-ic"><svg class="ic"><use href="#i-radio"/></svg></div>
+      <div class="cloud-ws-summary-meta">
+        <div class="cloud-ws-summary-name"><span>${esc(srvName)}</span><span class="provider-pill">${esc(isEn?'Alias: ':'马甲 ') + esc(alias)}</span><span class="provider-pill mut">${esc(pubState)}</span></div>
+        <div class="cloud-ws-summary-sub">${esc(srvUrl)}</div>
+      </div>
+      <button type="button" class="btn-mini" onclick="closeModal('m-settings');openBootstrapDialog()">${esc(isEn?'Manage Card':'管理名片')}</button>`;
+  }
+  const modsBox=$('cloudWsModsList');
+  if(modsBox){
+    const mf=typeof getActiveWorkspaceManifest==='function'?getActiveWorkspaceManifest():null;
+    const modList=(mf&&Array.isArray(mf.mods)?mf.mods:[]).filter(m=>m&&m.enabled!==false);
+    const modLabels={
+      'cloud-drive':isEn?'Encrypted Cloud Drive':'加密云盘',
+      'offline-mailbox':isEn?'Offline Mailbox / Cloud Ledger':'离线信箱 / 云端账本',
+      'ai-bot':isEn?'AI Assistant':'AI 助手',
+      'media-relay':isEn?'Burn Media Relay':'阅后即焚媒体',
+      'invite-code':isEn?'Invite-Only Gate':'邀请码准入',
+      'email-gate':isEn?'Email Verification Gate':'邮箱验证准入',
+      'quota-guard':isEn?'Quota Guard':'配额防护',
+      'web-app':isEn?'Web App Portal':'网页版入口'
+    };
+    if(!modList.length){
+      modsBox.innerHTML=`<span class="cloud-mod-chip mut">${esc(isEn?'Pure core mode — no optional server mods enabled':'核心纯净模式 · 当前服务器未启用扩展插件')}</span>`;
+    }else{
+      modsBox.innerHTML=modList.map(m=>{
+        const id=String(m.id||m.name||'mod');
+        const label=modLabels[id]||m.displayName||m.title||id;
+        const isYellow=m.tier==='yellow'||m.privacyTier==='yellow'||Boolean(m.halfTierNotice);
+        return `<span class="cloud-mod-chip${isYellow?' yellow':''}" title="${esc(id)}">${isYellow?'⚠️ ':''}${esc(label)}</span>`;
+      }).join('');
+    }
+  }
 }
 function openCloudCredLogin(){
   closeModal('m-settings');
@@ -4334,7 +4511,8 @@ async function revokeDevice(id){
 function setTab(t){
   document.querySelectorAll('.set-tab').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
   document.querySelectorAll('.set-pane').forEach(el=>el.classList.toggle('hidden',el.id!=='sp-'+t));
-  if(t==='id')refreshDevices();
+  if(t==='id'){renderCloudWorkspaceSettings();refreshDevices();}
+  if(t==='srv')renderServers();
   if(t==='about'&&typeof renderAboutVersionCard==='function')renderAboutVersionCard();
 }
 let zoom=Number(localStorage.getItem('cfw-zoom'))||100;
@@ -4495,6 +4673,8 @@ function renderLook(){
   document.querySelectorAll('.zoom-btn').forEach(el=>el.classList.toggle('sel',+el.dataset.z===zoom));
   const curLang=(window.CFWi18n&&typeof CFWi18n.getLang==='function')?CFWi18n.getLang():'zh-CN';
   document.querySelectorAll('.lang-btn').forEach(el=>el.classList.toggle('sel',el.dataset.lang===curLang));
+  const wpCtrl=$('customWallpaperCtrl');
+  if(wpCtrl)wpCtrl.classList.toggle('hidden',wp!=='custom');
   const sl=$('wpDimSlider');if(sl)sl.value=String(Number(localStorage.getItem('cfw-wallpaper-dim'))||22);
   const prev=$('settingsAvatarPreview');
   if(prev&&me){prev.innerHTML=avatarHTML(me.space,currentDisplayNick());}
@@ -4503,6 +4683,24 @@ function renderLook(){
     const curAv=(me.space&&!me.space.avatarImg&&me.space.avatar)||'';
     pg.innerHTML=DESKTOP_AVATAR_PRESETS.map(id=>`<button type="button" class="av-preset-btn ${curAv===id?'sel':''}" title="${id}" onclick="selectPresetAvatar('${id}')"><svg style="width:26px;height:26px;border-radius:50%" viewBox="0 0 96 96"><use href="#av-${id}"/></svg></button>`).join('');
   }
+}
+function onCloudJoinUrlInput(){
+  const urlEl=$('cjServerUrl');
+  if(!urlEl)return;
+  const raw=String(urlEl.value||'').trim();
+  if(raw&&(raw.includes('cfw://')||raw.includes('#cfw='))&&window.CFWInviteLink&&typeof CFWInviteLink.parseInviteLink==='function'){
+    const parsed=CFWInviteLink.parseInviteLink(raw);
+    if(parsed&&parsed.ok&&parsed.server){
+      urlEl.value=parsed.server;
+      if(parsed.name&&$('cjServerName')&&!$('cjServerName').value.trim())$('cjServerName').value=String(parsed.name).slice(0,24);
+      if(parsed.invite)window.__pendingJoinInviteCode=String(parsed.invite).trim();
+      toast(window.CFWi18n&&CFWi18n.getLang()==='en'?'Invite link parsed — server URL filled':'已自动解析邀请链接并填入服务器地址','ok');
+      if(typeof inspectCloudJoinGates==='function')inspectCloudJoinGates(true);
+      if($('cjCloudNick'))$('cjCloudNick').focus();
+      return;
+    }
+  }
+  if(typeof scheduleInspectCloudJoinGates==='function')scheduleInspectCloudJoinGates();
 }
 function openCloudJoinModal(prefillUrl='',prefillName='',opts={}){
   // 铁律 3：新增/接入云端服务器表单必须空白独立，绝不预填 localNick！
@@ -4514,7 +4712,9 @@ function openCloudJoinModal(prefillUrl='',prefillName='',opts={}){
   if(typeof resetCloudJoinGateState==='function')resetCloudJoinGateState();
   window.__pendingJoinInviteCode=String((opts&&opts.inviteCode)||'').trim();
   const expandAdv=!!(opts&&opts.expandAdvanced);
-  document.querySelectorAll('#m-cloud-join details.adv-disclosure').forEach(el=>{el.open=expandAdv;});
+  document.querySelectorAll('#m-cloud-join details.adv-disclosure:not(#deskTrustWallDisclosure)').forEach(el=>{el.open=expandAdv;});
+  const twDisc=$('deskTrustWallDisclosure');
+  if(twDisc)twDisc.open=false;
   if($('deskTrustWallSearch'))$('deskTrustWallSearch').value='';
   renderDesktopTrustWall();
   fetchDesktopTrustWall().catch(()=>{});
@@ -4672,14 +4872,15 @@ function addOfficialServer(){
 }
 function renderServers(){
   const box=$('srvList');if(!box)return;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   box.innerHTML='';
   if(!me.servers.length){
-    const empty=document.createElement('div');empty.className='provider-card';
+    const empty=document.createElement('div');empty.className='provider-card is-empty';
     empty.innerHTML=`<div class="provider-card-top">
       <div class="provider-ic"><svg class="ic"><use href="#i-radio"/></svg></div>
       <div class="provider-meta">
-        <div class="provider-name">尚未接入任何云端服务器 <span class="provider-pill mut">纯本地模式</span></div>
-        <div class="provider-sub">仅本地 P2P 直连，零云端串联；点击下方「增加云端服务器」接入首个云服。</div>
+        <div class="provider-name">${esc(isEn?'No Cloud Servers Connected':'尚未接入任何云端服务器')} <span class="provider-pill mut">${esc(isEn?'Local Only':'纯本地模式')}</span></div>
+        <div class="provider-sub">${esc(isEn?'Running in pure local P2P mode with zero cloud linkage. Click "Add Cloud Server" below to join your first server.':'当前仅使用本地 P2P 直连，零云端串联。点击下方「增加云端服务器」即可接入首个云服。')}</div>
       </div>
     </div>`;
     box.appendChild(empty);
@@ -5022,13 +5223,13 @@ async function clearDemo(btn){
 function toggleDev(){
   document.body.classList.toggle('dev');
   const on=document.body.classList.contains('dev');
-  $('devToggle').classList.toggle('on',on);
-  $('devPanel').classList.toggle('open',on);
+  if($('devToggle'))$('devToggle').classList.toggle('on',on);
+  if($('devPanel'))$('devPanel').classList.toggle('open',on);
 }
 
 /* ================= 启动种子（演示便捷：预置两位好友） ================= */
 function seed(){
-  const mk=r=>{const f={name:r.name,fp:r.fp,ip:r.ip,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space};f.sid=friendId(f);return f};
+  const mk=r=>{const f={name:r.name,fp:r.fp,ip:r.ip,lastSeen:r.lastSeen,online:r.online,mode:'direct',avatar:r.space.avatar,space:r.space,demo:true};f.sid=friendId(f);return f};
   friends=[mk(REGISTRY[0]),mk(REGISTRY[2])];
   const t=nowT();
   sessions={
@@ -5043,8 +5244,20 @@ function seed(){
       {who:'them',text:'上次聊到一半掉线了。回头用档案里的 IP+key 直接拉我就行',t:'—',read:true},
     ]},
   };
-  // 群聊演示会话（协议规划中，UI 预演）
-  const demoGroup={name:'泡泡鲸测试群',group:true,fp:'—',ip:'—',lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',members:['青野','Kite','麦冬'],vc:'777 000'};
+  const myFp=(me&&me.fp)||'demo-local-self';
+  const myNick=(typeof currentDisplayNick==='function'?currentDisplayNick():(me&&me.localNick))||'我';
+  const demoGroup={
+    name:'泡泡鲸测试群',group:true,demo:true,groupId:'demo-whale-group',fp:'demo-whale-group',
+    ip:'—',lastSeen:'现在在线',online:true,mode:'relay',avatar:'whale',
+    owner:true,ownerFp:myFp,admins:[],hosts:[],ledgerMode:'meeting',disbanded:false,
+    roster:{
+      [myFp]:{fp:myFp,nick:myNick,joinedAt:Date.now()},
+      'demo-qingye':{fp:'demo-qingye',nick:'青野',joinedAt:Date.now()},
+      'demo-kite':{fp:'demo-kite',nick:'Kite',joinedAt:Date.now()},
+      'demo-maidong':{fp:'demo-maidong',nick:'麦冬',joinedAt:Date.now()}
+    },
+    members:['青野','Kite','麦冬'],vc:'777 000'
+  };
   demoGroup.sid=friendId(demoGroup);friends.push(demoGroup);
   sessions[demoGroup.sid]={unread:0,lastT:Date.now()-3e5,msgs:[
     {who:'them',from:'青野',text:'群里测试：大家能收到吗',t:t,read:true},
@@ -5369,7 +5582,7 @@ function createGroupStart(){
   friends.push(g);
   const modeHint=g.ledgerMode==='cloud'
     ?'（已自动启用云端密文账本 · 24h 在线 · 服务器零明文）'
-    :'（梁山会议模式：群主/管理员/主持人在线即可开会与多主持账本收敛）';
+    :'（主持人同步模式：群主/管理员/主持人在线即可同步群消息）';
   sessions[g.sid]={unread:0,lastT:Date.now(),msgs:[{who:'them',from:'群助手',text:'群聊已创建'+modeHint+'。群验证码：'+g.vc+'，可在右上角「群聊管理」邀请好友或委任管理员/主持人。',t:nowT(),ts:Date.now(),read:true}]};
   if(g.ledgerMode==='cloud'&&g.ledgerToken&&MC&&typeof MC.groupLedgerInit==='function'){
     ensureDesktopSessionToken().then(tok=>MC.groupLedgerInit(API,tok,{groupId:g.groupId,ledgerToken:g.ledgerToken})).catch(()=>{});
@@ -6752,6 +6965,7 @@ async function refreshActiveWorkspaceManifest(apiBase,{force=false}={}){
       if(base===getActiveCloudApiBase()){
         renderChromeCautionPill();
         updateModComposerButtons();
+        if(typeof renderCloudWorkspaceSettings==='function')renderCloudWorkspaceSettings();
         const curF=current?friend(current):null;
         if(curF&&curF.group){
           renderBadge();
@@ -6971,6 +7185,25 @@ function syncLegacyGroupArrays(g){
 }
 function normalizeDesktopGroup(g){
   if(!g||!g.group)return g;
+  if(typeof isDemoFriend==='function'&&isDemoFriend(g)){
+    g.demo=true;
+    g.disbanded=false;
+    if(!g.groupId||g.groupId==='—')g.groupId='demo-whale-group';
+    if(!g.fp||g.fp==='—')g.fp=g.groupId;
+    if(me&&me.fp){
+      g.ownerFp=me.fp;
+      g.owner=true;
+      g.roster=g.roster&&typeof g.roster==='object'?g.roster:{};
+      if(!g.roster[me.fp]){
+        g.roster[me.fp]={fp:me.fp,code:me.code||'',nick:currentDisplayNick(),pub:me.pub||null,joinedAt:Date.now()};
+      }
+      if(!Object.keys(g.roster).some(k=>k!==me.fp)){
+        g.roster['demo-qingye']={fp:'demo-qingye',nick:'青野',joinedAt:Date.now()};
+        g.roster['demo-kite']={fp:'demo-kite',nick:'Kite',joinedAt:Date.now()};
+        g.roster['demo-maidong']={fp:'demo-maidong',nick:'麦冬',joinedAt:Date.now()};
+      }
+    }
+  }
   const GP=window.CFWGroupProtocol;
   if(GP&&typeof GP.normalizeGroupRecord==='function'){
     GP.normalizeGroupRecord(g);
@@ -7724,10 +7957,10 @@ function renderGroupManageModal(){
       if(cloudDesc){
         cloudDesc.textContent=isCloudMode
           ?'当前已开启云端密文账本：24h 可发言，离线成员上线自动补录，踢人自动轮换令牌。'
-          :'当前为梁山多主持模式（零云端留存）：可由群主切换为云端密文账本以支持 24h 在线。';
+          :'当前为主持人同步模式（零云端留存）：可由群主切换为云端密文账本以支持 24h 在线。';
       }
       if(cloudBtn){
-        cloudBtn.textContent=isCloudMode?'切回梁山多主持':'开启云端账本';
+        cloudBtn.textContent=isCloudMode?'切回主持人同步':'开启云端账本';
         cloudBtn.disabled=!isOwner;
         cloudBtn.title=isOwner?'仅群主可切换账本模式':'仅群主可修改账本模式';
       }
@@ -7757,7 +7990,7 @@ function renderGroupManageModal(){
   if($('gmRosterLabel')){
     $('gmRosterLabel').textContent=isEn
       ?`Members & Roles (${rosterEntries.length} total · Admins ${adminCount}/${GP.MAX_ADMINS})`
-      :`群成员与梁山角色（共 ${rosterEntries.length} 人 · 管理员 ${adminCount}/${GP.MAX_ADMINS}）`;
+      :`群成员与角色（共 ${rosterEntries.length} 人 · 管理员 ${adminCount}/${GP.MAX_ADMINS}）`;
   }
   if(rosterEl){
     rosterEl.innerHTML=rosterEntries.map(rec=>{
@@ -7885,7 +8118,7 @@ async function toggleGroupCloudLedger(){
   }
   renderBadge();renderGroupManageModal();persistState();
   await broadcastGroupMeta(g);
-  toast(g.ledgerMode==='cloud'?'已切换为云端密文账本模式（24h 在线）':'已切回梁山多主持本地账本模式','ok');
+  toast(g.ledgerMode==='cloud'?'已切换为云端密文账本模式（24h 在线）':'已切回主持人同步本地模式','ok');
 }
 function inviteSelectedFriendToGroup(){
   const g=getCurrentGroup();
@@ -8410,12 +8643,12 @@ function updateBurnTimerOptionsI18n(){
   const sel=$('burnTimerSel');if(!sel)return;
   const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   const labels=isEn
-    ?{'0':'🔥 Off','10':'🔥 10s','30':'🔥 30s','300':'🔥 5m','3600':'🔥 1h'}
-    :{'0':'🔥 关闭','10':'🔥 10 秒','30':'🔥 30 秒','300':'🔥 5 分钟','3600':'🔥 1 小时'};
+    ?{'0':'Off','10':'10 seconds','60':'1 minute','300':'5 minutes','3600':'1 hour','86400':'24 hours'}
+    :{'0':'关闭','10':'10 秒','60':'1 分钟','300':'5 分钟','3600':'1 小时','86400':'24 小时'};
   Array.from(sel.options).forEach(opt=>{
     if(labels[opt.value])opt.textContent=labels[opt.value];
   });
-  sel.title=isEn?'Disappearing message timer':'阅后即焚定时销毁';
+  sel.title=isEn?'Auto-delete timer for new messages':'新消息定时自动销毁';
 }
 function setDesktopLang(lang,{silent=false}={}){
   const target=window.CFWi18n&&typeof CFWi18n.setLang==='function'
@@ -8426,7 +8659,20 @@ function setDesktopLang(lang,{silent=false}={}){
   }
   const isEn=target==='en';
   document.querySelectorAll('.lang-btn').forEach(el=>el.classList.toggle('sel',el.dataset.lang===target));
+  if(typeof applyWizardI18n==='function')applyWizardI18n();
   updateBurnTimerOptionsI18n();
+  if($('setGrpLocalHd'))$('setGrpLocalHd').textContent=isEn?'Local & General':'本机与通用设置';
+  if($('setGrpCloudHd'))$('setGrpCloudHd').textContent=isEn?'Cloud Workspace':'云端服务器工作区';
+  if($('setTabLocalBackup'))$('setTabLocalBackup').textContent=isEn?'Local Account & Backup':'本机账户与备份';
+  if($('setTabServerMgr'))$('setTabServerMgr').textContent=isEn?'Server Manager':'服务器管理';
+  if($('setTabCloudWs'))$('setTabCloudWs').textContent=isEn?'Active Cloud & Mods':'当前云服与插件';
+  if($('cjModalSub'))$('cjModalSub').innerHTML=isEn
+    ?'Each cloud server has an isolated alias and contact list. Paste a <code>cfw://join</code> link or enter a server URL below.'
+    :'每个云端服务器拥有独立马甲与联系人，互不互通。粘贴 <code>cfw://join</code> 链接或输入服务器地址即可加入。';
+  if($('cjUrlLabel'))$('cjUrlLabel').textContent=isEn?'Server URL or cfw://join Invite Link (required)':'服务器地址或邀请链接（必填）';
+  if($('cjNickLabel'))$('cjNickLabel').textContent=isEn?'Cloud Alias for This Server (required, separate from local name)':'本服独立云端昵称（必填，绝不复用本地昵称）';
+  if($('cjNameLabel'))$('cjNameLabel').textContent=isEn?'Server Label (optional, derived from hostname if blank)':'服务器备注名（选填，留空自动按域名生成）';
+  if($('deskTrustWallSummary'))$('deskTrustWallSummary').textContent=isEn?'Discover servers from public directory':'从公开服务器目录发现节点';
   const cHead=document.querySelector('#contacts-page .workspace-head h2');
   if(cHead)cHead.innerHTML='<svg class="ic"><use href="#i-contacts"/></svg><span data-i18n="nav.contacts">'+esc(tDesk('nav.contacts','联系人'))+'</span>';
   const fHead=document.querySelector('#files-page .workspace-head h2');
@@ -8434,7 +8680,7 @@ function setDesktopLang(lang,{silent=false}={}){
   const sHead=$('spacePageTitle');
   if(sHead)sHead.textContent=tDesk('space.title','加密空间');
   const setTitle=document.querySelector('#m-settings h3');
-  if(setTitle)setTitle.innerHTML='<svg class="ic" style="color:var(--accent-ink)"><use href="#i-sliders"/></svg><span data-i18n="settings.title">'+esc(tDesk('settings.title','设置'))+'</span>';
+  if(setTitle)setTitle.innerHTML='<svg class="ic" style="color:var(--accent-ink)"><use href="#i-gear"/></svg><span data-i18n="settings.title">'+esc(tDesk('settings.title','设置'))+'</span>';
   const qrTabs=document.querySelectorAll('#qrShareTabs .qr-mode-tab');
   qrTabs.forEach(btn=>{
     const m=btn.dataset.qrMode;
@@ -8445,17 +8691,24 @@ function setDesktopLang(lang,{silent=false}={}){
   const impBtn=$('qrImportApplyBtn');
   if(impBtn)impBtn.textContent=isEn?'Apply Now':'立即执行';
   if(typeof renderIdentity==='function'&&me)renderIdentity();
+  if(typeof renderServers==='function'&&me)renderServers();
+  if(typeof renderCloudWorkspaceSettings==='function'&&me)renderCloudWorkspaceSettings();
+  if(typeof renderDesktopTrustWall==='function')renderDesktopTrustWall();
   if(typeof updateContactsHeaderAction==='function'&&me)updateContactsHeaderAction();
   if(typeof renderLook==='function')renderLook();
   if(typeof renderSessions==='function'&&me)renderSessions();
+  if(typeof renderChatEmptyActions==='function')renderChatEmptyActions();
   if(typeof renderContactsSidebar==='function'&&me)renderContactsSidebar();
   if(typeof renderContactsPage==='function'&&me)renderContactsPage();
   if(typeof renderFilesPage==='function'&&me)renderFilesPage();
   if(typeof renderSpacePage==='function'&&me)renderSpacePage({fetchRemote:false});
   if(typeof renderBadge==='function'&&current)renderBadge();
   else if(typeof renderGroupMeetingBar==='function')renderGroupMeetingBar();
+  if(typeof renderChatBurnPill==='function')renderChatBurnPill();
   if(current&&sessions[current]&&typeof renderMessages==='function')renderMessages({scrollMode:'preserve'});
   if(typeof updateBatchActionBar==='function')updateBatchActionBar();
+  const csModal=$('m-chat-settings');
+  if(csModal&&!csModal.classList.contains('hidden')&&typeof renderChatSettingsModal==='function')renderChatSettingsModal();
   const gmModal=$('m-group-manage');
   if(gmModal&&!gmModal.classList.contains('hidden')&&typeof renderGroupManageModal==='function')renderGroupManageModal();
   const obModal=$('m-onboarding');
@@ -8493,23 +8746,143 @@ function loadEarlierMsgs(){
   }
 }
 
-/* ---------- 3. Burn-After-Read / Timed Self-Destruct Messages ---------- */
+/* ---------- 3. Burn-After-Read / Timed Self-Destruct Messages & Chat Settings ---------- */
 let composerBurnSec=0;
 let __burnTickerId=null;
-const ALLOWED_DESKTOP_BURN_SECS=new Set([0,10,30,300,3600]);
+const ALLOWED_DESKTOP_BURN_SECS=new Set([0,10,30,60,300,3600,86400]);
 function normalizeBurnSec(raw){
   const n=Math.floor(Number(raw)||0);
   if(!Number.isFinite(n)||n<=0)return 0;
   return Math.min(86400,Math.max(1,n));
 }
-function onDesktopBurnTimerChange(val){
-  const n=Number(val)||0;
-  composerBurnSec=ALLOWED_DESKTOP_BURN_SECS.has(n)?n:0;
+function formatBurnOptionLabel(sec){
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const n=Number(sec)||0;
+  if(n<=0)return isEn?'Off':'关闭';
+  if(n<60)return isEn?(n+'s'):(n+'秒');
+  if(n<3600)return isEn?(Math.round(n/60)+'m'):(Math.round(n/60)+'分钟');
+  return isEn?(Math.round(n/3600)+'h'):(Math.round(n/3600)+'小时');
+}
+function renderChatBurnPill(){
+  const pill=$('chatBurnPill');if(!pill)return;
+  const s=current&&sessions[current]?sessions[current]:null;
+  const sec=s&&ALLOWED_DESKTOP_BURN_SECS.has(Number(s.burnSec))?Number(s.burnSec):composerBurnSec;
+  if(!current||sec<=0){
+    pill.classList.add('hidden');
+    pill.textContent='';
+    return;
+  }
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  pill.textContent=(isEn?'🔥 Auto-delete: ':'🔥 定时销毁: ')+formatBurnOptionLabel(sec);
+  pill.title=isEn?'Auto-delete timer for new messages · Click to adjust in Chat Settings':'已开启新消息定时自动销毁 · 点击调整会话设置';
+  pill.classList.remove('hidden');
+}
+function syncBurnTimerForCurrentSession(){
+  const s=current&&sessions[current]?sessions[current]:null;
+  const saved=s&&ALLOWED_DESKTOP_BURN_SECS.has(Number(s.burnSec))?Number(s.burnSec):0;
+  composerBurnSec=saved;
   const sel=$('burnTimerSel');
   if(sel){
     sel.value=String(composerBurnSec);
     sel.classList.toggle('active',composerBurnSec>0);
   }
+  renderChatBurnPill();
+}
+function onDesktopBurnTimerChange(val){
+  const n=Number(val)||0;
+  composerBurnSec=ALLOWED_DESKTOP_BURN_SECS.has(n)?n:0;
+  if(current&&sessions[current]){
+    sessions[current].burnSec=composerBurnSec;
+    persistState();
+  }
+  const sel=$('burnTimerSel');
+  if(sel){
+    sel.value=String(composerBurnSec);
+    sel.classList.toggle('active',composerBurnSec>0);
+  }
+  renderChatBurnPill();
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  toast(composerBurnSec>0
+    ?(isEn?('New messages auto-delete after '+formatBurnOptionLabel(composerBurnSec)):('已开启本会话新消息定时销毁：'+formatBurnOptionLabel(composerBurnSec)))
+    :(isEn?'Auto-delete timer turned off':'已关闭本会话定时销毁'),'ok');
+}
+function openChatSettingsModal(){
+  if(!current||!sessions[current])return;
+  closeChromeAcctMenu();hidePeerCard();hideContextMenu();
+  renderChatSettingsModal();
+  openModal('m-chat-settings');
+}
+function renderChatSettingsModal(){
+  if(!current||!sessions[current])return;
+  const f=friend(current),s=sessions[current];
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const name=f?f.name:current;
+  if($('csModalTitle'))$('csModalTitle').textContent=(isEn?'Chat Settings · ':'会话设置 · ')+name;
+  if($('csModalSub'))$('csModalSub').textContent=isEn
+    ?'These settings apply only to this conversation.'
+    :'以下设置仅对当前会话生效，不会影响其他聊天。';
+  if($('csBurnTitle'))$('csBurnTitle').textContent=isEn?'🔥 Auto-Delete New Messages':'🔥 定时自动销毁新消息（阅后即焚）';
+  if($('csBurnDesc'))$('csBurnDesc').textContent=isEn
+    ?'When enabled, new messages sent in this chat auto-erase on both ends after the countdown. Past history stays untouched.'
+    :'开启后，本会话新发出的消息会在倒计时结束后自动在双端抹除，不影响历史聊天记录。';
+  if($('csBurnLabel'))$('csBurnLabel').textContent=isEn?'Timer for new messages':'自动销毁倒计时';
+  if($('csPrefTitle'))$('csPrefTitle').textContent=isEn?'Preferences':'会话偏好';
+  if($('csPinLabel'))$('csPinLabel').textContent=isEn?'Pin Chat':'置顶此会话';
+  if($('csPinSub'))$('csPinSub').textContent=isEn?'Keep this chat at the top of your sidebar':'将当前会话固定在左侧列表顶部';
+  if($('csMuteLabel'))$('csMuteLabel').textContent=isEn?'Mute Notifications':'消息免打扰';
+  if($('csMuteSub'))$('csMuteSub').textContent=isEn?'Silence desktop alerts for new messages':'新消息不再弹出桌面提醒';
+  if($('csGroupManageBtnText'))$('csGroupManageBtnText').textContent=isEn?'Open Group Management & Roles…':'打开群聊管理、公告与成员角色…';
+  if($('csDangerTitle'))$('csDangerTitle').textContent=isEn?'Clear History or Delete Chat':'清理与销毁本会话';
+  if($('csDangerDesc'))$('csDangerDesc').textContent=isEn
+    ?'Immediately wipe local history or remove this conversation completely. This only affects existing data and cannot be undone.'
+    :'立即清空本机记录或彻底移除本会话（与上方“定时自动销毁新消息”不同，此操作立即生效且不可撤销）。';
+  if($('csClearHistoryText'))$('csClearHistoryText').textContent=isEn?'Clear Local History':'清空本机聊天记录';
+  if($('csDestroyChatText'))$('csDestroyChatText').textContent=f&&f.group
+    ?(isEn?'Leave & Delete Group':'退出并销毁本群会话')
+    :(isEn?'Delete Chat':'销毁本会话');
+  updateBurnTimerOptionsI18n();
+  syncBurnTimerForCurrentSession();
+  const pinToggle=$('csPinToggle');
+  if(pinToggle)pinToggle.checked=Boolean(s.pinned);
+  const muteToggle=$('csMuteToggle');
+  if(muteToggle)muteToggle.checked=Boolean(f&&f.muted);
+  const grpRow=$('csGroupManageRow');
+  if(grpRow)grpRow.classList.toggle('hidden',!(f&&f.group));
+}
+function toggleChatSettingsPin(checked){
+  if(!current||!sessions[current])return;
+  if(Boolean(sessions[current].pinned)!==Boolean(checked))togglePin(current);
+  renderChatSettingsModal();
+}
+function toggleChatSettingsMute(checked){
+  if(!current)return;
+  const f=friend(current);
+  if(f&&Boolean(f.muted)!==Boolean(checked))fMutedToggle(current);
+  renderChatSettingsModal();
+}
+function clearCurrentChatHistory(){
+  if(!current||!sessions[current])return;
+  const f=friend(current),name=f?f.name:current;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const msg=isEn
+    ?`Clear all local chat messages in "${name}"? Contact will remain in your list.`
+    :`确认清空「${name}」在本机的全部聊天记录？联系人/群聊仍会保留，此操作不可撤销。`;
+  if(!window.confirm(msg))return;
+  sessions[current].msgs=[];
+  sessions[current].unread=0;
+  delete sessions[current].draft;
+  delete sessions[current].replyDraft;
+  persistState();
+  renderMessages({scrollMode:'bottom'});
+  renderSessions();
+  closeModal('m-chat-settings');
+  toast(isEn?'Local chat history cleared':'已清空本机聊天记录','ok');
+}
+function destroyCurrentChatSession(){
+  if(!current)return;
+  const target=current;
+  closeModal('m-chat-settings');
+  removeDesktopContact(target);
 }
 function formatBurnDurationShort(sec){
   const n=Math.max(1,Math.floor(Number(sec)||0));
@@ -9825,10 +10198,12 @@ if(window.CFWi18n&&typeof CFWi18n.applyI18nDom==='function'){
   try{
     CFWi18n.applyI18nDom(document);
     updateBurnTimerOptionsI18n();
+    if(typeof applyWizardI18n==='function')applyWizardI18n();
   }catch(_){}
 }
 try{
   renderAboutVersionCard();
+  if(typeof renderChatEmptyActions==='function')renderChatEmptyActions();
 }catch(_){}
 
 

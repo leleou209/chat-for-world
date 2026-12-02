@@ -1,5 +1,7 @@
 # 🐳 chat for world
 
+> 语言 / Language: [中文](readme.md) | [English](README.en.md)
+
 > **极轻服务器 → 无限服务器与无限身份 → 自然长出跨服集群规范与热组合 Mods**
 >
 > *Ultra-lightweight server → Unlimited servers & isolated identities → Emergent cross-server cluster protocols & hot-composable Mods.*

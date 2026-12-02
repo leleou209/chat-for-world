@@ -172,8 +172,15 @@
     return { ok: true, peers: Array.isArray(d.peers) ? d.peers : [] };
   };
   const _muxSupport = {}; // normalizeApi(api) -> 'yes' | 'no' | undefined
+  const WS_PING_INTERVAL_MS = 18000;
+  const WS_STALE_PROBE_MS = 75000;
+  const WS_PROBE_TIMEOUT_MS = 9000;
+  const WS_CONNECTING_TIMEOUT_MS = 12000;
   let _hasDisconnectedSinceOpen = false;
   let _everOpenedAny = false;
+  let _lastHiddenAt = 0;
+  let _lastResumeHookAt = 0;
+  let _lastResumeCallAt = 0;
   NET.setServerCapabilities = function (api, caps) {
     const key = normalizeApi(api);
     if (!key || !caps || typeof caps !== 'object') return;
@@ -204,7 +211,14 @@
   function clearWsTimers(ws) {
     try { ws && ws._cfwRetry && clearTimeout(ws._cfwRetry); } catch (e) { }
     try { ws && ws._cfwPing && clearInterval(ws._cfwPing); } catch (e) { }
+    try { ws && ws._cfwProbeTimer && clearTimeout(ws._cfwProbeTimer); } catch (e) { }
     try { ws && ws._cfwResumeWatchdog && clearTimeout(ws._cfwResumeWatchdog); } catch (e) { }
+    if (ws) {
+      ws._cfwRetry = null;
+      ws._cfwPing = null;
+      ws._cfwProbeTimer = null;
+      ws._cfwResumeWatchdog = null;
+    }
   }
   function detachWs(ws) {
     if (!ws) return;
@@ -215,6 +229,12 @@
     ws.onclose = null;
     try { ws.close(); } catch (e) { }
   }
+  function sendPullPending(ws, kind) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (kind !== 'signal' && kind !== 'mux') return;
+    const frame = kind === 'mux' ? { _ch: 'signal', t: 'pull-pending' } : { t: 'pull-pending' };
+    try { ws.send(JSON.stringify(frame)); } catch (e) { }
+  }
   function wsConnect(kind, ondata, attempt = 0) {
     if (!API) return null;
     let curAttempt = attempt;
@@ -223,15 +243,32 @@
     const tokenQuery = NET.sessionToken ? '&token=' + encodeURIComponent(NET.sessionToken) : '';
     const url = API.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(NET.me.code) + deviceQuery + tokenQuery;
     const ws = new WebSocket(url);
+    ws._openedAt = Date.now();
     ws._lastPongAt = Date.now();
     ws._everOpened = false;
     ws.onmessage = e => {
       ws._lastPongAt = Date.now();
+      if (ws._cfwProbeTimer) {
+        clearTimeout(ws._cfwProbeTimer);
+        ws._cfwProbeTimer = null;
+      }
+      if (ws._cfwResumeWatchdog) {
+        clearTimeout(ws._cfwResumeWatchdog);
+        ws._cfwResumeWatchdog = null;
+      }
       try {
         const m = JSON.parse(e.data);
+        if (m && m.t === 'ping') {
+          try { if (ws.readyState === WebSocket.OPEN) ws.send('{"t":"pong"}'); } catch (e2) { }
+          return;
+        }
         if (m && (m.t === 'pong' || m.t === 'hello')) return;
         if (m && m.from === '__server__') {
           const d = m.data || {};
+          if (d.t === 'ping') {
+            try { if (ws.readyState === WebSocket.OPEN) ws.send('{"t":"pong"}'); } catch (e2) { }
+            return;
+          }
           if (d.t === 'pong' || d.t === 'hello') return;
           if (d.t === 'presence' && d.code != null) {
             NET.hooks.onPresence && NET.hooks.onPresence(String(d.code), !!d.online);
@@ -265,12 +302,24 @@
           return;
         }
         if (ws.readyState !== WebSocket.OPEN) return;
-        if (Date.now() - (ws._lastPongAt || 0) > 65000) {
-          try { ws.close(); } catch (e) { }
+        const idleMs = Date.now() - (ws._lastPongAt || 0);
+        // 避免后台休眠/时钟抖动后直接误杀健康连接：先发 ping 探活，9 秒无响应才判定断链
+        if (idleMs > WS_STALE_PROBE_MS) {
+          if (!ws._cfwProbeTimer) {
+            const beforeProbe = ws._lastPongAt || 0;
+            try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } return; }
+            ws._cfwProbeTimer = setTimeout(() => {
+              ws._cfwProbeTimer = null;
+              if (!isCurrentSocket(kind, ws) || ws.readyState !== WebSocket.OPEN) return;
+              if ((ws._lastPongAt || 0) <= beforeProbe) {
+                try { ws.close(); } catch (e) { }
+              }
+            }, WS_PROBE_TIMEOUT_MS);
+          }
           return;
         }
         try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } }
-      }, 18000);
+      }, WS_PING_INTERVAL_MS);
       if ((kind === 'relay' || kind === 'mux') && Array.isArray(NET._watchedCodes) && NET._watchedCodes.length) {
         try { ws.send(JSON.stringify({ t: 'watch', codes: NET._watchedCodes })); } catch (e) { }
       }
@@ -285,6 +334,7 @@
       }
       if ((kind === 'relay' || kind === 'mux') && _hasDisconnectedSinceOpen) {
         _hasDisconnectedSinceOpen = false;
+        _lastResumeHookAt = Date.now();
         try { NET.hooks.onReconnect && NET.hooks.onReconnect({ mux: kind === 'mux', api: API }); } catch (e) { }
       }
       notifyServerState();
@@ -321,13 +371,13 @@
       }
       let delay;
       if (closeReason === 'replaced') {
-        const raw = Math.min(25000, 6000 * (2 ** Math.min(curAttempt, 3)));
+        const raw = Math.min(18000, 6000 * (2 ** Math.min(curAttempt, 2)));
         delay = Math.max(6000, Math.round(raw * (0.85 + Math.random() * 0.3)));
       } else if (curAttempt === 0) {
         delay = Math.round(250 + Math.random() * 130);
       } else {
-        const base = document.visibilityState === 'hidden' ? 4500 : 1500;
-        const raw = Math.min(25000, base * (2 ** Math.min(curAttempt - 1, 4)));
+        const base = document.visibilityState === 'hidden' ? 2500 : 1500;
+        const raw = Math.min(15000, base * (2 ** Math.min(curAttempt - 1, 3)));
         delay = Math.round(raw * (0.75 + Math.random() * 0.5));
       }
       ws._cfwRetry = setTimeout(async () => {
@@ -372,40 +422,75 @@
       }
     });
   };
-  NET.resume = function () {
+  NET.resume = function (reason = 'resume') {
     if (!NET.started || !NET.me.code || !API) return;
-    const reconnectKind = async (kind, expectedWs) => {
-      await ensureValidToken();
-      if (!NET.started) return;
-      if (expectedWs ? !isCurrentSocket(kind, expectedWs) : (kind === 'mux' ? (NET.signalWs || NET.relayWs) : NET[kind === 'signal' ? 'signalWs' : 'relayWs'])) return;
-      if (_everOpenedAny) _hasDisconnectedSinceOpen = true;
-      if (kind === 'mux' && !shouldUseMux(API)) {
-        NET.muxMode = false;
-        NET.signalWs = wsConnect('signal', route);
-        NET.relayWs = wsConnect('relay', route);
-      } else {
-        const nextWs = wsConnect(kind, route);
-        assignSlotSocket(kind, nextWs);
-      }
-    };
+    const now = Date.now();
     const kinds = (NET.signalWs && NET.signalWs === NET.relayWs) || (!NET.signalWs && !NET.relayWs && shouldUseMux(API))
       ? ['mux']
       : ['signal', 'relay'];
+    const anyDown = kinds.some(kind => {
+      const ws = kind === 'mux' ? (NET.relayWs || NET.signalWs) : NET[kind === 'signal' ? 'signalWs' : 'relayWs'];
+      return !ws || ws.readyState !== WebSocket.OPEN;
+    });
+    // 窗口 show + focus + visibilitychange 常在 300ms 内连续触发：全连接健康时轻量防抖，断链时立刻重连
+    if (!anyDown && now - _lastResumeCallAt < 400) return;
+    _lastResumeCallAt = now;
+    const reconnectKind = async (kind, expectedWs) => {
+      if (expectedWs) clearWsTimers(expectedWs);
+      await ensureValidToken();
+      if (!NET.started) return;
+      if (expectedWs ? !isCurrentSocket(kind, expectedWs) : (kind === 'mux' ? (NET.signalWs || NET.relayWs) : NET[kind === 'signal' ? 'signalWs' : 'relayWs'])) return;
+      if (expectedWs) detachWs(expectedWs);
+      if (_everOpenedAny) _hasDisconnectedSinceOpen = true;
+      if (kind === 'mux' && !shouldUseMux(API)) {
+        NET.muxMode = false;
+        NET.signalWs = wsConnect('signal', route, 0);
+        NET.relayWs = wsConnect('relay', route, 0);
+      } else {
+        const nextWs = wsConnect(kind, route, 0);
+        assignSlotSocket(kind, nextWs);
+      }
+    };
+    let allOpen = true;
     kinds.forEach(kind => {
       const ws = kind === 'mux' ? (NET.relayWs || NET.signalWs) : NET[kind === 'signal' ? 'signalWs' : 'relayWs'];
       if (!ws || [WebSocket.CLOSED, WebSocket.CLOSING].includes(ws.readyState)) {
+        allOpen = false;
         reconnectKind(kind, ws);
+      } else if (ws.readyState === WebSocket.CONNECTING) {
+        allOpen = false;
+        if (now - (ws._openedAt || 0) >= WS_CONNECTING_TIMEOUT_MS) {
+          reconnectKind(kind, ws);
+        }
       } else if (ws.readyState === WebSocket.OPEN) {
         const beforePong = ws._lastPongAt || 0;
-        try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } reconnectKind(kind, ws); return; }
+        try { ws.send('{"t":"ping"}'); } catch (e) { allOpen = false; try { ws.close(); } catch (e2) { } reconnectKind(kind, ws); return; }
+        if ((kind === 'relay' || kind === 'mux') && Array.isArray(NET._watchedCodes) && NET._watchedCodes.length) {
+          try { ws.send(JSON.stringify({ t: 'watch', codes: NET._watchedCodes })); } catch (e) { }
+        }
+        sendPullPending(ws, kind);
         clearTimeout(ws._cfwResumeWatchdog);
         ws._cfwResumeWatchdog = setTimeout(() => {
+          ws._cfwResumeWatchdog = null;
           if (!NET.started || !isCurrentSocket(kind, ws)) return;
           if ((ws._lastPongAt || 0) <= beforePong) {
             try { ws.close(); } catch (e) { }
             if (isCurrentSocket(kind, ws)) reconnectKind(kind, ws);
           }
         }, 8500);
+      }
+    });
+    // 窗口从隐藏/休眠切回时即便 WS 未断开，也主动刷新好友在线态与本地待发/离线队列
+    const returningFromBg = _lastHiddenAt > 0 || reason === 'power-resume' || reason === 'screen-unlock' || reason === 'tray-show' || reason === 'window-show' || reason === 'online';
+    if (allOpen && returningFromBg && now - _lastResumeHookAt >= 4000) {
+      _lastResumeHookAt = now;
+      _lastHiddenAt = 0;
+      try { NET.hooks.onReconnect && NET.hooks.onReconnect({ mux: NET.muxMode, api: API, reason }); } catch (e) { }
+    }
+    // 同步恢复后台挂起的次级云端工作区连接
+    Object.values(NET.serverConns).forEach(conn => {
+      if (conn && conn.started && typeof conn._resume === 'function') {
+        try { conn._resume(); } catch (e) { }
       }
     });
     Object.keys(NET.peerCodes).forEach(fp => {
@@ -432,32 +517,25 @@
     const norm = normalizeApi(api);
     const conn = {
       wsId, api: norm, code: String(code), deviceId: deviceId || NET.me.deviceId || null,
-      sessionToken: null, sessionExpiresAt: 0, signalWs: null, relayWs: null, started: true
+      sessionToken: null, sessionExpiresAt: 0, signalWs: null, relayWs: null, started: true,
+      _resume: null
     };
     NET.serverConns[wsId] = conn;
-    const openWs = (kind) => {
-      const dev = conn.deviceId ? '&deviceId=' + encodeURIComponent(conn.deviceId) : '';
-      const tok = conn.sessionToken ? '&token=' + encodeURIComponent(conn.sessionToken) : '';
-      const ws = new WebSocket(conn.api.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(conn.code) + dev + tok);
-      ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.from === '__server__') return; m._wsId = wsId; route(m, { ws, api: conn.api }); } catch (err) { } };
-      ws.onerror = () => { try { ws.close(); } catch (e) { } };
-      return ws;
-    };
-    const authAndOpen = async () => {
+    const authenticateConn = async () => {
       if (window.cfw && window.cfw.crypto && window.cfw.crypto.shared) {
         try {
-          const chRes = await fetch(conn.api + '/registry/auth/challenge', {
+          const chRes = await timedFetch(conn.api + '/registry/auth/challenge', {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ code: conn.code, deviceId: conn.deviceId })
-          });
+          }, 10000);
           const ch = await chRes.json().catch(() => null);
           if (chRes.ok && ch && ch.ok) {
             const sharedB64 = await window.cfw.crypto.shared(ch.serverEphemPub);
             const proof = await computeAuthProofHex(sharedB64, { challengeId: ch.challengeId, code: ch.code, deviceId: conn.deviceId, nonce: ch.nonce });
-            const vRes = await fetch(conn.api + '/registry/auth/verify', {
+            const vRes = await timedFetch(conn.api + '/registry/auth/verify', {
               method: 'POST', headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ code: ch.code, challengeId: ch.challengeId, deviceId: conn.deviceId, proof })
-            });
+            }, 10000);
             const v = await vRes.json().catch(() => null);
             if (vRes.ok && v && v.ok && v.token) {
               conn.sessionToken = v.token;
@@ -466,18 +544,76 @@
           }
         } catch (e) { }
       }
-      if (!conn.started || NET.serverConns[wsId] !== conn) return;
-      conn.signalWs = openWs('signal');
-      conn.relayWs = openWs('relay');
     };
-    authAndOpen();
+    const openWs = (kind, attempt = 0) => {
+      const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
+      const dev = conn.deviceId ? '&deviceId=' + encodeURIComponent(conn.deviceId) : '';
+      const tok = conn.sessionToken ? '&token=' + encodeURIComponent(conn.sessionToken) : '';
+      const ws = new WebSocket(conn.api.replace(/^http/, 'ws') + '/' + kind + '/ws?code=' + encodeURIComponent(conn.code) + dev + tok);
+      ws._lastPongAt = Date.now();
+      ws.onopen = () => {
+        if (!conn.started || conn[slot] !== ws) { detachWs(ws); return; }
+        ws._lastPongAt = Date.now();
+        clearInterval(ws._cfwPing);
+        ws._cfwPing = setInterval(() => {
+          if (!conn.started || conn[slot] !== ws) { clearWsTimers(ws); return; }
+          if (ws.readyState !== WebSocket.OPEN) return;
+          try { ws.send('{"t":"ping"}'); } catch (e) { try { ws.close(); } catch (e2) { } }
+        }, 20000);
+      };
+      ws.onmessage = e => {
+        ws._lastPongAt = Date.now();
+        try {
+          const m = JSON.parse(e.data);
+          if (m && (m.t === 'ping' || (m.from === '__server__' && m.data && m.data.t === 'ping'))) {
+            try { if (ws.readyState === WebSocket.OPEN) ws.send('{"t":"pong"}'); } catch (e2) { }
+            return;
+          }
+          if (m.from === '__server__') return;
+          m._wsId = wsId;
+          route(m, { ws, api: conn.api });
+        } catch (err) { }
+      };
+      ws.onclose = () => {
+        clearWsTimers(ws);
+        if (!conn.started || NET.serverConns[wsId] !== conn || conn[slot] !== ws) return;
+        const delay = Math.min(15000, 1500 * (2 ** Math.min(attempt, 3)));
+        ws._cfwRetry = setTimeout(async () => {
+          if (!conn.started || NET.serverConns[wsId] !== conn || conn[slot] !== ws) return;
+          if (!conn.sessionToken || Date.now() > (conn.sessionExpiresAt || 0) - 60000) await authenticateConn();
+          if (!conn.started || NET.serverConns[wsId] !== conn || conn[slot] !== ws) return;
+          conn[slot] = openWs(kind, attempt + 1);
+        }, delay);
+      };
+      ws.onerror = () => { try { ws.close(); } catch (e) { } };
+      return ws;
+    };
+    conn._resume = () => {
+      if (!conn.started || NET.serverConns[wsId] !== conn) return;
+      ['signal', 'relay'].forEach(kind => {
+        const slot = kind === 'signal' ? 'signalWs' : 'relayWs';
+        const cur = conn[slot];
+        if (!cur || cur.readyState === WebSocket.CLOSED || cur.readyState === WebSocket.CLOSING) {
+          if (cur) detachWs(cur);
+          conn[slot] = openWs(kind, 0);
+        } else if (cur.readyState === WebSocket.OPEN) {
+          try { cur.send('{"t":"ping"}'); } catch (e) { }
+          if (kind === 'signal') sendPullPending(cur, 'signal');
+        }
+      });
+    };
+    authenticateConn().then(() => {
+      if (!conn.started || NET.serverConns[wsId] !== conn) return;
+      conn.signalWs = openWs('signal', 0);
+      conn.relayWs = openWs('relay', 0);
+    });
     return conn;
   };
   NET.disconnectCloudWorkspace = function (wsId) {
     const conn = NET.serverConns[wsId];
     if (!conn) return;
     conn.started = false;
-    Array.from(new Set([conn.signalWs, conn.relayWs].filter(Boolean))).forEach(ws => { try { ws.close(); } catch (e) { } });
+    Array.from(new Set([conn.signalWs, conn.relayWs].filter(Boolean))).forEach(ws => detachWs(ws));
     delete NET.serverConns[wsId];
   };
   NET.listCloudConnections = function () {
@@ -870,12 +1006,12 @@
         p.dcPingTimer = null;
         if (NET.peers[fp] !== p || p.dc !== dc || dc.readyState !== 'open') return;
         const now = Date.now();
-        if (now - (p._dcLastActivityAt || 0) > 15000) {
-          console.warn('[net] stale DC silence >15s, tearing down', fp && String(fp).slice(0, 8));
+        if (now - (p._dcLastActivityAt || 0) > 35000) {
+          console.warn('[net] stale DC silence >35s, tearing down', fp && String(fp).slice(0, 8));
           teardownPeerPC(fp, true);
           return;
         }
-        if (now - (p._dcLastPingSentAt || 0) >= 10000) {
+        if (now - (p._dcLastPingSentAt || 0) >= 12000) {
           p._dcLastPingSentAt = now;
           encryptFor(fp, { t: 'dc-ping', ts: now })
             .then(env => {
@@ -1780,7 +1916,20 @@
     if (pub) NET.me.pub = pub;
     if (deviceId) NET.me.deviceId = deviceId;
   };
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') NET.resume(); });
-  window.addEventListener('online', () => NET.resume());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      NET.resume('visibility');
+    } else if (document.visibilityState === 'hidden') {
+      _lastHiddenAt = Date.now();
+      // 切入后台/隐藏窗口瞬间补发一次保活 ping，刷新服务端 lastSeen
+      uniqueActiveSockets().forEach(ws => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send('{"t":"ping"}'); } catch (e) { }
+        }
+      });
+    }
+  });
+  window.addEventListener('focus', () => NET.resume('focus'));
+  window.addEventListener('online', () => NET.resume('online'));
 })();
 

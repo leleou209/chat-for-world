@@ -7,6 +7,17 @@
 
 ### 2026-12-02
 
+- **全端在线保活与假离线治理 + 桌面/移动端新手体验精修 + 服务端共享底座与开源工程化（Sprint 3：`33/33` 全绿，桌面/安卓模拟器/Web 四端视觉验收）**（局部验证）
+  - **四层保活与唤醒快连防假离线（`client/main.js`、`client/renderer/js/net.js`、`mobile/net.js`、`server/src/dos.js`、`android/app/src/main/java/com/chatforworld/mobile/{KeepAliveService,NativeWsClient,MainActivity}.java`、`scripts/test-keepalive-and-reconnect.mjs`）**：
+    - Electron 禁用后台窗口节流（`backgroundThrottling: false` + 抗节流启动参数）、接入 `powerSaveBlocker` 与 `powerMonitor` 休眠唤醒恢复钩子；桌面/移动端 WS 改为探活确认后再断、响应服务端 JSON `ping`→`pong`、在 `focus`/`visibilitychange` 触发快速重连并补发 `watch` 与 `pull-pending`。
+    - 服务端 `dos.js` 将 `ONLINE_MS` 与 `WS_STALE_MS` 放宽至 `150s`、驱逐前先发 JSON ping 探活、并在 `SignalDO` 补齐 `pull-pending` 拉取（继续零 `node:*`、零明文留存）；Android 原生 `dispatchNativeWsEvent` 在 `close`/`error` 时同样唤醒 WebView 计时器，并加固双层 RFC6455+JSON 心跳与前台保活通道。
+  - **桌面端与移动端 UX 精修（`client/renderer/{index.html,css/app.css,js/app.js}`、`mobile/app.js`、`mobile-ui/src/{components/{ChatDetailPane,ModalsLayer}.vue,styles/theme.css}`、`mobile/ui/f7-ui.{js,css}`）**：
+    - 彻底拆分「本机与通用设置」与「当前云端服务器」标签页（桌面端固定弹窗高度防切页跳动、条件显示自定义壁纸控件、修复错别字与空态图标误放大）；阅后即焚从输入栏迁入独立「会话设置」并与「清空/销毁本会话」清晰隔离。
+    - 桌面端修复首屏大留白与示例群首击不可用问题（增设 `[示例]` 徽标、快捷引导卡与「清理示例对话」）、重排工作区侧栏并区分图标、精简「加入服务器」表单与黑话；移动端重构建 `f7-ui` 并齐平中英双语。
+  - **服务端底座收敛、开源基建与四端实测（`server/src/runtime/base.js`、`server/src/{alias-do,worker,plugin-host,cluster-runtime,federation}.js`、`Dockerfile`、`docker-compose.yml`、`CONTRIBUTING.md`、`SECURITY.md`、`README.en.md`、`readme.md`、`.github/{PULL_REQUEST_TEMPLATE.md,workflows/ci.yml}`、`scripts/{cfw,test-alias-batch-and-base,test-server-hardening}.mjs`）**：
+    - 抽离共享运行时工具 `server/src/runtime/base.js`，新增 `AliasDO /resolve-batch` 批量路由解析，修绿并纳管 `test-server-hardening.mjs`；完善开源许可证/安全边界声明、英文 README、PR 模板与 CI Windows/Docker 验证矩阵；`npm run check` 扩展至 `33/33` 全绿。
+    - 完成桌面端 7 屏后台 GUI 截图终审、Android 模拟器 `cfw_api36` Debug APK 全新安装 6 屏验收（`KeepAliveService` 前台保活正常、`logcat` 零致命报错）以及 Playwright 三端 Web（`/app`、`/console`、Mobile Web `390×844`）视觉验收。
+
 - **服务端协议/持久化加固 + 前端/移动端去卡顿去抽搐 + E2EE 单一真源收敛（Sprint 2：`30/30` 全绿）**（局部验证）
   - **服务端协议健壮性与资源配额（`server/node-storage.mjs`、`server/src/{plugin-host,worker,federation}.js`、`scripts/cfw.mjs`、`scripts/test-server-protocol-and-limits.mjs`）**：
     - Node WS 适配器补齐 RFC 6455 continuation 分片重组、客户端帧强制 `masked` 校验（未掩码 `close(1002)`）、分片期 ping/pong/close 控制帧交错与整条重组消息 512KB 上限（超限 `close(1009)`）。

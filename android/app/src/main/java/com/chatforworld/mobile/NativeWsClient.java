@@ -63,10 +63,10 @@ public final class NativeWsClient {
     private static final int READ_TIMEOUT_MS = 35_000;
     private static final long WATCHDOG_TICK_MS = 3_000L;
     private static final long HEARTBEAT_INTERVAL_MS = 18_000L;
-    private static final long HEARTBEAT_MIN_GAP_MS = 10_000L;
+    private static final long HEARTBEAT_MIN_GAP_MS = 5_000L;
     private static final long IDLE_PING_MS = 15_000L;
-    private static final long STALE_TIMEOUT_MS = 65_000L;
-    private static final long PROBE_TIMEOUT_MS = 9_000L;
+    private static final long STALE_TIMEOUT_MS = 105_000L;
+    private static final long PROBE_TIMEOUT_MS = 12_000L;
     private static final long WRITE_STALL_TIMEOUT_MS = 6_000L;
     private static final int MAX_WRITE_QUEUE = 128;
     private static final int MAX_CONNECT_ADDRESSES = 6;
@@ -705,7 +705,9 @@ public final class NativeWsClient {
                     sendText("{\"t\":\"ping\"}");
                     continue;
                 }
+                lastHeartbeatAt = now;
                 sendPing();
+                sendText("{\"t\":\"ping\"}");
                 continue;
             }
             if (firstByte < 0) {

@@ -103,7 +103,7 @@ function registryRateRule(sub) {
 // 才能在换规则当天就发现「现网每个账号都连不上」。
 // nickKey 导出给 NickIndexDO 复用：昵称归一形必须有且只有一份定义，否则「账号侧认为同名的两个昵称」
 // 与「锁侧认为不同的两个昵称」就成了两套真值——建构 104 那类第二接缝的数据层翻版。
-export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey, ONLINE_MS, DEVICE_ID_RE };
+export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey, ONLINE_MS, WS_PING_MS, WS_STALE_MS, DEVICE_ID_RE };
 
 // Durable Objects 的 storage.list 默认每页只返回 1000 个键。任何需要遍历全量的路径必须显式带游标翻页，
 // 否则会在第 1000 条之后静默少处理——管理员据此得出“已清理全部”的结论是错的。
@@ -199,7 +199,8 @@ function normalizeDeviceInput(deviceId, platform, deviceLabel) {
   return { id, platform: p, label };
 }
 
-const ONLINE_MS = 65000; // 心跳窗口
+// 心跳宽容窗口：客户端每 45s 上报一次心跳，服务端保留 150s（>3.3x）宽容，避免后台定时器抖动误判离线
+const ONLINE_MS = 150 * 1000;
 
 // 令牌校验只有这一个实现（plan.md §14.10：认证判断不得出现第二处）。
 // 两种口径共用它：`internalAdminGuard` 按子路径判定（DO 上业务路由与破坏性路由混住时用），
@@ -1232,7 +1233,7 @@ export class RegistryDO {
 
 const WS_OPEN = 1;
 const WS_PING_MS = 20 * 1000;   // 服务端主动 ping；浏览器 WebSocket 自动回 pong，无需客户端改协议
-const WS_STALE_MS = 90 * 1000;  // 宽容 90s（4.5 个周期），防止移动端息屏/跨境抖动被误踢 stale
+const WS_STALE_MS = 150 * 1000; // 宽容 150s（7.5 个周期），防止移动端息屏/Doze/桌面后台节流/跨境抖动被误踢 stale
 const PEND_MAX_ITEMS = 120;
 const PEND_TTL_MS = 14 * 24 * 60 * 60 * 1000;        // 14 天未确认可靠控制信令过期
 const PEND_ACKED_TTL_MS = 7 * 24 * 60 * 60 * 1000;   // 至少 1 台设备 ACK 后保留 7 天以照顾离线兄弟设备
@@ -1394,7 +1395,15 @@ class RouterDO {
         try { entry.ws.close(1000, 'stale'); } catch (e) { /* 已断开 */ }
         continue;
       }
-      try { entry.ws.ping(); } catch (e) { /* close 事件负责清理 */ }
+      try {
+        if (typeof entry.ws.ping === 'function') entry.ws.ping();
+      } catch (e) { /* close 事件负责清理 */ }
+      // 临近宽容阈值（最后两个周期）额外发应用层 JSON ping 探活，兼容 Cloudflare Workers 或吞掉控制帧的代理链路
+      if (now - entry.lastSeen >= WS_STALE_MS - 2 * WS_PING_MS) {
+        try {
+          entry.ws.send(JSON.stringify({ from: '__server__', data: { t: 'ping', ts: now } }));
+        } catch (e) { /* close 事件负责清理 */ }
+      }
     }
     if (!this.sockets.size && this.wsPingTimer) {
       clearInterval(this.wsPingTimer);
@@ -1461,7 +1470,7 @@ class RouterDO {
       return record;
     });
   }
-  async flushPending(code, targetSocket = null, deviceId = 'default') {
+  async flushPending(code, targetSocket = null, deviceId = 'default', { forceRedeliver = false } = {}) {
     const devId = String(deviceId || '').trim() || 'default';
     return this.withPendingLock(code, async () => {
       const key = 'pend:' + code;
@@ -1478,7 +1487,7 @@ class RouterDO {
         if (item.fromDeviceId && item.fromDeviceId === devId) continue;
         const ackedBy = Array.isArray(item.ackedBy) ? item.ackedBy : [];
         if (ackedBy.includes(devId)) continue;
-        if (sentSet && item._sigId && sentSet.has(item._sigId)) continue;
+        if (!forceRedeliver && sentSet && item._sigId && sentSet.has(item._sigId)) continue;
         const wire = this.wireEnvelope(item);
         if (targetSocket) {
           if (targetSocket.readyState !== WS_OPEN) break;
@@ -1627,6 +1636,9 @@ class RouterDO {
       let msg = null;
       try { msg = JSON.parse(raw); } catch { /* non-JSON message */ }
       if (msg && typeof msg === 'object') {
+        if (msg.t === 'pong' || (msg.data && msg.data.t === 'pong')) {
+          return;
+        }
         if (msg.t === 'ping' || (msg.data && msg.data.t === 'ping')) {
           try {
             const pongData = mux ? { t: 'pong', ts: Date.now(), mux: true } : { t: 'pong', ts: Date.now() };
@@ -1636,6 +1648,11 @@ class RouterDO {
         }
         if (msg.t === 'watch' && Array.isArray(msg.codes)) {
           this.handleWatch(entry, msg.codes);
+          return;
+        }
+        const isPullPending = msg.t === 'pull-pending' || (msg.data && msg.data.t === 'pull-pending');
+        if (isPullPending && this.keepOffline) {
+          this.flushPending(entry.code, entry.ws, entry.deviceId, { forceRedeliver: true }).catch(() => {});
           return;
         }
         const isSignalAck = msg.t === 'signal-ack' || (msg.data && msg.data.t === 'signal-ack');

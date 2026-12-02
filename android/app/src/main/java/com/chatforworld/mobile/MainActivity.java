@@ -1469,8 +1469,11 @@ public final class MainActivity extends Activity {
                 && payloadUtf8 != null
                 && !payloadUtf8.isEmpty()
                 && !payloadUtf8.contains("\"t\":\"pong\"");
-        if (isBgDataMessage) {
-            // 后台收到真实业务消息时短暂持锁并唤醒 WebView 定时器，确保 WebCrypto 解密、ACK 与弹系统通知不被休眠打断
+        final boolean isBgDisconnect = !currentlyInForeground
+                && ("close".equals(eventType) || "error".equals(eventType));
+        final boolean isBgWakeEvent = isBgDataMessage || isBgDisconnect;
+        if (isBgWakeEvent) {
+            // 后台收到真实业务消息或断链事件时短暂持锁并唤醒 WebView 定时器，确保解密/通知与自动重连不被休眠打断
             acquireShortRxWakeLock();
         }
         final String payloadB64 = (payloadUtf8 == null || payloadUtf8.isEmpty())
@@ -1482,7 +1485,7 @@ public final class MainActivity extends Activity {
             WebView activeWv = this.webView;
             if (activeWv != null && !isFinishing() && !isDestroyed()) {
                 try {
-                    if (isBgDataMessage) {
+                    if (isBgWakeEvent) {
                         activeWv.resumeTimers();
                     }
                     activeWv.evaluateJavascript(script, null);
@@ -1681,13 +1684,15 @@ public final class MainActivity extends Activity {
         currentlyInForeground = true;
         KeepAliveService.cancelBackgroundAlarm(this);
         activeInstance = new WeakReference<>(this);
+        // 立刻驱动原生 Java WebSocket 探活/刷新服务端 lastSeen，无需等待 WebView 180ms 延迟
+        TRANSPORT_MANAGER.heartbeatAll();
         if (webView != null) {
             webView.resumeTimers();
             webView.postDelayed(() -> {
                 if (webView == null) return;
                 webView.evaluateJavascript(
                         "window.__cfwNativeLifecycle && window.__cfwNativeLifecycle('foreground');"
-                                + "window.MobileNet && window.MobileNet.resume && window.MobileNet.resume();"
+                                + "window.MobileNet && window.MobileNet.resume && window.MobileNet.resume('android-resume');"
                                 + "window.__cfwNativeStatusChanged && window.__cfwNativeStatusChanged();",
                         null);
             }, 180);
@@ -1698,6 +1703,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         currentlyInForeground = false;
+        // 切入后台瞬间先顶满一次原生心跳，防止息屏/退后台窗口期被服务端提前判超时
+        TRANSPORT_MANAGER.heartbeatAll();
         if (webView != null) {
             webView.evaluateJavascript(
                     "window.__cfwNativeLifecycle && window.__cfwNativeLifecycle('background')", null);
@@ -1711,6 +1718,7 @@ public final class MainActivity extends Activity {
         super.onStop();
         // 后台保活运行中时保持 WebView JS 定时器活跃，并由系统 AlarmManager 排程后台定时唤醒兜底（对抗厂商 fast_freezer 冻结）
         if (KeepAliveService.isRunning()) {
+            TRANSPORT_MANAGER.heartbeatAll();
             KeepAliveService.scheduleBackgroundAlarm(this);
             if (webView != null) {
                 try { webView.resumeTimers(); } catch (Exception ignored) {}

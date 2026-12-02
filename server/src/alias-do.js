@@ -44,6 +44,7 @@ export class AliasDO {
     try {
       const body = request.method === 'POST' ? await request.json() : {};
       if (sub === '/resolve' && request.method === 'POST') return await this.resolve(body);
+      if (sub === '/resolve-batch' && request.method === 'POST') return await this.resolveBatch(body);
       if (sub === '/claim' && request.method === 'POST') return await this.claim(body);
       if (sub === '/preempt' && request.method === 'POST') return await this.preempt(body);
       if (sub === '/commit' && request.method === 'POST') return await this.commit(body);
@@ -102,6 +103,46 @@ export class AliasDO {
       expiresAt: Number(entry.expiresAt) || null,
       expiredAt: Number(entry.expiredAt) || null
     });
+  }
+
+  /**
+   * 批量解析**同一分片桶内**的旧码别名。Worker 扇出按 aliasShardOf 分桶后每桶只调一次，
+   * 替代逐目标 /resolve，把 200 人大群的别名解析从 O(目标数) 次 RPC 压到 O(桶数) 次。
+   * 单个目标非法/跨桶只影响该条目，不拖垮整批。
+   */
+  async resolveBatch(body) {
+    const rawTargets = Array.isArray(body && body.targets) ? body.targets : [];
+    const bucket = this.shardBucket();
+    if (bucket === null) return j({ ok: false, error: 'instance id does not identify an alias shard' }, 500);
+    const seen = new Set();
+    const cleaned = [];
+    for (const item of rawTargets) {
+      const old = legacyCodeKey(item);
+      if (old === null || seen.has(old)) continue;
+      seen.add(old);
+      cleaned.push(old);
+      if (cleaned.length >= 200) break;
+    }
+    const resolved = {};
+    for (const old of cleaned) {
+      if (String(aliasShardOf(old)) !== String(bucket)) {
+        resolved[old] = { ok: false, error: 'legacy route id belongs to another shard', status: 409 };
+        continue;
+      }
+      const entry = await this.load(old);
+      if (!entry) {
+        resolved[old] = { ok: true, found: false, old };
+        continue;
+      }
+      resolved[old] = {
+        ok: true, found: true, old, state: entry.state,
+        routeId: entry.state === 'expired' ? null : (entry.routeId || null),
+        renumberedAt: Number(entry.renumberedAt) || null,
+        expiresAt: Number(entry.expiresAt) || null,
+        expiredAt: Number(entry.expiredAt) || null
+      };
+    }
+    return j({ ok: true, resolved, count: Object.keys(resolved).length });
   }
 
   /**

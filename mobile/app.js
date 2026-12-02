@@ -4002,9 +4002,9 @@ async function joinMobileCloudServer(event,opts={}){
     showToast(`接入失败：${formatNetworkError(err,url)}`,true);
   }
 }
-function openSettings(){
+function openSettings(tab=null){
   syncCurrentServerRecord();
-  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('settings');return;}
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){window.__cfwF7Modal('settings',tab?{tab:String(tab)}:{});return;}
   const list=(state.servers||[]).filter(s=>s&&s.code&&s.cloudNick).map(s=>{
     const cid='cloud:'+normServerKey(s.url);
     const isCur=state.activeWsId===cid;
@@ -4780,7 +4780,7 @@ function createMobileGroup(rawName,memberIds,opts={}){
     id:gid,
     group:true,
     online:true,
-    mode:rec.ledgerMode==='cloud'?'云端账本常驻 · 端到端加密':'梁山会议 · 端到端加密',
+    mode:rec.ledgerMode==='cloud'?'云端账本常驻 · 端到端加密':'主持人同步模式 · 端到端加密',
     members:[],
     memberFps:[],
     pendingInviteFps,
@@ -4791,7 +4791,7 @@ function createMobileGroup(rawName,memberIds,opts={}){
     whale:true
   };
   state.friends.unshift(g);
-  const modeDesc=rec.ledgerMode==='cloud'?'已自动启用云端密文账本（24h 在线，仅存密文）':'纯端到端梁山会议模式（群主/管理员/主持人在线即可开会）';
+  const modeDesc=rec.ledgerMode==='cloud'?'已自动启用云端密文账本（24h 在线，仅存密文）':'纯端到端主持人同步模式（群主/管理员/主持人在线即可同步）';
   state.sessions[gid]={
     unread:0,
     last:'群聊已创建',
@@ -5231,7 +5231,7 @@ async function handleMobileGroupIncoming(fp,object,meta=null){
         id:res.group.groupId,
         group:true,
         online:true,
-        mode:res.group.ledgerMode==='cloud'?'云端账本常驻 · 端到端加密':'梁山会议 · 端到端加密',
+        mode:res.group.ledgerMode==='cloud'?'云端账本常驻 · 端到端加密':'主持人同步模式 · 端到端加密',
         members:[],
         memberFps:[],
         ledgerEvents:[],
@@ -5243,7 +5243,7 @@ async function handleMobileGroupIncoming(fp,object,meta=null){
       wsSessions[g.id]=wsSessions[g.id]||{unread:0,last:'已同步群聊信息',time:nowTime(),lastTs:Date.now(),messages:[]};
     }else{
       Object.assign(g,res.group);
-      g.mode=g.ledgerMode==='cloud'?'云端账本常驻 · 端到端加密':'梁山会议 · 端到端加密';
+      g.mode=g.ledgerMode==='cloud'?'云端账本常驻 · 端到端加密':'主持人同步模式 · 端到端加密';
     }
     syncGroupRosterToLegacyFields(g);
     syncMobileWorkspacePeers();
@@ -5958,7 +5958,7 @@ function sendMessage(event){
   mobileHaptic('send');
   const s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,now=Date.now();
   const myNick=currentMobileDisplayNick();
-  const burnSec=normalizeBurnSec(state.composerBurnSec);
+  const burnSec=normalizeBurnSec(s.burnSec!==undefined&&s.burnSec!==null?s.burnSec:state.composerBurnSec);
   const message={who:'me',from:myNick,authorFp:state.me.fp,text,replyTo,time:nowTime(),ts:now,mid,receipt:'blocked',...(burnSec>0?{burnSec,burnAt:null}:{})};
   window.__mobileReplyTo=null;state.stickerOpen=false;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();s.lastTs=now;
   const isExplicitBot=/^@(?:bot|ai|助手)\b/i.test(text);
@@ -6380,7 +6380,7 @@ document.addEventListener('visibilitychange',()=>{
   flushAllMobileOutbox({force:true});
 });
 /* ==================== Step-2 UX: i18n + Burn-After-Read + QR / cfw:// ==================== */
-const BURN_SEC_PRESETS=[0,10,30,300,3600];
+const BURN_SEC_PRESETS=[0,10,60,300,3600,86400];
 let mobileBurnSweepTimer=null;
 
 function getMobileLang(){
@@ -6661,10 +6661,21 @@ function normalizeBurnSec(sec){
   if(!Number.isFinite(n)||n<=0)return 0;
   return Math.min(86400,n);
 }
-function setComposerBurnSec(sec){
-  state.composerBurnSec=normalizeBurnSec(sec);
+function getChatBurnSec(cid=state.chatId){
+  const s=cid&&state.sessions&&state.sessions[cid];
+  if(s&&s.burnSec!==undefined&&s.burnSec!==null)return normalizeBurnSec(s.burnSec);
+  return normalizeBurnSec(state.composerBurnSec);
+}
+function setComposerBurnSec(sec,cid=state.chatId){
+  const val=normalizeBurnSec(sec);
+  state.composerBurnSec=val;
+  if(cid){
+    const s=state.sessions[cid]||(state.sessions[cid]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+    s.burnSec=val;
+    persist();
+  }
   notifyF7('burn');
-  return state.composerBurnSec;
+  return val;
 }
 function armBurnMessage(m,now=Date.now()){
   if(!m||m.burned||m.recall)return false;
@@ -7361,7 +7372,7 @@ window.CFWEngine={
   openCurrentAccountSettings,openAccountDrawer,openDevices,openDiagnostics,openLocalBackup,openAccountSwitch,
   // Step-2 UX: QR & cfw:// Invite Links, Burn-After-Read, Message Editing, Bilingual i18n
   BURN_SEC_PRESETS,buildShareQr,parseAndApplyInviteLink,scanQrImageFile,openQrShareModal,openQrImportModal,
-  setComposerBurnSec,sweepExpiredBurnMessages,editMobileMessage,
+  getChatBurnSec,setComposerBurnSec,sweepExpiredBurnMessages,editMobileMessage,
   getMobileLang,setMobileLang,mobT,
   // 5 Report UX Features: Markdown, Multi-Select Batch, Group Mute, 30s Onboarding
   renderMessageMarkdown,mobileBatchMidOf,enterBatchMode,toggleBatchSelect,exitBatchMode,batchDeleteMessages,batchMergeForward,batchSaveMedia,
@@ -7382,6 +7393,7 @@ window.CFWEngine={
     state.batchSelectedMids=[];
     const f=friend(chatId);
     const s=state.sessions[chatId]||(state.sessions[chatId]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+    state.composerBurnSec=normalizeBurnSec(s&&s.burnSec!==undefined&&s.burnSec!==null?s.burnSec:0);
     const unreadIds=(s?.messages||[]).filter(m=>m.who==='them'&&!m.read&&m.mid).map(m=>m.mid);
     if(s){
       s.unread=0;
@@ -7435,9 +7447,53 @@ window.CFWEngine={
   async clearChatSession(cid){
     const s=state.sessions[cid];
     if(!s)return closeModal();
-    if(!(await askMobileConfirm('确定清空本机此会话的全部聊天记录？',{title:'清空聊天记录',confirmText:'清空',danger:true})))return;
-    s.messages=[];s.last='聊天记录已清空';s.time=nowTime();s.unread=0;
-    closeModal();persist();render();showToast('已清空本机聊天记录');
+    const isEn=state.uiLang==='en';
+    if(!(await askMobileConfirm(
+      isEn?'Clear all local chat history in this conversation?':'确定清空本机此会话的全部聊天记录？',
+      {title:isEn?'Clear Local History':'清空本机记录',confirmText:isEn?'Clear':'清空',cancelText:isEn?'Cancel':'取消',danger:true}
+    )))return;
+    s.messages=[];s.last=isEn?'History cleared':'聊天记录已清空';s.time=nowTime();s.unread=0;
+    closeModal();persistNow();render();showToast(isEn?'Local chat history cleared':'已清空本机聊天记录');
+  },
+  async destroyChatSession(cid){
+    const targetId=cid||state.chatId;
+    const f=friend(targetId);
+    const s=state.sessions[targetId];
+    if(!s&&!f)return closeModal();
+    const isEn=state.uiLang==='en';
+    const name=f?(state.activeWsId==='local'?(f.localNick||f.name):(f.cloudNick||f.name)):'';
+    const promptMsg=isEn
+      ? `Immediately wipe all local messages and remove this chat session${name?` with "${name}"`:''}? (The contact or group remains in Contacts.)`
+      : `确定立即抹除本机该会话的全部记录并销毁会话窗口${name?`（${name}）`:''}？（联系人或群聊仍保留在通讯录中）`;
+    if(!(await askMobileConfirm(promptMsg,{
+      title:isEn?'Destroy Chat Session':'立即销毁本会话',
+      confirmText:isEn?'Destroy':'确认销毁',
+      cancelText:isEn?'Cancel':'取消',
+      danger:true
+    })))return;
+    if(Array.isArray(state.outbox)){
+      state.outbox=state.outbox.filter(t=>{
+        if(t&&t.sessionId===targetId){
+          clearTimeout(mobileOutboxTimers[String(t.id)]);
+          delete mobileOutboxTimers[String(t.id)];
+          return false;
+        }
+        return true;
+      });
+    }
+    delete state.sessions[targetId];
+    if(state.chatId===targetId){
+      state.chatId=null;
+      state.batchMode=false;
+      state.batchSelectedMids=[];
+      state.chatSearchOpen=false;
+      state.chatSearchQuery='';
+      state.stickerOpen=false;
+      state.composerBurnSec=0;
+      window.__mobileReplyTo=null;
+    }
+    closeModal();persistNow();render();
+    showToast(isEn?'Chat session destroyed locally':'已销毁本机该会话');
   },
   assignFileFolder(fileKey,folderId){
     const file=state.files.find(x=>String(x.id)===String(fileKey));

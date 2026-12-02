@@ -6,7 +6,7 @@ FROM node:22-alpine
 
 LABEL org.opencontainers.image.title="chat-for-world-server" \
       org.opencontainers.image.description="End-to-end encrypted, zero-plaintext micro-server for chat for world" \
-      org.opencontainers.image.licenses="AGPL-3.0-or-later"
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 
 # Create dedicated unprivileged user & persistent data directories
 RUN addgroup -S cfw \

@@ -34,7 +34,7 @@ public final class KeepAliveService extends Service {
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_SUBTITLE = "subtitle";
     private static final long TICK_INTERVAL_MS = 22_000L;
-    private static final long BG_ALARM_INTERVAL_MS = 45_000L;
+    private static final long BG_ALARM_INTERVAL_MS = 30_000L;
     private static final int ALARM_REQ_CODE = 1099;
 
     private static volatile boolean running = false;
@@ -185,10 +185,22 @@ public final class KeepAliveService extends Service {
                 handler.removeCallbacks(heartbeatTask);
                 handler.postDelayed(heartbeatTask, TICK_INTERVAL_MS);
             }
+            if (!MainActivity.isCurrentlyInForeground()) {
+                scheduleBackgroundAlarm(this);
+            }
         } else {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 try { nm.notify(FOREGROUND_NOTIFY_ID, notif); } catch (Exception ignored) {}
+            }
+            if (ACTION_START.equals(action)) {
+                if (handler != null) {
+                    handler.removeCallbacks(heartbeatTask);
+                    handler.postDelayed(heartbeatTask, TICK_INTERVAL_MS);
+                }
+                if (!MainActivity.isCurrentlyInForeground()) {
+                    scheduleBackgroundAlarm(this);
+                }
             }
         }
         return START_STICKY;
@@ -270,7 +282,7 @@ public final class KeepAliveService extends Service {
                 }
             }
             if (tickWakeLock != null) {
-                tickWakeLock.acquire(3500L);
+                tickWakeLock.acquire(6000L);
             }
         } catch (Exception ignored) {}
     }

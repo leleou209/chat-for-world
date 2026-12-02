@@ -24,6 +24,8 @@ import {
 import { BUILTIN_MODS, BUILTIN_MOD_LIST } from './mods/index.js';
 import { verifyEmailGateTicket, commitEmailGateBinding } from './mods/email-gate.js';
 import { buildHalfTierNotice } from './trust-wall.js';
+// 公共基础工具单一实现，见 server/src/runtime/base.js（plugin 预设保持原 CORS 头不变）。
+import { jsonResponse as json, internalHeaders } from './runtime/base.js';
 
 export const CORE_MOD_CATALOG = Object.freeze({
   'core-im': Object.freeze({
@@ -138,26 +140,6 @@ const MAX_REMOTE_MOD_RESPONSE_BYTES = 8 * 1024 * 1024;
 function readPositiveEnv(raw, fallback) {
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
-}
-
-function json(obj, status = 200) {
-  return new Response(JSON.stringify(obj), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-cluster-token,x-cfw-invite-code,x-cfw-email-ticket,x-group-token',
-      'access-control-expose-headers': 'retry-after'
-    }
-  });
-}
-
-function internalHeaders(env) {
-  return {
-    'content-type': 'application/json; charset=utf-8',
-    'x-internal-admin': String((env && env.ADMIN_RESET_TOKEN) || '')
-  };
 }
 
 function getMemMap(wm, env) {

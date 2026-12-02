@@ -44,59 +44,36 @@ Before opening a pull request, please ensure your changes strictly preserve thes
 
 ## 2. 本地开发与验证命令 / Local Development & Verification
 
-需要 **Node.js 22+**（服务端运行与自动化测试均零第三方运行时依赖）。
+需要 **Node.js 22+**（服务端运行与自动化测试均零第三方运行时依赖）。根目录提供统一 CLI 入口 `scripts/cfw.mjs`，Linux / Windows / macOS 共用同一套单命令工作流。
 
-Requires **Node.js 22+** (zero third-party runtime dependencies for the Linux server and core test matrix).
+Requires **Node.js 22+** (zero third-party runtime dependencies). A single CLI entry point (`scripts/cfw.mjs`) drives the same one-command workflow on Linux, Windows and macOS.
 
 ```bash
-# 1. 服务端语法检查 / Syntax checks
-node --check server/node-server.mjs
-node --check server/node-storage.mjs
-node --check server/node-mod-loader.mjs
-for f in server/src/*.js server/src/mods/*.js server/mods-example/hello-mod/index.mjs; do
-  node --check "$f"
-done
+# 1. 环境体检 / Environment, toolchain & sync-drift health check (~1s)
+npm run doctor
 
-# 2. 检查控制台是否与 console-html.js 同步 / Verify built-in console sync
-node scripts/sync-console-html.mjs --check
+# 2. 同步 shared/*.js 双端副本与 admin-console/index.html → server/src/console-html.js
+npm run sync
 
-# 3. 检查 server/src 零 node: 导入 / Verify zero node: imports in CF-shared source
-node -e "
-  const fs = require('node:fs'), path = require('node:path');
-  const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e =>
-    e.isDirectory() ? walk(path.join(d, e.name)) : (e.name.endsWith('.js') ? [path.join(d, e.name)] : [])
-  );
-  const bad = [];
-  for (const f of walk('server/src')) {
-    const src = fs.readFileSync(f, 'utf8');
-    if (/(?:from\s+|import\s*\(\s*|require\s*\(\s*)['\"]node:|^\s*import\s+['\"]node:/m.test(src)) bad.push(f);
-  }
-  if (bad.length) { console.error('Forbidden node: imports in:', bad); process.exit(1); }
-  console.log('OK: zero node: imports in server/src/**');
-"
+# 3. 极速静态守卫（~3s）：node --check、零 node:*、零 WebApp 持久化存储、
+#    同步漂移、术语门禁与韧性校验
+npm run check:fast
 
-# 4. 运行核心自动化测试矩阵 / Run the automated test matrix
-node scripts/test-mod-platform-and-routing.mjs
-node scripts/test-plugins-e2e.mjs
-node scripts/test-cluster-topology.mjs
-node scripts/test-trust-wall.mjs
-node scripts/check-resilience.mjs
-node scripts/check-terminology.mjs
-node scripts/test-mux-transport.mjs
-node scripts/test-symmetric-protocol.mjs
-# 若存在 Phase 1 Mod 测试套件 / If Phase 1 mod test suite is present:
-test -f scripts/test-phase1-mods.mjs && node scripts/test-phase1-mods.mjs
+# 4. 完整权威门禁：check:fast + 全套 E2E 回归（提交前必须通过）
+npm run check
 ```
 
 本地启动一台单核开发服 / Start a local standalone Linux server:
 
 ```bash
-cp server/cfw.env.example server/cfw.env
-# 按需编辑 server/cfw.env（首次启动若未填密钥会自动生成并写入 DATA_DIR/secrets.json）
+cp server/cfw.env.example server/cfw.env   # 可选；首启未填密钥会自动生成
 node server/node-server.mjs
-# 健康检查：curl http://127.0.0.1:8787/health
-# 管理控制台：http://127.0.0.1:8787/console
+# 健康检查 / Health check: curl http://127.0.0.1:8787/health
+# 管理控制台 / Console: http://127.0.0.1:8787/console
 ```
+
+> CI 会在 `ubuntu-latest`（`npm run check`）与 `windows-latest`（`npm run check:fast`）上分别运行门禁，请勿引入平台专属脚本或 shell 语法。
+> CI runs these gates on both `ubuntu-latest` and `windows-latest`; do not introduce platform-specific scripts or shell syntax.
 
 ---
 

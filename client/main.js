@@ -1,5 +1,5 @@
 // chat for world · Electron 主进程（B1 窗口骨架；B4 身份模块与 IPC）
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer, shell, powerSaveBlocker, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -11,6 +11,10 @@ const attachments = require('./attachments');
 const profiles = require('./profiles');
 // 多实例开发时 GPU 合成偶发白屏（Gpu Cache Creation failed）；软件渲染稳定优先
 app.disableHardwareAcceleration();
+// 后台隐藏到托盘或被其他窗口遮挡时禁止 Chromium 节流/冻结渲染层定时器，避免心跳停摆导致服务器误判离线
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 // B20 联测：--cfw-profile=<name> 使用独立 userData（同机双实例互不串身份）
 const activeProfileId = profiles.idFromArg(process.argv);
@@ -22,6 +26,7 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let keepAliveBlockerId = null;
 
 if (!hasSingleInstanceLock) {
   app.quit();
@@ -44,11 +49,14 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: false
     }
   });
   mainWindow = win;
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.on('show', () => notifyRendererResume('window-show'));
+  win.on('restore', () => notifyRendererResume('window-restore'));
   win.on('close', (event) => {
     // QQ/Codex 风格：关闭窗口只隐藏，托盘菜单中的“退出并下线”才真正退出进程。
     if (!isQuitting) {
@@ -78,6 +86,31 @@ function createWindow() {
   }
 }
 
+function notifyRendererResume(reason = 'main-resume') {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const wc = mainWindow.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  wc.executeJavaScript('window.NET && typeof window.NET.resume === "function" && window.NET.resume(' + JSON.stringify(String(reason || 'main-resume')) + ')').catch(() => {});
+}
+
+function startKeepAliveBlocker() {
+  try {
+    if (powerSaveBlocker && (keepAliveBlockerId === null || !powerSaveBlocker.isStarted(keepAliveBlockerId))) {
+      // prevent-app-suspension：防止系统 EcoQoS / App Nap 挂起后台托盘进程，但不阻止显示器正常息屏
+      keepAliveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+    }
+  } catch (e) { console.warn('[main] powerSaveBlocker start failed:', e && e.message || e); }
+}
+
+function stopKeepAliveBlocker() {
+  try {
+    if (powerSaveBlocker && keepAliveBlockerId !== null && powerSaveBlocker.isStarted(keepAliveBlockerId)) {
+      powerSaveBlocker.stop(keepAliveBlockerId);
+    }
+  } catch (_) {}
+  keepAliveBlockerId = null;
+}
+
 function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow();
@@ -86,6 +119,7 @@ function showMainWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  notifyRendererResume('tray-show');
 }
 
 function createTray() {
@@ -532,6 +566,13 @@ app.whenReady().then(() => {
     await shell.openExternal(new URL(String(rawUrl).trim()).toString());
     return { ok: true };
   });
+  startKeepAliveBlocker();
+  try {
+    if (powerMonitor && typeof powerMonitor.on === 'function') {
+      powerMonitor.on('resume', () => notifyRendererResume('power-resume'));
+      powerMonitor.on('unlock-screen', () => notifyRendererResume('screen-unlock'));
+    }
+  } catch (_) {}
   createWindow();
   app.on('activate', () => {
     showMainWindow();
@@ -540,6 +581,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  stopKeepAliveBlocker();
   if (tray) {
     tray.destroy();
     tray = null;

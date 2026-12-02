@@ -11,6 +11,14 @@
 import { parseNodeConfig, isSystemModEnabled } from './modules.js';
 import { routingInstanceFor } from './shard.js';
 import { isTargetBlacklisted } from './trust-wall.js';
+// 公共基础工具单一实现，见 server/src/runtime/base.js（federation 预设保持原 CORS 头不变）。
+import {
+  jsonResponse as json,
+  internalHeaders,
+  fetchWithTimeout,
+  randomHex,
+  timingSafeEqualStr
+} from './runtime/base.js';
 
 const MAX_SEEN_IDS = 1000;
 const MAX_INBOX = 100;
@@ -21,12 +29,6 @@ const USER_INBOX_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_USER_INBOX_TOTAL_ITEMS = 20000;
 
 const unitStates = new WeakMap();
-
-function randomHex(byteLen = 4) {
-  const buf = new Uint8Array(byteLen);
-  crypto.getRandomValues(buf);
-  return [...buf].map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 function normalizePeerRole(raw) {
   return String(raw || '').trim().toLowerCase() === 'upstream' ? 'upstream' : 'peer';
@@ -263,7 +265,7 @@ async function loadState(env, cfg) {
       const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
       const res = await admin.fetch(new Request('https://internal/admin/federation/state', {
         method: 'GET',
-        headers: { 'x-internal-admin': String(env.ADMIN_RESET_TOKEN || '') }
+        headers: internalHeaders(env)
       }));
       const data = await res.json().catch(() => null);
       if (res.ok && data && data.ok) {
@@ -287,10 +289,7 @@ async function saveState(env, st) {
       const admin = env.ADMIN.get(env.ADMIN.idFromName('global'));
       await admin.fetch(new Request('https://internal/admin/federation/state', {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json; charset=utf-8',
-          'x-internal-admin': String(env.ADMIN_RESET_TOKEN || '')
-        },
+        headers: internalHeaders(env),
         body: JSON.stringify({ state: serializeState(st) })
       }));
     } catch { /* non-fatal in ephemeral tests */ }
@@ -409,27 +408,8 @@ function recordSeen(st, msgId) {
   return true;
 }
 
-function json(obj, status = 200) {
-  return new Response(JSON.stringify(obj), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization,x-admin-token,x-peer-from,x-federation-token'
-    }
-  });
-}
-
 function federationToken(env) {
   return String((env && (env.FEDERATION_SECRET || env.ADMIN_RESET_TOKEN)) || '').trim();
-}
-
-function constantTimeEq(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
 }
 
 function requireFederationPeerAuth(request, env) {
@@ -441,19 +421,13 @@ function requireFederationPeerAuth(request, env) {
     return null;
   }
   const provided = String(request.headers.get('x-federation-token') || '').trim();
-  if (!provided || !constantTimeEq(provided, expected)) {
+  if (!provided || !timingSafeEqualStr(provided, expected)) {
     return json({ ok: false, error: 'unauthorized federation peer' }, 401);
   }
   return null;
 }
 
-async function fetchWithTimeout(url, opts = {}, timeoutMs = 5000) {
-  if (typeof AbortController !== 'function') return fetch(url, opts);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try { return await fetch(url, { ...opts, signal: controller.signal }); }
-  finally { clearTimeout(timer); }
-}
+
 
 async function broadcastGossip(st, env, myNodeId) {
   recomputeRoutes(st, myNodeId);
