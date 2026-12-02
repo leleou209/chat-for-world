@@ -187,13 +187,14 @@ await gate('PersistentDOStorage .bak 节流（非每次 flush 双写）', async 
   const bak = file + '.bak';
   assert.ok(fs.existsSync(bak), '第二次 flush 应首次生成 .bak');
 
-  // 固定 .bak mtime 为 1 小时前，避免同毫秒比较误判
-  const oldTime = new Date(Date.now() - 60 * 60 * 1000);
+  // 固定 .bak mtime 为 1 小时前，避免同毫秒比较误判（Linux ext4 亚毫秒舍入可能相差 <=1ms）
+  const oldTime = new Date(Math.floor((Date.now() - 60 * 60 * 1000) / 1000) * 1000);
   fs.utimesSync(bak, oldTime, oldTime);
+  const pinnedMtime = fs.statSync(bak).mtimeMs;
   for (let i = 0; i < 49; i++) await putAndFlush(100 + i);
-  assert.equal(fs.statSync(bak).mtimeMs, oldTime.getTime(), '49 次 flush 内不得刷新 .bak');
+  assert.ok(Math.abs(fs.statSync(bak).mtimeMs - pinnedMtime) < 2, '49 次 flush 内不得刷新 .bak');
   await putAndFlush(9999);
-  assert.ok(fs.statSync(bak).mtimeMs > oldTime.getTime(), '第 50 次 flush 应刷新 .bak');
+  assert.ok(fs.statSync(bak).mtimeMs > pinnedMtime + 1000, '第 50 次 flush 应刷新 .bak');
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).k, 9999, '主库内容仍需正确落盘');
 
   // 损坏恢复语义仍在：主库损坏时从 .bak 恢复。
