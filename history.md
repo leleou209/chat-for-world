@@ -7,6 +7,17 @@
 
 ### 2026-12-02
 
+- **服务端协议/持久化加固 + 前端/移动端去卡顿去抽搐 + E2EE 单一真源收敛（Sprint 2：`30/30` 全绿）**（局部验证）
+  - **服务端协议健壮性与资源配额（`server/node-storage.mjs`、`server/src/{plugin-host,worker,federation}.js`、`scripts/cfw.mjs`、`scripts/test-server-protocol-and-limits.mjs`）**：
+    - Node WS 适配器补齐 RFC 6455 continuation 分片重组、客户端帧强制 `masked` 校验（未掩码 `close(1002)`）、分片期 ping/pong/close 控制帧交错与整条重组消息 512KB 上限（超限 `close(1009)`）。
+    - Linux `PersistentDOStorage.flushSync()` 将 `.bak` 整库备份改为 5 分钟 / 50 次 flush 节流，大幅缓解高频心跳写放大，同时保留原子临时文件 + `rename` 与 `.corrupt` 恢复语义。
+    - `plugin-host.js` 为 `memBlobFallback` 补齐总字节/单件/条数配额与 LRU 淘汰、为远程 Mod 响应增加 8MB 字节上限，并如实注明本地 Mod 的宿主信任模型；`worker.js` 为 `/mux/ws` `earlyMessages` 超限改为显式 `close(1009)` 并补顶层 `fetch` 统一 JSON 500 + `reqId`；`federation.js` 强校验 `requireSessionAuth` 并为 `userInbox` 增加 14 天 TTL 与全局上限清理；`buildAndroidRelease()` 补齐前置 `buildMobile()` 联动。
+  - **多端流畅度、去抽搐与单一真源（`shared/e2ee-envelope.js`、`client/renderer/{index.html,js/{app,net,e2ee-envelope}.js}`、`mobile/{index.html,app.js,net.js,e2ee-envelope.js,ui/f7-ui.js}`、`mobile-ui/src/components/{ChatDetailPane,ChatSessionList}.vue`、`server/src/web-app-html.js`、`scripts/{sync-shared-clients.mjs,test-ui-perf-and-envelope.mjs}`）**：
+    - 收敛双端 1v1 E2EE AAD/时间窗/IV 防重放至唯一真源 `shared/e2ee-envelope.js` 并纳入 `sync-shared-clients.mjs` 强制门禁。
+    - 桌面端 `renderMessages()` 引入首个可见消息 `mid + offsetTop` 滚动锚点防翻历史漂移、加 Markdown 缓存，群聊账本补录改为整批去重/排序/单次持久化与渲染。
+    - 移动端 `persist()` 引入 400ms 防抖与关键路径 `persistNow()` 防同步写盘阻塞；`ChatDetailPane.vue` 默认末 80 条窗口化 + 加载更早 + Markdown 缓存；`ChatSessionList.vue` 搜索加 180ms 防抖；重构建 `mobile/ui/f7-ui.js`。
+    - `/app` 阅后即焚倒计时改为原地更新 DOM 文本，不再每秒整表重绘强拉到底；`npm run check` 扩展至 30/30 全绿。
+
 - **安全边界收口与全量门禁补齐（Sprint 1：`28/28` 全绿）**（局部验证）
   - **客户端 E2EE 与隐私加固（`client/renderer/js/{net,app}.js`、`mobile/net.js`、`server/src/web-app-html.js`、`scripts/test-e2ee-hardening.mjs`）**：
     - 1v1 AES-256-GCM 密文信封补齐明文头与 AAD 绑定（收发指纹、`mid`/`ts` 或 nonce），解密侧强制校验期望发送方、接收方、时间戳窗口与 IV 重放，拒绝恶意服务器反射与重放攻击。

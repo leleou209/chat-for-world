@@ -676,66 +676,88 @@
      密文信封明文携带 { aad:1, k:'dm'|'pkt'|'call', f, t, m?, s?, n? }（仅路由指纹/会话标识，绝无正文）。
      收发双方用同一模板重建 AAD 交给 AES-GCM：服务器无法反射、搬移、篡改收发方或 mid/ts。
      历史客户端信封无 aad 字段 → 按 legacy 无 AAD 解密（过渡兼容，全网升级后可收紧强制）。 */
-  const E2E_AAD_VERSION = 1;
-  const E2E_REPLAY_TTL_MS = 10 * 60 * 1000;
-  const E2E_TS_PAST_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-  const E2E_TS_FUTURE_SKEW_MS = 15 * 60 * 1000;
-  const E2E_REPLAY_MAX = 1024;
-  const _e2eReplaySeen = {}; // fp -> Map(envelope iv -> seenAt)
-  function e2eRouteFp(fp) {
-    // 自有设备：本机与另一台自己设备共享同一身份指纹
-    return String(fp || '').startsWith('self:') ? String(NET.me.fp || '') : String(fp || '');
-  }
-  function e2eAadHeader(fp, obj, ctx) {
-    const from = String(NET.me.fp || '');
-    const to = e2eRouteFp(fp);
-    if (!from || !to) return null; // 初始化前无身份：退化为 legacy（仅限尚未登录阶段）
-    if (ctx && ctx.k === 'call') {
-      return { aad: E2E_AAD_VERSION, k: 'call', f: from, t: to, m: String(ctx.m == null ? '' : ctx.m) };
-    }
-    if (obj && obj.id != null && obj.ts != null && Number.isFinite(Number(obj.ts))) {
-      return { aad: E2E_AAD_VERSION, k: 'dm', f: from, t: to, m: String(obj.id), s: Number(obj.ts) };
-    }
-    return { aad: E2E_AAD_VERSION, k: 'pkt', f: from, t: to, n: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
-  }
-  function e2eAadText(h) {
-    if (h.k === 'dm') return 'cfw-dm-v1:' + h.f + ':' + h.t + ':' + h.m + ':' + h.s;
-    if (h.k === 'call') return 'cfw-call-v1:' + h.f + ':' + h.t + ':' + h.m;
-    return 'cfw-pkt-v1:' + h.f + ':' + h.t + ':' + h.n;
-  }
-  function e2eHeaderOf(env) {
-    if (!env || env.aad == null) return null; // legacy 兼容
-    if (env.aad !== E2E_AAD_VERSION) throw new Error('未知的 E2E AAD 版本');
-    const k = String(env.k || ''), f = String(env.f || ''), t = String(env.t || '');
-    if (!['pkt', 'dm', 'call'].includes(k)) throw new Error('E2E AAD 类型无效');
-    if (!f || !t || f.length > 256 || t.length > 256) throw new Error('E2E AAD 路由指纹无效');
-    const h = { aad: E2E_AAD_VERSION, k, f, t };
-    if (k === 'pkt') {
-      h.n = String(env.n || '');
-      if (!h.n || h.n.length > 64) throw new Error('E2E AAD nonce 无效');
-    } else {
-      h.m = String(env.m || '');
-      if (!h.m || h.m.length > 128) throw new Error('E2E AAD 会话标识无效');
-      if (k === 'dm') {
-        h.s = Number(env.s);
-        if (!Number.isFinite(h.s)) throw new Error('E2E AAD 时间戳无效');
+  // AAD/时间戳/防重放唯一真源：shared/e2ee-envelope.js（index.html 先于 net.js 加载）。
+  // 历史回归沙箱未加载共享脚本时使用下方等价兜底，保证 net.js 单文件仍可独立自测。
+  const E2E_LIB = (typeof window !== 'undefined' && window.CFWE2EEEnvelope) || null;
+  function createE2eFallback() {
+    const VERSION = 1;
+    const REPLAY_TTL_MS = 10 * 60 * 1000;
+    const REPLAY_MAX = 1024;
+    const TS_PAST_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+    const TS_FUTURE_SKEW_MS = 15 * 60 * 1000;
+    const routeFp = (fp, meFp) => String(fp || '').startsWith('self:') ? String(meFp || '') : String(fp || '');
+    return {
+      VERSION,
+      REPLAY_TTL_MS,
+      REPLAY_MAX,
+      TS_PAST_WINDOW_MS,
+      TS_FUTURE_SKEW_MS,
+      routeFp,
+      buildHeader({ fp, meFp, obj, ctx } = {}) {
+        const from = String(meFp || ''), to = routeFp(fp, meFp);
+        if (!from || !to) return null;
+        if (ctx && ctx.k === 'call') return { aad: VERSION, k: 'call', f: from, t: to, m: String(ctx.m == null ? '' : ctx.m) };
+        if (obj && obj.id != null && obj.ts != null && Number.isFinite(Number(obj.ts))) return { aad: VERSION, k: 'dm', f: from, t: to, m: String(obj.id), s: Number(obj.ts) };
+        return { aad: VERSION, k: 'pkt', f: from, t: to, n: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
+      },
+      headerOf(env) {
+        if (!env || env.aad == null) return null;
+        if (env.aad !== VERSION) throw new Error('未知的 E2E AAD 版本');
+        const k = String(env.k || ''), f = String(env.f || ''), t = String(env.t || '');
+        if (!['pkt', 'dm', 'call'].includes(k)) throw new Error('E2E AAD 类型无效');
+        if (!f || !t || f.length > 256 || t.length > 256) throw new Error('E2E AAD 路由指纹无效');
+        const h = { aad: VERSION, k, f, t };
+        if (k === 'pkt') {
+          h.n = String(env.n || '');
+          if (!h.n || h.n.length > 64) throw new Error('E2E AAD nonce 无效');
+        } else {
+          h.m = String(env.m || '');
+          if (!h.m || h.m.length > 128) throw new Error('E2E AAD 会话标识无效');
+          if (k === 'dm') {
+            h.s = Number(env.s);
+            if (!Number.isFinite(h.s)) throw new Error('E2E AAD 时间戳无效');
+          }
+        }
+        return h;
+      },
+      aadText(h) {
+        if (h.k === 'dm') return 'cfw-dm-v1:' + h.f + ':' + h.t + ':' + h.m + ':' + h.s;
+        if (h.k === 'call') return 'cfw-call-v1:' + h.f + ':' + h.t + ':' + h.m;
+        return 'cfw-pkt-v1:' + h.f + ':' + h.t + ':' + h.n;
+      },
+      aadBytes(h) { return new TextEncoder().encode(this.aadText(h)); },
+      verifyHeader(h, { fp, meFp, now } = {}) {
+        if (!h) return true;
+        if (h.f !== routeFp(fp, meFp)) throw new Error('E2E AAD 发送方不匹配（疑似反射攻击）');
+        if (h.t !== String(meFp || '')) throw new Error('E2E AAD 接收方不匹配');
+        if (h.k === 'dm') {
+          const at = now == null ? Date.now() : Number(now);
+          if (h.s > at + TS_FUTURE_SKEW_MS) throw new Error('E2E 消息时间戳异常（未来时间）');
+          if (h.s < at - TS_PAST_WINDOW_MS) throw new Error('E2E 消息时间戳超出防重放窗口');
+        }
+        return true;
+      },
+      createReplayCache() {
+        const seen = new Map();
+        return {
+          note(fp, iv) {
+            const key = String(fp || '') + '|' + String(iv || ''), now = Date.now();
+            for (const [k, at] of seen) {
+              if (now - at <= REPLAY_TTL_MS) break;
+              seen.delete(k);
+            }
+            if (seen.has(key)) return false;
+            seen.set(key, now);
+            while (seen.size > REPLAY_MAX) seen.delete(seen.keys().next().value);
+            return true;
+          },
+          clear() { seen.clear(); }
+        };
       }
-    }
-    return h;
+    };
   }
-  function e2eNoteReplay(fp, iv) {
-    const now = Date.now();
-    let seen = _e2eReplaySeen[fp];
-    if (!seen) seen = _e2eReplaySeen[fp] = new Map();
-    for (const [key, at] of seen) {
-      if (now - at <= E2E_REPLAY_TTL_MS) break;
-      seen.delete(key);
-    }
-    if (seen.has(iv)) return false;
-    seen.set(iv, now);
-    while (seen.size > E2E_REPLAY_MAX) seen.delete(seen.keys().next().value);
-    return true;
-  }
+  const E2E = E2E_LIB || createE2eFallback();
+  const _e2eReplay = E2E.createReplayCache();
 
   async function keyFor(fp, explicitPub) {
     if (!explicitPub && NET.keys[fp]) return NET.keys[fp];
@@ -750,28 +772,20 @@
   async function encryptFor(fp, obj, explicitPub, aadCtx) {
     const k = await keyFor(fp, explicitPub);
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const header = e2eAadHeader(fp, obj, aadCtx);
+    const header = E2E.buildHeader({ fp, meFp: NET.me.fp, obj, ctx: aadCtx });
     const params = { name: 'AES-GCM', iv };
-    if (header) params.additionalData = new TextEncoder().encode(e2eAadText(header));
+    if (header) params.additionalData = E2E.aadBytes(header);
     const ct = await crypto.subtle.encrypt(params, k, new TextEncoder().encode(JSON.stringify(obj)));
     return Object.assign(header || {}, { iv: bufToB64(iv), ct: bufToB64(new Uint8Array(ct)) });
   }
   async function decryptFrom(fp, env) {
     const k = await keyFor(fp);
-    const header = e2eHeaderOf(env);
-    if (header) {
-      if (header.f !== e2eRouteFp(fp)) throw new Error('E2E AAD 发送方不匹配（疑似反射攻击）');
-      if (header.t !== String(NET.me.fp || '')) throw new Error('E2E AAD 接收方不匹配');
-      if (header.k === 'dm') {
-        const now = Date.now();
-        if (header.s > now + E2E_TS_FUTURE_SKEW_MS) throw new Error('E2E 消息时间戳异常（未来时间）');
-        if (header.s < now - E2E_TS_PAST_WINDOW_MS) throw new Error('E2E 消息时间戳超出防重放窗口');
-      }
-    }
+    const header = E2E.headerOf(env);
+    if (header) E2E.verifyHeader(header, { fp, meFp: NET.me.fp });
     const params = { name: 'AES-GCM', iv: b64ToBuf(env.iv) };
-    if (header) params.additionalData = new TextEncoder().encode(e2eAadText(header));
+    if (header) params.additionalData = E2E.aadBytes(header);
     const pt = await crypto.subtle.decrypt(params, k, b64ToBuf(env.ct));
-    if (header && !e2eNoteReplay(fp, String(env.iv))) {
+    if (header && !_e2eReplay.note(fp, String(env.iv))) {
       const replayError = new Error('E2E 重放包已拒绝');
       replayError.code = 'E2E_REPLAY';
       throw replayError;
@@ -779,7 +793,7 @@
     return JSON.parse(new TextDecoder().decode(pt));
   }
   // 回归测试/排障用的最小加密钩子（不暴露任何私钥派生入口）
-  NET._e2e = { encryptFor, decryptFrom, headerOf: e2eHeaderOf, aadText: e2eAadText };
+  NET._e2e = { encryptFor, decryptFrom, headerOf: E2E.headerOf, aadText: E2E.aadText, lib: E2E_LIB ? 'shared' : 'fallback' };
 
   /* ---------- WebRTC 直连（B8） ---------- */
   NET.iceServers = DEFAULT_ICE_SERVERS.slice();

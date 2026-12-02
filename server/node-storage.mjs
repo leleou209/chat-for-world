@@ -8,12 +8,19 @@ function clone(v) {
   return v === undefined ? undefined : structuredClone(v);
 }
 
+// .bak 节流：首次（.bak 不存在）立即生成；此后每 5 分钟或每 50 次 flush 才刷新一次，
+// 避免心跳/暂存高频写把「整库拷贝」放大成同频磁盘风暴。
+const BAK_THROTTLE_MS = 5 * 60 * 1000;
+const BAK_THROTTLE_FLUSHES = 50;
+
 export class PersistentDOStorage {
   constructor(filePath) {
     this.filePath = filePath;
     this.map = new Map();
     this._dirty = false;
     this._timer = null;
+    this._flushCount = 0;
+    this._lastBakAt = 0;
     this._load();
   }
 
@@ -83,8 +90,17 @@ export class PersistentDOStorage {
     } finally {
       fs.closeSync(fd);
     }
-    if (fs.existsSync(this.filePath)) {
-      try { fs.copyFileSync(this.filePath, bak); } catch { /* best-effort backup */ }
+    // 原子替换照旧；.bak 改为节流备份（首次立即，之后按时间/次数），主库损坏时仍可从 .bak 恢复。
+    this._flushCount += 1;
+    const now = Date.now();
+    const bakMissing = !fs.existsSync(bak);
+    const bakDue = this._flushCount >= BAK_THROTTLE_FLUSHES || now - this._lastBakAt >= BAK_THROTTLE_MS;
+    if (fs.existsSync(this.filePath) && (bakMissing || bakDue)) {
+      try {
+        fs.copyFileSync(this.filePath, bak);
+        this._lastBakAt = now;
+        this._flushCount = 0;
+      } catch { /* best-effort backup */ }
     }
     fs.renameSync(tmp, this.filePath);
     this._dirty = false;
@@ -204,6 +220,10 @@ export class NodeSocketWebSocket {
     this._closed = false;
     this._listeners = new Map();
     this._buf = Buffer.alloc(0);
+    // RFC 6455 分片重组状态（按连接）：fragmentOpcode 0x1/0x2，chunks 仅保存数据帧负载
+    this._fragmentOpcode = null;
+    this._fragments = [];
+    this._fragmentBytes = 0;
 
     socket.on('data', chunk => this._onData(chunk));
     socket.on('close', () => {
@@ -273,10 +293,22 @@ export class NodeSocketWebSocket {
     this._finalizeClose(code, reason);
   }
 
+  _resetFragments() {
+    this._fragmentOpcode = null;
+    this._fragments = [];
+    this._fragmentBytes = 0;
+  }
+
+  _emitMessage(opcode, payload) {
+    if (opcode === 0x1) this._emit('message', { data: payload.toString('utf8') });
+    else if (opcode === 0x2) this._emit('message', { data: payload });
+  }
+
   _onData(chunk) {
     const MAX_WS_FRAME_BYTES = 512 * 1024;
     if (this._buf.length + chunk.length > MAX_WS_FRAME_BYTES + 1024) {
       this._buf = Buffer.alloc(0);
+      this._resetFragments();
       this.close(1009, 'message too big');
       return;
     }
@@ -284,8 +316,16 @@ export class NodeSocketWebSocket {
     while (this._buf.length >= 2) {
       const b0 = this._buf[0];
       const b1 = this._buf[1];
+      const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0f;
       const masked = (b1 & 0x80) !== 0;
+      // RFC 6455 §5.1：客户端发来的帧必须掩码，否则 fail-close（1002），绝不静默收下。
+      if (!masked) {
+        this._buf = Buffer.alloc(0);
+        this._resetFragments();
+        this.close(1002, 'unmasked client frame');
+        return;
+      }
       let payloadLen = b1 & 0x7f;
       let offset = 2;
       if (payloadLen === 126) {
@@ -297,6 +337,7 @@ export class NodeSocketWebSocket {
         const bigLen = this._buf.readBigUInt64BE(2);
         if (bigLen > BigInt(MAX_WS_FRAME_BYTES)) {
           this._buf = Buffer.alloc(0);
+          this._resetFragments();
           this.close(1009, 'frame too large');
           return;
         }
@@ -305,18 +346,18 @@ export class NodeSocketWebSocket {
       }
       if (payloadLen > MAX_WS_FRAME_BYTES) {
         this._buf = Buffer.alloc(0);
+        this._resetFragments();
         this.close(1009, 'frame too large');
         return;
       }
-      const maskLen = masked ? 4 : 0;
+      const maskLen = 4;
       if (this._buf.length < offset + maskLen + payloadLen) return;
-      const maskKey = masked ? this._buf.subarray(offset, offset + 4) : null;
+      const maskKey = this._buf.subarray(offset, offset + 4);
       offset += maskLen;
       const payload = Buffer.from(this._buf.subarray(offset, offset + payloadLen));
       this._buf = this._buf.subarray(offset + payloadLen);
-      if (maskKey) {
-        for (let i = 0; i < payload.length; i++) payload[i] ^= maskKey[i & 3];
-      }
+      for (let i = 0; i < payload.length; i++) payload[i] ^= maskKey[i & 3];
+      // 控制帧：允许与分片数据帧交错，且不参与分片重组。
       if (opcode === 0x8) {
         this.close(1000, 'peer closed');
         return;
@@ -331,11 +372,51 @@ export class NodeSocketWebSocket {
         this._emit('pong', { data: payload });
         continue;
       }
-      if (opcode === 0x1) {
-        this._emit('message', { data: payload.toString('utf8') });
-      } else if (opcode === 0x2) {
-        this._emit('message', { data: payload });
+      // 数据帧：0x1/0x2 起始，0x0 continuation 续传；FIN 决定是否结束一条消息。
+      if (opcode === 0x1 || opcode === 0x2) {
+        if (this._fragmentOpcode !== null) {
+          this._buf = Buffer.alloc(0);
+          this._resetFragments();
+          this.close(1002, 'new data frame during fragmented message');
+          return;
+        }
+        if (fin) {
+          this._emitMessage(opcode, payload);
+        } else {
+          this._fragmentOpcode = opcode;
+          this._fragments = [payload];
+          this._fragmentBytes = payload.length;
+        }
+        continue;
       }
+      if (opcode === 0x0) {
+        if (this._fragmentOpcode === null) {
+          this._buf = Buffer.alloc(0);
+          this.close(1002, 'unexpected continuation frame');
+          return;
+        }
+        this._fragmentBytes += payload.length;
+        // 上限按**整条重组消息**累计，而不是按单帧，防止用分片绕过 512KB 预算。
+        if (this._fragmentBytes > MAX_WS_FRAME_BYTES) {
+          this._buf = Buffer.alloc(0);
+          this._resetFragments();
+          this.close(1009, 'message too big');
+          return;
+        }
+        this._fragments.push(payload);
+        if (fin) {
+          const full = Buffer.concat(this._fragments);
+          const messageOpcode = this._fragmentOpcode;
+          this._resetFragments();
+          this._emitMessage(messageOpcode, full);
+        }
+        continue;
+      }
+      // 保留 opcode：协议错误
+      this._buf = Buffer.alloc(0);
+      this._resetFragments();
+      this.close(1002, 'unknown opcode');
+      return;
     }
   }
 }

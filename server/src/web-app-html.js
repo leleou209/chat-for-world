@@ -1509,7 +1509,7 @@ export const WEB_APP_HTML = `<!doctype html>
       via: (res.data.provider || 'ai') + (res.data.model ? ' · ' + res.data.model : '')
     });
     saveEphemeral();
-    if (state.activeChatId === targetChatId) renderMessages();
+    if (state.activeChatId === targetChatId) renderMessages({ forceBottom: true });
   }
 
   async function sendMessage() {
@@ -1527,13 +1527,13 @@ export const WEB_APP_HTML = `<!doctype html>
       const list = state.messages[AI_BOT_ID] || (state.messages[AI_BOT_ID] = []);
       list.push({ id: randomId('me'), who: 'me', text, ts: Date.now(), burnSec: 0, expiresAt: 0, burned: false, via: 'ai-bot' });
       saveEphemeral();
-      renderMessages();
+      renderMessages({ forceBottom: true });
       try {
         await askAiBot(text, 'dm-bot', AI_BOT_ID);
       } catch (err) {
         list.push({ id: randomId('sys'), who: 'sys', text: '⚠️ ' + String(err.message || err), ts: Date.now() });
         saveEphemeral();
-        renderMessages();
+        renderMessages({ forceBottom: true });
       }
       return;
     }
@@ -1560,7 +1560,7 @@ export const WEB_APP_HTML = `<!doctype html>
     };
     list.push(localEntry);
     saveEphemeral();
-    renderMessages();
+    renderMessages({ forceBottom: true });
 
     try {
       const payload = { t: 'msg', id: msgId, text, ts: now };
@@ -1599,24 +1599,28 @@ export const WEB_APP_HTML = `<!doctype html>
     burnTickTimer = setInterval(() => {
       const now = Date.now();
       let mutated = false;
-      let activeAffected = false;
+      let activeExpired = false;
       for (const [cid, list] of Object.entries(state.messages || {})) {
         if (!Array.isArray(list)) continue;
         for (const m of list) {
-          if (m && !m.burned && m.expiresAt > 0) {
-            if (now >= m.expiresAt) {
-              m.text = '';
-              m.burned = true;
-              mutated = true;
-              if (cid === state.activeChatId) activeAffected = true;
-            } else if (cid === state.activeChatId) {
-              activeAffected = true;
-            }
+          if (m && !m.burned && m.expiresAt > 0 && now >= m.expiresAt) {
+            m.text = '';
+            m.burned = true;
+            mutated = true;
+            if (cid === state.activeChatId) activeExpired = true;
           }
         }
       }
       if (mutated) saveEphemeral();
-      if (activeAffected && state.activeChatId) renderMessages();
+      if (!state.activeChatId) return;
+      // 只有消息真正到期被删除时才重绘；倒计时仅原地更新 data-exp 节点文本
+      if (activeExpired) { renderMessages(); return; }
+      const pills = document.querySelectorAll('#msgList .burn-pill[data-exp]');
+      for (const el of pills) {
+        const exp = Number(el.getAttribute('data-exp')) || 0;
+        const rem = Math.max(0, Math.ceil((exp - now) / 1000));
+        el.textContent = '🔥 ' + rem + 's';
+      }
     }, 1000);
   }
 
@@ -1698,7 +1702,7 @@ export const WEB_APP_HTML = `<!doctype html>
       $('botWarnBar').className = 'bot-warn-bar';
       $('composerHint').textContent = serverInfo.aiBotEnabled ? t('botTip') : '';
       $('inMsg').placeholder = t('msgPlaceholder');
-      renderMessages();
+      renderMessages({ forceBottom: true });
       return;
     }
     if (cid === AI_BOT_ID) {
@@ -1709,7 +1713,7 @@ export const WEB_APP_HTML = `<!doctype html>
       $('botWarnBar').className = 'bot-warn-bar show';
       $('composerHint').textContent = 'explicitTrigger: true';
       $('inMsg').placeholder = t('botPlaceholder');
-      renderMessages();
+      renderMessages({ forceBottom: true });
       return;
     }
     const f = state.friends.find(x => x.fp === cid);
@@ -1722,7 +1726,7 @@ export const WEB_APP_HTML = `<!doctype html>
     $('botWarnBar').className = serverInfo.aiBotEnabled ? 'bot-warn-bar show' : 'bot-warn-bar';
     $('composerHint').textContent = serverInfo.aiBotEnabled ? t('botTip') : 'X25519 + AES-256-GCM';
     $('inMsg').placeholder = t('msgPlaceholder');
-    renderMessages();
+    renderMessages({ forceBottom: true });
   }
 
   function fmtTime(ts) {
@@ -1732,8 +1736,10 @@ export const WEB_APP_HTML = `<!doctype html>
     } catch { return ''; }
   }
 
-  function renderMessages() {
+  function renderMessages(opts) {
+    const forceBottom = !!(opts && opts.forceBottom);
     const box = $('msgList');
+    const wasAtBottom = !!box && (box.scrollHeight - box.scrollTop - box.clientHeight < 48);
     const cid = state.activeChatId;
     if (!cid) {
       box.innerHTML = '<div class="empty-chat"><div style="font-size:32px">🫧</div><div>' + esc(t('emptySelect')) + '</div></div>';
@@ -1751,7 +1757,7 @@ export const WEB_APP_HTML = `<!doctype html>
       let burnHtml = '';
       if (!m.burned && m.expiresAt > 0) {
         const rem = Math.max(0, Math.ceil((m.expiresAt - now) / 1000));
-        burnHtml = '<span class="burn-pill">🔥 ' + rem + 's</span>';
+        burnHtml = '<span class="burn-pill" data-exp="' + Number(m.expiresAt) + '">🔥 ' + rem + 's</span>';
       }
       const senderTag = (cls === 'bot' && m.senderNick) ? '<strong>' + esc(m.senderNick) + '</strong> ' : '';
       return '<div class="msg-row ' + esc(cls) + '">'
@@ -1763,7 +1769,8 @@ export const WEB_APP_HTML = `<!doctype html>
           : '')
         + '</div>';
     }).join('');
-    box.scrollTop = box.scrollHeight;
+    // 仅在用户原本贴底或发送新消息时自动滚底，允许稳定向上翻看历史
+    if (forceBottom || wasAtBottom) box.scrollTop = box.scrollHeight;
   }
 
   /* ── Panic Wipe ───────────────────────────────────────── */

@@ -7,8 +7,11 @@
 //    - Level 0 (核心引擎, locked: true)     ：core-im（禁止停用/卸载，切关恒返 403 core_mod_locked）
 //    - Level 1 (系统内核件, protected: true)：cluster-topology / server-cluster / trust-wall（软停用需干跑影响确认且保留快照）
 //    - Level 2 (业务扩展件, ModContract v1) ：5 大官方内置件 + Linux 本地 mods/ 热载件 + 跨底座零重部署 Remote Interface Mods
-// 3. 强隔离沙箱与故障熔断：
-//    - 外部模块绝不接触原始 env / 密钥 / DO Stub；KV 与 Blob 按 modId 严格命名空间隔离；
+// 3. 信任模型与故障熔断（如实说明，不夸大隔离强度）：
+//    - Remote Interface Mod 走 HMAC 签名的 HTTP 代理，不接触宿主进程；
+//    - Linux 本地 mods/ 是**管理员显式启用并可信审计的宿主内代码**：运行在宿主进程内，拥有宿主全部权限
+//      （可读 process.env、可加载 node:* 模块），仅通过 ModContext（KV/Blob 按 modId 命名空间隔离 + 鉴权/超时）
+//      访问平台能力——启用本地 Mod 即视为信任该代码，绝不把它当作沙箱隔离边界；
 //    - 每次执行受超时控制（500~15000ms，默认 8000ms）、try/catch 与连续异常熔断保护，单模块崩溃绝不影响核心 IM 与 WebSocket。
 import {
   parseNodeConfig,
@@ -125,6 +128,18 @@ const memBlobFallback = new WeakMap(); // env -> Map<key, { dataB64, meta }>
 const modRuntimeStats = new WeakMap(); // env -> Map<modId, stats>
 const cfReloadMeta = new WeakMap();    // env -> { lastReloadAt, reloadDurationMs }
 
+// memory-do-fallback（未绑 R2 时的内存 Blob 回退）配额：
+// 默认全局 32MB / 单件 4MB / 最多 256 条，可用 env 覆盖；超限按 LRU 淘汰，单件超限直接拒绝。
+const MEM_BLOB_DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+const MEM_BLOB_DEFAULT_MAX_ITEM_BYTES = 4 * 1024 * 1024;
+const MEM_BLOB_DEFAULT_MAX_ITEMS = 256;
+const MAX_REMOTE_MOD_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+function readPositiveEnv(raw, fallback) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
     status,
@@ -153,6 +168,40 @@ function getMemMap(wm, env) {
     wm.set(key, m);
   }
   return m;
+}
+
+function memBlobLimits(env) {
+  return {
+    maxBytes: readPositiveEnv(env && env.CFW_MEM_BLOB_MAX_BYTES, MEM_BLOB_DEFAULT_MAX_BYTES),
+    maxItemBytes: readPositiveEnv(env && env.CFW_MEM_BLOB_MAX_ITEM_BYTES, MEM_BLOB_DEFAULT_MAX_ITEM_BYTES),
+    maxItems: readPositiveEnv(env && env.CFW_MEM_BLOB_MAX_ITEMS, MEM_BLOB_DEFAULT_MAX_ITEMS)
+  };
+}
+
+function memBlobEntryBytes(entry) {
+  return Math.max(0, String((entry && entry.dataB64) || '').length);
+}
+
+// Map 插入序即 LRU 顺序：命中/更新先删后插，把条目移到末尾（最近使用）。
+function memBlobTouch(map, key, entry) {
+  map.delete(key);
+  map.set(key, entry);
+}
+
+function memBlobEnforceLimits(map, limits) {
+  while (map.size > limits.maxItems) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  let total = 0;
+  for (const entry of map.values()) total += memBlobEntryBytes(entry);
+  while (total > limits.maxBytes && map.size) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    total -= memBlobEntryBytes(map.get(oldest));
+    map.delete(oldest);
+  }
 }
 
 function cloneSafe(val) {
@@ -458,9 +507,17 @@ export function createPlatformAdapter(env = {}) {
         await env.CLOUD_DRIVE_R2.put(key, dataB64, { customMetadata: { meta: JSON.stringify(meta) } });
         return { ok: true, backend: 'cloudflare-r2' };
       }
-      // Cloudflare 无 R2 绑定时的轻量回退（存于 KV/DO 内存，受小配额保护）
+      // Cloudflare 无 R2 绑定时的轻量回退（isolate 内存，受显式配额 + LRU 淘汰保护）
       const map = getMemMap(memBlobFallback, env);
-      map.set(key, { dataB64, meta });
+      const limits = memBlobLimits(env);
+      const entry = { dataB64, meta };
+      const itemBytes = memBlobEntryBytes(entry);
+      if (itemBytes > limits.maxItemBytes) {
+        throw new Error(`memory blob item exceeds ${limits.maxItemBytes} bytes (got ${itemBytes}); bind CLOUD_DRIVE_R2 or raise CFW_MEM_BLOB_MAX_ITEM_BYTES`);
+      }
+      if (map.has(key)) map.delete(key); // 覆盖写：先移除旧条目，避免 LRU 顺序与字节统计失真
+      map.set(key, entry);
+      memBlobEnforceLimits(map, limits);
       return { ok: true, backend: 'memory-do-fallback' };
     },
     async get(key) {
@@ -475,7 +532,10 @@ export function createPlatformAdapter(env = {}) {
         try { meta = JSON.parse((obj.customMetadata && obj.customMetadata.meta) || '{}'); } catch {}
         return { dataB64, meta };
       }
-      return getMemMap(memBlobFallback, env).get(key) || null;
+      const map = getMemMap(memBlobFallback, env);
+      const entry = map.get(key);
+      if (entry) memBlobTouch(map, key, entry);
+      return entry || null;
     },
     async delete(key) {
       if (isLinux) {
@@ -1119,10 +1179,48 @@ function createSandboxedModContext({ modId, request, subPath, url, adapter, conf
 }
 
 /**
+ * 读取上游响应并施加字节上限：默认 8MB（可用 env.CFW_REMOTE_MOD_MAX_BYTES 覆盖），
+ * 超限立即 cancel 并抛错，避免远程 Mod 用超大响应把宿主内存打爆。
+ */
+async function readResponseBytesWithCap(response, maxBytes) {
+  if (!response || !response.body || typeof response.body.getReader !== 'function') {
+    const buf = await response.arrayBuffer();
+    if (buf.byteLength > maxBytes) throw new Error(`remote mod response exceeds ${maxBytes} bytes`);
+    return new Uint8Array(buf);
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch { /* ignore */ }
+          throw new Error(`remote mod response exceeds ${maxBytes} bytes`);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
  * 代理调用 Remote Interface Mod：
  * - 签发 Web Crypto HMAC-SHA256 请求头（X-CFW-Mod-Id / X-CFW-Mod-Timestamp / X-CFW-Mod-Signature）；
  * - 仅在调用方持有有效 Session Token 时附加可信身份头 X-CFW-User-Code / X-CFW-User-Fp，绝不透传原始令牌；
- * - 8s 超时 + 故障隔离（超时、网络异常或上游 5xx 均隔离返回 502）。
+ * - 8s 超时 + 故障隔离（超时、网络异常、上游 5xx 或响应超 8MB 均隔离返回 502）。
  */
 async function invokeRemoteMod(request, env, rec, subPath, url, requireSessionAuth) {
   const method = String(request.method || 'GET').toUpperCase();
@@ -1174,7 +1272,8 @@ async function invokeRemoteMod(request, env, rec, subPath, url, requireSessionAu
     if (upstream.status >= 500) {
       throw new Error(`remote mod upstream HTTP ${upstream.status}`);
     }
-    const respBuf = await upstream.arrayBuffer();
+    const maxBytes = readPositiveEnv(env && env.CFW_REMOTE_MOD_MAX_BYTES, MAX_REMOTE_MOD_RESPONSE_BYTES);
+    const respBuf = await readResponseBytesWithCap(upstream, maxBytes);
     const respHeaders = new Headers({
       'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
       'access-control-allow-origin': '*',

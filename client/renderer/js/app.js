@@ -2615,6 +2615,42 @@ function renderBadge(){
   renderChatStatusBanner();
 }
 const MSG_TAIL_SVG='<svg class="msg-tail" viewBox="0 0 9 16" aria-hidden="true"><path d="M9 0v16H0c5.2-1.8 8-7.4 9-16z" fill="currentColor"/></svg>';
+// 滚动锚点：按首个可见消息的 mid + offsetTop 恢复，避免新消息到达时画面漂移/抽搐
+function captureMessagesScrollAnchor(box){
+  if(!box||typeof box.querySelectorAll!=='function')return null;
+  const rows=box.querySelectorAll('.msg[data-mid]');
+  if(!rows||!rows.length)return null;
+  const boxTop=typeof box.getBoundingClientRect==='function'?box.getBoundingClientRect().top:Number(box.scrollTop)||0;
+  for(let i=0;i<rows.length;i++){
+    const el=rows[i];
+    const rect=typeof el.getBoundingClientRect==='function'?el.getBoundingClientRect():null;
+    if(rect&&rect.bottom>boxTop+1)return {mid:el.dataset?el.dataset.mid:el.getAttribute('data-mid'),offsetTop:Number(el.offsetTop)||0};
+  }
+  return null;
+}
+function restoreMessagesScrollAnchor(box,anchor){
+  if(!box||!anchor||!anchor.mid||typeof box.querySelectorAll!=='function')return false;
+  const rows=box.querySelectorAll('.msg[data-mid]');
+  for(let i=0;i<rows.length;i++){
+    const el=rows[i];
+    const mid=el.dataset?el.dataset.mid:el.getAttribute('data-mid');
+    if(mid===anchor.mid){box.scrollTop=(Number(el.offsetTop)||0)-anchor.offsetTop;return true;}
+  }
+  return false;
+}
+// markdown 渲染 LRU：按 mid+text 缓存，长会话重复 tick 不再全量重算
+const _mdRenderCache=new Map();
+const _MD_CACHE_LIMIT=300;
+function renderMarkdownCached(m){
+  const text=String(m&&m.text||'');
+  const key=String(m&&m.mid||('t:'+text.length+':'+text.slice(0,48)))+String.fromCharCode(0)+text;
+  const hit=_mdRenderCache.get(key);
+  if(hit!==undefined){_mdRenderCache.delete(key);_mdRenderCache.set(key,hit);return hit;}
+  const html=window.CFWMarkdown.renderMarkdown(text);
+  _mdRenderCache.set(key,html);
+  if(_mdRenderCache.size>_MD_CACHE_LIMIT)_mdRenderCache.delete(_mdRenderCache.keys().next().value);
+  return html;
+}
 function renderMessages({scrollMode='preserve'}={}){
   const box=$('messages');if(!box||!current||!sessions[current])return;
   bindMessagesScroll();
@@ -2634,6 +2670,7 @@ function renderMessages({scrollMode='preserve'}={}){
     });
   }
   const prevScrollTop=box.scrollTop;
+  const scrollAnchor=scrollMode==='bottom'?null:captureMessagesScrollAnchor(box);
   box.innerHTML='';
   const inBatch=typeof batchSelectMode!=='undefined'&&Boolean(batchSelectMode);
   box.classList.toggle('batch-mode',inBatch);
@@ -2782,7 +2819,7 @@ function renderMessages({scrollMode='preserve'}={}){
         const hasMd=!q&&window.CFWMarkdown&&typeof CFWMarkdown.hasMarkdownSyntax==='function'&&CFWMarkdown.hasMarkdownSyntax(m.text);
         const bodyHtml=q
           ?highlightChatText(m.text,q)
-          :(hasMd?CFWMarkdown.renderMarkdown(m.text):esc(m.text).replace(/\n/g,'<br>'));
+          :(hasMd?renderMarkdownCached(m):esc(m.text).replace(/\n/g,'<br>'));
         const editedHtml=m.edited?'<span class="cfw-edited">('+esc(tDesk('msg.edited','已编辑'))+')</span>':'';
         inner+='<span class="cfw-msg-body'+(hasMd?' is-md':'')+'">'+bodyHtml+editedHtml+'</span>';
       }
@@ -2841,11 +2878,11 @@ function renderMessages({scrollMode='preserve'}={}){
       requestAnimationFrame(()=>{if(box&&chatPinnedToBottom){box.scrollTop=box.scrollHeight;updateScrollBottomBtn();}});
     }else{
       chatScrollUnread++;
-      box.scrollTop=prevScrollTop;
+      if(!restoreMessagesScrollAnchor(box,scrollAnchor))box.scrollTop=prevScrollTop;
       updateScrollBottomBtn();
     }
   }else{
-    box.scrollTop=prevScrollTop;
+    if(!restoreMessagesScrollAnchor(box,scrollAnchor))box.scrollTop=prevScrollTop;
     chatPinnedToBottom=isMessagesAtBottom(box);
     if(chatPinnedToBottom)chatScrollUnread=0;
     updateScrollBottomBtn();
@@ -7227,7 +7264,7 @@ function showLedgerSyncPill(g,count){
   clearTimeout(_ledgerSyncPillTimer);
   _ledgerSyncPillTimer=setTimeout(()=>{pill.classList.add('hidden');},3600);
 }
-async function ingestSealedGroupEnvelope(g,envelope,{isLedgerSync=false}={}){
+async function ingestSealedGroupEnvelope(g,envelope,{isLedgerSync=false,deferCommit=false}={}){
   const GP=window.CFWGroupProtocol;
   if(!g||!GP||!envelope||typeof envelope!=='object'||!envelope.mid)return {added:false};
   normalizeDesktopGroup(g);
@@ -7294,10 +7331,48 @@ async function ingestSealedGroupEnvelope(g,envelope,{isLedgerSync=false}={}){
   };
   s.msgs.push(msgObj);
   if(burnAt&&typeof ensureBurnTicker==='function')ensureBurnTicker();
+  if(deferCommit)return {added:true,msg:msgObj,burnAt};
   s.msgs.sort((a,b)=>(Number(a.ts||0)-Number(b.ts||0))||String(a.mid||'').localeCompare(String(b.mid||'')));
   s.lastT=Math.max(Number(s.lastT||0),evTs);
   if(!isMe&&current!==sid)s.unread=(Number(s.unread)||0)+1;
-  return {added:true,msg:msgObj};
+  return {added:true,msg:msgObj,burnAt};
+}
+// 群账本补录批处理：整批按 mid 去重 → 逐条解密（deferCommit）→ 一次排序/一次落盘/单帧渲染
+async function ingestSealedGroupEnvelopeBatch(g,envelopes,{isLedgerSync=true}={}){
+  if(!g||!Array.isArray(envelopes)||!envelopes.length)return 0;
+  const sid=friendId(g);
+  const s=sessions[sid]||(sessions[sid]={unread:0,lastT:Date.now(),msgs:[]});
+  // 仅做批内去重；已存在的 mid 仍交给 ingest 合并 ledgerEvents 后返回 added:false，保证账本收敛不丢事件
+  const seen=new Set();
+  let added=0,addedUnread=0,needBurn=false,recalled=false,maxTs=0;
+  for(const env of envelopes){
+    const mid=env&&env.mid;
+    if(!mid||seen.has(mid))continue;
+    seen.add(mid);
+    const r=await ingestSealedGroupEnvelope(g,env,{isLedgerSync,deferCommit:true});
+    if(r&&r.added){
+      added++;
+      const msg=r.msg;
+      if(msg&&Number(msg.ts)>maxTs)maxTs=Number(msg.ts);
+      if(msg&&msg.who!=='me'&&current!==sid)addedUnread++;
+      if(r.burnAt)needBurn=true;
+    }else if(r&&r.recalled){recalled=true;}
+    else seen.delete(mid); // 解密失败/拒收：允许后续重试
+  }
+  if(!added&&!recalled)return 0;
+  if(added){
+    (s.msgs||[]).sort((a,b)=>(Number(a.ts||0)-Number(b.ts||0))||String(a.mid||'').localeCompare(String(b.mid||'')));
+    if(maxTs)s.lastT=Math.max(Number(s.lastT||0),maxTs);
+    if(addedUnread)s.unread=(Number(s.unread)||0)+addedUnread;
+    if(needBurn&&typeof ensureBurnTicker==='function')ensureBurnTicker();
+  }
+  persistState();
+  renderSessions();
+  if(current===sid){
+    renderMessages({scrollMode:'incoming'});
+    if(added&&isLedgerSync)showLedgerSyncPill(g,added);
+  }
+  return added;
 }
 async function syncGroupLedger(g,{force=false}={}){
   const GP=window.CFWGroupProtocol;
@@ -7316,11 +7391,10 @@ async function syncGroupLedger(g,{force=false}={}){
       const tok=await ensureDesktopSessionToken();
       const res=await MC.groupLedgerPull(API,tok,g.ledgerToken,{groupId:g.groupId,after:Number(g.cloudSeq||0),limit:100});
       if(res&&res.ok&&Array.isArray(res.events)&&res.events.length){
-        let addedCount=0;
         let maxSeq=Number(g.cloudSeq||0);
-        for(const ev of res.events){
+        const batch=res.events.map(ev=>{
           if(Number(ev.seq)>maxSeq)maxSeq=Number(ev.seq);
-          const env={
+          return {
             v:1,
             gid:g.groupId,
             mid:ev.eventId||ev.mid,
@@ -7331,19 +7405,10 @@ async function syncGroupLedger(g,{force=false}={}){
             iv:ev.iv,
             heads:ev.heads||{}
           };
-          const r=await ingestSealedGroupEnvelope(g,env,{isLedgerSync:true});
-          if(r&&r.added)addedCount++;
-        }
+        });
+        // 先更新 cloudSeq，令批处理的唯一一次 persistState 一并落盘
         g.cloudSeq=Math.max(maxSeq,Number(res.nextSeq||0));
-        if(addedCount>0){
-          persistState();
-          renderSessions();
-          if(current===friendId(g)){
-            renderMessages({scrollMode:'incoming'});
-            showLedgerSyncPill(g,addedCount);
-          }
-        }
-        return addedCount;
+        return await ingestSealedGroupEnvelopeBatch(g,batch,{isLedgerSync:true});
       }
     }catch{}
     return 0;
@@ -7548,19 +7613,7 @@ async function handleDesktopGroupProtocolFrame(fp,obj,ctx){
   if(obj.t==='g-host-sync-patch'&&obj.gid&&Array.isArray(obj.events)){
     const g=findGroupByGid(obj.gid);
     if(!g||g.disbanded)return;
-    let addedCount=0;
-    for(const env of obj.events){
-      const r=await ingestSealedGroupEnvelope(g,env,{isLedgerSync:true});
-      if(r&&r.added)addedCount++;
-    }
-    if(addedCount>0){
-      persistState();
-      renderSessions();
-      if(current===friendId(g)){
-        renderMessages({scrollMode:'incoming'});
-        showLedgerSyncPill(g,addedCount);
-      }
-    }
+    await ingestSealedGroupEnvelopeBatch(g,obj.events,{isLedgerSync:true});
     return;
   }
 

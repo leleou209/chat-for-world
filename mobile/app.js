@@ -1327,7 +1327,7 @@ async function applyMobileRouteChange(data,{reconnect=true}={}){
   if(!next||!prev||next===prev)return false;
   state.me.code=next;
   if(Object.prototype.hasOwnProperty.call(data,'listed'))state.me.bootstrapped=!!data.listed;
-  persist();render();
+  persistNow();render();
   if(reconnect&&window.MobileNet&&state.me.code){
     MobileNet.stop&&MobileNet.stop();
     MobileNet.setMe({code:state.me.code,fp:state.me.fp,pub:state.me.pub,nick:state.me.name,deviceId:state.me.deviceId,platform:'android',deviceLabel:'我的手机'});
@@ -1361,7 +1361,21 @@ function stripHeavyMedia(obj){
     return (key==='img'||key==='fileData'||key==='dataUrl'||key==='audio')?undefined:value;
   }));
 }
+// 写盘节流：高频路径只标脏并 400ms 防抖，避免每收一条消息就同步全量 AES-GCM + fsync 阻塞 WebView
+const MOBILE_PERSIST_DEBOUNCE_MS=400;
+let _persistTimer=null;
+let _persistDirty=false;
 function persist(){
+  _persistDirty=true;
+  if(_persistTimer)return;
+  _persistTimer=setTimeout(()=>{
+    _persistTimer=null;
+    if(_persistDirty)persistNow();
+  },MOBILE_PERSIST_DEBOUNCE_MS);
+}
+function persistNow(){
+  if(_persistTimer){clearTimeout(_persistTimer);_persistTimer=null;}
+  _persistDirty=false;
   snapshotMobileActiveWorkspace();
   const sessions=stripHeavyMedia(state.sessions);
   const workspaces=stripHeavyMedia(state.workspaces||{});
@@ -1568,7 +1582,7 @@ function loadPersisted(){
         return false;
       }).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}));
     }
-    if(sgMigrated){try{persist();}catch(e){}}
+    if(sgMigrated){try{persistNow();}catch(e){}}
   }catch(e){
     // 解析失败时绝不静默删库，保留原密文供后续诊断或恢复
     console.warn('[mobile] loadPersisted failed (vault preserved):', e && e.message);
@@ -1826,6 +1840,7 @@ function switchMobileWorkspace(targetId){
   abortWorkspaceInFlight();
   window.__mobileNetError=false;
   snapshotMobileActiveWorkspace();
+  persistNow();
   if(typeof mobileHeartbeatTimer!=='undefined'&&mobileHeartbeatTimer){clearInterval(mobileHeartbeatTimer);mobileHeartbeatTimer=null;}
   if(typeof mobilePresenceTimer!=='undefined'&&mobilePresenceTimer){clearInterval(mobilePresenceTimer);mobilePresenceTimer=null;}
   state.activeWsId=targetId;
@@ -4190,7 +4205,7 @@ async function importMobileLocalBackup(event){
     state.sessions=localWs.sessions;
     if(window.MobileNet){MobileNet.keys={};MobileNet.sessionToken=null;MobileNet.sessionExpiresAt=0;}
     ensureMobileWorkspaces();
-    persist();closeModal();render();
+    persistNow();closeModal();render();
     showToast(`已离线还原本地身份（指纹 ${state.me.fp}）`);
   }catch(error){showToast(`导入失败：${error.message}`,true)}
 }
@@ -4214,7 +4229,7 @@ function resetLocalData(){
 function switchMobileAccount(targetId){
   const reg=readAccountRegistry();
   if(!reg.accounts.some(a=>a.id===targetId))return;
-  persist();
+  persistNow();
   window.MobileNet?.stop?.();
   reg.activeId=targetId;
   saveAccountRegistry(reg);
@@ -4225,7 +4240,7 @@ async function createMobileAccount(){
   if(label===null)return;
   const clean=label.trim()||'新账户';
   const id='acct-'+Date.now().toString(36);
-  persist();
+  persistNow();
   window.MobileNet?.stop?.();
   const reg=readAccountRegistry();
   reg.accounts.push({id,label:clean,nick:'',fp:''});
@@ -6355,8 +6370,10 @@ document.getElementById('mobileSpaceImgInput')?.addEventListener('change',async 
   }
 });
 window.addEventListener('resize',()=>{if(!window.__CFW_F7_ACTIVE__&&state.authenticated&&state.page==='chat')renderChat();});
+window.addEventListener('pagehide',()=>{try{persistNow();}catch(e){}});
 document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState!=='visible'||!state.authenticated)return;
+  if(document.visibilityState!=='visible'){try{persistNow();}catch(e){}return;}
+  if(!state.authenticated)return;
   sendMobileHeartbeat();
   if(state.activeWsId==='local')ensureMobileLocalOriginSignaling().catch(()=>{});
   refreshMobilePeerPresenceNow();

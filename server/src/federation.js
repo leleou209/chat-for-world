@@ -16,6 +16,9 @@ const MAX_SEEN_IDS = 1000;
 const MAX_INBOX = 100;
 const MAX_HOPS = 8;
 const DEFAULT_TTL = 6;
+// 跨服用户收件箱有界化：信封 14 天未拉取即过期；全局所有收件人合计最多 20000 条，超出按最旧淘汰。
+const USER_INBOX_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const MAX_USER_INBOX_TOTAL_ITEMS = 20000;
 
 const unitStates = new WeakMap();
 
@@ -63,6 +66,65 @@ function emptyState() {
     removedSeedPeers: new Set(),
     stats: { received: 0, forwarded: 0, delivered: 0, droppedLoop: 0, droppedTtl: 0, droppedUnreachable: 0, droppedValleyFree: 0, gossipRx: 0, gossipTx: 0 }
   };
+}
+
+function inboxItemTs(item) {
+  return Number((item && (item.receivedAt || item.ts)) || 0);
+}
+
+/**
+ * 清理过期（14 天）的跨服用户信封；无时间戳的历史数据不擅自丢弃。
+ * 导出供测试与运维脚本复用（有界化逻辑只允许这一份实现）。
+ */
+export function pruneFederationUserInbox(st, now = Date.now()) {
+  if (!st || !st.userInbox) return 0;
+  let removed = 0;
+  for (const [code, list] of [...st.userInbox.entries()]) {
+    if (!Array.isArray(list) || !list.length) {
+      st.userInbox.delete(code);
+      continue;
+    }
+    const kept = list.filter(item => {
+      const ts = inboxItemTs(item);
+      return ts <= 0 || now - ts < USER_INBOX_TTL_MS;
+    });
+    removed += list.length - kept.length;
+    if (kept.length) st.userInbox.set(code, kept);
+    else st.userInbox.delete(code);
+  }
+  return removed;
+}
+
+/**
+ * 全局总条数上限：按 (receivedAt/ts) 全局淘汰最旧项，防 fed:state 无界增长。
+ */
+export function enforceFederationUserInboxCap(st, maxItems = MAX_USER_INBOX_TOTAL_ITEMS) {
+  if (!st || !st.userInbox) return 0;
+  let total = 0;
+  for (const list of st.userInbox.values()) total += Array.isArray(list) ? list.length : 0;
+  if (total <= maxItems) return 0;
+  const all = [];
+  for (const [code, list] of st.userInbox.entries()) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) all.push({ code, ts: inboxItemTs(item) });
+  }
+  all.sort((a, b) => a.ts - b.ts);
+  let excess = total - maxItems;
+  const dropCount = new Map();
+  for (const entry of all) {
+    if (excess <= 0) break;
+    dropCount.set(entry.code, (dropCount.get(entry.code) || 0) + 1);
+    excess--;
+  }
+  let removed = 0;
+  for (const [code, n] of dropCount) {
+    const list = st.userInbox.get(code) || [];
+    const next = list.slice(n);
+    removed += list.length - next.length;
+    if (next.length) st.userInbox.set(code, next);
+    else st.userInbox.delete(code);
+  }
+  return removed;
 }
 
 function applySeedPeers(st, env, myNodeId) {
@@ -174,6 +236,9 @@ function hydrateState(raw) {
       if (Array.isArray(list) && list.length) st.userInbox.set(String(code), list.slice(-200));
     }
   }
+  // 载入时也做一次有界化：历史 state 里的过期/超限信封不得原样复活。
+  pruneFederationUserInbox(st);
+  enforceFederationUserInboxCap(st);
   if (Array.isArray(raw.removedSeedPeers)) {
     for (const id of raw.removedSeedPeers) st.removedSeedPeers.add(String(id));
   }
@@ -486,6 +551,9 @@ async function forwardEnvelope(st, env, cfg, envelope, fromPeer) {
       list.push(userEnvelope);
       if (list.length > 200) list.shift();
       st.userInbox.set(String(targetCode), list);
+      // 有界化：14 天 TTL 清理 + 全局总条数上限，避免离线信封永久堆积撑爆 fed:state
+      pruneFederationUserInbox(st, receivedAt);
+      enforceFederationUserInboxCap(st);
 
       // 同时尝试实时投递到该用户所在分片的真实 RelayDO（若在线则 WS 即时推达）
       if (env.RELAY) {
@@ -634,6 +702,10 @@ async function forwardEnvelope(st, env, cfg, envelope, fromPeer) {
 }
 
 export async function handleFederation(request, env, { requireExternalAdmin, requireSessionAuth } = {}) {
+  // 强校验依赖：漏传 requireSessionAuth 绝不能静默降级为匿名（/send、/user-inbox 都靠它做归属鉴权）。
+  if (typeof requireSessionAuth !== 'function') {
+    return json({ ok: false, error: 'federation session auth dependency is not configured' }, 500);
+  }
   const url = new URL(request.url);
   const sub = url.pathname.replace(/^\/federation/, '') || '/';
   const cfg = parseNodeConfig(env);

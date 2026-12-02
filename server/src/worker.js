@@ -52,6 +52,15 @@ const EXTERNAL_VERSION_RE = /^\d+\.\d\d$/;
 
 const memReleaseMirror = new WeakMap(); // env -> { manifest: object|null, mirrorUpdatedAt: number|null }
 
+function newReqId() {
+  try {
+    const bytes = crypto.getRandomValues(new Uint8Array(6));
+    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return 'req-' + Date.now().toString(36);
+  }
+}
+
 function maxFanoutFor(env) {
   const raw = Number(env && env.CFW_MAX_FANOUT);
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_MAX_FANOUT_TARGETS;
@@ -2073,7 +2082,12 @@ function createMuxVirtualSockets(physicalWs) {
   const onPhysicalMessage = ev => {
     if (closed) return;
     if (!ready) {
-      if (earlyMessages.length < 64) earlyMessages.push(ev);
+      // 握手窗口内的早期帧缓冲有上限：超限显式拒收，不再静默丢帧。
+      if (earlyMessages.length >= 64) {
+        bridge.closeFrom('mux', 1009, 'early_buffer_overflow');
+        return;
+      }
+      earlyMessages.push(ev);
       return;
     }
     dispatchMessage(ev);
@@ -2202,6 +2216,8 @@ async function handleMuxWs(request, env) {
 
 export default {
   async fetch(request, env) {
+    const reqId = newReqId();
+    try {
     const path = new URL(request.url).pathname;
     if (request.method === 'OPTIONS') return new Response(null, {
       status: 204,
@@ -2833,6 +2849,11 @@ export default {
     // login/search/verify 仍按昵称或 fp 寻址，只能先留给旧实例——它们是 K06 的内容，
     // 现在改会把「查不到新账号」伪装成「账号不存在」。
     return await routeRegistryRequest(request, env);
+    } catch (err) {
+      // 顶层兜底：未预期异常统一成 JSON 500 + 短 reqId，不泄露堆栈/敏感信息给客户端。
+      try { console.error('[cfw] unhandled request error', reqId, err && err.message); } catch { /* ignore */ }
+      return json({ ok: false, error: 'internal_error', reqId }, 500);
+    }
   },
 
   async scheduled(event, env, ctx) {

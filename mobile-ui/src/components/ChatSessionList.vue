@@ -5,17 +5,17 @@
         <Search :size="15" style="color:var(--tg-muted);flex:none" />
         <input
           id="chatSessionSearch"
-          v-model="localFilter"
+          v-model="searchInput"
           type="search"
           autocomplete="off"
           :placeholder="isLocal ? tr('筛选本地会话或消息…', 'Filter local chats or messages…') : t('chat.search')"
         />
         <button
-          v-if="localFilter"
+          v-if="searchInput"
           class="cfw-search-clear-btn"
           type="button"
           :aria-label="tr('清除筛选', 'Clear filter')"
-          @click="localFilter = ''"
+          @click="clearSearch"
         >
           <X :size="14" />
         </button>
@@ -99,10 +99,10 @@
       </div>
     </div>
 
-    <div v-else-if="localFilter.trim()" class="cfw-empty-state qq-empty">
-      <p>{{ tr(`本地会话中没有匹配「${localFilter.trim()}」的记录`, `No local chats matching "${localFilter.trim()}"`) }}</p>
+    <div v-else-if="appliedFilter.trim()" class="cfw-empty-state qq-empty">
+      <p>{{ tr(`本地会话中没有匹配「${appliedFilter.trim()}」的记录`, `No local chats matching "${appliedFilter.trim()}"`) }}</p>
       <div style="display:flex;gap:8px">
-        <button class="cfw-btn sm" type="button" @click="localFilter = ''">{{ tr('清除筛选', 'Clear Filter') }}</button>
+        <button class="cfw-btn sm" type="button" @click="clearSearch">{{ tr('清除筛选', 'Clear Filter') }}</button>
         <button class="cfw-btn primary sm" type="button" data-action="open-search" @click="openSearch">
           <Search :size="14" /> {{ isLocal ? tr('查找本地联系人', 'Find Local Contacts') : tr('搜索服务器成员', 'Search Server Members') }}
         </button>
@@ -122,20 +122,34 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Pin, Search, SquarePen, Trash2, X } from 'lucide-vue-next';
 import { avatarGradient, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
 const isLocal = computed(() => state.value.activeWsId === 'local');
-const localFilter = ref('');
+// 搜索防抖：输入 180ms 后才过滤，避免逐键扫描全部会话/消息阻塞主线程
+const SEARCH_DEBOUNCE_MS = 180;
+const searchInput = ref('');
+const appliedFilter = ref('');
+let searchTimer = null;
+watch(searchInput, (val) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { searchTimer = null; appliedFilter.value = val; }, SEARCH_DEBOUNCE_MS);
+});
+function clearSearch() {
+  if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
+  searchInput.value = '';
+  appliedFilter.value = '';
+}
+onBeforeUnmount(() => { if (searchTimer) clearTimeout(searchTimer); });
 
-watch(() => state.value.activeWsId, () => { localFilter.value = ''; });
+watch(() => state.value.activeWsId, () => { clearSearch(); });
 
 const sessions = computed(() => {
   void uiStore.tick;
   const s = state.value;
-  const q = localFilter.value.trim().toLowerCase();
+  const q = appliedFilter.value.trim().toLowerCase();
   return (s.friends || [])
     .filter(f => {
       const sess = s.sessions[f.id];

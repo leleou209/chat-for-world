@@ -183,6 +183,13 @@
       </Transition>
 
       <div ref="msgListEl" class="cfw-msg-scroll message-list" @scroll.passive="onMsgScroll" @click="onMsgListClick">
+      <button
+        v-if="hiddenTimelineCount > 0"
+        class="cfw-btn sm"
+        type="button"
+        style="display:block;margin:8px auto 12px"
+        @click="loadEarlierTimeline"
+      >{{ tr('加载更早消息（还有 ' + hiddenTimelineCount + ' 条）', 'Load earlier (' + hiddenTimelineCount + ' more)') }}</button>
       <template v-if="timeline.length">
         <template v-for="item in timeline" :key="item.key">
           <div v-if="item.type === 'date'" class="cfw-date-divider date-divider">{{ item.label }}</div>
@@ -847,6 +854,18 @@ function renderMd(text) {
   }
   return '';
 }
+// markdown 渲染 LRU：按 mid+text 缓存，长会话 tick 不再全量重算
+const _mdCache = new Map();
+const _MD_CACHE_MAX = 300;
+function renderMdCached(m, text) {
+  const key = (m && m.mid ? String(m.mid) : ('t:' + String(text).length)) + String.fromCharCode(0) + String(text);
+  const hit = _mdCache.get(key);
+  if (hit !== undefined) { _mdCache.delete(key); _mdCache.set(key, hit); return hit; }
+  const html = renderMd(text);
+  _mdCache.set(key, html);
+  if (_mdCache.size > _MD_CACHE_MAX) _mdCache.delete(_mdCache.keys().next().value);
+  return html;
+}
 
 const ledgerSyncBanner = computed(() => {
   void uiStore.tick;
@@ -895,6 +914,17 @@ const mentionCandidates = computed(() => {
 const groupSyncing = ref(false);
 const burnFileInputRef = ref(null);
 const burnPreview = ref(null);
+// 时间线窗口化：默认只渲染末尾 80 条，向上翻历史时按页展开
+const TIMELINE_PAGE = 80;
+const timelineLimit = ref(TIMELINE_PAGE);
+function loadEarlierTimeline() {
+  const el = msgListEl.value;
+  const prevHeight = el ? el.scrollHeight : 0;
+  timelineLimit.value += TIMELINE_PAGE;
+  nextTick(() => {
+    if (el) el.scrollTop += el.scrollHeight - prevHeight;
+  });
+}
 
 const timelineResult = computed(() => {
   void uiStore.tick;
@@ -910,20 +940,21 @@ const timelineResult = computed(() => {
     if (q && !String(m.text || '').toLowerCase().includes(q)) return;
     filtered.push({ m, idx });
   });
+  const visible = q ? filtered : filtered.slice(Math.max(0, filtered.length - timelineLimit.value));
 
   const items = [];
   let lastDay = '';
   const myFp = String(s.me?.fp || 'me');
 
-  filtered.forEach((entry, posIdx) => {
+  visible.forEach((entry, posIdx) => {
     const { m, idx } = entry;
     const day = m.ts ? e.formatDateDivider(m.ts) : '';
     if (day && day !== lastDay) {
       lastDay = day;
       items.push({ type: 'date', key: 'd:' + day + ':' + idx, label: day });
     }
-    const prev = posIdx > 0 ? filtered[posIdx - 1].m : null;
-    const next = posIdx < filtered.length - 1 ? filtered[posIdx + 1].m : null;
+    const prev = posIdx > 0 ? visible[posIdx - 1].m : null;
+    const next = posIdx < visible.length - 1 ? visible[posIdx + 1].m : null;
     const prevDay = prev?.ts ? e.formatDateDivider(prev.ts) : '';
     const nextDay = next?.ts ? e.formatDateDivider(next.ts) : '';
     const samePrev = !!(prev && prev.who === m.who && prevDay === day && (!m.ts || !prev.ts || Math.abs(m.ts - prev.ts) <= 180000));
@@ -964,7 +995,7 @@ const timelineResult = computed(() => {
 
     const batchKey = (m && m.mid) ? String(m.mid) : ('idx:' + idx);
     const hasMarkdown = !!(showText && !m.recall && !m.burned && window.CFWMarkdown && typeof window.CFWMarkdown.hasMarkdownSyntax === 'function' && window.CFWMarkdown.hasMarkdownSyntax(txt));
-    const mdHtml = hasMarkdown ? renderMd(txt) : '';
+    const mdHtml = hasMarkdown ? renderMdCached(m, txt) : '';
 
     items.push({
       type: 'msg',
@@ -976,11 +1007,12 @@ const timelineResult = computed(() => {
       whaleSticker, stickerOnly, mediaOnly, isVideo, displayImg, mediaPlaceholder, canCancelWait, fileStateLabel, showText, reactions, mediaAtt, burnBadgeText
     });
   });
-  return { items, matched: filtered.length };
+  return { items, matched: filtered.length, hidden: q ? 0 : Math.max(0, filtered.length - visible.length) };
 });
 
 const timeline = computed(() => timelineResult.value.items);
 const matchedCount = computed(() => timelineResult.value.matched);
+const hiddenTimelineCount = computed(() => timelineResult.value.hidden || 0);
 
 const netBanner = computed(() => {
   void uiStore.tick;
@@ -1130,6 +1162,7 @@ watch(
       unreadBelow.value = 0;
       isNearBottom.value = true;
       showScrollBottom.value = false;
+      timelineLimit.value = TIMELINE_PAGE;
       await nextTick();
       scrollToBottom(false);
       return;

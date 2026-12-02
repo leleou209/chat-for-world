@@ -40,7 +40,9 @@ const E2E_SUITES = [
   'test-search-verify.mjs',
   'test-renumber.mjs',
   'test-cloud-drive-auth.mjs',
-  'test-e2ee-hardening.mjs'
+  'test-e2ee-hardening.mjs',
+  'test-server-protocol-and-limits.mjs',
+  'test-ui-perf-and-envelope.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);
@@ -1007,7 +1009,12 @@ function buildAndroid(options = {}) {
   return 0;
 }
 
-function buildAndroidRelease() {
+function buildAndroidRelease(options = {}) {
+  // 与 buildAndroid 对齐：release APK 同样打包 mobile/ 的 Vue bundle，单独运行前置构建 mobile。
+  if (!options.skipMobile) {
+    const mobileCode = buildMobile();
+    if (mobileCode !== 0) return mobileCode;
+  }
   const androidDir = path.join(ROOT, 'android');
   const keystoreProps = path.join(androidDir, 'keystore.properties');
   if (!fs.existsSync(keystoreProps)) {
