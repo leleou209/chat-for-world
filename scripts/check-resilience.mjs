@@ -207,7 +207,7 @@ await check('static:server-dos-proxy-shard-cors-guards', () => {
   const gw = read('mobile-gateway/_worker.js');
 
   assert.ok(nodeSrv.includes('MAX_HTTP_BODY_BYTES') && nodeSrv.includes('413'), 'node-server.mjs must enforce HTTP body byte cap');
-  assert.ok(nodeSrv.includes('TRUSTED_PROXY_IPS'), 'node-server.mjs must only trust proxy headers from loopback');
+  assert.ok(nodeSrv.includes('isTrustedProxy') && nodeSrv.includes('CFW_TRUSTED_PROXIES'), 'node-server.mjs must gate proxy headers behind isTrustedProxy / CFW_TRUSTED_PROXIES (loopback default)');
   assert.ok(nodeSrv.includes('uncaughtException'), 'node-server.mjs must flush storage on uncaughtException');
   assert.ok(nodeStore.includes('MAX_WS_FRAME_BYTES') && nodeStore.includes('1009'), 'node-storage.mjs must enforce WS frame byte cap');
   assert.ok(!worker.includes('/admin/status'), 'worker.js must use /admin/cluster instead of 404 /admin/status');

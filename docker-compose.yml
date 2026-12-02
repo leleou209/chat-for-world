@@ -16,10 +16,10 @@
 
 services:
   cfw-server:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: chat-for-world-server:latest
+    # 默认直接拉取 GHCR 预构建镜像，让 `docker compose pull && docker compose up -d` 真正可用。
+    # 本地构建请使用 overlay：
+    #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+    image: ${CFW_IMAGE:-ghcr.io/leleou209/chat-for-world-server:latest}
     container_name: cfw-server
     restart: unless-stopped
     # Optional env file. Compose v2 standard syntax: a missing file is non-fatal
@@ -35,6 +35,8 @@ services:
       HOST: "0.0.0.0"
       DATA_DIR: "/data"
       CFW_MODS_DIR: "/data/mods"
+      # 反代可信来源（精确 IP / IPv4 CIDR）。未设置时仅信任环回，防止伪造 XFF 绕过全服共桶限流。
+      CFW_TRUSTED_PROXIES: "${CFW_TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8}"
     ports:
       # Default binds to localhost so a reverse proxy (Caddy/Nginx) terminates TLS.
       # To expose directly without a reverse proxy, set CFW_BIND_HOST=0.0.0.0 in your shell/.env.

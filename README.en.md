@@ -21,6 +21,79 @@ The same codebase also grows upward: a tree-shaped multi-core server for one ope
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/console-overview.png" alt="Center Web Console (/console)" width="100%" /><br />
+      <sub><b>Center console <code>/console</code></b> (multi-core topology · live Mod toggle · Ed25519 release mirrors)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/web-app-ephemeral.png" alt="Ephemeral Cloud WebApp (/app)" width="100%" /><br />
+      <sub><b>Ephemeral cloud web app <code>/app</code></b> (zero Cookie / zero persistence · half-tier notice · destroyed on tab close)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="100%" colspan="2">
+      <img src="docs/screenshots/desktop-chat.png" alt="Windows Desktop Client — E2E Group Chat" width="64%" /><br />
+      <sub><b>Windows desktop client</b> (E2E group chat · local ledger · P2P/Relay dual transport)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/android-mobile.png" alt="Android Client (Local Direct Mode)" width="46%" /><br />
+      <sub><b>Android client (dark theme)</b> (local direct account · zero default outbound calls · AndroidKeyStore)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/android-workspaces.png" alt="Android Multi-Workspace Switcher" width="46%" /><br />
+      <sub><b>Strict workspace isolation</b> (1 local identity + N independent cloud workspaces)</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Architecture at a glance
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│              Multi-Core Server (single operator)                        │
+│  1 Center control plane (/console) + N sub-cores (root / hub / leaf)    │
+│  • No internal peers; sibling sub-cores never shortcut directly         │
+│  • Cross-core traffic uses a shared backbone highway (private link first)│
+│  • Pure worker sub-cores (CFW_ROLE=worker) disable /console /admin /fed │
+└───────────────────────────────────┬─────────────────────────────────────┘
+                                    │ Center edge (one public entity)
+         ═══════════════════════════╧═══════════════════════════
+                     Server Cluster (decentralized federation)
+           • Peers exist only between independent servers;
+             default Island Mode = zero background gossip
+           • Single-core gray zone converges distance-vector routes
+           • Small servers may attach to multiple upstreams (failover)
+           • Valley-Free rule: no transit forwarding between big cores
+```
+
+- **Level 0 core engine (locked):** `core-im` — registry, signaling, relay and `/mux/ws`.
+- **Level 1 protected system mods:** `cluster-topology`, `server-cluster`, `trust-wall` (soft-disable requires a dry-run impact preview).
+- **Level 2 hot-composable mods:** Linux `mods/` hot reload, Cloudflare remote-interface mods, and the built-in catalog below.
+
+### Phase-1 Official Mod Pack
+
+| Camp | Mod ID | Visibility / Trust Wall | Core capability |
+| :--- | :--- | :--- | :--- |
+| Server governance | `auto-scaler` | `server-only` · 🟢 green | Auto-scale shards past 50% usage under cgroup memory / CPU / thermal walls; clients cannot reach it |
+| Server governance | `account-reaper` | `server-only` · 🟢 green | Tiered cleanup of ghost/dormant accounts, nick-lock release, shard load sync; never touches local ledgers |
+| Access & governance | `quota-guard` | `public` · 🟢 green | Quota monitoring and optional invite-code gate on `/registry/identity` |
+| Access & governance | `email-gate` | `public` · 🟡 yellow *(default off)* | Optional email/domain allowlist (salted SHA-256, zero plaintext) + 6-digit OTP + one-email-one-account |
+| Dual-runtime user mods | `media-relay` | `public` · 🟢 green | TURN credentials (`coturn` ↔ CF Calls) + short-lived encrypted voice/video burn-on-fetch relay |
+| Dual-runtime user mods | `offline-mailbox` | `public` · 🟡 half-tier | Encrypted offline ciphertext mailbox + 24h group ciphertext ledger with member-removal token rotation |
+| Dual-runtime user mods | `cloud-drive` | `public` · 🟡 half-tier | Client-side AES-GCM encrypted drive for room files / large media (Linux disk ↔ Cloudflare R2) |
+| Dual-runtime user mods | `ai-bot` | `public` · 🟡 half-tier | Explicit `@Bot`/DM assistant only (no passive group listening); Ollama/OpenAI ↔ CF Workers AI |
+| Install-free cloud app | `web-app` | `public` · 🟡 half-tier *(default off)* | Ephemeral `/app` web client (zero Cookie, zero `localStorage`, memory-only session) |
+
+---
+
 ## Core security architecture
 
 - **End-to-end encryption by default.** Messages, attachments and calls are encrypted client-side with **X25519 ECDH + AES-256-GCM**, with a fresh random IV per message and AAD binding sender/receiver/message ID. Group chats use a PGP-style single-ciphertext, multi-envelope scheme.
@@ -83,6 +156,21 @@ npm run check        # full authoritative gate (check:fast + all E2E suites) —
 CI runs `npm run check` on Ubuntu and `npm run check:fast` on Windows, and builds the Docker image on every push/PR.
 
 See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[docs/MOD_DEVELOPMENT.md](docs/MOD_DEVELOPMENT.md)**.
+
+---
+
+## Competitive positioning
+
+| Dimension | **chat for world** | Signal | SimpleX Chat | Matrix | Session |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Sign-up barrier | **No phone number, no email** (local root identity; optional email-gate mod) | Phone number required | No phone number | No phone number | No phone number |
+| Server form | **Ultra-light micro-server**: Linux VPS / Cloudflare Workers free tier, self-host in ~3 min | Official centralized hosting | Official queue network | Heavy Homeserver | Decentralized node network |
+| Identity model | **1 local privacy root + N isolated cloud personas** | Single phone-number identity | Single identity (multiple addresses) | Single Homeserver identity | Single node/on-chain identity |
+| Privacy disclosure | Honest tiers: zero-retention core; out-of-E2EE features are **default-off Level 2 mods** with a half-tier notice | Minimal metadata but centralized | Strong anonymous queues | Federated, spread metadata | Strong anonymity |
+| Group encryption | PGP-style single ciphertext + per-member key envelopes | Sender Keys | Queue forwarding | Megolm | Multi-recipient sealed messages |
+| Forward secrecy | **Double Ratchet not implemented yet** (static X25519 + AES-256-GCM, fresh IV/AAD per message) | Double Ratchet | Periodic key rotation | OLM / Megolm | Implemented |
+
+> The difference is about trade-offs, not perfection: we push server cost toward zero, make cloud capabilities knowingly pluggable, and honestly label the crypto boundaries that are not implemented yet.
 
 ---
 

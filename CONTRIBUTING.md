@@ -19,7 +19,7 @@ Before opening a pull request, please ensure your changes strictly preserve thes
 | **多核服务器（集群大服）**<br>Multi-Core Server | 单一运营者的 `1 Center + N 子核`（`root` / `hub` / `leaf`），经由 `/admin/topology/*` 与 `/cluster/*` 内部纳管 | • 内部**没有友邻（peer）**<br>• 同级子核互不直连（`allowLeafShortcut: false`），跨核统一走骨干共用高速路（Backbone Shared Highway）<br>• 子核（`CFW_ROLE=worker`）严禁暴露 `/admin/*`、`/console`、`/federation/*`（恒返回 `404`） |
 | **服务器集群**<br>Server Cluster | 多个独立服务器（单核服 + 作为统一外联实体的多核大服）通过各自 Center 边界出口经 `/federation/*` 互联 | • 1v1 友邻（`peer`）与多上联大服（`upstream`）仅存在于此<br>• 0 活跃友邻时默认静默孤岛模式（`island`，零 gossip、零开销）<br>• 严格遵守 **Valley-Free 无中转铁律**：控制面绝不把上联 A 的路由宣告给上联 B；数据面拒绝从上联到上联的过路转发（`403 valley-free-no-transit`） |
 
-> 术语门禁提醒：`路由号`（6→n+6 位公开路由地址）与 `身份码`（12 位私密登录凭证 `CFW…`）在文档与代码中严格区分，提交前必须通过 `node scripts/check-terminology.mjs`。
+> 术语门禁提醒：`路由号`（6→n+6 位公开路由地址）与 `身份码`（12 位私密登录凭证 `CFW…`）在文档与代码中严格区分，提交前必须通过 `npm run check`（含术语门禁）。
 
 ### 1.2 服务端零明文铁律 / Zero-Plaintext Server Invariant
 
@@ -37,7 +37,7 @@ Before opening a pull request, please ensure your changes strictly preserve thes
 ### 1.4 内置控制台同步 / Built-in Console Sync
 
 - 内置中心 Web 控制台源码位于 `admin-console/index.html`。
-- 修改控制台后，必须运行 `node scripts/sync-console-html.mjs` 生成 `server/src/console-html.js`。
+- 修改控制台后，必须运行 `npm run sync` 生成 `server/src/console-html.js`。
 - 控制台严禁硬编码测试令牌，且只能使用 `sessionStorage`（禁止 `localStorage` 持久化管理员令牌）。
 
 ---
@@ -66,7 +66,8 @@ npm run check
 本地启动一台单核开发服 / Start a local standalone Linux server:
 
 ```bash
-cp server/cfw.env.example server/cfw.env   # 可选；首启未填密钥会自动生成
+npm run init:env   # 从 server/cfw.env.example 生成 server/cfw.env 并自动填充强随机密钥
+# 可按需编辑 server/cfw.env（CFW_NODE_ID / CFW_PUBLIC_URL / TURN_URLS）；已存在时默认拒绝覆盖，--force 可重建
 node server/node-server.mjs
 # 健康检查 / Health check: curl http://127.0.0.1:8787/health
 # 管理控制台 / Console: http://127.0.0.1:8787/console
@@ -98,8 +99,8 @@ node server/node-server.mjs
 
 - [ ] **隐私与密钥零泄露**：不包含真实服务器 IP、个人 Cloudflare `account_id`、私有子域、密钥/令牌或本机绝对路径。
 - [ ] **架构红线未破坏**：遵守 `多核服务器` vs `服务器集群` 边界、零明文服务端铁律与 `server/src/**` 零 `node:` 导入。
-- [ ] **控制台已同步**：若修改了 `admin-console/index.html`，已运行 `node scripts/sync-console-html.mjs` 并一并提交 `server/src/console-html.js`。
-- [ ] **自动化测试全绿**：上述 CI 矩阵与术语门禁（`scripts/check-terminology.mjs`）全部通过。
+- [ ] **控制台已同步**：若修改了 `admin-console/index.html`，已运行 `npm run sync` 并一并提交 `server/src/console-html.js`。
+- [ ] **自动化测试全绿**：`npm run check`（含术语门禁）全部通过。
 - [ ] **文档已同步**：如新增环境变量、路由或 Mod 字段，已同步更新 `server/cfw.env.example`、`server/wrangler.toml.example` 或 `docs/`。
 - [ ] **协议同意**：你的贡献将以本仓库相同的 **GNU AGPL-3.0** 协议发布，并遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 

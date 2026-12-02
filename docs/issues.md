@@ -1,12 +1,14 @@
 # chat for world · Alpha 问题台账
 
-> 这是 G0 的可追踪问题台账。状态只写当前事实；详细讨论和历史结果仍放在 `history.md`。
+> **历史 G0 审计归档提示**：本台账记录 Alpha G0 时期发现的问题与当时状态，仅作历史追踪，**最新安全基线与已实现防线一律以 [`SECURITY.md`](../SECURITY.md) 为准**；表中条目若与 `SECURITY.md` 冲突，以 `SECURITY.md` 为当前事实。
+>
+> 详细讨论和历史结果仍放在 `history.md`。
 
 | ID | 严重度 | 问题 | 当前状态 | 关联阶段 |
 | --- | --- | --- | --- | --- |
 | A-001 | P0 | 双设备真机矩阵尚未完成，不能证明 P2P/Relay、回执和恢复 | 未验证 | G2 |
 | A-002 | P1 | 旧消息仍以 Data URL 兼容；附件历史迁移、跨端预览和完整恢复未闭合 | 修补中（局部验证） | G1 |
-| A-003 | P1 | Android 私钥仍在 WebView `localStorage`，没有 Keystore | 未开始 | G3 |
+| A-003 | P1 | Android 私钥曾在 WebView `localStorage`，没有 Keystore | 已解决（见 [`SECURITY.md`](../SECURITY.md)：Android 已迁移至 `AndroidKeyStore`，并禁用 `allowBackup`/跨文件读取） | G3 |
 | A-004 | P1 | 生产环境限流、配额告警和管理审计尚未闭环 | 局部验证 | G4 |
 | A-005 | P1 | Windows/Android 目前只有联调产物，没有签名发布链 | 局部验证 | G5 |
 | A-006 | P2 | 移动端和桌面端部分主题、头像装饰、图片预览仍需统一 | 局部验证 | G1 |

@@ -2276,6 +2276,82 @@ async function handleMuxWs(request, env) {
   return new Response(null, { status: 101, webSocket: physicalPair[0] });
 }
 
+/* ── Prometheus /metrics（仅管理员令牌可访问，绝不暴露用户隐私字段） ── */
+function escapeMetricLabel(value) {
+  return String(value == null ? '' : value)
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, ' ');
+}
+
+function metricsTokenOk(request, env) {
+  const expected = String((env && (env.METRICS_TOKEN || env.ADMIN_RESET_TOKEN)) || '');
+  if (!expected) return { ok: false };
+  const auth = String(request.headers.get('authorization') || '').trim();
+  const bearer = /^bearer\s+/i.test(auth) ? auth.replace(/^bearer\s+/i, '').trim() : '';
+  const provided = bearer || String(request.headers.get('x-admin-token') || '').trim();
+  if (!provided || !timingSafeEqualStr(provided, expected)) return { ok: false };
+  return { ok: true };
+}
+
+async function handleMetrics(request, env) {
+  if (!metricsTokenOk(request, env).ok) {
+    return new Response('unauthorized\n', {
+      status: 401,
+      headers: { 'content-type': 'text/plain; charset=utf-8' }
+    });
+  }
+  const lines = [];
+  const nodeId = String((env && env.CFW_NODE_ID) || 'unknown');
+  lines.push('# HELP cfw_info Node information');
+  lines.push('# TYPE cfw_info gauge');
+  lines.push('cfw_info{node_id="' + escapeMetricLabel(nodeId) + '",runtime="' + escapeMetricLabel(detectServerRuntime(env)) + '",version="' + escapeMetricLabel(SERVER_VERSION.external) + '"} 1');
+
+  let modsEnabled = 0;
+  try {
+    const st = await getEnabledPluginsState(env);
+    modsEnabled = Array.isArray(st.enabled) ? st.enabled.length : 0;
+  } catch { modsEnabled = 0; }
+  lines.push('cfw_mods_enabled_total ' + modsEnabled);
+
+  let shards = 0;
+  let users = 0;
+  try {
+    const admin = env.ADMIN && env.ADMIN.get(env.ADMIN.idFromName('global'));
+    const res = await admin.fetch(new Request('https://internal/admin/cluster', {
+      method: 'GET',
+      headers: internalHeaders(env)
+    }));
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok === true) {
+      shards = Number((data.counts && data.counts.total) || (Array.isArray(data.servers) ? data.servers.length : 0)) || 0;
+      if (Array.isArray(data.servers)) {
+        users = data.servers.reduce((sum, s) => sum + (Number.isInteger(s && s.approxUsed) ? s.approxUsed : 0), 0);
+      }
+    }
+  } catch { shards = 0; users = 0; }
+  lines.push('cfw_shards_total ' + shards);
+  lines.push('cfw_users_total ' + users);
+
+  const host = env && (env.__CFW_HOST_HEALTH || env.__LINUX_HOST_METRICS);
+  if (host && typeof host.sample === 'function') {
+    try {
+      const sample = host.sample() || {};
+      const memRatio = sample.memory && Number(sample.memory.ratio);
+      const load1m = sample.load && Number(sample.load.load1m);
+      const p95 = sample.load && Number(sample.load.eventLoopLagMs);
+      if (Number.isFinite(memRatio)) lines.push('cfw_host_memory_ratio ' + memRatio);
+      if (Number.isFinite(load1m)) lines.push('cfw_host_load1m ' + load1m);
+      if (Number.isFinite(p95)) lines.push('cfw_host_event_loop_p95_ms ' + p95);
+    } catch { /* 宿主指标不可用时静默跳过 */ }
+  }
+
+  return new Response(lines.join('\n') + '\n', {
+    status: 200,
+    headers: { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' }
+  });
+}
+
 export default {
   async fetch(request, env) {
     const reqId = newReqId();
@@ -2290,6 +2366,11 @@ export default {
         'access-control-expose-headers': 'retry-after,x-cfw-cluster-path'
       }
     });
+
+    // 标准 Prometheus 指标端点（强制管理员/METRICS_TOKEN 鉴权，绝不外泄用户标识）
+    if (path === '/metrics' && request.method === 'GET') {
+      return await handleMetrics(request, env);
+    }
 
     // 中心服务器内置 Web 控制台（仅 center 节点开放；CFW_ROLE=worker 纯运作器严格返回 404）
     if ((path === '/console' || path === '/console/') && request.method === 'GET') {

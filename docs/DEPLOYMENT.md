@@ -27,6 +27,9 @@ cd chat-for-world
 
 cp server/cfw.env.example server/cfw.env
 chmod 600 server/cfw.env
+
+# 或用项目脚手架一键初始化（自动填入强随机密钥、权限 0600；已存在则拒绝覆盖，--force 替换）：
+npm run init:env
 ```
 
 Generate strong random secrets and fill them into `server/cfw.env`:
@@ -58,11 +61,19 @@ docker compose up -d --build
 # Mode 2: Server + Automatic HTTPS via Caddy (requires DNS A/AAAA record for CFW_DOMAIN -> your VPS)
 CFW_DOMAIN=chat.example.com docker compose --profile https up -d --build
 
+# Mode 0 (recommended): pull the official GHCR prebuilt image and start
+#   image defaults to ghcr.io/leleou209/chat-for-world-server:latest (override with CFW_IMAGE)
+docker compose pull && docker compose up -d
+
 # Mode 3: Server + Automatic HTTPS + Self-Hosted coturn TURN Relay (for symmetric NAT / 4G CGNAT calls)
 CFW_DOMAIN=chat.example.com \
 TURN_SECRET=<same-secret-as-in-cfw.env> \
 TURN_REALM=turn.example.com \
   docker compose --profile https --profile turn up -d --build
+
+# Mode 4: local source build (dev/self-test). The overlay only replaces the cfw-server
+#   image source; ports/volumes/Caddy/TURN profiles still inherit docker-compose.yml.
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
 > If you enable the `turn` profile, also set `TURN_URLS` and the matching `TURN_SECRET` inside `server/cfw.env`:
@@ -378,3 +389,58 @@ Once 2+ upstreams are active, `GET /health` reports `cluster.mode: "multi-upstre
   - Inspect recent admin actions via `GET /admin/audit` (IPs are stored as truncated SHA-256 hashes only).
   - Preview and clean stale registrations (>180 days inactive) via `POST /admin/prune` (`dryRun: true` first) or enable the built-in `account-reaper` (`server-only`) Mod in `/console`.
   - Back up `$DATA_DIR` (Linux) regularly; `PersistentDOStorage` writes atomic `.bak` snapshots automatically on every flush and graceful `SIGTERM`.
+
+### 5.1 Docker Backup / Verify / Rollback (copy-paste)
+
+```bash
+# Backup the data volume (compose project name defaults to the repo dir: chat-for-world)
+docker compose stop cfw-server
+docker run --rm -v chat-for-world_cfw_data:/data -v "$PWD/backup:/backup" alpine:3 \
+  tar czf "/backup/cfw-data-$(date +%Y%m%d-%H%M%S).tar.gz" -C /data .
+docker compose start cfw-server
+
+# Verify archive integrity
+sha256sum backup/cfw-data-*.tar.gz | tee backup/SHA256SUMS
+
+# Rollback: stop the stack, restore the chosen archive, then start again
+docker compose down
+docker run --rm -v chat-for-world_cfw_data:/data -v "$PWD/backup:/backup" alpine:3 \
+  sh -c 'rm -rf /data/* && tar xzf /backup/cfw-data-<timestamp>.tar.gz -C /data'
+docker compose up -d
+```
+
+For bare **systemd**, swap the volume for a host directory (`DATA_DIR`, default `/opt/cfw-server/data`):
+
+```bash
+sudo systemctl stop cfw-server
+sudo tar czf "/var/backups/cfw-data-$(date +%Y%m%d-%H%M%S).tar.gz" -C /opt/cfw-server/data .
+sha256sum /var/backups/cfw-data-*.tar.gz | sudo tee /var/backups/SHA256SUMS
+# Rollback: sudo systemctl stop cfw-server && rm -rf /opt/cfw-server/data/* \
+#   && sudo tar xzf /var/backups/cfw-data-<timestamp>.tar.gz -C /opt/cfw-server/data \
+#   && sudo systemctl start cfw-server
+```
+
+### 5.2 Reverse Proxy & Trusted Proxies (`CFW_TRUSTED_PROXIES`)
+
+By default `server/node-server.mjs` trusts `X-Forwarded-For` / `X-Real-IP` only from loopback. Add your reverse-proxy egress networks so rate limiting and audit see real client IPs instead of the proxy IP:
+
+```dotenv
+# server/cfw.env or docker-compose environment
+CFW_TRUSTED_PROXIES=127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8
+```
+
+Keep the public listener bound to `127.0.0.1` (`CFW_BIND_HOST`) and terminate TLS at Caddy/Nginx as shown in Option B.
+
+### 5.3 Prometheus Metrics Scrape
+
+`GET /metrics` requires `METRICS_TOKEN` (falls back to `ADMIN_RESET_TOKEN`) via `Authorization: Bearer` or `x-admin-token`, and never exposes user privacy fields:
+
+```yaml
+scrape_configs:
+  - job_name: chat-for-world
+    static_configs:
+      - targets: ['chat.example.com']
+    metrics_path: /metrics
+    authorization:
+      credentials: <METRICS_TOKEN>
+```

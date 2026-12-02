@@ -6,7 +6,8 @@
 //   CFW_NODE_ID=bj-hub  CFW_ROLE=center|worker  CFW_MODULES=center,federation  CFW_UNIT_TYPE=linux-3core
 //   CFW_INIT_CORES=3  CFW_ENV=production
 //   ADMIN_RESET_TOKEN=<secret>  SESSION_SECRET=<secret>
-//   CFW_PEERS=sg-edge=http://1.2.3.4:8787 (可选，启动时自动登记初始直连邻居)
+//   CFW_PEERS=sg-edge=http://1.2.3.4:8787,big-hub=https://hub.example.net#upstream (可选，启动时登记初始直连邻居；#upstream|#peer 指定角色)
+//   CFW_TRUSTED_PROXIES=127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8 (反代可信来源；未设置时仅信任环回)
 import http from 'node:http';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -40,6 +41,8 @@ try {
 } catch { /* ignore */ }
 
 const ADMIN_RESET_TOKEN = process.env.ADMIN_RESET_TOKEN || persistedSecrets.ADMIN_RESET_TOKEN || crypto.randomBytes(24).toString('hex');
+// 仅记录“令牌是否来自自动落盘”这一事实，启动引导日志只指路、绝不打印明文。
+const adminTokenFromSecrets = !process.env.ADMIN_RESET_TOKEN && !!persistedSecrets.ADMIN_RESET_TOKEN;
 const SESSION_SECRET = process.env.SESSION_SECRET || persistedSecrets.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 if (!persistedSecrets.ADMIN_RESET_TOKEN || !persistedSecrets.SESSION_SECRET) {
   fs.writeFileSync(secretFile, JSON.stringify({ ADMIN_RESET_TOKEN, SESSION_SECRET }, null, 2), { mode: 0o600 });
@@ -249,6 +252,8 @@ env.__LINUX_HOST_METRICS = {
     };
   }
 };
+// Prometheus /metrics 约定的宿主指标别名（worker.js 只读该别名，保持 server/src/** 零 Node 依赖）
+env.__CFW_HOST_HEALTH = env.__LINUX_HOST_METRICS;
 
 const namespaces = [
   ['REGISTRY', RegistryDO],
@@ -319,12 +324,22 @@ if (hasModule(env, 'federation') && process.env.CFW_PEERS) {
     const idx = raw.indexOf('=');
     if (idx <= 0) continue;
     const peerId = raw.slice(0, idx).trim();
-    const endpoint = raw.slice(idx + 1).trim();
+    let endpoint = raw.slice(idx + 1).trim();
+    if (!peerId || !endpoint) continue;
+    // 支持 id=endpoint#upstream|#peer：剥离片段并显式传 role，避免 #upstream 被当成 endpoint 一部分而静默登记失败。
+    let role = 'peer';
+    const hashIdx = endpoint.lastIndexOf('#');
+    if (hashIdx >= 0) {
+      const tag = endpoint.slice(hashIdx + 1).trim().toLowerCase();
+      endpoint = endpoint.slice(0, hashIdx).trim();
+      if (tag === 'upstream') role = 'upstream';
+      else if (tag === 'peer') role = 'peer';
+    }
     if (!peerId || !endpoint) continue;
     await worker.fetch(new Request(`http://127.0.0.1:${PORT}/federation/peers`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_RESET_TOKEN },
-      body: JSON.stringify({ action: 'upsert', peerId, endpoint })
+      body: JSON.stringify({ action: 'upsert', peerId, endpoint, role })
     }), env);
   }
 }
@@ -333,11 +348,77 @@ if (hasModule(env, 'federation') && process.env.CFW_PEERS) {
 const initialModReport = await modLoader.scanAndReload();
 
 const MAX_HTTP_BODY_BYTES = 512 * 1024;
-const TRUSTED_PROXY_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+// ── 受信任代理（CFW_TRUSTED_PROXIES）──────────────────────────
+// 逗号分隔：精确 IP 或 IPv4 CIDR（如 127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8）。
+// 未设置时保持安全默认：仅信任环回地址；客户端自带 X-Forwarded-For / X-Real-IP 一律不采信，
+// 防止攻击者用伪造头把全服共桶限流稀释成“一人一桶”。
+const TRUSTED_PROXY_ENTRIES = (() => {
+  const raw = String(process.env.CFW_TRUSTED_PROXIES || '').trim();
+  if (!raw) return null;
+  const out = [];
+  for (const item of raw.split(',')) {
+    const entry = normalizeProxyEntry(item.trim());
+    if (entry) out.push(entry);
+  }
+  return out.length ? out : null;
+})();
+
+function normalizeProxyValue(value) {
+  let s = String(value || '').trim().toLowerCase();
+  if (s.startsWith('::ffff:')) s = s.slice(7); // IPv4-mapped IPv6 归一化
+  return s;
+}
+
+function ipv4ToInt(ip) {
+  const parts = String(ip).split('.');
+  if (parts.length !== 4) return null;
+  let value = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    value = (value * 256) + n;
+  }
+  return value >>> 0;
+}
+
+function normalizeProxyEntry(raw) {
+  const clean = normalizeProxyValue(raw);
+  if (!clean) return null;
+  const slash = clean.indexOf('/');
+  if (slash > 0) {
+    const base = ipv4ToInt(clean.slice(0, slash));
+    const bits = Number(clean.slice(slash + 1));
+    if (base === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return null;
+    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+    return { kind: 'cidr', network: (base & mask) >>> 0, mask };
+  }
+  const v4 = ipv4ToInt(clean);
+  if (v4 !== null) return { kind: 'exact4', value: v4 };
+  return { kind: 'exact', value: clean };
+}
+
+function isTrustedProxy(remoteIp) {
+  const remote = normalizeProxyValue(remoteIp);
+  // 环回永远受信：本机 Caddy/nginx 反代与 docker 端口映射的直连都在这里。
+  if (remote === '127.0.0.1' || remote === '::1') return true;
+  if (!TRUSTED_PROXY_ENTRIES) return false;
+  const v4 = ipv4ToInt(remote);
+  for (const entry of TRUSTED_PROXY_ENTRIES) {
+    if (entry.kind === 'cidr') {
+      if (v4 !== null && ((v4 & entry.mask) >>> 0) === entry.network) return true;
+    } else if (entry.kind === 'exact4') {
+      if (v4 === entry.value) return true;
+    } else if (entry.value === remote) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function clientIp(req) {
   const remote = String((req.socket && req.socket.remoteAddress) || '127.0.0.1').trim();
-  if (TRUSTED_PROXY_IPS.has(remote)) {
+  if (isTrustedProxy(remote)) {
     const xff = req.headers['x-forwarded-for'];
     if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
     const realIp = req.headers['x-real-ip'];
@@ -623,6 +704,11 @@ process.on('uncaughtException', err => {
 });
 
 server.listen(PORT, HOST, () => {
+  // 脱敏引导：只指出令牌落盘位置，绝不打印明文密钥。
+  if (adminTokenFromSecrets) {
+    console.log('[cfw] Initial admin token stored at ' + secretFile
+      + ' (never logged in plaintext; Docker: docker compose exec cfw-server cat /data/secrets.json)');
+  }
   console.log('CFW_LINUX_SERVER_READY', JSON.stringify({
     listen: `http://${HOST}:${PORT}`,
     dataDir: DATA_DIR,

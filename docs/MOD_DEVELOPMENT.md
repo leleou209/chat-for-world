@@ -12,7 +12,7 @@ All server capabilities are organized into three strict protection tiers:
 | --- | --- | --- | --- |
 | **Level 0** | Core Engine (`locked: true`) | `core-im` (`/registry/*`, `/signal/*`, `/relay/*`, `/mux/ws`, `/health`) | **Locked permanently.** Attempting to disable returns `403 core_mod_locked`. |
 | **Level 1** | System Kernel (`protected: true`) | `cluster-topology` (Multi-Core Server), `server-cluster` (Server Cluster), `trust-wall` (≥10-Core Trust Wall) | **Protected soft-disable.** Preview blast radius via `POST /admin/mods/impact`; toggling off without `confirm: true` returns `409 confirmation_required`. Soft-disabling preserves all AdminDO snapshots and restores immediately on re-enable. |
-| **Level 2** | Business Extensions (`ModContract v1`) | **8 Built-in Mods** + **Linux Local `mods/`** + **Remote Interface Mods** | Hot-toggleable at runtime without restarting the server or dropping live `/mux/ws` WebSocket connections. Isolated by timeout + circuit breaker. |
+| **Level 2** | Business Extensions (`ModContract v1`) | **9 Built-in Mods** + **Linux Local `mods/`** + **Remote Interface Mods** | Hot-toggleable at runtime without restarting the server or dropping live `/mux/ws` WebSocket connections. Isolated by timeout + circuit breaker. |
 
 ### Built-in Level 2 Catalog
 
@@ -26,6 +26,7 @@ All server capabilities are organized into three strict protection tiers:
 | `email-gate` | `public` | `yellow` | Registration email allowlist / 6-digit OTP gate (salted SHA-256 `hashOnly: true` by default) |
 | `auto-scaler` | `server-only` | `green` | Shard capacity & host hardware/thermal wall auto-scaler (Center admin only) |
 | `account-reaper` | `server-only` | `green` | Tiered ghost/dormant account cleanup, nick-lock release & shard load sync (Center admin only) |
+| `web-app` | `public` | `yellow` (default off) | Ephemeral `/app` web client (zero Cookie / zero `localStorage`, in-memory session destroyed on tab close) |
 
 ---
 

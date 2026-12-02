@@ -7,6 +7,18 @@
 
 ### 2026-12-02
 
+- **开源完成度补齐与自建运维真 Bug 清零（Sprint 5：`35/35` 全绿，`/console` 英文态实拍验收）**（局部验证）
+  - **服务端运维真 Bug 修复、可观测性与容器加固（`server/node-server.mjs`、`server/src/worker.js`、`docker-compose.yml`、`docker-compose.dev.yml`、`server/cfw.env.example`、`server/systemd/cfw-server.service`）**：
+    - 新增 `CFW_TRUSTED_PROXIES`（支持精确 IP、IPv4 CIDR 与 `::ffff:` 映射，默认仅信任环回地址）并在 `docker-compose.yml` 默认放行 Docker 内网网段，根治 Caddy 反代全服共桶限流隐患。
+    - 修复 Linux 启动阶段解析 `CFW_PEERS=...#upstream/#peer` 未剥离片段、未传 `role` 的 Bug，并补首启 `secrets.json` 脱敏引导日志。
+    - 新增管理员鉴权的 Prometheus `GET /metrics` 端点（零 `node:*`、零明文泄漏），输出 `cfw_info`、`cfw_mods_enabled_total`、`cfw_shards_total`、`cfw_users_total` 与 Linux 宿主遥测。
+    - `docker-compose.yml` 切换为直接拉取 `ghcr.io` 预构建镜像（新增 `docker-compose.dev.yml` 保留本地 build overlay），并加固 `cfw-server.service` 最小权限指令。
+  - **`/console` 中英双语与脱敏诊断（`admin-console/index.html` → `npm run sync` → `server/src/console-html.js`）**：
+    - 新增 `#btnLangToggle`（84 键中英双语切换，通过 `sessionStorage` 记忆偏好、严守零 `localStorage` 门禁，英文态 5 个导航 Tab 稳排单行）与 `#btnCopyDiag` 一键复制零敏感信息 Markdown 诊断摘要，通过 Playwright 英文态双屏视觉验收。
+  - **开源分发、文档去矛盾与外部贡献者 DX（`.github/workflows/release.yml`、`.github/dependabot.yml`、`readme.md`、`README.en.md`、`docs/{protocol-schema,issues,product-scope,MOD_DEVELOPMENT,DEPLOYMENT}.md`、`docs/screenshots/desktop-chat.png`、`CONTRIBUTING.md`、`package.json`、`scripts/{cfw,check-resilience,test-ops-and-metrics}.mjs`）**：
+    - 新增 `release.yml`（tag 自动构建推送多架构 GHCR 镜像 + SLSA 溯源 + Win/Linux Electron & Android APK + `SHA256SUMS.txt`）与 `dependabot.yml`；新增 `npm run init:env` 一键强随机密钥与 `deploy:linux`，消除 `npm run doctor` 对外部贡献者报私人 `Host 'sg'` 警告。
+    - 升级 `docs/protocol-schema.md` 至 Protocol v2、修正 `docs/issues.md` / `docs/product-scope.md` 过时矛盾段落、归档 `createrlog.md`、清理冗余 `ci.workflow.yml.example`；补齐桌面端实拍图与竞品定位对比表并拉齐中英 README、统一 9 个官方内置 Mod 计数；新增 `scripts/test-ops-and-metrics.mjs` 纳入 `npm run check`（`35/35` 全绿）。
+
 - **`/app` 无痕临时云 App 与 `/console` 统一中心管理台新手体验精修 + 移动端微瑕清理（Sprint 4：`34/34` 全绿，Playwright 桌面+390px 窄屏复拍验收）**（局部验证）
   - **`/app` 无痕临时云 App（`server/src/web-app-html.js`）**：
     - 解除移动端侧栏默认全屏覆盖死锁（移除默认 `open`，新增 `#btnCloseSidebar` 显式关闭、半透明遮罩 `#sidebarBackdrop`、ESC 键退出与 `☰` 未读红点徽标）；修复窄屏 Toast 遮挡底部输入区问题、移除 `maximum-scale=1`、补 `env(safe-area-inset-top)` 与 16px 输入字号。

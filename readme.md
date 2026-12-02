@@ -87,7 +87,43 @@
       <sub><b>多工作区严格隔离</b>（1 本地身份 + N 个独立云服工作区 · 本地指纹隔离）</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" width="100%" colspan="2">
+      <img src="docs/screenshots/desktop-chat.png" alt="Windows Desktop Client — E2E Group Chat" width="64%" /><br />
+      <sub><b>Windows 桌面客户端</b>（端到端加密群聊 · 本地账本 · P2P/Relay 双通道）</sub>
+    </td>
+  </tr>
 </table>
+
+---
+
+## 竞品定位对比 / Competitive Positioning
+
+| 维度 | **chat for world** | Signal | SimpleX Chat | Matrix | Session |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 注册门槛 | **零手机号、零邮箱**（本地根身份；云服可选邮箱门控 Mod） | 必须手机号 | 无需手机号 | 无需手机号 | 无需手机号 |
+| 服务器形态 | **极轻微服**：Linux VPS / Cloudflare Workers 免费额度，3 分钟自建 | 官方集中托管 | 官方集中队列 | 重型 Homeserver | 去中心化节点网络 |
+| 身份模型 | **1 个本地隐私根 + N 个互不串联的云端马甲** | 单手机号身份 | 单身份（可建多地址） | 单 Homeserver 身份 | 单节点/链上身份 |
+| 隐私披露 | 诚实分级：核心零留存，越界能力拆为**默认关闭的 Level 2 Mod**并降半档披露 | 元数据最小化但集中 | 强匿名队列 | 联邦式，元数据分散 | 强匿名 |
+| 群组加密 | PGP 风格单密文多信封（每成员独立密钥头） | Sender Keys | 队列转发 | Megolm | 多收件人封闭消息 |
+| 前向保密 | **尚未实现 Double Ratchet**（静态 X25519 + AES-256-GCM，每条随机 IV/AAD） | Double Ratchet | 具备定期密钥轮换 | OLM / Megolm | 具备 |
+
+> 差异不是「谁更完美」，而是取舍不同：我们把服务器成本压到趋近于零、把云端能力做成可知情装卸的 Mod，并**如实标注尚未落地的密码学边界**。
+
+---
+
+## 诚实安全边界 / Honest Security Boundaries
+
+我们选择公开当前限制，而不是暗示无懈可击：
+
+- **尚未实现 Double Ratchet（双棘轮）**：当前为静态 X25519 + AES-256-GCM，逐条前向保密（PFS）与泄密后自愈（PCS）计划在下一次密码学里程碑引入。
+- **服务端可见元数据**：自托管节点与中继能看到 IP、路由号、在线时间戳、密文包大小与群扇出数量；这不是 Tor 式的匿名网络。
+- **设备撤销是路由级而非密码学吊销**：换机或登录凭证泄露时，请迁移到新本地账户或更换恢复口令并重新协商会话密钥。
+- **`/app` 网页端代码由服主实时下发**：恶意服主可注入 JS，请把它当作「服主可信」模型；高敏用户优先使用官方桌面/Android 客户端。
+- **移动端附件分块依赖应用沙箱**，而非独立落盘加密层；已禁用 `android:allowBackup`。
+- **Linux `mods/` 热加载是管理员信任模型**，不是 OS/V8 沙箱，只应加载经审计的可信源码。
+
+完整威胁模型与已实现防线见 **[SECURITY.md](SECURITY.md)**。
 
 ---
 
@@ -168,7 +204,7 @@ npm run version:bump -- internal   # gen | feature | patch | internal
 npm run release -- --notes "更新说明"
 
 # 6. 一键生成新 Mod 或新双端共享模块骨架（自动校验命名并接入同步表）
-npm run new:mod -- my-feature --tier=business
+npm run new:mod -- my-feature
 npm run new:shared -- my-helper
 
 # 7. 构建移动端 Vue 包 / Android Debug APK

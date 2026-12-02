@@ -47,7 +47,9 @@ const E2E_SUITES = [
   'test-alias-batch-and-base.mjs',
   'test-server-hardening.mjs',
   // Sprint 4：/app 与 /console 安全 & 体验回归（静态断言 + 实时 HTTP 冒烟）
-  'test-web-and-console-ux.mjs'
+  'test-web-and-console-ux.mjs',
+  // Sprint 5：运维与指标回归（可信代理 CIDR / #upstream 解析 / /metrics 鉴权 / DX 脚手架）
+  'test-ops-and-metrics.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);
@@ -187,15 +189,17 @@ Commands:
   new mod <id> [--external] [--server-only] [--yellow] [--dry-run]
                                           Scaffold ModContract v1 built-in or Linux hot-load mod
   new shared <name> [--dry-run]           Scaffold universal UMD module in shared/<name>.js
+  init-env [--force]                     Generate server/cfw.env from example with strong random secrets
   build [mobile|android|android-release|all]
                                           Sync + build Mobile UI and/or Android Debug/Release APK
-  deploy <cf|sg|all> [--skip-check]       Run check --fast safety gate then deploy CF and/or SG
+  deploy <cf|sg|linux|all> [--skip-check]
+                                          Run check --fast safety gate then deploy CF / Linux host / all
 
 npm Shortcuts:
-  npm run doctor | sync | check | check:fast
+  npm run doctor | sync | check | check:fast | init:env
   npm run new:mod -- <id> [flags] | npm run new:shared -- <name>
   npm run build:mobile | build:android | build:android:release | build:all
-  npm run deploy:cf | deploy:sg | deploy:all`);
+  npm run deploy:cf | deploy:linux | deploy:sg | deploy:all`);
   return 0;
 }
 
@@ -301,9 +305,12 @@ async function cmdDoctor() {
     return { status: 'OK', detail: `${online.length} connected device(s) (${lines.length} listed)` };
   });
 
-  // 6. ssh config
+  // 6. ssh config（可选：仅在配置了 CFW_SSH_HOST 时检查 Linux 部署目标；普通外部贡献者 SKIP）
   await record('ssh', () => {
-    const hostAlias = process.env.CFW_SG_HOST || 'sg';
+    const hostAlias = (process.env.CFW_SSH_HOST || process.env.CFW_SG_HOST || '').trim();
+    if (!hostAlias) {
+      return { status: 'SKIP', detail: 'optional Linux deploy target not configured (set CFW_SSH_HOST)' };
+    }
     const sshProbe = probeCmd('ssh', ['-V']);
     const sshCfgPath = path.join(os.homedir(), '.ssh', 'config');
     const hasCfg = fs.existsSync(sshCfgPath);
@@ -314,7 +321,7 @@ async function cmdDoctor() {
         hasHost = new RegExp(`^\\s*Host\\s+.*\\b${hostAlias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'm').test(cfgText);
       } catch { /* ignore */ }
     }
-    if (!sshProbe.ok) return { status: 'WARN', detail: 'ssh CLI not found' };
+    if (!sshProbe.ok) return { status: 'WARN', detail: `CFW_SSH_HOST='${hostAlias}'; ssh CLI not found` };
     if (hasCfg && hasHost) return { status: 'OK', detail: `${sshProbe.firstLine}; Host '${hostAlias}' configured` };
     if (hasCfg) return { status: 'WARN', detail: `ssh OK; Host '${hostAlias}' not found in ~/.ssh/config` };
     return { status: 'WARN', detail: `ssh OK; ~/.ssh/config missing` };
@@ -357,7 +364,8 @@ async function cmdDoctor() {
 
   const fails = checks.filter(c => c.status === 'FAIL').length;
   const warns = checks.filter(c => c.status === 'WARN').length;
-  console.log(`\nTotal: ${checks.length} checks | ${checks.length - fails - warns} OK | ${warns} WARN | ${fails} FAIL | ${formatMs(nowMs() - started)}`);
+  const skips = checks.filter(c => c.status === 'SKIP').length;
+  console.log(`\nTotal: ${checks.length} checks | ${checks.length - fails - warns - skips} OK | ${warns} WARN | ${skips} SKIP | ${fails} FAIL | ${formatMs(nowMs() - started)}`);
   return fails > 0 ? 1 : 0;
 }
 
@@ -1122,15 +1130,31 @@ function deployCf() {
   return res.status === 0 ? 0 : (res.status || 1);
 }
 
-function deploySg() {
-  const host = (process.env.CFW_SG_HOST || 'sg').trim();
-  const remoteDir = (process.env.CFW_SG_DIR || '/opt/cfw-server').trim().replace(/\/+$/, '');
+// 泛化私有 Linux 部署：新版 `deploy linux` 读取 CFW_SSH_HOST；旧 `deploy sg` 保持兼容别名。
+function resolveRemoteHost(target) {
+  if (target === 'linux') {
+    const host = (process.env.CFW_SSH_HOST || '').trim();
+    if (!host) {
+      console.error('[cfw deploy linux] Missing CFW_SSH_HOST (e.g. CFW_SSH_HOST=user@host or an ~/.ssh/config alias).');
+      return null;
+    }
+    return host;
+  }
+  // 兼容别名 deploy sg：沿用历史默认 'sg'
+  return (process.env.CFW_SG_HOST || process.env.CFW_SSH_HOST || 'sg').trim();
+}
+
+function deployRemote(target) {
+  const label = target === 'linux' ? 'linux' : 'sg';
+  const host = resolveRemoteHost(target);
+  if (!host) return 1;
+  const remoteDir = (process.env.CFW_SG_DIR || process.env.CFW_SSH_DIR || '/opt/cfw-server').trim().replace(/\/+$/, '');
   if (!/^[a-zA-Z0-9._@-]+$/.test(host)) {
-    console.error(`[cfw deploy sg] Invalid CFW_SG_HOST: ${host}`);
+    console.error(`[cfw deploy ${label}] Invalid host: ${host}`);
     return 1;
   }
   if (!/^\/[a-zA-Z0-9._/-]+$/.test(remoteDir)) {
-    console.error(`[cfw deploy sg] Invalid CFW_SG_DIR: ${remoteDir}`);
+    console.error(`[cfw deploy ${label}] Invalid remote dir: ${remoteDir}`);
     return 1;
   }
 
@@ -1147,7 +1171,7 @@ function deploySg() {
     .sort()
     .map(f => `server/src/mods/${f}`);
 
-  console.log(`[cfw deploy sg] Target: ${host}:${remoteDir}`);
+  console.log(`[cfw deploy ${label}] Target: ${host}:${remoteDir}`);
 
   // 1. Ensure remote dirs
   const mk = spawnCommand('ssh', [host, `mkdir -p '${remoteDir}/src/mods'`], { cwd: ROOT, stdio: 'inherit' });
@@ -1162,13 +1186,13 @@ function deploySg() {
 
   for (const b of batches) {
     if (!b.files.length) continue;
-    console.log(`[cfw deploy sg] Uploading ${b.files.length} file(s) (${b.label}) -> ${b.dest}`);
+    console.log(`[cfw deploy ${label}] Uploading ${b.files.length} file(s) (${b.label}) -> ${b.dest}`);
     const up = spawnCommand('scp', [...b.files, b.dest], { cwd: ROOT, stdio: 'inherit' });
     if (up.status !== 0) return up.status || 1;
   }
 
   // 3. Restart systemd service and verify active
-  console.log('[cfw deploy sg] Restarting cfw-server.service and verifying active state...');
+  console.log(`[cfw deploy ${label}] Restarting cfw-server.service and verifying active state...`);
   const restart = spawnCommand(
     'ssh',
     [host, 'sudo systemctl restart cfw-server.service && systemctl is-active cfw-server.service'],
@@ -1179,10 +1203,10 @@ function deploySg() {
     console.error(restart.stderr.trim());
   }
   if (restart.status !== 0 || state !== 'active') {
-    console.error(`[cfw deploy sg] Service verification failed (state='${state || 'unknown'}', exit=${restart.status}).`);
+    console.error(`[cfw deploy ${label}] Service verification failed (state='${state || 'unknown'}', exit=${restart.status}).`);
     return 1;
   }
-  console.log(`[cfw deploy sg] OK: cfw-server.service is ${state} on ${host}.`);
+  console.log(`[cfw deploy ${label}] OK: cfw-server.service is ${state} on ${host}.`);
   return 0;
 }
 
@@ -1191,8 +1215,8 @@ function cmdDeploy(args) {
   const positional = args.filter(a => !a.startsWith('--'));
   const target = positional[0];
 
-  if (!['cf', 'sg', 'all'].includes(target)) {
-    console.error('Usage: node scripts/cfw.mjs deploy <cf|sg|all> [--skip-check]');
+  if (!['cf', 'sg', 'linux', 'all'].includes(target)) {
+    console.error('Usage: node scripts/cfw.mjs deploy <cf|sg|linux|all> [--skip-check]');
     return 1;
   }
 
@@ -1214,12 +1238,65 @@ function cmdDeploy(args) {
     const code = deployCf();
     if (code !== 0) return code;
   }
-  if (target === 'sg' || target === 'all') {
-    const code = deploySg();
+  if (target === 'sg' || target === 'linux' || target === 'all') {
+    const code = deployRemote(target === 'all' ? 'sg' : target);
     if (code !== 0) return code;
   }
 
   console.log(`\n[cfw deploy ${target}] Completed in ${formatMs(nowMs() - started)}`);
+  return 0;
+}
+
+// ── init-env：从模板生成带强随机密钥的 server/cfw.env（外部贡献者零摩擦入口） ──
+function cmdInitEnv(args) {
+  const force = args.includes('--force');
+  const src = path.join(ROOT, 'server', 'cfw.env.example');
+  const dst = path.join(ROOT, 'server', 'cfw.env');
+  if (!fs.existsSync(src)) {
+    console.error('[cfw init-env] Missing server/cfw.env.example');
+    return 1;
+  }
+  if (fs.existsSync(dst) && !force) {
+    console.error('[cfw init-env] server/cfw.env already exists; refusing to overwrite (use --force to replace).');
+    return 1;
+  }
+  const randHex = bytes => crypto.randomBytes(bytes).toString('hex');
+  // CLUSTER_INTERNAL_SECRET 是任务口径名称，服务端实际变量名为 CLUSTER_INTERNAL_TOKEN，两者一并兼容。
+  // 填充策略：优先写激活行；仅存在注释示例行时，取消该行的注释并填充（避免误改注释里的示例值）。
+  const secretKeys = [
+    { names: ['ADMIN_RESET_TOKEN'], value: randHex(24) },
+    { names: ['SESSION_SECRET'], value: randHex(32) },
+    { names: ['FEDERATION_SECRET'], value: randHex(32) },
+    { names: ['CLUSTER_INTERNAL_SECRET', 'CLUSTER_INTERNAL_TOKEN'], value: randHex(32) },
+    { names: ['TURN_SECRET'], value: randHex(32) }
+  ];
+  const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let text = fs.readFileSync(src, 'utf8');
+  const filled = [];
+  for (const item of secretKeys) {
+    let done = false;
+    for (const name of item.names) {
+      const activeRe = new RegExp(`^([ \t]*${escapeRe(name)}[ \t]*=[ \t]*)[^\n]*$`, 'm');
+      if (activeRe.test(text)) {
+        text = text.replace(activeRe, (_m, prefix) => `${prefix}${item.value}`);
+        filled.push(name);
+        done = true;
+        break;
+      }
+    }
+    if (done) continue;
+    for (const name of item.names) {
+      const commentRe = new RegExp(`^([ \t]*)#[ \t]*${escapeRe(name)}[ \t]*=[^\n]*$`, 'm');
+      if (commentRe.test(text)) {
+        text = text.replace(commentRe, (_m, indent) => `${indent}${name}=${item.value}`);
+        filled.push(name);
+        break;
+      }
+    }
+  }
+  fs.writeFileSync(dst, text, { mode: 0o600 });
+  console.log(`[cfw init-env] Wrote server/cfw.env (mode 600); generated: ${filled.join(', ') || '(none)'}`);
+  console.log('[cfw init-env] Next: edit CFW_NODE_ID / CFW_PUBLIC_URL / TURN_URLS, then `node server/node-server.mjs`.');
   return 0;
 }
 
@@ -1489,6 +1566,7 @@ async function main() {
     case 'check': return cmdCheck(rest);
     case 'new': return cmdNew(rest);
     case 'build': return cmdBuild(rest);
+    case 'init-env': return cmdInitEnv(rest);
     case 'deploy': return cmdDeploy(rest);
     case 'version': return cmdVersion(rest);
     case 'release': return await cmdRelease(rest);

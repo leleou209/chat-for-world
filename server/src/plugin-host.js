@@ -6,7 +6,7 @@
 // 2. 三层模块体系：
 //    - Level 0 (核心引擎, locked: true)     ：core-im（禁止停用/卸载，切关恒返 403 core_mod_locked）
 //    - Level 1 (系统内核件, protected: true)：cluster-topology / server-cluster / trust-wall（软停用需干跑影响确认且保留快照）
-//    - Level 2 (业务扩展件, ModContract v1) ：5 大官方内置件 + Linux 本地 mods/ 热载件 + 跨底座零重部署 Remote Interface Mods
+//    - Level 2 (业务扩展件, ModContract v1) ：9 大官方内置件（含 web-app）+ Linux 本地 mods/ 热载件 + 跨底座零重部署 Remote Interface Mods
 // 3. 信任模型与故障熔断（如实说明，不夸大隔离强度）：
 //    - Remote Interface Mod 走 HMAC 签名的 HTTP 代理，不接触宿主进程；
 //    - Linux 本地 mods/ 是**管理员显式启用并可信审计的宿主内代码**：运行在宿主进程内，拥有宿主全部权限

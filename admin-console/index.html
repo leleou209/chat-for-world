@@ -587,7 +587,7 @@
 
 <header class="top">
   <div class="top-left">
-    <span class="brand">🐳 chat for world · 统一中心管理台</span>
+    <span class="brand">🐳 chat for world <span id="brandSub">· 统一中心管理台</span></span>
     <span class="pill indigo mono" id="hdrVersionBadge" style="display:none">v— · Protocol v—</span>
     <span class="pill muted" id="connBadge">检测节点中...</span>
   </div>
@@ -596,9 +596,10 @@
     <input id="adminToken" class="mono-in" type="password" autocomplete="off" style="width:190px" placeholder="输入中心 Admin Token">
     <label class="remember-chk" title="仅保存在当前标签页 sessionStorage，关闭标签页自动清除">
       <input type="checkbox" id="rememberToken">
-      <span>本次会话记住令牌</span>
+      <span id="rememberTokenLabel">本次会话记住令牌</span>
     </label>
     <button class="primary" id="btnConnect">连接 / 刷新</button>
+    <button class="sm" id="btnLangToggle" type="button" aria-label="Switch to English" aria-pressed="false">EN</button>
   </div>
 </header>
 
@@ -620,26 +621,26 @@
   <!-- 未鉴权极简引导门：鉴权成功后由 refreshAll() 自动隐藏 -->
   <div class="connect-gate" id="connectGate">
     <div class="connect-gate-card">
-      <h2>🔐 连接你的中心服务器</h2>
-      <p class="connect-gate-sub">输入中心节点地址与 Admin Token 即可进入统一管理台。连接前只会读取公开的 <code>/health</code> 节点信息，不会加载用户数据。</p>
+      <h2 id="gateTitle">🔐 连接你的中心服务器</h2>
+      <p class="connect-gate-sub" id="gateSub">输入中心节点地址与 Admin Token 即可进入统一管理台。连接前只会读取公开的 <code>/health</code> 节点信息，不会加载用户数据。</p>
       <div class="gate-node-box">
-        <div><small>识别到的节点</small><b class="mono" id="gateNodeName">检测中…</b></div>
-        <div><small>运行时 / 核数</small><span id="gateNodeMeta">正在读取 /health…</span></div>
+        <div><small id="gateNodeLabel">识别到的节点</small><b class="mono" id="gateNodeName">检测中…</b></div>
+        <div><small id="gateMetaLabel">运行时 / 核数</small><span id="gateNodeMeta">正在读取 /health…</span></div>
       </div>
       <div class="gate-field">
-        <label for="gateApiUrl">中心服务器地址</label>
+        <label for="gateApiUrl" id="gateApiLabel">中心服务器地址</label>
         <input id="gateApiUrl" class="mono-in" placeholder="https://chat.example.com" autocomplete="off">
       </div>
       <div class="gate-field">
-        <label for="gateAdminToken">Admin Token</label>
+        <label for="gateAdminToken" id="gateTokenLabel">Admin Token</label>
         <input id="gateAdminToken" class="mono-in" type="password" autocomplete="off" placeholder="粘贴中心 Admin Token">
       </div>
       <label class="remember-chk" title="仅保存在当前标签页 sessionStorage，关闭标签页自动清除">
         <input type="checkbox" id="gateRememberToken">
-        <span>本次会话记住令牌</span>
+        <span id="gateRememberLabel">本次会话记住令牌</span>
       </label>
       <button class="primary" id="gateConnectBtn" type="button" style="padding:10px 16px;font-size:14px">连接中心管理台</button>
-      <div class="gate-token-help">
+      <div class="gate-token-help" id="gateTokenHelp">
         <strong>令牌从哪里来？</strong><br>
         Admin Token 即服务端环境变量 <code>ADMIN_RESET_TOKEN</code>：Linux / Docker 部署位于 <code>.env</code>（可用 <code>openssl rand -hex 24</code> 生成）；Cloudflare Workers 通过 <code>wrangler secret put ADMIN_RESET_TOKEN</code> 配置。
       </div>
@@ -654,19 +655,19 @@
 
   <nav class="tabs-bar" id="tabsBar" role="tablist">
     <button class="tab-btn active" data-tab="shards" role="tab" aria-selected="true" title="总览与分片：分片池、脱敏成员、审计日志与版本镜像">
-      🧩 总览与分片 <span class="tab-count" id="tcShards">0</span>
+      🧩 <span class="tab-label" id="tabLabelShards">总览与分片</span> <span class="tab-count" id="tcShards">0</span>
     </button>
     <button class="tab-btn" data-tab="topology" role="tab" aria-selected="false" title="多核服务器 · 逻辑树拓扑与骨干共用高速路">
-      🗺️ 多核拓扑 <span class="tab-count" id="tcTopo">1核</span>
+      🗺️ <span class="tab-label" id="tabLabelTopology">多核拓扑</span> <span class="tab-count" id="tcTopo">1核</span>
     </button>
     <button class="tab-btn" data-tab="mods" role="tab" aria-selected="false" title="Mods 热装卸台：Level 0/1/2 分层管理">
-      ⚙️ Mods 热装卸 <span class="tab-count" id="tcMods">—</span>
+      ⚙️ <span class="tab-label" id="tabLabelMods">Mods 热装卸</span> <span class="tab-count" id="tcMods">—</span>
     </button>
     <button class="tab-btn" data-tab="cluster" role="tab" aria-selected="false" title="服务器集群 · 1v1 友邻与多大核上联">
-      🌐 服务器集群 <span class="tab-count" id="tcCluster">孤岛</span>
+      🌐 <span class="tab-label" id="tabLabelFederation">服务器集群</span> <span class="tab-count" id="tcCluster">孤岛</span>
     </button>
     <button class="tab-btn" data-tab="governance" role="tab" aria-selected="false" title="自治治理 · 扩容 / 清理 / 邮箱准入">
-      🧭 自治治理 <span class="tab-count" id="tcGov">—</span>
+      🧭 <span class="tab-label" id="tabLabelGovernance">自治治理</span> <span class="tab-count" id="tcGov">—</span>
     </button>
   </nav>
 
@@ -675,11 +676,11 @@
        ═══════════════════════════════════════════════════════ -->
   <section class="tab-pane active" id="pane-shards">
     <section class="stats">
-      <div class="stat"><small>分片小服务器总数</small><b id="stTotal">—</b></div>
-      <div class="stat"><small>活跃小台 / 满载 / 封存</small><b id="stSplit">—</b></div>
-      <div class="stat"><small>总用户数</small><b id="stUsers">—</b></div>
-      <div class="stat"><small>每日配额与告警水位</small><b id="stQuota">—</b></div>
-      <div class="stat"><small>写入状态</small><b id="stLock">—</b></div>
+      <div class="stat"><small id="statTotalShardsLabel">分片小服务器总数</small><b id="stTotal">—</b></div>
+      <div class="stat"><small id="statShardSplitLabel">活跃小台 / 满载 / 封存</small><b id="stSplit">—</b></div>
+      <div class="stat"><small id="statTotalUsersLabel">总用户数</small><b id="stUsers">—</b></div>
+      <div class="stat"><small id="statQuotaLabel">每日配额与告警水位</small><b id="stQuota">—</b></div>
+      <div class="stat"><small id="statWriteLabel">写入状态</small><b id="stLock">—</b></div>
     </section>
 
     <section class="panel">
@@ -694,6 +695,7 @@
           <input id="quotaInput" type="number" min="0" style="width:94px" placeholder="日配额">
           <button id="btnApplyQuota">设日配额</button>
           <button class="primary" id="seedBtn" style="display:none" title="仅本地实验服 (dev) 可用">⚡ 本地模拟注册 +10 人</button>
+          <button id="btnCopyDiag" type="button" title="复制不含任何令牌、用户、IP 或路由号的脱敏诊断摘要">📋 复制脱敏诊断</button>
         </div>
       </div>
       <div class="shard-grid" id="shardGrid">
@@ -1586,6 +1588,24 @@
   </div>
 </div>
 
+<!-- ── Modal 5: Sanitized Diagnostics Fallback ───────────── -->
+<div class="modal-backdrop" id="diagModal" role="dialog" aria-modal="true" aria-labelledby="diagModalTitle">
+  <div class="modal-card" style="max-width:620px">
+    <div class="modal-head">
+      <h3 id="diagModalTitle">📋 脱敏诊断摘要</h3>
+      <span class="pill sky">No secrets</span>
+    </div>
+    <div class="modal-body">
+      <div class="muted" id="diagHint" style="font-size:12.5px">自动复制失败，请手动全选复制以下内容。该摘要不包含 Admin Token、密钥、用户列表、IP 或隐私路由号。</div>
+      <textarea id="diagText" class="mono-in" rows="12" style="width:100%;resize:vertical" spellcheck="false"></textarea>
+    </div>
+    <div class="modal-foot">
+      <button id="btnCloseDiag">关闭</button>
+      <button class="primary" id="btnCopyDiagText">复制到剪贴板</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -1600,6 +1620,8 @@
   let LAST_VERSION = null;
   let LAST_GH_RELEASE = null;
   let LAST_CLUSTER = null;
+  let LAST_QUOTA = null;
+  let LAST_AUDIT = null;
   let LAST_TOPO = null;
   let LAST_MODS = null;
   let LAST_FED_PEERS = null;
@@ -1615,6 +1637,302 @@
   let PENDING_REAP_PAYLOAD = null;
   let AS_RATIO_IS_FRACTION = { scaleUpThreshold: true, scaleUpRatio: true, maxMemoryRatio: true };
   let _confirmResolver = null;
+
+  /* ── Console i18n (UI preference only, never secrets) ── */
+  const CONSOLE_LANG_KEY = 'cfw_console_lang';
+  let CONSOLE_LANG = 'zh';
+  const CONSOLE_I18N = {
+    zh: {
+      docTitle: 'chat for world · 统一中心管理台',
+      brandSub: '· 统一中心管理台',
+      apiPlaceholder: '中心服务器地址',
+      tokenPlaceholder: '输入中心 Admin Token',
+      remember: '本次会话记住令牌',
+      connect: '连接 / 刷新',
+      langAriaEn: 'Switch to English',
+      langAriaZh: '切换到中文',
+      detecting: '检测节点中...',
+      nodeOnlineNoToken: '节点在线 · 待输入令牌',
+      connected: '已连接',
+      unreachable: '服务不可达',
+      connectFailed: '连接失败',
+      tokenInvalid401: '令牌无效 (401)',
+      forbidden403: '无权限 (403)',
+      nodeUnreachable: '不可达',
+      connectException: '连接异常',
+      cores: '{n} 核',
+      coresEffective: '有效 {eff} 核 (本机 {decl} 核)',
+      clusterPrefix: '集群: {s}',
+      builtinDefault: '默认内置',
+      unlimited: '不限',
+      gateTitle: '🔐 连接你的中心服务器',
+      gateSub: '输入中心节点地址与 Admin Token 即可进入统一管理台。连接前只会读取公开的 /health 节点信息，不会加载用户数据。',
+      gateNodeLabel: '识别到的节点',
+      gateMetaLabel: '运行时 / 核数',
+      gateApiLabel: '中心服务器地址',
+      gateTokenLabel: 'Admin Token',
+      gateRemember: '本次会话记住令牌',
+      gateConnect: '连接中心管理台',
+      gateDetecting: '检测中…',
+      gateReading: '正在读取 /health…',
+      gateUnreachable: '节点不可达',
+      gateCheckNetwork: '请检查服务器地址与网络',
+      gateTokenHelp: '<strong>令牌从哪里来？</strong><br>Admin Token 即服务端环境变量 <code>ADMIN_RESET_TOKEN</code>：Linux / Docker 部署位于 <code>.env</code>（可用 <code>openssl rand -hex 24</code> 生成）；Cloudflare Workers 通过 <code>wrangler secret put ADMIN_RESET_TOKEN</code> 配置。',
+      tabShards: '总览与分片',
+      tabShardsTitle: '总览与分片：分片池、脱敏成员、审计日志与版本镜像',
+      tabTopology: '多核拓扑',
+      tabTopologyTitle: '多核服务器 · 逻辑树拓扑与骨干共用高速路',
+      tabMods: 'Mods 热装卸',
+      tabModsTitle: 'Mods 热装卸台：Level 0/1/2 分层管理',
+      tabFederation: '服务器集群',
+      tabFederationTitle: '服务器集群 · 1v1 友邻与多大核上联',
+      tabGovernance: '自治治理',
+      tabGovernanceTitle: '自治治理 · 扩容 / 清理 / 邮箱准入',
+      statTotalShards: '分片小服务器总数',
+      statShardSplit: '活跃小台 / 满载 / 封存',
+      statTotalUsers: '总用户数',
+      statQuota: '每日配额与告警水位',
+      statWrite: '写入状态',
+      joinShard: '＋ 扩容新小台',
+      lockEmergency: '🔒 紧急锁库',
+      unlock: '🔓 解除锁库',
+      applyQuota: '设日配额',
+      copyDiag: '📋 复制脱敏诊断',
+      locked: '已锁库',
+      open: '正常开放',
+      confirmTitle: '确认操作',
+      confirmBody: '该操作会立即生效，请确认。',
+      confirm: '确认',
+      cancel: '取消',
+      highRisk: '高风险操作',
+      pleaseConfirm: '请确认',
+      errNoToken: '请先输入中心 Admin Token 再连接。',
+      err401: 'Admin Token 无效或已过期，请核对服务端环境变量 ADMIN_RESET_TOKEN。',
+      err403: '该令牌没有管理权限（403），请确认连接的是中心节点且使用的是中心管理令牌。',
+      err404: '服务器未提供管理接口（404），请确认连接的是中心节点而不是子核或普通 Worker。',
+      err5xx: '服务器暂时不可用（5xx），请稍后重试或查看服务端日志。',
+      errNetwork: '无法连接服务器，请检查地址、网络或跨域配置后重试。',
+      diagTitle: '脱敏诊断摘要',
+      diagVersion: '服务端版本',
+      diagProtocol: '协议版本',
+      diagRuntime: '运行时',
+      diagCores: '核数',
+      diagCluster: '集群模式',
+      diagShards: '分片数',
+      diagUsers: '总用户数',
+      diagWrite: '写入状态',
+      diagMods: '已启用 Mod',
+      diagHalf: '降半档提示',
+      diagBrowser: '浏览器环境',
+      diagTime: '生成时间',
+      diagCopied: '✅ 脱敏诊断已复制 / Sanitized diagnostics copied',
+      diagManual: '⚠️ 自动复制失败，请手动全选复制 / Copy manually',
+      diagModalTitle: '📋 脱敏诊断摘要',
+      diagHint: '自动复制失败，请手动全选复制以下内容。该摘要不包含 Admin Token、密钥、用户列表、IP 或隐私路由号。',
+      diagClose: '关闭',
+      diagCopy: '复制到剪贴板',
+      noHalfTier: '无',
+      halfActive: '已触发',
+      yes: '是',
+      no: '否',
+      vmCurrent: '当前 {v}',
+      vmMirrorCached: '镜像已缓存 {v}',
+      vmMirrorUpdate: '镜像已缓存 {v}（可更新到 {server}）',
+      vmMirrorNone: '镜像未缓存',
+      vmGhNew: 'GitHub 有新版本 {tag}',
+      vmGhLatest: 'GitHub 已是最新'
+    },
+    en: {
+      docTitle: 'chat for world · Admin Console',
+      brandSub: '· Admin Console',
+      apiPlaceholder: 'Server URL',
+      tokenPlaceholder: 'Enter Admin Token',
+      remember: 'Remember token for this session',
+      connect: 'Connect / Refresh',
+      langAriaEn: 'Switch to English',
+      langAriaZh: 'Switch to Chinese',
+      detecting: 'Detecting node...',
+      nodeOnlineNoToken: 'Node online · Token required',
+      connected: 'Connected',
+      unreachable: 'Server unreachable',
+      connectFailed: 'Connection failed',
+      tokenInvalid401: 'Invalid token (401)',
+      forbidden403: 'Forbidden (403)',
+      nodeUnreachable: 'Unreachable',
+      connectException: 'Connection error',
+      cores: '{n} core(s)',
+      coresEffective: 'Effective {eff} cores (local {decl})',
+      clusterPrefix: 'Cluster: {s}',
+      builtinDefault: 'Built-in defaults',
+      unlimited: 'Unlimited',
+      gateTitle: '🔐 Connect to your server',
+      gateSub: 'Enter the center node URL and Admin Token to open the console. Before connecting, only public /health node info is read; no user data is loaded.',
+      gateNodeLabel: 'Detected node',
+      gateMetaLabel: 'Runtime / cores',
+      gateApiLabel: 'Server URL',
+      gateTokenLabel: 'Admin Token',
+      gateRemember: 'Remember token for this session',
+      gateConnect: 'Connect to console',
+      gateDetecting: 'Detecting…',
+      gateReading: 'Reading /health…',
+      gateUnreachable: 'Node unreachable',
+      gateCheckNetwork: 'Check the server address and network',
+      gateTokenHelp: '<strong>Where do I find Admin Token?</strong><br>Admin Token is the server environment variable <code>ADMIN_RESET_TOKEN</code>: Linux / Docker deployments store it in <code>.env</code> (generate with <code>openssl rand -hex 24</code>); Cloudflare Workers configure it via <code>wrangler secret put ADMIN_RESET_TOKEN</code>.',
+      tabShards: 'Overview & Shards',
+      tabShardsTitle: 'Overview & Shards: shard pool, redacted members, audit log and version mirror',
+      tabTopology: 'Topology',
+      tabTopologyTitle: 'Multi-core topology and shared backbone highway',
+      tabMods: 'Mods Workbench',
+      tabModsTitle: 'Mods Workbench: Level 0/1/2 management',
+      tabFederation: 'Federation',
+      tabFederationTitle: 'Server federation · 1v1 peers and multi-upstream',
+      tabGovernance: 'Governance',
+      tabGovernanceTitle: 'Governance · autoscaling / cleanup / email gate',
+      statTotalShards: 'Total shards',
+      statShardSplit: 'Active / Full / Sealed',
+      statTotalUsers: 'Total users',
+      statQuota: 'Daily quota & alert level',
+      statWrite: 'Write status',
+      joinShard: '+ Add shard',
+      lockEmergency: '🔒 Emergency lock',
+      unlock: '🔓 Unlock',
+      applyQuota: 'Set daily quota',
+      copyDiag: '📋 Copy diagnostics',
+      locked: 'Locked',
+      open: 'Open',
+      confirmTitle: 'Confirm action',
+      confirmBody: 'This action takes effect immediately.',
+      confirm: 'Confirm',
+      cancel: 'Cancel',
+      highRisk: 'High-risk action',
+      pleaseConfirm: 'Please confirm',
+      errNoToken: 'Enter the Admin Token before connecting.',
+      err401: 'Admin Token is invalid or expired. Check the server environment variable ADMIN_RESET_TOKEN.',
+      err403: 'This token has no admin permission (403). Make sure you connected to the center node with its admin token.',
+      err404: 'This server does not expose admin APIs (404). Make sure you connected to the center node, not a leaf or plain Worker.',
+      err5xx: 'The server is temporarily unavailable (5xx). Retry later or check server logs.',
+      errNetwork: 'Cannot reach the server. Check the address, network, or CORS configuration.',
+      diagTitle: 'Sanitized Diagnostics',
+      diagVersion: 'Server version',
+      diagProtocol: 'Protocol version',
+      diagRuntime: 'Runtime',
+      diagCores: 'Cores',
+      diagCluster: 'Cluster mode',
+      diagShards: 'Shards',
+      diagUsers: 'Total users',
+      diagWrite: 'Write status',
+      diagMods: 'Enabled Mods',
+      diagHalf: 'Half-tier notice',
+      diagBrowser: 'Browser environment',
+      diagTime: 'Generated at',
+      diagCopied: '✅ 脱敏诊断已复制 / Sanitized diagnostics copied',
+      diagManual: '⚠️ 自动复制失败，请手动全选复制 / Copy manually',
+      diagModalTitle: '📋 Sanitized Diagnostics',
+      diagHint: 'Automatic copy failed. Select and copy the content below manually. It contains no Admin Token, keys, user list, IP or private route code.',
+      diagClose: 'Close',
+      diagCopy: 'Copy to clipboard',
+      noHalfTier: 'None',
+      halfActive: 'Active',
+      yes: 'Yes',
+      no: 'No',
+      vmCurrent: 'Current {v}',
+      vmMirrorCached: 'Mirror cached {v}',
+      vmMirrorUpdate: 'Mirror cached {v} (update to {server})',
+      vmMirrorNone: 'Mirror not cached',
+      vmGhNew: 'GitHub has newer {tag}',
+      vmGhLatest: 'GitHub is up to date'
+    }
+  };
+
+  function L(key, params) {
+    const pack = CONSOLE_I18N[CONSOLE_LANG] || CONSOLE_I18N.zh;
+    let text = pack[key] ?? CONSOLE_I18N.zh[key] ?? key;
+    if (params) {
+      for (const k of Object.keys(params)) text = text.split('{' + k + '}').join(String(params[k]));
+    }
+    return text;
+  }
+
+  function detectConsoleLang() {
+    try {
+      const saved = sessionStorage.getItem(CONSOLE_LANG_KEY);
+      if (saved === 'en' || saved === 'zh') return saved;
+    } catch { /* storage restricted */ }
+    return /^en/i.test(String(navigator.language || '')) ? 'en' : 'zh';
+  }
+
+  function applyConsoleLang(lang, { persist = true, refresh = false } = {}) {
+    CONSOLE_LANG = lang === 'en' ? 'en' : 'zh';
+    document.documentElement.lang = CONSOLE_LANG === 'en' ? 'en' : 'zh-CN';
+    document.title = L('docTitle');
+    if (persist) {
+      try { sessionStorage.setItem(CONSOLE_LANG_KEY, CONSOLE_LANG); } catch { /* ignore */ }
+    }
+    const setText = (id, key) => { const el = $(id); if (el) el.textContent = L(key); };
+    const setPlaceholder = (id, key) => { const el = $(id); if (el) el.placeholder = L(key); };
+    setText('brandSub', 'brandSub');
+    setPlaceholder('apiUrl', 'apiPlaceholder');
+    setPlaceholder('adminToken', 'tokenPlaceholder');
+    setText('rememberTokenLabel', 'remember');
+    setText('btnConnect', 'connect');
+    setText('gateTitle', 'gateTitle');
+    setText('gateSub', 'gateSub');
+    setText('gateNodeLabel', 'gateNodeLabel');
+    setText('gateMetaLabel', 'gateMetaLabel');
+    setText('gateApiLabel', 'gateApiLabel');
+    setText('gateTokenLabel', 'gateTokenLabel');
+    setText('gateRememberLabel', 'gateRemember');
+    setText('gateConnectBtn', 'gateConnect');
+    setPlaceholder('gateAdminToken', 'tokenPlaceholder');
+    const gateHelp = $('gateTokenHelp');
+    if (gateHelp) gateHelp.innerHTML = L('gateTokenHelp');
+    const langBtn = $('btnLangToggle');
+    if (langBtn) {
+      langBtn.textContent = CONSOLE_LANG === 'zh' ? 'EN' : '中文';
+      langBtn.setAttribute('aria-label', CONSOLE_LANG === 'zh' ? L('langAriaEn') : L('langAriaZh'));
+      langBtn.setAttribute('aria-pressed', CONSOLE_LANG === 'en' ? 'true' : 'false');
+    }
+    const tabs = [
+      ['tabLabelShards', 'tabShards', 'tabShardsTitle'],
+      ['tabLabelTopology', 'tabTopology', 'tabTopologyTitle'],
+      ['tabLabelMods', 'tabMods', 'tabModsTitle'],
+      ['tabLabelFederation', 'tabFederation', 'tabFederationTitle'],
+      ['tabLabelGovernance', 'tabGovernance', 'tabGovernanceTitle']
+    ];
+    for (const [id, labelKey, titleKey] of tabs) {
+      const el = $(id);
+      if (el) el.textContent = L(labelKey);
+      const btn = el && el.closest ? el.closest('.tab-btn') : null;
+      if (btn) btn.title = L(titleKey);
+    }
+    setText('statTotalShardsLabel', 'statTotalShards');
+    setText('statShardSplitLabel', 'statShardSplit');
+    setText('statTotalUsersLabel', 'statTotalUsers');
+    setText('statQuotaLabel', 'statQuota');
+    setText('statWriteLabel', 'statWrite');
+    setText('btnJoinShard', 'joinShard');
+    setText('btnApplyQuota', 'applyQuota');
+    setText('btnCopyDiag', 'copyDiag');
+    setText('btnConfirmActionCancel', 'cancel');
+    if (!$('confirmActionModal') || !$('confirmActionModal').classList.contains('open')) setText('btnConfirmActionOk', 'confirm');
+    setText('diagModalTitle', 'diagModalTitle');
+    setText('diagHint', 'diagHint');
+    setText('btnCloseDiag', 'diagClose');
+    setText('btnCopyDiagText', 'diagCopy');
+    if (LAST_CLUSTER) {
+      const lockBtn = $('lockBtn');
+      if (lockBtn) lockBtn.textContent = LAST_CLUSTER.locked ? L('unlock') : L('lockEmergency');
+    } else {
+      setText('lockBtn', 'lockEmergency');
+    }
+    if (!document.body.classList.contains('authed')) {
+      setText('connBadge', 'detecting');
+    }
+    if (refresh) {
+      if (document.body.classList.contains('authed')) refreshAll();
+      else loadHealth();
+    }
+  }
 
   /* ── XSS-Safe HTML Escape ───────────────────────────── */
   function esc(v) {
@@ -1637,33 +1955,59 @@
   }
 
   /* ── Human-friendly status labels ───────────────────── */
-  const SHARD_STATUS_LABELS = { active: '运行中', full: '已满载', sealed: '已封存', sealed_offline: '已封存' };
+  const SHARD_STATUS_LABELS = {
+    zh: { active: '运行中', full: '已满载', sealed: '已封存', sealed_offline: '已封存' },
+    en: { active: 'Active', full: 'Full', sealed: 'Sealed', sealed_offline: 'Sealed' }
+  };
   const ALERT_LEVEL_LABELS = {
-    active: '正常', ok: '正常', normal: '正常', warn: '预警中', warn_50: '50% 预警', high_75: '75% 高水位',
-    critical_90: '90% 临界', full: '已满额', exhausted: '已耗尽'
+    zh: {
+      active: '正常', ok: '正常', normal: '正常', warn: '预警中', warn_50: '50% 预警', high_75: '75% 高水位',
+      critical_90: '90% 临界', full: '已满额', exhausted: '已耗尽'
+    },
+    en: {
+      active: 'Normal', ok: 'Normal', normal: 'Normal', warn: 'Warning', warn_50: '50% warning', high_75: '75% high',
+      critical_90: '90% critical', full: 'Full', exhausted: 'Exhausted'
+    }
   };
   const AUDIT_ACTION_LABELS = {
-    'cluster.join': '扩容分片', 'cluster.seal': '封存分片', 'cluster.lock': '切换锁库',
-    'admin.lock': '切换锁库', 'quota.set': '设置日配额', 'topology.node.save': '保存核节点',
-    'topology.node.remove': '移除核节点', 'topology.edge.save': '保存骨干边',
-    'topology.edge.remove': '删除骨干边', 'mods.toggle': '切换 Mod', 'mods.reload': '刷新 Mods',
-    'topology.probe': '探活并同步路由'
+    zh: {
+      'cluster.join': '扩容分片', 'cluster.seal': '封存分片', 'cluster.lock': '切换锁库',
+      'admin.lock': '切换锁库', 'quota.set': '设置日配额', 'topology.node.save': '保存核节点',
+      'topology.node.remove': '移除核节点', 'topology.edge.save': '保存骨干边',
+      'topology.edge.remove': '删除骨干边', 'mods.toggle': '切换 Mod', 'mods.reload': '刷新 Mods',
+      'topology.probe': '探活并同步路由'
+    },
+    en: {
+      'cluster.join': 'Add shard', 'cluster.seal': 'Seal shard', 'cluster.lock': 'Toggle lock',
+      'admin.lock': 'Toggle lock', 'quota.set': 'Set daily quota', 'topology.node.save': 'Save node',
+      'topology.node.remove': 'Remove node', 'topology.edge.save': 'Save backbone edge',
+      'topology.edge.remove': 'Remove backbone edge', 'mods.toggle': 'Toggle Mod', 'mods.reload': 'Reload Mods',
+      'topology.probe': 'Probe & sync routes'
+    }
   };
   function humanShardStatus(v) {
     const k = String(v || '').toLowerCase();
-    return SHARD_STATUS_LABELS[k] || (k || '—');
+    return (SHARD_STATUS_LABELS[CONSOLE_LANG] || SHARD_STATUS_LABELS.zh)[k] || (k || '—');
   }
   function humanAlertLevel(v) {
     const k = String(v || '').toLowerCase();
-    return ALERT_LEVEL_LABELS[k] || (k || '—');
+    return (ALERT_LEVEL_LABELS[CONSOLE_LANG] || ALERT_LEVEL_LABELS.zh)[k] || (k || '—');
   }
   function humanAuditAction(v) {
     const k = String(v || '');
-    return AUDIT_ACTION_LABELS[k] || k || '—';
+    return (AUDIT_ACTION_LABELS[CONSOLE_LANG] || AUDIT_ACTION_LABELS.zh)[k] || k || '—';
   }
   function humanAuditStatus(v) {
     const n = Number(v);
     if (!Number.isFinite(n)) return String(v || '—');
+    if (CONSOLE_LANG === 'en') {
+      if (n >= 200 && n < 300) return `${n} OK`;
+      if (n === 401) return `${n} Unauthorized`;
+      if (n === 403) return `${n} Forbidden`;
+      if (n >= 400 && n < 500) return `${n} Request failed`;
+      if (n >= 500) return `${n} Server error`;
+      return String(n);
+    }
     if (n >= 200 && n < 300) return `${n} 成功`;
     if (n === 401) return `${n} 令牌无效`;
     if (n === 403) return `${n} 无权限`;
@@ -1673,18 +2017,19 @@
   }
 
   /* ── Generic danger-action confirm dialog ───────────── */
-  function confirmAction({ title = '确认操作', body = '', confirmText = '确认', danger = true } = {}) {
+  function confirmAction({ title, body, confirmText, danger = true } = {}) {
     return new Promise(resolve => {
       if (_confirmResolver) { _confirmResolver(false); _confirmResolver = null; }
       _confirmResolver = resolve;
-      $('confirmActionTitle').textContent = title;
-      $('confirmActionBody').textContent = body || '该操作会立即生效，请确认。';
+      $('confirmActionTitle').textContent = title || L('confirmTitle');
+      $('confirmActionBody').textContent = body || L('confirmBody');
       const ok = $('btnConfirmActionOk');
-      ok.textContent = confirmText;
+      ok.textContent = confirmText || L('confirm');
       ok.className = danger ? 'danger' : 'primary';
       const badge = $('confirmActionBadge');
-      badge.textContent = danger ? '高风险操作' : '请确认';
+      badge.textContent = danger ? L('highRisk') : L('pleaseConfirm');
       badge.className = danger ? 'pill danger' : 'pill warn';
+      $('btnConfirmActionCancel').textContent = L('cancel');
       $('confirmActionModal').classList.add('open');
       setTimeout(() => { try { $('btnConfirmActionCancel').focus(); } catch { /* ignore */ } }, 0);
     });
@@ -1716,16 +2061,16 @@
     const el = $('gateError');
     if (!el) return;
     const status = Number(err && err.status);
-    let friendly = '无法连接服务器，请检查地址、网络或跨域配置后重试。';
-    if (err && err.code === 'NO_TOKEN') friendly = '请先输入中心 Admin Token 再连接。';
-    else if (status === 401) friendly = 'Admin Token 无效或已过期，请核对服务端环境变量 ADMIN_RESET_TOKEN。';
-    else if (status === 403) friendly = '该令牌没有管理权限（403），请确认连接的是中心节点且使用的是中心管理令牌。';
-    else if (status >= 500) friendly = '服务器暂时不可用（5xx），请稍后重试或查看服务端日志。';
-    else if (status === 404) friendly = '服务器未提供管理接口（404），请确认连接的是中心节点而不是子核或普通 Worker。';
+    let friendly = L('errNetwork');
+    if (err && err.code === 'NO_TOKEN') friendly = L('errNoToken');
+    else if (status === 401) friendly = L('err401');
+    else if (status === 403) friendly = L('err403');
+    else if (status >= 500) friendly = L('err5xx');
+    else if (status === 404) friendly = L('err404');
     const raw = String((err && err.message) || err || '').trim();
     el.style.display = '';
     el.innerHTML = '<div class="banner danger" style="margin:0"><span>⚠️ ' + esc(friendly) + '</span></div>'
-      + (raw ? '<details><summary>技术详情</summary><pre>' + esc(raw) + '</pre></details>' : '');
+      + (raw ? '<details><summary>' + (CONSOLE_LANG === 'en' ? 'Technical details' : '技术详情') + '</summary><pre>' + esc(raw) + '</pre></details>' : '');
   }
 
   function renderConnectGateSummary(info) {
@@ -1733,8 +2078,8 @@
     const metaEl = $('gateNodeMeta');
     if (!nameEl || !metaEl) return;
     if (!info) {
-      nameEl.textContent = '节点不可达';
-      metaEl.textContent = '请检查服务器地址与网络';
+      nameEl.textContent = L('gateUnreachable');
+      metaEl.textContent = L('gateCheckNetwork');
       return;
     }
     nameEl.textContent = info.nodeId || 'center';
@@ -1836,11 +2181,18 @@
     const p = String(platform || '').toLowerCase();
     if (p === 'linux-node' || p.includes('linux')) return '🐧 Linux Node';
     if (p === 'cloudflare-worker' || p.includes('cloudflare') || p.includes('cf')) return '☁️ Cloudflare Worker';
-    return p || '未知底座';
+    return p || (CONSOLE_LANG === 'en' ? 'Unknown runtime' : '未知底座');
   }
 
   function clusterModeMeta(mode) {
     const m = String(mode || '').toLowerCase();
+    if (CONSOLE_LANG === 'en') {
+      if (m === 'multi-upstream') return { text: '🌐 Multi-upstream redundant', short: 'Multi-upstream', cls: 'active', desc: 'Attached to multiple multi-core servers with redundant routing and Valley-Free protection' };
+      if (m === 'upstream-attached') return { text: '🛰️ Upstream attached', short: 'Upstream', cls: 'sky', desc: 'Attached to a multi-core upstream with Valley-Free protection' };
+      if (m === 'peer-mesh') return { text: '🤝 Peer mesh (1v1)', short: '1v1 mesh', cls: 'warn', desc: 'Only 1v1 peer links between independent servers, no upstream' };
+      if (m === 'disabled') return { text: '⏸️ Disabled (soft)', short: 'Disabled', cls: 'danger', desc: 'Level 1 server-cluster is soft-disabled; AdminDO snapshot preserved' };
+      return { text: '🏝️ Island (silent)', short: 'Island', cls: 'muted', desc: 'Default safe silent mode; no outbound peers' };
+    }
     if (m === 'multi-upstream') return { text: '🌐 多大核冗余上联 (multi-upstream)', short: '多大核上联', cls: 'active', desc: '同时上联多个多核大服，具备冗余路由与 Valley-Free 保护' };
     if (m === 'upstream-attached') return { text: '🛰️ 上联多核大服 (upstream-attached)', short: '已上联大核', cls: 'sky', desc: '已接入多核大服上联出口，受 Valley-Free 保护' };
     if (m === 'peer-mesh') return { text: '🤝 灰色地带 1v1 互联 (peer-mesh)', short: '1v1 互联', cls: 'warn', desc: '仅独立服务器间 1v1 友邻互联，无大核上联' };
@@ -1897,18 +2249,18 @@
       $('hdrPlatform').textContent = platformLabel(h.platform);
       const effCores = Number(h.effectiveCores || (h.topology && h.topology.effectiveCores) || h.cores || 1);
       const declCores = Number(h.cores || 1);
-      $('hdrCores').textContent = effCores > declCores ? `有效 ${effCores} 核 (本机 ${declCores} 核)` : `${effCores} 核`;
+      $('hdrCores').textContent = effCores > declCores ? L('coresEffective', { eff: effCores, decl: declCores }) : L('cores', { n: effCores });
       $('hdrCores').className = effCores >= 10 ? 'pill active' : 'pill muted';
-      $('tcTopo').textContent = `${effCores}核`;
+      $('tcTopo').textContent = L('cores', { n: effCores });
 
       const mode = inferClusterMode(LAST_FED_PEERS, h);
       const mm = clusterModeMeta(mode);
-      $('hdrClusterMode').textContent = `集群: ${mm.short}`;
+      $('hdrClusterMode').textContent = L('clusterPrefix', { s: mm.short });
       $('hdrClusterMode').className = `pill ${mm.cls}`;
       $('tcCluster').textContent = mm.short;
       renderConnectGateSummary({
         nodeId: h.nodeId || 'center',
-        meta: `${platformLabel(h.platform)} · ${effCores} 核 · ${mm.short}`
+        meta: `${platformLabel(h.platform)} · ${L('cores', { n: effCores })} · ${mm.short}`
       });
       const clusterHint = $('clusterSingleHint');
       if (clusterHint) clusterHint.style.display = mode === 'island' ? '' : 'none';
@@ -1927,7 +2279,7 @@
       if (ad.blob) adParts.push(`Blob:${ad.blob}`);
       if (ad.turn) adParts.push(`TURN:${ad.turn}`);
       if (ad.ai) adParts.push(`AI:${ad.ai}`);
-      $('hdrAdapters').textContent = adParts.length ? adParts.join(' · ') : '默认内置';
+      $('hdrAdapters').textContent = adParts.length ? adParts.join(' · ') : L('builtinDefault');
 
       // Gracefully show lab-only seed button only on dev/lab servers
       const isLab = String(h.env || '').toLowerCase() !== 'production'
@@ -1935,23 +2287,25 @@
       $('seedBtn').style.display = isLab ? '' : 'none';
 
       if (!token()) {
-        $('connBadge').textContent = '节点在线 · 待输入令牌';
+        $('connBadge').textContent = L('nodeOnlineNoToken');
         $('connBadge').className = 'pill warn';
         $('authNotice').style.display = '';
-        $('authNoticeText').textContent = `已识别中心节点「${h.nodeId || 'center'}」（${platformLabel(h.platform)} · ${effCores} 核）；请在顶部输入中心 Admin Token 并点击「连接 / 刷新」。`;
+        $('authNoticeText').textContent = CONSOLE_LANG === 'en'
+          ? `Detected center node "${h.nodeId || 'center'}" (${platformLabel(h.platform)} · ${L('cores', { n: effCores })}); enter the Admin Token and click "Connect / Refresh".`
+          : `已识别中心节点「${h.nodeId || 'center'}」（${platformLabel(h.platform)} · ${effCores} 核）；请在顶部输入中心 Admin Token 并点击「连接 / 刷新」。`;
       }
       renderVersionMirror(LAST_VERSION, h);
       loadVersion().catch(() => {});
       return h;
     } catch (err) {
-      $('hdrNodeId').textContent = '不可达';
-      $('hdrPlatform').textContent = '连接异常';
+      $('hdrNodeId').textContent = L('nodeUnreachable');
+      $('hdrPlatform').textContent = L('connectException');
       $('hdrPlatform').className = 'pill danger';
-      $('connBadge').textContent = '服务不可达';
+      $('connBadge').textContent = L('unreachable');
       $('connBadge').className = 'pill full';
       renderConnectGateSummary(null);
       $('authNotice').style.display = '';
-      $('authNoticeText').textContent = `无法读取 ${apiBase()}/health：${err.message}`;
+      $('authNoticeText').textContent = (CONSOLE_LANG === 'en' ? 'Cannot read ' : '无法读取 ') + apiBase() + '/health：' + err.message;
       return null;
     }
   }
@@ -2013,18 +2367,98 @@
     const summaryEl = $('vmSummaryLine');
     if (summaryEl) {
       const cachedVer = cached && cached.version ? `v${cached.version}` : '';
-      let mirrorText = '镜像未缓存';
+      let mirrorText = L('vmMirrorNone');
       if (cachedVer) {
         const cachedNum = parseExtVerNum(cachedVer);
         const serverNum = parseExtVerNum(serverVer);
         mirrorText = (serverNum >= 0 && cachedNum >= 0 && cachedNum < serverNum)
-          ? `镜像已缓存 ${cachedVer}（可更新到 v${serverVer}）`
-          : `镜像已缓存 ${cachedVer}`;
+          ? L('vmMirrorUpdate', { v: cachedVer, server: `v${serverVer}` })
+          : L('vmMirrorCached', { v: cachedVer });
       }
       const ghText = LAST_GH_RELEASE
-        ? (LAST_GH_RELEASE.hasUpdate ? ` · GitHub 有新版本 ${LAST_GH_RELEASE.tag}` : ' · GitHub 已是最新')
+        ? ' · ' + (LAST_GH_RELEASE.hasUpdate ? L('vmGhNew', { tag: LAST_GH_RELEASE.tag }) : L('vmGhLatest'))
         : '';
-      summaryEl.textContent = `当前 ${serverVer ? `v${serverVer}` : '版本 —'} · ${mirrorText}${ghText}`;
+      summaryEl.textContent = L('vmCurrent', { v: serverVer ? `v${serverVer}` : '—' }) + ' · ' + mirrorText + ghText;
+    }
+  }
+
+  /* ── Sanitized diagnostics (never includes tokens/users/IP/routes) ── */
+  function buildDiagMarkdown() {
+    const ver = (LAST_VERSION && LAST_VERSION.version) || (LAST_HEALTH && LAST_HEALTH.serverVersion) || '—';
+    const protocol = (LAST_VERSION && LAST_VERSION.protocol) || (LAST_HEALTH && LAST_HEALTH.protocolVersion) || '—';
+    const runtime = (LAST_HEALTH && LAST_HEALTH.platform) || (LAST_VERSION && LAST_VERSION.runtime) || '—';
+    const cores = LAST_HEALTH
+      ? Number(LAST_HEALTH.effectiveCores || (LAST_HEALTH.topology && LAST_HEALTH.topology.effectiveCores) || LAST_HEALTH.cores || 1)
+      : '—';
+    const mode = inferClusterMode(LAST_FED_PEERS, LAST_HEALTH);
+    const clusterShort = clusterModeMeta(mode).short;
+    const counts = (LAST_CLUSTER && LAST_CLUSTER.counts) || {};
+    const shards = counts.total ?? ((LAST_CLUSTER && Array.isArray(LAST_CLUSTER.servers)) ? LAST_CLUSTER.servers.length : '—');
+    const users = (LAST_CLUSTER && LAST_CLUSTER.totalUsers != null) ? LAST_CLUSTER.totalUsers : '—';
+    const writeState = LAST_CLUSTER ? (LAST_CLUSTER.locked ? L('locked') : L('open')) : '—';
+    const mods = (LAST_MODS && Array.isArray(LAST_MODS.list))
+      ? LAST_MODS.list.filter(m => m && m.enabled && m.id).map(m => m.id)
+      : [];
+    const half = LAST_HEALTH && LAST_HEALTH.halfTierNotice;
+    const halfPlugins = half && Array.isArray(half.plugins) ? half.plugins.filter(Boolean) : [];
+    const halfText = (half && (half.active || halfPlugins.length))
+      ? `${L('halfActive')}${halfPlugins.length ? ' (' + halfPlugins.join(', ') + ')' : ''}`
+      : L('noHalfTier');
+    const browser = String((typeof navigator !== 'undefined' && navigator.userAgent) || '—');
+    const browserLang = String((typeof navigator !== 'undefined' && navigator.language) || '—');
+    return [
+      '# ' + L('diagTitle'),
+      '',
+      '- ' + L('diagVersion') + ': ' + ver,
+      '- ' + L('diagProtocol') + ': ' + protocol,
+      '- ' + L('diagRuntime') + ': ' + runtime,
+      '- ' + L('diagCores') + ': ' + cores,
+      '- ' + L('diagCluster') + ': ' + clusterShort,
+      '- ' + L('diagShards') + ': ' + shards,
+      '- ' + L('diagUsers') + ': ' + users,
+      '- ' + L('diagWrite') + ': ' + writeState,
+      '- ' + L('diagMods') + ': ' + (mods.length ? mods.join(', ') : L('noHalfTier')),
+      '- ' + L('diagHalf') + ': ' + halfText,
+      '- ' + L('diagBrowser') + ': ' + browser + ' / ' + browserLang,
+      '- ' + L('diagTime') + ': ' + new Date().toISOString()
+    ].join('\n');
+  }
+
+  function openDiagModal(markdown) {
+    const ta = $('diagText');
+    if (!ta) return;
+    ta.value = String(markdown || '');
+    $('diagModal').classList.add('open');
+    setTimeout(() => { try { ta.focus(); ta.select(); } catch { /* ignore */ } }, 0);
+  }
+
+  function closeDiagModal() {
+    const modal = $('diagModal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  async function copyDiagnostics() {
+    if (!LAST_MODS) { try { await loadMods(); } catch { /* keep partial diagnostics */ } }
+    const markdown = buildDiagMarkdown();
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(markdown);
+      toast(L('diagCopied'), 'ok');
+    } catch {
+      openDiagModal(markdown);
+      toast(L('diagManual'), 'err');
+    }
+  }
+
+  async function copyDiagnosticsFromModal() {
+    const ta = $('diagText');
+    try {
+      await navigator.clipboard.writeText(String((ta && ta.value) || ''));
+      toast(L('diagCopied'), 'ok');
+      closeDiagModal();
+    } catch {
+      if (ta) { ta.focus(); ta.select(); }
+      toast(L('diagManual'), 'err');
     }
   }
 
@@ -2194,7 +2628,9 @@
       const noTokenErr = new Error('请先输入中心 Admin Token');
       noTokenErr.code = 'NO_TOKEN';
       showConnectGateError(noTokenErr);
-      toast('请先输入中心 Admin Token', 'err');
+      $('connBadge').textContent = L('nodeOnlineNoToken');
+      $('connBadge').className = 'pill warn';
+      toast(L('errNoToken'), 'err');
       const focusEl = document.body.classList.contains('authed') ? $('adminToken') : $('gateAdminToken');
       if (focusEl) focusEl.focus();
       return;
@@ -2206,7 +2642,9 @@
         adminFetch('/admin/audit?limit=25')
       ]);
       LAST_CLUSTER = cl;
-      $('connBadge').textContent = '已连接';
+      LAST_QUOTA = q;
+      LAST_AUDIT = au;
+      $('connBadge').textContent = L('connected');
       $('connBadge').className = 'pill active';
       $('authNotice').style.display = 'none';
       setAuthedUI(true);
@@ -2221,13 +2659,13 @@
       if (SELECTED_RANK) loadRankMembers(SELECTED_RANK).catch(() => {});
     } catch (err) {
       const status = Number(err && err.status);
-      $('connBadge').textContent = status === 401 ? '令牌无效 (401)' : status === 403 ? '无权限 (403)' : '连接失败';
+      $('connBadge').textContent = status === 401 ? L('tokenInvalid401') : status === 403 ? L('forbidden403') : L('connectFailed');
       $('connBadge').className = 'pill full';
       showConnectGateError(err);
       if (status === 401 || status === 403) setAuthedUI(false);
       $('authNotice').style.display = document.body.classList.contains('authed') ? '' : 'none';
-      $('authNoticeText').textContent = `管理鉴权失败：${err.message}`;
-      toast('刷新失败：' + err.message, 'err');
+      $('authNoticeText').textContent = (CONSOLE_LANG === 'en' ? 'Admin authentication failed: ' : '管理鉴权失败：') + err.message;
+      toast((CONSOLE_LANG === 'en' ? 'Refresh failed: ' : '刷新失败：') + err.message, 'err');
     }
   }
 
@@ -2241,14 +2679,14 @@
     $('stUsers').textContent = cl.totalUsers === null || cl.totalUsers === undefined ? '—' : String(cl.totalUsers);
 
     const qt = (q && q.quota) || cl.quota || {};
-    const qText = qt.daily === null || qt.daily === undefined ? '不限' : `${qt.used ?? 0}/${qt.daily}`;
+    const qText = qt.daily === null || qt.daily === undefined ? L('unlimited') : `${qt.used ?? 0}/${qt.daily}`;
     const rawLvl = String(qt.alertLevel || 'active');
     $('stQuota').innerHTML = `${esc(qText)} <span class="pill ${esc(rawLvl)}" title="alertLevel: ${esc(rawLvl)}">${esc(humanAlertLevel(rawLvl))}</span>`;
 
     $('stLock').innerHTML = cl.locked
-      ? '<span style="color:var(--danger)">已锁库</span>'
-      : '<span style="color:var(--ok-dark)">正常开放</span>';
-    $('lockBtn').textContent = cl.locked ? '🔓 解除锁库' : '🔒 紧急锁库';
+      ? '<span style="color:var(--danger)">' + esc(L('locked')) + '</span>'
+      : '<span style="color:var(--ok-dark)">' + esc(L('open')) + '</span>';
+    $('lockBtn').textContent = cl.locked ? L('unlock') : L('lockEmergency');
 
     renderShards(cl.servers || []);
     renderAudit((au && au.items) || []);
@@ -4570,6 +5008,17 @@
     }
     if ($('gateConnectBtn')) $('gateConnectBtn').addEventListener('click', connectFromGate);
 
+    // Language toggle & sanitized diagnostics
+    if ($('btnLangToggle')) $('btnLangToggle').addEventListener('click', () => {
+      applyConsoleLang(CONSOLE_LANG === 'zh' ? 'en' : 'zh', { persist: true, refresh: true });
+    });
+    if ($('btnCopyDiag')) $('btnCopyDiag').addEventListener('click', () => { copyDiagnostics(); });
+    if ($('btnCloseDiag')) $('btnCloseDiag').addEventListener('click', closeDiagModal);
+    if ($('btnCopyDiagText')) $('btnCopyDiagText').addEventListener('click', () => { copyDiagnosticsFromModal(); });
+    if ($('diagModal')) $('diagModal').addEventListener('click', e => {
+      if (e.target === $('diagModal')) closeDiagModal();
+    });
+
     // Generic confirm dialog
     if ($('btnConfirmActionCancel')) $('btnConfirmActionCancel').addEventListener('click', () => closeConfirmAction(false));
     if ($('btnConfirmActionOk')) $('btnConfirmActionOk').addEventListener('click', () => closeConfirmAction(true));
@@ -4741,6 +5190,7 @@
           closeConfirmAction(false);
           return;
         }
+        closeDiagModal();
         closeImpactModal();
         closeConfigModal();
         closeReapConfirmModal();
@@ -4749,6 +5199,7 @@
   }
 
   /* ── Boot ───────────────────────────────────────────── */
+  applyConsoleLang(detectConsoleLang(), { persist: false, refresh: false });
   bindEvents();
   const hasSavedToken = restoreSessionState();
   if (hasSavedToken) {

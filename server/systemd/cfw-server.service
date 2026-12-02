@@ -5,12 +5,27 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# 专用非 root 用户（与 Dockerfile/部署脚本一致）：服务只以 cfw 身份运行，绝不使用 root。
+User=cfw
+Group=cfw
 WorkingDirectory=/opt/cfw-server
 EnvironmentFile=/opt/cfw-server/cfw.env
 ExecStart=/usr/bin/node /opt/cfw-server/node-server.mjs
 Restart=always
 RestartSec=3
 LimitNOFILE=65536
+
+# ── 最小权限加固 ──────────────────────────────────────────────
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# 仅允许写持久化数据目录与程序目录（secrets.json / mods / plugin-blobs）。
+ReadWritePaths=/var/lib/cfw /opt/cfw-server
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target

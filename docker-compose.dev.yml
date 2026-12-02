@@ -1,0 +1,13 @@
+# chat for world · Docker Compose 本地构建 overlay
+#
+# 用法（在仓库根目录）：
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#
+# 作用：仅覆盖 cfw-server 的镜像来源为本地 Dockerfile 构建；其余配置（端口、卷、
+# Caddy/TURN profiles）继续继承 docker-compose.yml。发布仍走 GHCR 预构建镜像。
+services:
+  cfw-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: chat-for-world-server:local-dev
