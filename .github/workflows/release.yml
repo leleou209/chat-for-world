@@ -102,9 +102,15 @@ jobs:
           npm run build:android
 
       - name: Build release APK (only when signing secrets are configured)
-        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         continue-on-error: true
-        run: npm run build:android:release
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            npm run build:android:release
+          else
+            echo "No RELEASE_KEYSTORE_BASE64 configured; skipping release APK."
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
