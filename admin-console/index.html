@@ -114,6 +114,7 @@
     display: inline-flex; align-items: center; gap: 4px;
     font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
     white-space: nowrap; line-height: 1.45;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis;
   }
   .pill.active, .pill.ok, .pill.green { background: var(--ok-soft); color: var(--ok-dark); border: 1px solid #a7f3d0; }
   .pill.sky, .pill.info { background: var(--accent-soft); color: var(--accent-dark); border: 1px solid #bae6fd; }
@@ -128,7 +129,7 @@
   .wrap { max-width: 1260px; margin: 16px auto 48px; padding: 0 20px; display: flex; flex-direction: column; gap: 15px; }
 
   .tabs-bar {
-    display: flex; flex-wrap: wrap; gap: 6px;
+    display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;
     background: #fff; border: 1px solid var(--line); border-radius: 14px;
     padding: 6px; box-shadow: var(--shadow-sm);
   }
@@ -136,6 +137,20 @@
     border: 1px solid transparent; background: transparent; color: var(--ink-2);
     border-radius: 10px; padding: 8px 14px; font-size: 13px; font-weight: 600;
     cursor: pointer; transition: all .15s; flex: 1 1 auto;
+    white-space: nowrap;
+  }
+  /* 桌面宽屏：5 个导航稳定单行，不再出现孤立第二行 */
+  @media (min-width: 1024px) {
+    .tabs-bar { flex-wrap: nowrap; }
+    .tab-btn { flex: 1 1 0; min-width: 0; padding: 8px 10px; }
+  }
+  /* 窄屏：单行横向滚动，避免换行挤压首屏 */
+  @media (max-width: 640px) {
+    .tabs-bar {
+      flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+    }
+    .tab-btn { flex: 0 0 auto; }
   }
   .tab-btn:hover { background: var(--subtle); color: var(--ink); border-color: transparent; }
   .tab-btn.active {
@@ -149,6 +164,42 @@
   .tab-btn.active .tab-count { background: #e0f2fe; color: var(--accent-dark); }
   .tab-pane { display: none; flex-direction: column; gap: 15px; }
   .tab-pane.active { display: flex; }
+  /* 未鉴权门禁：仅露出顶部栏、节点识别条与连接引导卡，避免整屏占位符造成认知过载 */
+  body:not(.authed) #tabsBar,
+  body:not(.authed) .tab-pane,
+  body:not(.authed) #authNotice { display: none !important; }
+  body.authed #connectGate { display: none !important; }
+  .connect-gate { display: flex; justify-content: center; padding: 18px 0 40px; }
+  .connect-gate-card {
+    width: 100%; max-width: 560px; background: var(--card); border: 1px solid var(--line);
+    border-radius: 18px; padding: 22px 20px; box-shadow: var(--shadow-md);
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .connect-gate-card h2 { margin: 0; font-size: 19px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+  .connect-gate-sub { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .gate-node-box {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    border: 1px solid var(--line); border-radius: 12px; background: var(--subtle); padding: 10px 12px;
+  }
+  .gate-node-box small { display: block; font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 2px; }
+  .gate-node-box b, .gate-node-box span { font-size: 12.5px; color: var(--ink-2); word-break: break-all; }
+  .gate-field { display: flex; flex-direction: column; gap: 5px; }
+  .gate-field label { font-size: 12px; font-weight: 700; color: var(--ink-2); }
+  .gate-field input { width: 100%; }
+  .gate-token-help { font-size: 11.5px; line-height: 1.6; color: var(--ink-2); background: var(--accent-soft); border: 1px solid #bae6fd; border-radius: 10px; padding: 9px 11px; }
+  .gate-token-help code { white-space: normal; word-break: break-all; }
+  .gate-error details { margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+  .gate-error summary { cursor: pointer; }
+  .gate-error pre { margin: 6px 0 0; padding: 8px; border-radius: 8px; background: #f1f5f9; color: var(--ink-2); white-space: pre-wrap; word-break: break-all; font-size: 11px; }
+  .banner.soft { background: linear-gradient(90deg, #f0f9ff, #eef2ff); border: 1px solid #c7d2fe; color: #1e3a8a; }
+  .mods-legend {
+    margin: 0 0 14px; padding: 8px 12px; border-radius: 10px; background: var(--subtle);
+    border: 1px dashed var(--line-strong); font-size: 11.5px; color: var(--ink-2); line-height: 1.6;
+  }
+  .policy-status { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+  .policy-status.saving { color: var(--accent-dark); }
+  .policy-status.ok { color: var(--ok-dark); }
+  .policy-status.err { color: var(--danger); }
 
   /* ── Notices / Architectural Banners ─────────────────── */
   .banner {
@@ -271,7 +322,7 @@
   }
   .tier-head h3 { margin: 0; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
   .tier-desc { font-size: 12px; color: var(--muted); }
-  .mod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+  .mod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 12px; }
   .mod-card {
     border: 1.5px solid var(--line); border-radius: 14px; padding: 13px 14px; background: #fff;
     display: flex; flex-direction: column; gap: 8px; transition: border-color .15s, box-shadow .15s;
@@ -478,7 +529,19 @@
   .gov-subhead h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--ink); }
 
   /* ── Version & Release Mirror Card ───────────────────── */
-  .cmd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; margin-top: 12px; }
+  .version-details { padding: 0; overflow: hidden; }
+  .version-summary {
+    cursor: pointer; user-select: none; list-style: none;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px 14px; padding: 14px 18px;
+  }
+  .version-summary::-webkit-details-marker { display: none; }
+  .version-summary-title { font-size: 15.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .version-summary-meta { font-size: 12px; color: var(--muted); }
+  .version-summary::after { content: "▾"; color: var(--muted); font-size: 13px; margin-left: 4px; }
+  .version-details[open] .version-summary::after { content: "▴"; }
+  .version-body { padding: 0 18px 16px; }
+  .cmd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; margin-top: 12px; }
   .cmd-box {
     border: 1px solid var(--line); border-radius: 11px; padding: 9px 12px; background: var(--subtle);
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -498,7 +561,7 @@
 
   /* ── Toast ────────────────────────────────────────────── */
   .toast {
-    position: fixed; bottom: 22px; right: 22px; max-width: 420px;
+    position: fixed; bottom: 22px; right: 22px; max-width: min(420px, calc(100vw - 44px));
     background: #0f172a; color: #fff; padding: 11px 16px; border-radius: 12px;
     font-size: 12.5px; line-height: 1.45; box-shadow: var(--shadow-md);
     display: none; z-index: 80;
@@ -506,6 +569,18 @@
   .toast.show { display: block; }
   .toast.err { background: #991b1b; }
   .toast.ok { background: #065f46; }
+
+  /* ── Narrow-screen unification (≤640px) ──────────────── */
+  @media (max-width: 640px) {
+    .mod-grid, .cmd-grid { grid-template-columns: 1fr; }
+    .panel, .panel-head, .panel-head > div { min-width: 0; max-width: 100%; }
+    #modsDirBadge { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    .conn { width: 100%; }
+    #apiUrl, #adminToken { width: 100% !important; min-width: 0; }
+    .toast { left: 12px; right: 12px; max-width: none; bottom: 12px; }
+    .gate-node-box { grid-template-columns: 1fr; }
+    .connect-gate { padding-top: 8px; }
+  }
 </style>
 </head>
 <body>
@@ -542,26 +617,56 @@
 </div>
 
 <main class="wrap">
+  <!-- 未鉴权极简引导门：鉴权成功后由 refreshAll() 自动隐藏 -->
+  <div class="connect-gate" id="connectGate">
+    <div class="connect-gate-card">
+      <h2>🔐 连接你的中心服务器</h2>
+      <p class="connect-gate-sub">输入中心节点地址与 Admin Token 即可进入统一管理台。连接前只会读取公开的 <code>/health</code> 节点信息，不会加载用户数据。</p>
+      <div class="gate-node-box">
+        <div><small>识别到的节点</small><b class="mono" id="gateNodeName">检测中…</b></div>
+        <div><small>运行时 / 核数</small><span id="gateNodeMeta">正在读取 /health…</span></div>
+      </div>
+      <div class="gate-field">
+        <label for="gateApiUrl">中心服务器地址</label>
+        <input id="gateApiUrl" class="mono-in" placeholder="https://chat.example.com" autocomplete="off">
+      </div>
+      <div class="gate-field">
+        <label for="gateAdminToken">Admin Token</label>
+        <input id="gateAdminToken" class="mono-in" type="password" autocomplete="off" placeholder="粘贴中心 Admin Token">
+      </div>
+      <label class="remember-chk" title="仅保存在当前标签页 sessionStorage，关闭标签页自动清除">
+        <input type="checkbox" id="gateRememberToken">
+        <span>本次会话记住令牌</span>
+      </label>
+      <button class="primary" id="gateConnectBtn" type="button" style="padding:10px 16px;font-size:14px">连接中心管理台</button>
+      <div class="gate-token-help">
+        <strong>令牌从哪里来？</strong><br>
+        Admin Token 即服务端环境变量 <code>ADMIN_RESET_TOKEN</code>：Linux / Docker 部署位于 <code>.env</code>（可用 <code>openssl rand -hex 24</code> 生成）；Cloudflare Workers 通过 <code>wrangler secret put ADMIN_RESET_TOKEN</code> 配置。
+      </div>
+      <div id="gateError" class="gate-error" style="display:none" role="alert"></div>
+    </div>
+  </div>
+
   <div class="banner info" id="authNotice" style="display:none">
     <span id="authNoticeText">已通过公开 /health 识别中心节点；请在顶部粘贴中心 Admin Token 后点击「连接 / 刷新」加载管理数据。</span>
     <button class="sm primary" id="btnFocusToken">输入 Admin Token</button>
   </div>
 
   <nav class="tabs-bar" id="tabsBar" role="tablist">
-    <button class="tab-btn active" data-tab="shards" role="tab" aria-selected="true">
+    <button class="tab-btn active" data-tab="shards" role="tab" aria-selected="true" title="总览与分片：分片池、脱敏成员、审计日志与版本镜像">
       🧩 总览与分片 <span class="tab-count" id="tcShards">0</span>
     </button>
-    <button class="tab-btn" data-tab="topology" role="tab" aria-selected="false">
-      🗺️ 多核服务器 · 拓扑与共用高速路 <span class="tab-count" id="tcTopo">1核</span>
+    <button class="tab-btn" data-tab="topology" role="tab" aria-selected="false" title="多核服务器 · 逻辑树拓扑与骨干共用高速路">
+      🗺️ 多核拓扑 <span class="tab-count" id="tcTopo">1核</span>
     </button>
-    <button class="tab-btn" data-tab="mods" role="tab" aria-selected="false">
-      ⚙️ Mods 热装卸台 <span class="tab-count" id="tcMods">—</span>
+    <button class="tab-btn" data-tab="mods" role="tab" aria-selected="false" title="Mods 热装卸台：Level 0/1/2 分层管理">
+      ⚙️ Mods 热装卸 <span class="tab-count" id="tcMods">—</span>
     </button>
-    <button class="tab-btn" data-tab="cluster" role="tab" aria-selected="false">
-      🌐 服务器集群 · 1v1 友邻与多大核上联 <span class="tab-count" id="tcCluster">孤岛</span>
+    <button class="tab-btn" data-tab="cluster" role="tab" aria-selected="false" title="服务器集群 · 1v1 友邻与多大核上联">
+      🌐 服务器集群 <span class="tab-count" id="tcCluster">孤岛</span>
     </button>
-    <button class="tab-btn" data-tab="governance" role="tab" aria-selected="false">
-      🧭 自治治理 · 扩容 / 清理 / 邮箱准入 <span class="tab-count" id="tcGov">—</span>
+    <button class="tab-btn" data-tab="governance" role="tab" aria-selected="false" title="自治治理 · 扩容 / 清理 / 邮箱准入">
+      🧭 自治治理 <span class="tab-count" id="tcGov">—</span>
     </button>
   </nav>
 
@@ -621,12 +726,17 @@
       </div>
     </section>
 
-    <section class="panel" id="versionMirrorPanel">
+    <details class="panel version-details" id="versionMirrorPanel">
+      <summary class="version-summary">
+        <span class="version-summary-title">📦 版本与发布镜像 <span class="pill muted mono" id="vmStatusPill">未缓存</span></span>
+        <span class="version-summary-meta" id="vmSummaryLine">当前版本 — · 镜像未缓存</span>
+      </summary>
+      <div class="version-body">
       <div class="panel-head">
         <div>
           <h2>
-            📦 版本与发布镜像 · Version &amp; Release Mirror
-            <span class="pill muted mono" id="vmStatusPill">未缓存</span>
+            版本与发布镜像 · Version &amp; Release Mirror
+            <span class="pill muted mono" id="vmExpandHint">高级发布运维</span>
           </h2>
           <div class="panel-sub">查看当前服务端版本与协议兼容基线，缓存经 Ed25519 官方签名的 <code>release-manifest.json</code> 供客户端双源加速更新。</div>
         </div>
@@ -694,7 +804,8 @@
           <button class="sm" data-copy-cmd="git pull && sudo systemctl restart cfw-server.service">📋 复制</button>
         </div>
       </div>
-    </section>
+      </div>
+    </details>
   </section>
 
   <!-- ═══════════════════════════════════════════════════════
@@ -704,6 +815,10 @@
     <div class="banner warn" id="topoDisabledBanner" style="display:none">
       <span>⚠️ Level 1 系统件 <strong>多核服务器拓扑 (cluster-topology)</strong> 当前已软停用 — AdminDO 拓扑快照完整保留，当前运行于单核回退模式。</span>
       <button class="sm warn" id="btnJumpModsFromTopo">前往 Mods 装卸台重新启用 →</button>
+    </div>
+
+    <div class="banner soft" id="topoSingleCoreHint" style="display:none">
+      <span>💡 当前为单机单核模式，日常小规模自建无需配置本页高级拓扑功能；需要纳管远程核或多核骨干时再展开配置。</span>
     </div>
 
     <section class="panel">
@@ -748,6 +863,7 @@
         <label><input type="checkbox" id="polStrict" checked> 严格服从拓扑（禁止私自抄近道）</label>
         <label><input type="checkbox" id="polNoShortcut" checked> 禁止同级小核互连（叶核↔叶核绕过骨干）</label>
         <label><input type="checkbox" id="polInternal" checked> 跨核优先走内网/BGP共用高速路</label>
+        <span class="policy-status" id="topoPolicyStatus" role="status" aria-live="polite"></span>
       </div>
 
       <div class="topo-layout">
@@ -855,6 +971,10 @@
         </div>
       </div>
 
+      <div class="mods-legend">
+        L0 核心锁定 · L1 停用需核验 · L2 按需启停 ｜ 绿件 = 零留存 · 黄件 = 在评分墙透明披露
+      </div>
+
       <!-- Toggleable Remote Interface Mod Form -->
       <div class="remote-form" id="remoteModForm">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
@@ -936,6 +1056,10 @@
     <div class="banner warn" id="clusterDisabledBanner" style="display:none">
       <span>⚠️ Level 1 系统件 <strong>服务器集群 (server-cluster)</strong> 当前已软停用 — 友邻与上联快照完整保留于 AdminDO，当前对外静默。</span>
       <button class="sm warn" id="btnJumpModsFromCluster">前往 Mods 装卸台重新启用 →</button>
+    </div>
+
+    <div class="banner soft" id="clusterSingleHint" style="display:none">
+      <span>💡 当前为孤岛静默 / 单机模式，日常单服自建无需配置友邻与上联；只有第二台独立服务器需要互联时才使用本页。</span>
     </div>
 
     <section class="stats">
@@ -1445,7 +1569,24 @@
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<!-- ── Modal 4: Generic Danger Action Confirm ────────────── -->
+<div class="modal-backdrop" id="confirmActionModal" role="dialog" aria-modal="true" aria-labelledby="confirmActionTitle">
+  <div class="modal-card" style="max-width:520px">
+    <div class="modal-head">
+      <h3 id="confirmActionTitle">确认操作</h3>
+      <span class="pill warn" id="confirmActionBadge">请确认</span>
+    </div>
+    <div class="modal-body">
+      <div id="confirmActionBody" style="font-size:13px;color:var(--ink-2);line-height:1.6"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="btnConfirmActionCancel">取消</button>
+      <button class="danger" id="btnConfirmActionOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 (() => {
@@ -1457,6 +1598,7 @@
   let ACTIVE_TAB = 'shards';
   let LAST_HEALTH = null;
   let LAST_VERSION = null;
+  let LAST_GH_RELEASE = null;
   let LAST_CLUSTER = null;
   let LAST_TOPO = null;
   let LAST_MODS = null;
@@ -1472,6 +1614,7 @@
   let LAST_REAPER_DRY_RUN = null;
   let PENDING_REAP_PAYLOAD = null;
   let AS_RATIO_IS_FRACTION = { scaleUpThreshold: true, scaleUpRatio: true, maxMemoryRatio: true };
+  let _confirmResolver = null;
 
   /* ── XSS-Safe HTML Escape ───────────────────────────── */
   function esc(v) {
@@ -1491,6 +1634,123 @@
     el.className = 'toast show' + (kind ? ' ' + kind : '');
     clearTimeout(el._t);
     el._t = setTimeout(() => { el.className = 'toast'; }, 3200);
+  }
+
+  /* ── Human-friendly status labels ───────────────────── */
+  const SHARD_STATUS_LABELS = { active: '运行中', full: '已满载', sealed: '已封存', sealed_offline: '已封存' };
+  const ALERT_LEVEL_LABELS = {
+    active: '正常', ok: '正常', normal: '正常', warn: '预警中', warn_50: '50% 预警', high_75: '75% 高水位',
+    critical_90: '90% 临界', full: '已满额', exhausted: '已耗尽'
+  };
+  const AUDIT_ACTION_LABELS = {
+    'cluster.join': '扩容分片', 'cluster.seal': '封存分片', 'cluster.lock': '切换锁库',
+    'admin.lock': '切换锁库', 'quota.set': '设置日配额', 'topology.node.save': '保存核节点',
+    'topology.node.remove': '移除核节点', 'topology.edge.save': '保存骨干边',
+    'topology.edge.remove': '删除骨干边', 'mods.toggle': '切换 Mod', 'mods.reload': '刷新 Mods',
+    'topology.probe': '探活并同步路由'
+  };
+  function humanShardStatus(v) {
+    const k = String(v || '').toLowerCase();
+    return SHARD_STATUS_LABELS[k] || (k || '—');
+  }
+  function humanAlertLevel(v) {
+    const k = String(v || '').toLowerCase();
+    return ALERT_LEVEL_LABELS[k] || (k || '—');
+  }
+  function humanAuditAction(v) {
+    const k = String(v || '');
+    return AUDIT_ACTION_LABELS[k] || k || '—';
+  }
+  function humanAuditStatus(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return String(v || '—');
+    if (n >= 200 && n < 300) return `${n} 成功`;
+    if (n === 401) return `${n} 令牌无效`;
+    if (n === 403) return `${n} 无权限`;
+    if (n >= 400 && n < 500) return `${n} 请求失败`;
+    if (n >= 500) return `${n} 服务端错误`;
+    return String(n);
+  }
+
+  /* ── Generic danger-action confirm dialog ───────────── */
+  function confirmAction({ title = '确认操作', body = '', confirmText = '确认', danger = true } = {}) {
+    return new Promise(resolve => {
+      if (_confirmResolver) { _confirmResolver(false); _confirmResolver = null; }
+      _confirmResolver = resolve;
+      $('confirmActionTitle').textContent = title;
+      $('confirmActionBody').textContent = body || '该操作会立即生效，请确认。';
+      const ok = $('btnConfirmActionOk');
+      ok.textContent = confirmText;
+      ok.className = danger ? 'danger' : 'primary';
+      const badge = $('confirmActionBadge');
+      badge.textContent = danger ? '高风险操作' : '请确认';
+      badge.className = danger ? 'pill danger' : 'pill warn';
+      $('confirmActionModal').classList.add('open');
+      setTimeout(() => { try { $('btnConfirmActionCancel').focus(); } catch { /* ignore */ } }, 0);
+    });
+  }
+
+  function closeConfirmAction(result) {
+    if (!_confirmResolver) return;
+    const resolve = _confirmResolver;
+    _confirmResolver = null;
+    $('confirmActionModal').classList.remove('open');
+    resolve(!!result);
+  }
+
+  /* ── Connect Gate (unauthenticated minimal onboarding) ── */
+  function syncGateFromTop() {
+    if ($('gateApiUrl') && $('apiUrl')) $('gateApiUrl').value = $('apiUrl').value;
+    if ($('gateAdminToken') && $('adminToken')) $('gateAdminToken').value = $('adminToken').value;
+    if ($('gateRememberToken') && $('rememberToken')) $('gateRememberToken').checked = $('rememberToken').checked;
+  }
+
+  function clearConnectGateError() {
+    const el = $('gateError');
+    if (!el) return;
+    el.style.display = 'none';
+    el.innerHTML = '';
+  }
+
+  function showConnectGateError(err) {
+    const el = $('gateError');
+    if (!el) return;
+    const status = Number(err && err.status);
+    let friendly = '无法连接服务器，请检查地址、网络或跨域配置后重试。';
+    if (err && err.code === 'NO_TOKEN') friendly = '请先输入中心 Admin Token 再连接。';
+    else if (status === 401) friendly = 'Admin Token 无效或已过期，请核对服务端环境变量 ADMIN_RESET_TOKEN。';
+    else if (status === 403) friendly = '该令牌没有管理权限（403），请确认连接的是中心节点且使用的是中心管理令牌。';
+    else if (status >= 500) friendly = '服务器暂时不可用（5xx），请稍后重试或查看服务端日志。';
+    else if (status === 404) friendly = '服务器未提供管理接口（404），请确认连接的是中心节点而不是子核或普通 Worker。';
+    const raw = String((err && err.message) || err || '').trim();
+    el.style.display = '';
+    el.innerHTML = '<div class="banner danger" style="margin:0"><span>⚠️ ' + esc(friendly) + '</span></div>'
+      + (raw ? '<details><summary>技术详情</summary><pre>' + esc(raw) + '</pre></details>' : '');
+  }
+
+  function renderConnectGateSummary(info) {
+    const nameEl = $('gateNodeName');
+    const metaEl = $('gateNodeMeta');
+    if (!nameEl || !metaEl) return;
+    if (!info) {
+      nameEl.textContent = '节点不可达';
+      metaEl.textContent = '请检查服务器地址与网络';
+      return;
+    }
+    nameEl.textContent = info.nodeId || 'center';
+    metaEl.textContent = info.meta || '—';
+  }
+
+  function setAuthedUI(authed) {
+    document.body.classList.toggle('authed', !!authed);
+    if (authed) clearConnectGateError();
+  }
+
+  function connectFromGate() {
+    if ($('adminToken') && $('gateAdminToken')) $('adminToken').value = $('gateAdminToken').value;
+    if ($('apiUrl') && $('gateApiUrl')) $('apiUrl').value = $('gateApiUrl').value;
+    if ($('rememberToken') && $('gateRememberToken')) $('rememberToken').checked = $('gateRememberToken').checked;
+    refreshAll();
   }
 
   /* ── Connection & Session Token (sessionStorage ONLY) ── */
@@ -1537,6 +1797,7 @@
         hasSavedToken = true;
       }
     } catch { /* ignore */ }
+    syncGateFromTop();
     switchTab(ACTIVE_TAB, false);
     return hasSavedToken;
   }
@@ -1645,6 +1906,12 @@
       $('hdrClusterMode').textContent = `集群: ${mm.short}`;
       $('hdrClusterMode').className = `pill ${mm.cls}`;
       $('tcCluster').textContent = mm.short;
+      renderConnectGateSummary({
+        nodeId: h.nodeId || 'center',
+        meta: `${platformLabel(h.platform)} · ${effCores} 核 · ${mm.short}`
+      });
+      const clusterHint = $('clusterSingleHint');
+      if (clusterHint) clusterHint.style.display = mode === 'island' ? '' : 'none';
 
       const envTag = $('hdrEnv');
       if (h.env) {
@@ -1682,6 +1949,7 @@
       $('hdrPlatform').className = 'pill danger';
       $('connBadge').textContent = '服务不可达';
       $('connBadge').className = 'pill full';
+      renderConnectGateSummary(null);
       $('authNotice').style.display = '';
       $('authNoticeText').textContent = `无法读取 ${apiBase()}/health：${err.message}`;
       return null;
@@ -1740,6 +2008,23 @@
       statusPill.textContent = '未缓存';
       statusPill.className = 'pill muted mono';
       clearBtn.disabled = true;
+    }
+
+    const summaryEl = $('vmSummaryLine');
+    if (summaryEl) {
+      const cachedVer = cached && cached.version ? `v${cached.version}` : '';
+      let mirrorText = '镜像未缓存';
+      if (cachedVer) {
+        const cachedNum = parseExtVerNum(cachedVer);
+        const serverNum = parseExtVerNum(serverVer);
+        mirrorText = (serverNum >= 0 && cachedNum >= 0 && cachedNum < serverNum)
+          ? `镜像已缓存 ${cachedVer}（可更新到 v${serverVer}）`
+          : `镜像已缓存 ${cachedVer}`;
+      }
+      const ghText = LAST_GH_RELEASE
+        ? (LAST_GH_RELEASE.hasUpdate ? ` · GitHub 有新版本 ${LAST_GH_RELEASE.tag}` : ' · GitHub 已是最新')
+        : '';
+      summaryEl.textContent = `当前 ${serverVer ? `v${serverVer}` : '版本 —'} · ${mirrorText}${ghText}`;
     }
   }
 
@@ -1820,6 +2105,10 @@
       const curVer = (LAST_VERSION && LAST_VERSION.version) || (LAST_HEALTH && LAST_HEALTH.serverVersion) || '';
       const ghNum = parseExtVerNum(tag);
       const curNum = parseExtVerNum(curVer);
+      if (ghNum >= 0 && curNum >= 0) {
+        LAST_GH_RELEASE = { tag, hasUpdate: ghNum > curNum, same: ghNum === curNum };
+        renderVersionMirror(LAST_VERSION, LAST_HEALTH);
+      }
       let badgeHtml = '<span class="pill sky">对比完成</span>';
       let boxCls = 'gov-result-box info';
       if (ghNum >= 0 && curNum >= 0) {
@@ -1898,10 +2187,16 @@
   /* ── Global Refresh ─────────────────────────────────── */
   async function refreshAll() {
     syncSessionTokenStorage();
+    syncGateFromTop();
+    clearConnectGateError();
     await loadHealth();
     if (!token()) {
+      const noTokenErr = new Error('请先输入中心 Admin Token');
+      noTokenErr.code = 'NO_TOKEN';
+      showConnectGateError(noTokenErr);
       toast('请先输入中心 Admin Token', 'err');
-      $('adminToken').focus();
+      const focusEl = document.body.classList.contains('authed') ? $('adminToken') : $('gateAdminToken');
+      if (focusEl) focusEl.focus();
       return;
     }
     try {
@@ -1914,6 +2209,7 @@
       $('connBadge').textContent = '已连接';
       $('connBadge').className = 'pill active';
       $('authNotice').style.display = 'none';
+      setAuthedUI(true);
 
       renderOverview(cl, q, au);
       await Promise.all([
@@ -1924,9 +2220,12 @@
       ]);
       if (SELECTED_RANK) loadRankMembers(SELECTED_RANK).catch(() => {});
     } catch (err) {
-      $('connBadge').textContent = err.status === 401 ? '令牌无效 (401)' : '连接失败';
+      const status = Number(err && err.status);
+      $('connBadge').textContent = status === 401 ? '令牌无效 (401)' : status === 403 ? '无权限 (403)' : '连接失败';
       $('connBadge').className = 'pill full';
-      $('authNotice').style.display = '';
+      showConnectGateError(err);
+      if (status === 401 || status === 403) setAuthedUI(false);
+      $('authNotice').style.display = document.body.classList.contains('authed') ? '' : 'none';
       $('authNoticeText').textContent = `管理鉴权失败：${err.message}`;
       toast('刷新失败：' + err.message, 'err');
     }
@@ -1943,8 +2242,8 @@
 
     const qt = (q && q.quota) || cl.quota || {};
     const qText = qt.daily === null || qt.daily === undefined ? '不限' : `${qt.used ?? 0}/${qt.daily}`;
-    const lvl = String(qt.alertLevel || 'active');
-    $('stQuota').innerHTML = `${esc(qText)} <span class="pill ${esc(lvl)}">${esc(qt.alertLevel || 'ok')}</span>`;
+    const rawLvl = String(qt.alertLevel || 'active');
+    $('stQuota').innerHTML = `${esc(qText)} <span class="pill ${esc(rawLvl)}" title="alertLevel: ${esc(rawLvl)}">${esc(humanAlertLevel(rawLvl))}</span>`;
 
     $('stLock').innerHTML = cl.locked
       ? '<span style="color:var(--danger)">已锁库</span>'
@@ -1973,7 +2272,7 @@
       return `<div class="shard${sel}" data-shard-card="${rank}">
         <div class="shard-top">
           <strong class="mono">小服务器 #${rank}</strong>
-          <span class="pill ${esc(status)}">${esc(status)}</span>
+          <span class="pill ${esc(status)}" title="status: ${esc(status)}">${esc(humanShardStatus(status))}</span>
         </div>
         <div class="bar-bg"><div class="bar-fill ${fillCls}" style="width:${pct}%"></div></div>
         <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
@@ -2012,9 +2311,9 @@
     const tbody = $('auditBody');
     tbody.innerHTML = items.length ? items.map(it => `<tr>
       <td class="mono" style="font-size:11px">${esc(fmtTime(it.ts))}</td>
-      <td class="mono">${esc(it.action)}</td>
+      <td title="${esc(it.action)}">${esc(humanAuditAction(it.action))}</td>
       <td class="mono">${esc(it.targetRank ?? '—')}</td>
-      <td><span class="pill ${Number(it.status) < 400 ? 'active' : 'danger'}">${esc(it.status)}</span></td>
+      <td><span class="pill ${Number(it.status) < 400 ? 'active' : 'danger'}" title="HTTP ${esc(it.status)}">${esc(humanAuditStatus(it.status))}</span></td>
     </tr>`).join('') : '<tr><td colspan="4" class="muted">暂无审计记录</td></tr>';
   }
 
@@ -2029,6 +2328,12 @@
   }
 
   async function sealRank(rank) {
+    const ok = await confirmAction({
+      title: '封存分片小服务器？',
+      body: `封存后小服务器 #${rank} 将不再接收新用户，已有数据与路由按服务端策略保留。确定继续？`,
+      confirmText: `封存 #${rank}`
+    });
+    if (!ok) return;
     try {
       await adminFetch('/admin/cluster', { method: 'POST', body: JSON.stringify({ action: 'seal', rank: Number(rank) }) });
       toast(`已封存小台 #${rank}`, 'ok');
@@ -2070,6 +2375,14 @@
   }
 
   /* ── TAB 2: Multi-Core Topology & Shared Highway ────── */
+  function applyTopologyPolicyToInputs(pol) {
+    const p = pol && typeof pol === 'object' ? pol : {};
+    $('polTreeFirst').checked = p.mode !== 'weighted-graph';
+    $('polStrict').checked = p.strictTopology !== false;
+    $('polNoShortcut').checked = p.allowLeafShortcut !== true;
+    $('polInternal').checked = p.preferInternalLink !== false;
+  }
+
   async function loadTopology() {
     try {
       const d = await adminFetch('/admin/topology');
@@ -2079,13 +2392,12 @@
       $('topoDisabledBanner').style.display = modDisabled ? '' : 'none';
 
       const pol = (d.topology && d.topology.policy) || {};
-      $('polTreeFirst').checked = pol.mode !== 'weighted-graph';
-      $('polStrict').checked = pol.strictTopology !== false;
-      $('polNoShortcut').checked = pol.allowLeafShortcut !== true;
-      $('polInternal').checked = pol.preferInternalLink !== false;
+      applyTopologyPolicyToInputs(pol);
 
       const cap = d.capacity || {};
       const effCores = cap.effectiveCores || 1;
+      const singleCoreHint = $('topoSingleCoreHint');
+      if (singleCoreHint) singleCoreHint.style.display = (!modDisabled && effCores <= 1) ? '' : 'none';
       $('tcTopo').textContent = modDisabled ? '已停用' : `${effCores}核`;
       const bigTag = cap.bigNodeEligible ? '✅ 满足 ≥10 核大服评分墙资格' : `未达 10 核大服门槛（当前有效 ${effCores} 核）`;
       $('topoCapLine').textContent =
@@ -2268,6 +2580,12 @@
   async function removeTopoNode() {
     const rank = Number($('tnRank').value);
     if (!Number.isInteger(rank) || rank < 1) return toast('请先选择或填写要移除的 rank', 'err');
+    const ok = await confirmAction({
+      title: '移除多核节点？',
+      body: `将从拓扑中移除并封存核 #${rank}，其上下级链路与骨干连边会同步失效；AdminDO 快照保留，可重新纳管恢复。`,
+      confirmText: `移除核 #${rank}`
+    });
+    if (!ok) return;
     try {
       await adminFetch('/admin/topology/node/remove', { method: 'POST', body: JSON.stringify({ rank }) });
       toast(`已移除并封存核 #${rank}`, 'ok');
@@ -2296,6 +2614,13 @@
   async function removeTopoEdge() {
     const from = Number($('teFrom').value);
     const to = Number($('teTo').value);
+    if (!Number.isInteger(from) || from < 1 || !Number.isInteger(to) || to < 1) return toast('请填写要删除的起点/终点 rank', 'err');
+    const ok = await confirmAction({
+      title: '删除骨干连边？',
+      body: `将删除核 #${from} ↔ #${to} 的骨干共用高速路连边，跨核路由会立即重新收敛。`,
+      confirmText: '删除连边'
+    });
+    if (!ok) return;
     try {
       await adminFetch('/admin/topology/edge/remove', { method: 'POST', body: JSON.stringify({ from, to }) });
       toast(`已删除连边 #${from} ↔ #${to}`, 'ok');
@@ -2304,6 +2629,14 @@
   }
 
   async function saveTopologyPolicy() {
+    const statusEl = $('topoPolicyStatus');
+    const prevPol = (LAST_TOPO && LAST_TOPO.topology && LAST_TOPO.topology.policy) || {};
+    const setStatus = (text, cls) => {
+      if (!statusEl) return;
+      statusEl.textContent = text;
+      statusEl.className = 'policy-status' + (cls ? ' ' + cls : '');
+    };
+    setStatus('保存中…', 'saving');
     try {
       await adminFetch('/admin/topology/policy', {
         method: 'POST',
@@ -2314,9 +2647,16 @@
           preferInternalLink: $('polInternal').checked
         })
       });
+      setStatus('已保存策略', 'ok');
+      clearTimeout(saveTopologyPolicy._statusTimer);
+      saveTopologyPolicy._statusTimer = setTimeout(() => setStatus('', ''), 2600);
       toast('多核路由策略已更新', 'ok');
       await loadTopology();
-    } catch (err) { toast('策略更新失败：' + err.message, 'err'); }
+    } catch (err) {
+      applyTopologyPolicyToInputs(prevPol);
+      setStatus('保存失败，已回滚', 'err');
+      toast('策略更新失败，已回滚到上次配置：' + err.message, 'err');
+    }
   }
 
   async function previewTopologyRoute() {
@@ -2351,6 +2691,12 @@
   }
 
   async function probeAndSyncTopology() {
+    const ok = await confirmAction({
+      title: '探活远程核并下发路由表？',
+      body: '将向所有已纳管远程核发起连通性探测，并把最新下一跳路由表下发到在线核。该操作会立即生效，可能短暂影响跨核流量。',
+      confirmText: '开始探活并下发'
+    });
+    if (!ok) return;
     try {
       const d = await adminFetch('/admin/topology/probe', { method: 'POST', body: '{}' });
       const okCount = (d.results || []).filter(r => r.ok && r.synced).length;
@@ -2495,6 +2841,7 @@
     if (norm.modsDir) {
       dirEl.style.display = '';
       dirEl.textContent = `目录: ${norm.modsDir}`;
+      dirEl.title = norm.modsDir;
     } else {
       dirEl.style.display = 'none';
     }
@@ -2808,6 +3155,16 @@
   }
 
   async function toggleModDirect(modId, enabled) {
+    if (!enabled) {
+      const mod = LAST_MODS && LAST_MODS.list.find(m => m.id === modId);
+      const name = (mod && mod.name) || modId;
+      const ok = await confirmAction({
+        title: '停用该 Mod？',
+        body: `停用「${name}」(${modId}) 后，相关服务端/客户端能力会立即下线；配置与快照保留，可随时重新启用。`,
+        confirmText: '确认停用'
+      });
+      if (!ok) return;
+    }
     try {
       await adminFetch('/admin/mods/toggle', {
         method: 'POST',
@@ -2893,6 +3250,12 @@
   }
 
   async function removeRemoteMod(id) {
+    const ok = await confirmAction({
+      title: '删除远程接口 Mod？',
+      body: `将从 Mod 加载器移除「${id}」并立即停止其远程接口能力；该操作不可撤销，需要重新注册才能恢复。`,
+      confirmText: '删除远程 Mod'
+    });
+    if (!ok) return;
     try {
       await adminFetch('/admin/mods/remote', {
         method: 'POST',
@@ -2942,6 +3305,8 @@
     $('hdrClusterMode').textContent = `集群: ${mm.short}`;
     $('hdrClusterMode').className = `pill ${mm.cls}`;
     $('tcCluster').textContent = mm.short;
+    const hint = $('clusterSingleHint');
+    if (hint) hint.style.display = 'none';
     $('clPeersBody').innerHTML = '<tr><td colspan="7" class="muted">server-cluster 当前已软停用（AdminDO 快照已保留，前往 Mods 装卸台重新启用即可恢复）</td></tr>';
     $('clRoutesBody').innerHTML = '<tr><td colspan="6" class="muted">server-cluster 当前已软停用</td></tr>';
   }
@@ -2978,6 +3343,8 @@
     $('hdrClusterMode').textContent = `集群: ${mm.short}`;
     $('hdrClusterMode').className = `pill ${mm.cls}`;
     $('tcCluster').textContent = mm.short;
+    const singleHint = $('clusterSingleHint');
+    if (singleHint) singleHint.style.display = mode === 'island' ? '' : 'none';
 
     const peerItems = peers.filter(p => String(p.role || 'peer').toLowerCase() !== 'upstream');
     const upstreamItems = peers.filter(p => String(p.role || 'peer').toLowerCase() === 'upstream');
@@ -3100,6 +3467,12 @@
   }
 
   async function removePeer(peerId) {
+    const ok = await confirmAction({
+      title: '移除友邻 / 上联节点？',
+      body: `将移除节点「${peerId}」并停止向其转发流量，跨服路由会立即重新收敛。`,
+      confirmText: '移除节点'
+    });
+    if (!ok) return;
     try {
       await adminFetch('/federation/peers', {
         method: 'POST',
@@ -3289,6 +3662,17 @@
   }
 
   async function toggleGovMod(modId, enabled, chkEl) {
+    if (modId === 'auto-scaler' && enabled) {
+      const ok = await confirmAction({
+        title: '开启自动扩容？',
+        body: '开启后，当分片占用率、内存/预算或热负载触达水位时，系统可能自动扩增分片小台，带来宿主机或云端资源与费用变化。确定开启？',
+        confirmText: '开启自动扩容'
+      });
+      if (!ok) {
+        if (chkEl) chkEl.checked = false;
+        return;
+      }
+    }
     if (chkEl) chkEl.disabled = true;
     try {
       await adminFetch('/admin/mods/toggle', {
@@ -4144,13 +4528,54 @@
   function bindEvents() {
     // Top bar
     $('btnConnect').addEventListener('click', refreshAll);
-    $('rememberToken').addEventListener('change', syncSessionTokenStorage);
+    $('rememberToken').addEventListener('change', () => {
+      syncSessionTokenStorage();
+      if ($('gateRememberToken')) $('gateRememberToken').checked = $('rememberToken').checked;
+    });
     $('adminToken').addEventListener('input', () => {
+      if ($('gateAdminToken')) $('gateAdminToken').value = $('adminToken').value;
       if ($('rememberToken').checked) syncSessionTokenStorage();
     });
     $('adminToken').addEventListener('keydown', e => { if (e.key === 'Enter') refreshAll(); });
+    $('apiUrl').addEventListener('input', () => {
+      if ($('gateApiUrl')) $('gateApiUrl').value = $('apiUrl').value;
+    });
     $('apiUrl').addEventListener('keydown', e => { if (e.key === 'Enter') refreshAll(); });
-    $('btnFocusToken').addEventListener('click', () => $('adminToken').focus());
+    $('btnFocusToken').addEventListener('click', () => {
+      const target = document.body.classList.contains('authed') ? $('adminToken') : $('gateAdminToken');
+      if (target) target.focus();
+    });
+
+    // Connect gate (bidirectional sync with top bar, so existing entrypoints keep working)
+    if ($('gateApiUrl')) {
+      $('gateApiUrl').addEventListener('input', () => {
+        $('apiUrl').value = $('gateApiUrl').value;
+        clearConnectGateError();
+      });
+      $('gateApiUrl').addEventListener('keydown', e => { if (e.key === 'Enter') connectFromGate(); });
+    }
+    if ($('gateAdminToken')) {
+      $('gateAdminToken').addEventListener('input', () => {
+        $('adminToken').value = $('gateAdminToken').value;
+        if ($('rememberToken').checked) syncSessionTokenStorage();
+        clearConnectGateError();
+      });
+      $('gateAdminToken').addEventListener('keydown', e => { if (e.key === 'Enter') connectFromGate(); });
+    }
+    if ($('gateRememberToken')) {
+      $('gateRememberToken').addEventListener('change', () => {
+        $('rememberToken').checked = $('gateRememberToken').checked;
+        syncSessionTokenStorage();
+      });
+    }
+    if ($('gateConnectBtn')) $('gateConnectBtn').addEventListener('click', connectFromGate);
+
+    // Generic confirm dialog
+    if ($('btnConfirmActionCancel')) $('btnConfirmActionCancel').addEventListener('click', () => closeConfirmAction(false));
+    if ($('btnConfirmActionOk')) $('btnConfirmActionOk').addEventListener('click', () => closeConfirmAction(true));
+    if ($('confirmActionModal')) $('confirmActionModal').addEventListener('click', e => {
+      if (e.target === $('confirmActionModal')) closeConfirmAction(false);
+    });
 
     // Tabs
     $('tabsBar').addEventListener('click', e => {
@@ -4312,6 +4737,10 @@
 
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
+        if ($('confirmActionModal') && $('confirmActionModal').classList.contains('open')) {
+          closeConfirmAction(false);
+          return;
+        }
         closeImpactModal();
         closeConfigModal();
         closeReapConfirmModal();

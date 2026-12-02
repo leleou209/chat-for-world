@@ -6,7 +6,7 @@ export const WEB_APP_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>chat for world · 无痕临时云 App</title>
 <style>
   :root {
@@ -53,7 +53,7 @@ export const WEB_APP_HTML = `<!doctype html>
   .top-banner {
     background: linear-gradient(90deg, #0f172a, #1e293b);
     color: #f8fafc;
-    padding: 8px 14px;
+    padding: max(8px, env(safe-area-inset-top)) 14px 8px;
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
     font-size: 12.5px; line-height: 1.4;
     border-bottom: 1px solid #334155;
@@ -275,16 +275,60 @@ export const WEB_APP_HTML = `<!doctype html>
     padding: 9px 12px; line-height: 1.4;
   }
 
-  /* Toast */
+  /* Toast：顶部居中，绝不遮挡底部输入栏（pointer-events:none 让点击穿透） */
   .toast {
-    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
     background: #0f172a; color: #fff; padding: 9px 15px; border-radius: 999px;
     font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow-md);
-    z-index: 90; display: none; max-width: 92vw; text-align: center;
+    z-index: 120; display: none; max-width: 92vw; text-align: center;
+    pointer-events: none;
   }
   .toast.show { display: block; }
   .toast.ok { background: #065f46; }
   .toast.err { background: #991b1b; }
+
+  /* ── 三步引导 / 能力边界 / 技术细节 ****************─── */
+  .steps-flow { display: flex; flex-direction: column; gap: 8px; }
+  .step-item {
+    display: flex; align-items: center; gap: 10px; background: var(--subtle);
+    border: 1px solid var(--line); border-radius: 12px; padding: 9px 11px;
+  }
+  .step-no {
+    width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff;
+    font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .step-item strong { font-size: 13px; display: block; }
+  .step-item small { color: var(--muted); font-size: 11.5px; display: block; margin-top: 1px; }
+  .tech-details { border: 1px solid var(--line); border-radius: 12px; background: var(--subtle); padding: 8px 11px; }
+  .tech-details summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+  .tech-details #techBody { font-size: 11.5px; color: var(--muted); line-height: 1.6; margin-top: 6px; }
+
+  /* ── 侧栏遮罩 / 关闭按钮 / 未读红点 ────────────────── */
+  .sidebar-backdrop { display: none; }
+  .sidebar-close { display: none; }
+  .mobile-menu-btn { position: relative; }
+  .menu-badge {
+    position: absolute; top: -5px; right: -7px; min-width: 16px; height: 16px; padding: 0 4px;
+    border-radius: 999px; background: var(--danger); color: #fff; font-size: 10px; font-weight: 800;
+    display: none; align-items: center; justify-content: center; line-height: 1; box-shadow: 0 0 0 2px #fff;
+  }
+  .menu-badge.show { display: inline-flex; }
+  .me-share-hint { font-size: 10.5px; color: var(--muted); line-height: 1.4; }
+  .empty-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+
+  /* ── 二次确认弹窗（Panic Wipe）────────────────────── */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 110; background: rgba(15,23,42,.5);
+    display: flex; align-items: center; justify-content: center; padding: 18px;
+  }
+  .modal-card {
+    width: 100%; max-width: 420px; background: var(--surface); border-radius: 16px;
+    border: 1px solid var(--line); box-shadow: var(--shadow-md); padding: 18px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .modal-card h3 { margin: 0; font-size: 16px; }
+  .modal-card p { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
   @media (max-width: 760px) {
     .chat-shell { grid-template-columns: 1fr; position: relative; }
@@ -294,8 +338,22 @@ export const WEB_APP_HTML = `<!doctype html>
       box-shadow: var(--shadow-md);
     }
     .sidebar.open { transform: translateX(0); }
+    .sidebar-backdrop { display: block; position: absolute; inset: 0; z-index: 30; background: rgba(15,23,42,.38); opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+    .sidebar-backdrop.show { opacity: 1; pointer-events: auto; }
     .mobile-menu-btn { display: inline-flex; }
+    .sidebar-close { display: inline-flex; }
     .msg-row { max-width: 88%; }
+  }
+  @media (max-width: 640px) {
+    .top-banner { font-size: 11.5px; gap: 5px 8px; }
+    .banner-desc { font-size: 10.5px; }
+    .server-strip { padding: 4px 10px; font-size: 10.5px; gap: 4px 8px; }
+    #srvModPills { flex-wrap: nowrap; overflow: hidden; gap: 4px; }
+    #srvModPills .pill { max-width: 74px; overflow: hidden; text-overflow: ellipsis; }
+    .setup-card { padding: 16px 14px; }
+    /* iOS Safari 聚焦输入框字号 <16px 会自动放大页面，统一抬到 16px */
+    input[type="text"], input[type="email"], input[type="url"], input[type="password"], select, textarea { font-size: 16px; }
+    .burn-select-wrap select { font-size: 16px; }
   }
 </style>
 </head>
@@ -329,11 +387,26 @@ export const WEB_APP_HTML = `<!doctype html>
     <div class="setup-card">
       <div class="setup-head">
         <h1 id="setupTitle">🫧 开启无痕临时云会话</h1>
-        <p id="setupSub">密钥仅在当前浏览器标签页内存中临时生成（通过 X25519 协商 + AES-256-GCM 端到端加密），关闭标签页或点击右上角「立即清除会话」即彻底销毁，不在硬盘留存任何记录。</p>
+        <p id="setupSub">密钥仅在本标签页内存中生成；关闭标签页或「立即清除会话」即不可恢复地销毁。</p>
       </div>
 
+      <div class="steps-flow">
+        <div class="step-item"><span class="step-no">1</span><div><strong id="step1T">起一个临时昵称</strong><small id="step1D">仅用于本次会话，可随意填写</small></div></div>
+        <div class="step-item"><span class="step-no">2</span><div><strong id="step2T">生成本标签页无痕密钥</strong><small id="step2D">X25519 密钥只存在当前标签页内存</small></div></div>
+        <div class="step-item"><span class="step-no">3</span><div><strong id="step3T">复制链接发给朋友</strong><small id="step3D">朋友打开链接即可向你发起好友申请</small></div></div>
+      </div>
+
+      <details class="tech-details">
+        <summary id="techSummary">技术细节与安全边界</summary>
+        <div id="techBody">端到端加密：X25519 密钥协商 + AES-256-GCM；网页代码由当前服务器实时下发，适合临时便捷沟通；长期高隐私通信请使用桌面端或手机端客户端。</div>
+      </details>
+
       <div class="notice-box warn" id="setupTrustNotice">
-        🟡 诚实安全提示：网页版代码由当前服务器实时下发，适合临时便捷沟通；长期高隐私通信建议使用本地桌面端或手机端客户端。
+        🟡 诚实安全提示：网页代码由当前服务器实时下发；本地身份仅存本标签页内存，「清除会话」不会同步注销服务器侧登记。
+      </div>
+
+      <div class="notice-box danger" id="capabilityNote">
+        网页版当前仅支持 1v1 无痕纯文本；图片、文件、语音与加密群聊请使用桌面端或手机端客户端。
       </div>
 
       <div class="notice-box sky" id="deepLinkNotice" style="display:none"></div>
@@ -352,8 +425,8 @@ export const WEB_APP_HTML = `<!doctype html>
           <input type="text" id="inNick" maxlength="16" placeholder="例如: Guest_42">
         </div>
         <div class="field">
-          <label id="lblVc">加好友验证码 (4 位数字)</label>
-          <input type="text" id="inVc" class="mono" maxlength="8" placeholder="4 位数字">
+          <label id="lblVc">我的加好友验证码（告诉对方，添加你时填写）</label>
+          <input type="text" id="inVc" class="mono" maxlength="4" placeholder="4 位数字">
         </div>
       </div>
 
@@ -390,11 +463,14 @@ export const WEB_APP_HTML = `<!doctype html>
 
   <!-- Active Messenger Screen -->
   <section class="chat-shell" id="viewChat" style="display:none">
-    <aside class="sidebar open" id="sidebar">
+    <aside class="sidebar" id="sidebar">
       <div class="me-box">
         <div class="me-row">
           <div class="me-nick"><span class="dot" id="wsDot"></span><span id="meNick">—</span></div>
-          <button class="btn sm" id="btnCopyInvite" type="button">📋 分享链接</button>
+          <div style="display:flex;gap:5px">
+            <button class="btn sm" id="btnCopyInvite" type="button">📋 分享链接</button>
+            <button class="btn sm sidebar-close" id="btnCloseSidebar" type="button" aria-label="关闭好友栏">✕</button>
+          </div>
         </div>
         <div class="me-meta">
           <span>Route: <strong id="meCode">—</strong></span>
@@ -403,6 +479,7 @@ export const WEB_APP_HTML = `<!doctype html>
         <div class="me-meta">
           <span>FP: <span id="meFp">—</span></span>
         </div>
+        <div class="me-share-hint" id="shareHint">拿到链接的人可直接向你发送好友申请</div>
       </div>
 
       <details class="add-friend-box" id="addFriendDetails" open>
@@ -421,11 +498,12 @@ export const WEB_APP_HTML = `<!doctype html>
 
       <div class="friend-list" id="friendList"></div>
     </aside>
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
     <section class="chat-pane">
       <div class="chat-head">
         <div class="chat-head-left">
-          <button class="btn sm mobile-menu-btn" id="btnToggleSidebar" type="button">☰</button>
+          <button class="btn sm mobile-menu-btn" id="btnToggleSidebar" type="button" aria-expanded="false" aria-label="打开好友栏">☰<span class="menu-badge" id="menuBadge"></span></button>
           <div style="min-width:0">
             <div class="chat-title" id="chatTitle">选择一个会话</div>
             <div class="chat-sub" id="chatSub">端到端加密 · 内存临时会话</div>
@@ -464,7 +542,18 @@ export const WEB_APP_HTML = `<!doctype html>
   </section>
 </main>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="modal-backdrop" id="wipeModal" style="display:none">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="wipeTitle">
+    <h3 id="wipeTitle">立即清除会话？</h3>
+    <p id="wipeDesc">将立即清除本标签页内存中的临时身份、加密密钥与全部聊天记录，确认后不可恢复；服务器侧临时路由登记将按该服务器自身保留策略处理。</p>
+    <div class="modal-actions">
+      <button class="btn" id="btnWipeCancel" type="button">取消</button>
+      <button class="btn danger" id="btnWipeConfirm" type="button">确认清除</button>
+    </div>
+  </div>
+</div>
 
 <script>
 (function () {
@@ -485,7 +574,46 @@ export const WEB_APP_HTML = `<!doctype html>
       lblServerUrl: '当前服务器地址',
       btnReloadServer: '刷新状态',
       lblNick: '临时昵称 (2-16 字符)',
-      lblVc: '加好友验证码 (4 位数字)',
+      lblVc: '我的加好友验证码（告诉对方，添加你时填写）',
+      phServerUrl: 'https://example.com',
+      phNick: '例如: Guest_42',
+      phVc: '4 位数字',
+      phFriendNick: '好友昵称 或 cfw://friend?...',
+      phFriendVc: '4 位验证码 (选填)',
+      phInviteCode: '请输入服务器邀请码',
+      phEmail: 'name@example.com',
+      phEmailOtp: '6 位邮箱验证码',
+      step1T: '起一个临时昵称', step1D: '仅用于本次会话，可随意填写',
+      step2T: '生成本标签页无痕密钥', step2D: 'X25519 密钥只存在当前标签页内存',
+      step3T: '复制链接发给朋友', step3D: '朋友打开链接即可向你发起好友申请',
+      techSummary: '技术细节与安全边界',
+      techBody: '端到端加密：X25519 密钥协商 + AES-256-GCM；网页代码由当前服务器实时下发，适合临时便捷沟通；长期高隐私通信请使用桌面端或手机端客户端。',
+      capabilityNote: '网页版当前仅支持 1v1 无痕纯文本；图片、文件、语音与加密群聊请使用桌面端或手机端客户端。',
+      shareHint: '拿到链接的人可直接向你发送好友申请',
+      btnCloseSidebar: '关闭好友栏',
+      openFriendsBtn: '打开好友栏',
+      copyInviteBtn: '复制我的邀请链接',
+      burnOff: '关闭',
+      wipeTitle: '立即清除会话？',
+      wipeDesc: '将立即清除本标签页内存中的临时身份、加密密钥与全部聊天记录，确认后不可恢复；服务器侧临时路由登记将按该服务器自身保留策略处理。',
+      wipeCancel: '取消',
+      wipeConfirm: '确认清除',
+      errNickInUse: '该昵称已被占用，请换一个临时昵称',
+      errUnauthorized: '会话已失效，请重新连接',
+      errForbidden: '没有权限执行该操作',
+      errRateLimited: '操作过于频繁，请稍后再试',
+      errNetwork: '网络异常，请检查网络后重试',
+      errGeneric: '操作失败，请稍后重试',
+      statusSending: '发送中…',
+      statusSent: '已送达',
+      statusOffline: '对方离线，上线后自动补发',
+      statusFailed: '发送失败 · 重试',
+      retryBtn: '重试',
+      onlineText: '在线',
+      offlineText: '离线',
+      langBtnZh: 'EN',
+      langBtnEn: '中文',
+      menuBadgeLabel: '未读消息与待处理好友请求',
       gateInviteTitle: '🔑 当前服务器已开启邀请码准入 (quota-guard)',
       gateEmailTitle: '📧 当前服务器已开启邮箱准入门控 (email-gate)',
       btnStartSession: '🚀 生成无痕密钥并连接服务器',
@@ -500,7 +628,7 @@ export const WEB_APP_HTML = `<!doctype html>
       emptySelect: '从左侧添加好友或选择会话开始无痕加密聊天。',
       emptyMsgs: '暂无消息。发送的第一条消息将使用 X25519 + AES-256-GCM 端到端加密。',
       burnedText: '💨 [消息已阅后即焚]',
-      wipedToast: '已彻底清除所有内存密钥、聊天缓存与 sessionStorage',
+      wipedToast: '已清除本标签页内存中的身份、密钥与聊天记录（服务器侧登记不受影响）',
       copiedToast: '已复制无痕好友分享链接',
       wsConnected: '在线 · WS 已连接',
       wsConnecting: '重连中...',
@@ -522,7 +650,46 @@ export const WEB_APP_HTML = `<!doctype html>
       lblServerUrl: 'Server URL',
       btnReloadServer: 'Refresh',
       lblNick: 'Ephemeral Nickname (2-16 chars)',
-      lblVc: 'Friend Verify Code (4 digits)',
+      lblVc: 'My Friend Verification Code (share with friends)',
+      phServerUrl: 'https://example.com',
+      phNick: 'e.g. Guest_42',
+      phVc: '4 digits',
+      phFriendNick: 'Peer nickname or cfw://friend?...',
+      phFriendVc: 'Verify code (optional)',
+      phInviteCode: 'Enter server invite code',
+      phEmail: 'name@example.com',
+      phEmailOtp: '6-digit email OTP',
+      step1T: 'Pick an ephemeral nickname', step1D: 'Only for this session; anything works',
+      step2T: 'Generate tab-local ephemeral keys', step2D: 'X25519 keys live only in this tab RAM',
+      step3T: 'Copy the link and send it to friends', step3D: 'Friends open it to send you a friend request',
+      techSummary: 'Technical details & security boundaries',
+      techBody: 'End-to-end encryption: X25519 key agreement + AES-256-GCM. Web client code is served live by this server; use the native app for long-term high-privacy messaging.',
+      capabilityNote: 'The web app currently supports 1v1 ephemeral plain text only; for images, files, voice and encrypted group chats please use the desktop or mobile client.',
+      shareHint: 'Anyone with the link can send you a friend request directly',
+      btnCloseSidebar: 'Close',
+      openFriendsBtn: 'Open Friends',
+      copyInviteBtn: 'Copy My Invite Link',
+      burnOff: 'Off',
+      wipeTitle: 'Panic Wipe now?',
+      wipeDesc: 'This immediately clears the temporary identity, encryption keys and all chat history from this tab memory. This cannot be undone; server-side temporary routing registration follows the retention policy of the connected server.',
+      wipeCancel: 'Cancel',
+      wipeConfirm: 'Yes, wipe it',
+      errNickInUse: 'Nickname is already in use, please choose another.',
+      errUnauthorized: 'Session expired. Please reconnect.',
+      errForbidden: 'You do not have permission to do this.',
+      errRateLimited: 'Too many attempts. Please try again later.',
+      errNetwork: 'Network error. Please check your connection and retry.',
+      errGeneric: 'Operation failed. Please try again later.',
+      statusSending: 'Sending…',
+      statusSent: 'Delivered',
+      statusOffline: 'Peer offline · will resend automatically',
+      statusFailed: 'Failed · Retry',
+      retryBtn: 'Retry',
+      onlineText: 'Online',
+      offlineText: 'Offline',
+      langBtnZh: 'EN',
+      langBtnEn: '中文',
+      menuBadgeLabel: 'Unread messages and pending friend requests',
       gateInviteTitle: '🔑 Invite Code Required by Server (quota-guard)',
       gateEmailTitle: '📧 Email Admission Gate Active (email-gate)',
       btnStartSession: '🚀 Generate Ephemeral Keys & Connect',
@@ -537,7 +704,7 @@ export const WEB_APP_HTML = `<!doctype html>
       emptySelect: 'Add a friend on the left or pick a conversation to begin ephemeral E2E chat.',
       emptyMsgs: 'No messages yet. Messages are end-to-end encrypted with X25519 + AES-256-GCM.',
       burnedText: '💨 [Message burned after reading]',
-      wipedToast: 'All RAM keys, chat cache, and sessionStorage wiped',
+      wipedToast: 'Cleared identity, keys and chats from this tab memory (server-side registration is not affected)',
       copiedToast: 'Copied ephemeral friend invite link',
       wsConnected: 'Online · WS Connected',
       wsConnecting: 'Reconnecting...',
@@ -754,7 +921,9 @@ export const WEB_APP_HTML = `<!doctype html>
       pendingReqs: [],
       messages: {},
       activeChatId: null,
-      burnSec: 0
+      burnSec: 0,
+      // 纯内存发件箱：仅存放待补发的 {fp,id,payload,attempts}，绝不落 sessionStorage
+      outbox: []
     };
   }
 
@@ -820,16 +989,42 @@ export const WEB_APP_HTML = `<!doctype html>
 
   function applyLang() {
     document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
+    document.title = t('bnTitle');
     const textIds = [
       'bnTitle', 'bnDesc', 'btnPanicWipe', 'lblNode', 'setupTitle', 'setupSub',
-      'setupTrustNotice', 'lblServerUrl', 'btnReloadServer', 'lblNick', 'lblVc',
+      'setupTrustNotice', 'capabilityNote', 'lblServerUrl', 'btnReloadServer', 'lblNick', 'lblVc',
       'gateInviteTitle', 'gateEmailTitle', 'btnStartSession', 'btnCopyInvite',
-      'lblAddFriendTitle', 'btnAddFriend', 'lblBurn', 'btnSend', 'botWarnText'
+      'lblAddFriendTitle', 'btnAddFriend', 'lblBurn', 'btnSend', 'botWarnText',
+      'step1T', 'step1D', 'step2T', 'step2D', 'step3T', 'step3D',
+      'techSummary', 'techBody', 'shareHint',
+      'wipeTitle', 'wipeDesc', 'wipeCancel', 'wipeConfirm'
     ];
     for (const id of textIds) {
       const el = $(id);
       if (el) el.textContent = t(id);
     }
+    const PH = {
+      inServerUrl: 'phServerUrl', inNick: 'phNick', inVc: 'phVc',
+      inFriendNick: 'phFriendNick', inFriendVc: 'phFriendVc',
+      inInviteCode: 'phInviteCode', inEmail: 'phEmail', inEmailOtp: 'phEmailOtp'
+    };
+    for (const [id, key] of Object.entries(PH)) {
+      const el = $(id);
+      if (el) el.placeholder = t(key);
+    }
+    const burnSel = $('selBurn');
+    if (burnSel && burnSel.options.length) burnSel.options[0].textContent = t('burnOff');
+    const langBtn = $('btnLang');
+    if (langBtn) {
+      langBtn.textContent = state.lang === 'zh' ? t('langBtnZh') : t('langBtnEn');
+      langBtn.setAttribute('aria-pressed', String(state.lang === 'en'));
+    }
+    const menuBtn = $('btnToggleSidebar');
+    if (menuBtn) menuBtn.setAttribute('aria-label', t('openFriendsBtn'));
+    const closeBtn = $('btnCloseSidebar');
+    if (closeBtn) closeBtn.setAttribute('aria-label', t('btnCloseSidebar'));
+    const badge = $('menuBadge');
+    if (badge) badge.title = t('menuBadgeLabel');
     $('inMsg').placeholder = state.activeChatId === AI_BOT_ID ? t('botPlaceholder') : t('msgPlaceholder');
     if (state.identity && state.identity.code) {
       renderFriends();
@@ -845,6 +1040,45 @@ export const WEB_APP_HTML = `<!doctype html>
     const h = { 'content-type': 'application/json' };
     if (state.sessionToken) h.authorization = 'Bearer ' + state.sessionToken;
     return h;
+  }
+
+  /* ── 服务端错误 → 人话映射（表单内可见 + Toast 双重提示） ── */
+  function humanizeServerError(raw) {
+    const s = String((raw && raw.message) || raw || '').toLowerCase();
+    const m = s.match(/http\s+(\d{3})/);
+    const status = m ? Number(m[1]) : 0;
+    if ((status === 409 || s.includes('409')) && (s.includes('nick') || s.includes('bootstrap'))) {
+      return t('errNickInUse');
+    }
+    if (s.includes('nick already in use')) return t('errNickInUse');
+    if (status === 401 || s.includes('unauthorized') || s.includes('session authentication required')) return t('errUnauthorized');
+    if (status === 403 || s.includes('forbidden')) return t('errForbidden');
+    if (status === 429 || s.includes('rate limit')) return t('errRateLimited');
+    if (s.includes('failed to fetch') || s.includes('networkerror') || s.includes('network error') || s.includes('timeout') || s.includes('abort')) {
+      return t('errNetwork');
+    }
+    return t('errGeneric');
+  }
+
+  /* ── 移动端侧栏开合：遮罩 + 关闭按钮 + aria-expanded ── */
+  function setSidebar(open) {
+    const sb = $('sidebar');
+    const bd = $('sidebarBackdrop');
+    const btn = $('btnToggleSidebar');
+    if (sb) sb.classList.toggle('open', !!open);
+    if (bd) bd.classList.toggle('show', !!open);
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) updateMenuBadge();
+  }
+
+  function updateMenuBadge() {
+    const badge = $('menuBadge');
+    if (!badge) return;
+    const pending = (state.pendingReqs || []).length;
+    const unread = (state.friends || []).reduce((sum, f) => sum + (Number(f.unread) || 0), 0);
+    const n = pending + unread;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.classList.toggle('show', n > 0);
   }
 
   async function apiJson(path, opts = {}) {
@@ -1179,8 +1413,12 @@ export const WEB_APP_HTML = `<!doctype html>
     } catch (err) {
       state.identity = null;
       state.sessionToken = null;
-      errEl.textContent = String((err && err.message) || err);
+      const raw = String((err && err.message) || err);
+      const friendly = humanizeServerError(err);
+      errEl.textContent = friendly;
+      errEl.title = raw;
       errEl.style.display = '';
+      showToast(friendly, 'err');
     } finally {
       $('btnStartSession').disabled = false;
     }
@@ -1246,6 +1484,7 @@ export const WEB_APP_HTML = `<!doctype html>
         wsConnected = true;
         updateWsStatusDot();
         watchFriendsPresence();
+        scheduleOutboxFlush();
       };
       relayWs.onmessage = ev => handleRelayMessage(ev.data);
       relayWs.onclose = onDrop;
@@ -1313,14 +1552,22 @@ export const WEB_APP_HTML = `<!doctype html>
     if (msg.from === '__server__') {
       if (data.t === 'presence' && data.code) {
         const f = state.friends.find(x => x.code === data.code);
-        if (f) { f.online = !!data.online; renderFriends(); if (state.activeChatId === f.fp) renderChatPane(); }
+        if (f) {
+          f.online = !!data.online;
+          renderFriends();
+          if (state.activeChatId === f.fp) renderChatPane();
+          if (f.online) scheduleOutboxFlush();
+        }
       } else if (data.t === 'presence-batch' && data.online) {
+        let anyOnline = false;
         for (const f of state.friends) {
           if (f.code && Object.prototype.hasOwnProperty.call(data.online, f.code)) {
             f.online = !!data.online[f.code];
+            if (f.online) anyOnline = true;
           }
         }
         renderFriends();
+        if (anyOnline) scheduleOutboxFlush();
       }
       return;
     }
@@ -1473,7 +1720,7 @@ export const WEB_APP_HTML = `<!doctype html>
       renderFriends();
       renderChatPane();
       watchFriendsPresence();
-      $('sidebar').classList.remove('open');
+      setSidebar(false);
       showToast((state.lang === 'zh' ? '已添加好友：' : 'Added friend: ') + (peer.nick || rawNick), 'ok');
     } catch (err) {
       showToast(String((err && err.message) || err), 'err');
@@ -1510,6 +1757,73 @@ export const WEB_APP_HTML = `<!doctype html>
     });
     saveEphemeral();
     if (state.activeChatId === targetChatId) renderMessages({ forceBottom: true });
+  }
+
+  /* ── 内存发件箱：离线补发（最多自动重试一次）+ 手动重试 ── */
+  function scheduleOutboxFlush() {
+    try { flushOutbox(); } catch { /* best-effort */ }
+  }
+
+  async function flushOutbox() {
+    if (!Array.isArray(state.outbox) || !state.outbox.length) return;
+    if (!state.identity || !state.identity.fp) return;
+    const items = state.outbox.splice(0);
+    for (const item of items) {
+      const friend = state.friends.find(f => f && f.fp === item.fp);
+      const list = state.messages[item.fp] || [];
+      const local = list.find(m => m && m.id === item.id);
+      const payload = item.payload || {};
+      const attempts = Number(item.attempts) || 0;
+      if (!friend || !friend.code || !friend.pub || !friend.pub.x25519 || attempts >= 1) {
+        if (local) local.sendState = 'failed';
+        continue;
+      }
+      item.attempts = attempts + 1;
+      try {
+        const env = await encryptPayload(friend.fp, friend.pub.x25519, payload);
+        const res = await apiJson('/relay/send', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ to: friend.code, from: state.identity.fp, data: { t: 'relay', env } })
+        });
+        if (!res.ok || !res.data || !res.data.ok) throw new Error((res.data && res.data.error) || ('HTTP ' + res.status));
+        if (local) local.sendState = res.data.delivered ? 'sent' : 'offline';
+      } catch (err) {
+        if (local) local.sendState = 'failed';
+      }
+    }
+    saveEphemeral();
+    renderMessages();
+    updateMenuBadge();
+  }
+
+  async function retryMessage(id) {
+    const fp = state.activeChatId;
+    const list = state.messages[fp] || [];
+    const m = list.find(x => x && x.id === id);
+    if (!m) return;
+    const friend = state.friends.find(f => f && f.fp === fp);
+    if (!friend || !friend.code || !friend.pub) return showToast(t('errGeneric'), 'err');
+    m.sendState = 'sending';
+    renderMessages();
+    try {
+      const payload = { t: 'msg', id: m.id, text: m.text, ts: m.ts };
+      if (Number(m.burnSec) > 0) payload.burnSec = Number(m.burnSec);
+      const env = await encryptPayload(friend.fp, friend.pub.x25519, payload);
+      const res = await apiJson('/relay/send', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ to: friend.code, from: state.identity.fp, data: { t: 'relay', env } })
+      });
+      if (!res.ok || !res.data || !res.data.ok) throw new Error((res.data && res.data.error) || ('HTTP ' + res.status));
+      m.sendState = res.data.delivered ? 'sent' : 'offline';
+      if (!res.data.delivered) state.outbox.push({ fp, id: m.id, payload, attempts: 0 });
+    } catch (err) {
+      m.sendState = 'failed';
+      showToast(humanizeServerError(err), 'err');
+    }
+    saveEphemeral();
+    renderMessages();
   }
 
   async function sendMessage() {
@@ -1556,7 +1870,8 @@ export const WEB_APP_HTML = `<!doctype html>
       burnSec,
       expiresAt: burnSec > 0 ? (now + burnSec * 1000) : 0,
       burned: false,
-      via: 'sending'
+      via: 'local · sending',
+      sendState: 'sending'
     };
     list.push(localEntry);
     saveEphemeral();
@@ -1578,18 +1893,27 @@ export const WEB_APP_HTML = `<!doctype html>
       if (!res.ok || !res.data || !res.data.ok) {
         throw new Error((res.data && res.data.error) || ('HTTP ' + res.status));
       }
-      localEntry.via = res.data.delivered ? 'E2E · delivered' : 'E2E · sent (peer offline)';
+      localEntry.via = 'E2E · relay';
+      if (res.data.delivered) {
+        localEntry.sendState = 'sent';
+      } else {
+        // 对方离线：进内存发件箱，待其上线或 WS 重连时自动补发一次
+        localEntry.sendState = 'offline';
+        state.outbox.push({ fp: friend.fp, id: msgId, payload, attempts: 0 });
+      }
       saveEphemeral();
       renderMessages();
+      updateMenuBadge();
 
       if (isExplicitBot) {
         await askAiBot(text, 'group', friend.fp);
       }
     } catch (err) {
-      localEntry.via = 'error: ' + String((err && err.message) || err);
+      localEntry.via = 'error';
+      localEntry.sendState = 'failed';
       saveEphemeral();
       renderMessages();
-      showToast(String((err && err.message) || err), 'err');
+      showToast(humanizeServerError(err), 'err');
     }
   }
 
@@ -1636,12 +1960,15 @@ export const WEB_APP_HTML = `<!doctype html>
     renderPendingReqs();
     renderFriends();
     renderChatPane();
+    setSidebar(false);
+    updateMenuBadge();
     connectSockets();
     startBurnLoop();
   }
 
   function renderPendingReqs() {
     const box = $('pendingReqs');
+    updateMenuBadge();
     if (!state.pendingReqs.length) {
       box.className = 'pending-reqs';
       box.innerHTML = '';
@@ -1690,6 +2017,7 @@ export const WEB_APP_HTML = `<!doctype html>
       rows.push('<div style="padding:18px 10px;text-align:center;color:var(--muted);font-size:12px">' + esc(t('emptySelect')) + '</div>');
     }
     list.innerHTML = rows.join('');
+    updateMenuBadge();
   }
 
   function renderChatPane() {
@@ -1720,7 +2048,7 @@ export const WEB_APP_HTML = `<!doctype html>
     if (!f) { state.activeChatId = null; return renderChatPane(); }
     f.unread = 0;
     $('chatTitle').textContent = f.nick;
-    $('chatSub').textContent = (f.online ? '● Online · ' : '○ Offline · ') + (f.code || '') + ' · ' + f.fp;
+    $('chatSub').textContent = (f.online ? t('onlineText') : t('offlineText')) + ' · ' + (f.code || '') + ' · ' + f.fp;
     $('chatEncBadge').textContent = '🔒 E2E';
     $('chatEncBadge').className = 'pill ok';
     $('botWarnBar').className = serverInfo.aiBotEnabled ? 'bot-warn-bar show' : 'bot-warn-bar';
@@ -1742,7 +2070,11 @@ export const WEB_APP_HTML = `<!doctype html>
     const wasAtBottom = !!box && (box.scrollHeight - box.scrollTop - box.clientHeight < 48);
     const cid = state.activeChatId;
     if (!cid) {
-      box.innerHTML = '<div class="empty-chat"><div style="font-size:32px">🫧</div><div>' + esc(t('emptySelect')) + '</div></div>';
+      box.innerHTML = '<div class="empty-chat"><div style="font-size:32px">🫧</div><div>' + esc(t('emptySelect')) + '</div>'
+        + '<div class="empty-actions">'
+        + '<button class="btn sm" id="btnEmptyOpenFriends" type="button">' + esc(t('openFriendsBtn')) + '</button>'
+        + '<button class="btn sm primary" id="btnEmptyCopyInvite" type="button">' + esc(t('copyInviteBtn')) + '</button>'
+        + '</div></div>';
       return;
     }
     const msgs = state.messages[cid] || [];
@@ -1760,12 +2092,23 @@ export const WEB_APP_HTML = `<!doctype html>
         burnHtml = '<span class="burn-pill" data-exp="' + Number(m.expiresAt) + '">🔥 ' + rem + 's</span>';
       }
       const senderTag = (cls === 'bot' && m.senderNick) ? '<strong>' + esc(m.senderNick) + '</strong> ' : '';
+      let stateText = '';
+      if (cls === 'me') {
+        if (m.sendState === 'sending') stateText = t('statusSending');
+        else if (m.sendState === 'offline') stateText = t('statusOffline');
+        else if (m.sendState === 'failed') stateText = t('statusFailed');
+        else stateText = t('statusSent');
+      }
+      const titleAttr = m.via ? ' title="' + esc(String(m.via)) + '"' : '';
+      const retryBtn = (cls === 'me' && m.sendState === 'failed')
+        ? '<button class="btn sm retry-btn" data-retry-id="' + esc(m.id) + '" type="button">' + esc(t('retryBtn')) + '</button>'
+        : '';
       return '<div class="msg-row ' + esc(cls) + '">'
         + '<div class="msg-bubble' + (m.burned ? ' burned' : '') + '">' + esc(bodyText) + '</div>'
         + (cls !== 'sys'
-          ? '<div class="msg-meta">' + senderTag + '<span>' + esc(fmtTime(m.ts)) + '</span>'
-            + (m.via ? '<span>· ' + esc(m.via) + '</span>' : '')
-            + burnHtml + '</div>'
+          ? '<div class="msg-meta"' + titleAttr + '>' + senderTag + '<span>' + esc(fmtTime(m.ts)) + '</span>'
+            + (stateText ? '<span>· ' + esc(stateText) + '</span>' : '')
+            + burnHtml + retryBtn + '</div>'
           : '')
         + '</div>';
     }).join('');
@@ -1808,7 +2151,37 @@ export const WEB_APP_HTML = `<!doctype html>
     saveEphemeral();
     applyLang();
   });
-  $('btnPanicWipe').addEventListener('click', panicWipe);
+  function copyShareLink() {
+    if (!state.identity) return Promise.resolve();
+    const cfw = 'cfw://friend?nick=' + encodeURIComponent(state.identity.nick || '')
+      + '&vc=' + encodeURIComponent(state.identity.vc || '')
+      + '&api=' + encodeURIComponent(state.apiBase);
+    const shareUrl = normApi(state.apiBase) + '/app#cfw=' + encodeURIComponent(cfw);
+    return navigator.clipboard.writeText(shareUrl).then(() => {
+      showToast(t('copiedToast'), 'ok');
+    }).catch(() => {
+      prompt('Copy share link:', shareUrl);
+    });
+  }
+
+  function openWipeModal() {
+    const m = $('wipeModal');
+    if (!m) return;
+    m.style.display = '';
+    const cancel = $('btnWipeCancel');
+    if (cancel) cancel.focus();
+  }
+  function closeWipeModal() {
+    const m = $('wipeModal');
+    if (m) m.style.display = 'none';
+  }
+
+  $('btnPanicWipe').addEventListener('click', openWipeModal);
+  $('btnWipeCancel').addEventListener('click', closeWipeModal);
+  $('btnWipeConfirm').addEventListener('click', () => { closeWipeModal(); panicWipe(); });
+  $('wipeModal').addEventListener('click', ev => {
+    if (ev.target === $('wipeModal')) closeWipeModal();
+  });
   $('btnReloadServer').addEventListener('click', inspectServer);
   $('btnEmailStep').addEventListener('click', handleEmailStep);
   $('btnVerifyOtp').addEventListener('click', handleVerifyOtp);
@@ -1820,20 +2193,21 @@ export const WEB_APP_HTML = `<!doctype html>
     saveEphemeral();
   });
   $('btnToggleSidebar').addEventListener('click', () => {
-    $('sidebar').classList.toggle('open');
+    setSidebar(!$('sidebar').classList.contains('open'));
   });
-  $('btnCopyInvite').addEventListener('click', async () => {
-    if (!state.identity) return;
-    const cfw = 'cfw://friend?nick=' + encodeURIComponent(state.identity.nick || '')
-      + '&vc=' + encodeURIComponent(state.identity.vc || '')
-      + '&api=' + encodeURIComponent(state.apiBase);
-    const shareUrl = normApi(state.apiBase) + '/app#cfw=' + encodeURIComponent(cfw);
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast(t('copiedToast'), 'ok');
-    } catch {
-      prompt('Copy share link:', shareUrl);
-    }
+  $('btnCloseSidebar').addEventListener('click', () => setSidebar(false));
+  $('sidebarBackdrop').addEventListener('click', () => setSidebar(false));
+  $('btnCopyInvite').addEventListener('click', copyShareLink);
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape') return;
+    if ($('wipeModal') && $('wipeModal').style.display !== 'none') { closeWipeModal(); return; }
+    if ($('sidebar').classList.contains('open')) setSidebar(false);
+  });
+  $('msgList').addEventListener('click', ev => {
+    if (ev.target.closest('#btnEmptyOpenFriends')) { setSidebar(true); return; }
+    if (ev.target.closest('#btnEmptyCopyInvite')) { copyShareLink(); return; }
+    const retry = ev.target.closest('[data-retry-id]');
+    if (retry) { retryMessage(retry.getAttribute('data-retry-id')); }
   });
   $('inMsg').addEventListener('keydown', ev => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -1848,7 +2222,7 @@ export const WEB_APP_HTML = `<!doctype html>
     saveEphemeral();
     renderFriends();
     renderChatPane();
-    $('sidebar').classList.remove('open');
+    setSidebar(false);
   });
   $('pendingReqs').addEventListener('click', ev => {
     const acc = ev.target.closest('[data-accept-fp]');
@@ -1863,6 +2237,8 @@ export const WEB_APP_HTML = `<!doctype html>
   $('inVc').value = randomDigits(4);
   applyLang();
   applyHashPrefill();
+  setSidebar(false);
+  updateMenuBadge();
   inspectServer();
   if (restored && state.identity && state.identity.code && state.identity.privateJwk) {
     enterMessengerView();

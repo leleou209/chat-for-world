@@ -7,6 +7,18 @@
 
 ### 2026-12-02
 
+- **`/app` 无痕临时云 App 与 `/console` 统一中心管理台新手体验精修 + 移动端微瑕清理（Sprint 4：`34/34` 全绿，Playwright 桌面+390px 窄屏复拍验收）**（局部验证）
+  - **`/app` 无痕临时云 App（`server/src/web-app-html.js`）**：
+    - 解除移动端侧栏默认全屏覆盖死锁（移除默认 `open`，新增 `#btnCloseSidebar` 显式关闭、半透明遮罩 `#sidebarBackdrop`、ESC 键退出与 `☰` 未读红点徽标）；修复窄屏 Toast 遮挡底部输入区问题、移除 `maximum-scale=1`、补 `env(safe-area-inset-top)` 与 16px 输入字号。
+    - 新增「立即清除会话」二次确认弹窗（`#wipeModal`，默认焦点在「取消」），明确本标签页内存清除与服务器侧保留策略的诚实边界。
+    - 重塑首屏为 3 步式引导并折叠技术细节，明确「我的加好友验证码」归属方向与「仅支持 1v1 无痕纯文本」能力边界；补齐 ZH/EN 全量双语与 `humanizeServerError`（含 bootstrap 409 / `nick already in use` 显式人话提示）；新增纯内存 `outbox` 离线补发队列与失败消息重试按钮（保持 `privateJwk`/`sessionToken` 严格仅留 RAM）。
+  - **`/console` 统一中心管理台（`admin-console/index.html` → `npm run sync` → `server/src/console-html.js`）**：
+    - 新增未鉴权极简连接引导门 `#connectGate`（隐藏空 `—` 面板，明示 `ADMIN_RESET_TOKEN` 来源与 401/403/断网人话提示，保留顶部 `#apiUrl`/`#adminToken`/`#btnConnect` 双向同步）。
+    - 收敛 5 个导航 Tab 在宽屏稳定排在单行，窄屏（`<=640px`）改为单行横向滚动并修复 `.mod-grid`/`.cmd-grid`/`.toast` 与长路径 `#modsDirBadge` 溢出；抽取通用 `confirmAction` 覆盖封存分片、移除节点/连边/友邻、停用 L2 Mod、删除远程 Mod 与开启自动扩容等高危操作，拓扑策略切换补保存状态与失败回滚；增加单机单核提示、默认折叠版本发布镜像并中文化状态标签。
+  - **移动端微瑕与回归门禁（`mobile-ui/src/components/ModalsLayer.vue`、`mobile/ui/f7-ui.js`、`scripts/{test-web-and-console-ux,cfw}.mjs`）**：
+    - 消除移动端群聊「会话设置」顶部副标题重复文案（`端到端加密 · 端到端加密会话` → 单次展示并补英文映射）并重构建 `f7-ui.js`。
+    - 新增 `scripts/test-web-and-console-ux.mjs`（14 个门禁项）并入 `npm run check`，扩展至 `34/34` 全绿；通过 Playwright 桌面（`1280×800`）与窄屏（`390×844`）8 屏实拍验收。
+
 - **全端在线保活与假离线治理 + 桌面/移动端新手体验精修 + 服务端共享底座与开源工程化（Sprint 3：`33/33` 全绿，桌面/安卓模拟器/Web 四端视觉验收）**（局部验证）
   - **四层保活与唤醒快连防假离线（`client/main.js`、`client/renderer/js/net.js`、`mobile/net.js`、`server/src/dos.js`、`android/app/src/main/java/com/chatforworld/mobile/{KeepAliveService,NativeWsClient,MainActivity}.java`、`scripts/test-keepalive-and-reconnect.mjs`）**：
     - Electron 禁用后台窗口节流（`backgroundThrottling: false` + 抗节流启动参数）、接入 `powerSaveBlocker` 与 `powerMonitor` 休眠唤醒恢复钩子；桌面/移动端 WS 改为探活确认后再断、响应服务端 JSON `ping`→`pong`、在 `focus`/`visibilitychange` 触发快速重连并补发 `watch` 与 `pull-pending`。

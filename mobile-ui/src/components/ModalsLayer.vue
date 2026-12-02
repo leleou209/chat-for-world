@@ -1924,7 +1924,7 @@
                   <span v-if="activeChatBurnSec > 0" class="cfw-pill-tag warn">🔥 {{ formatBurnLabel(activeChatBurnSec) }}</span>
                 </div>
                 <div class="cfw-provider-sub cfw-ellipsis">
-                  {{ activeChatFriend.online ? (activeChatFriend.mode || i18nT('common.online')) : i18nT('common.offline') }} · {{ tr('端到端加密会话', 'End-to-End Encrypted Chat') }}
+                  {{ activeChatSubtitle }}
                 </div>
               </div>
             </div>
@@ -3009,6 +3009,23 @@ const filteredLocalFriends = computed(() => {
   return q ? localRealFriends.value.filter(f => (f.localNick || f.name || '').toLowerCase().includes(q)) : localRealFriends.value;
 });
 const activeChatFriend = computed(() => (state.value.friends || []).find(f => f.id === state.value.chatId) || null);
+// 会话设置副标题：群聊的 mode 已自带加密形态（如「主持人同步模式 · 端到端加密」），
+// 不能再追加「端到端加密会话」造成重复；群聊英文同步给出对应文案。1v1 保留连接态 + 加密会话说明。
+const activeChatSubtitle = computed(() => {
+  const f = activeChatFriend.value;
+  if (!f) return '';
+  const e2e = tr('端到端加密会话', 'End-to-End Encrypted Chat');
+  const mode = String(f.mode || '').trim();
+  if (f.group) {
+    if (/云端账本/.test(mode)) return tr('云端账本常驻 · 端到端加密', 'Cloud Ledger · E2E Encrypted');
+    if (/主持人同步/.test(mode)) return tr('主持人同步模式 · 端到端加密', 'Host Sync · E2E Encrypted');
+    return mode ? `${mode} · ${e2e}` : e2e;
+  }
+  // 1v1：mode 若已包含加密说明则不重复，否则按在线态拼接。
+  if (mode && /(端到端加密|E2E)/i.test(mode)) return mode;
+  const status = f.online ? (mode || i18nT('common.online')) : i18nT('common.offline');
+  return `${status} · ${e2e}`;
+});
 const activeChatSession = computed(() => state.value.sessions[state.value.chatId] || null);
 const moreContact = computed(() => {
   if (modal.value?.type !== 'contact-more') return null;

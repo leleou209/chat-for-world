@@ -45,7 +45,9 @@ const E2E_SUITES = [
   'test-ui-perf-and-envelope.mjs',
   'test-keepalive-and-reconnect.mjs',
   'test-alias-batch-and-base.mjs',
-  'test-server-hardening.mjs'
+  'test-server-hardening.mjs',
+  // Sprint 4：/app 与 /console 安全 & 体验回归（静态断言 + 实时 HTTP 冒烟）
+  'test-web-and-console-ux.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);
