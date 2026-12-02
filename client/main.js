@@ -16,9 +16,14 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
-// B20 联测：--cfw-profile=<name> 使用独立 userData（同机双实例互不串身份）
+// 锁定稳定的本地 userData 根目录（chat-for-world-client[-<id>]），杜绝因 productName/升版变更导致旧账户丢失；
+// 若默认目录尚无身份文件，自动从历史遗留目录（chat for world / Chat for World）无损迁移。
 const activeProfileId = profiles.idFromArg(process.argv);
-if (activeProfileId !== profiles.DEFAULT_ID) app.setPath('userData', profiles.dirFor(activeProfileId));
+const explicitProfileLaunch = profiles.explicitlySelected(process.argv);
+if (activeProfileId === profiles.DEFAULT_ID) {
+  try { profiles.migrateLegacyDefaultDir(); } catch (_) {}
+}
+app.setPath('userData', profiles.dirFor(activeProfileId));
 
 const backgroundMode = process.argv.includes('--background');
 // 锁在设置 userData 后申请：生产环境单实例，B20 的独立 profile 仍可并行联测。
@@ -304,6 +309,11 @@ app.whenReady().then(() => {
     };
   });
   ipcMain.handle('profile:list', () => profiles.list(activeProfileId));
+  ipcMain.handle('profile:launch-context', () => ({
+    activeId: activeProfileId,
+    explicitProfile: explicitProfileLaunch,
+    profiles: profiles.list(activeProfileId)
+  }));
   ipcMain.handle('profile:create', (e, label) => {
     const base = profiles.sanitizeId(label) === profiles.DEFAULT_ID ? 'account' : profiles.sanitizeId(label);
     let id = base;

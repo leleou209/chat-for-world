@@ -103,13 +103,21 @@ jobs:
           chmod +x android/gradlew
           npm run build:android
 
-      - name: Build release APK (only when signing secrets are configured)
+      - name: Build release APK (when signing secrets are configured)
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-        continue-on-error: true
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$RELEASE_KEYSTORE_PASSWORD" \
+              "${RELEASE_KEY_ALIAS:-cfw-release}" \
+              "${RELEASE_KEY_PASSWORD:-$RELEASE_KEYSTORE_PASSWORD}" > android/keystore.properties
             npm run build:android:release
+            rm -f android/keystore.properties android/app/release.keystore
           else
             echo "No RELEASE_KEYSTORE_BASE64 configured; skipping release APK."
           fi

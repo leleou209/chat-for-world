@@ -816,6 +816,13 @@
                 </div>
               </div>
 
+              <div class="cfw-update-backup-guard">
+                <span>🛡️ {{ tr('升级前建议先导出本地加密备份，保护私钥与聊天记录万无一失', 'Export a local encrypted backup before updating to keep keys & chats safe.') }}</span>
+                <button class="cfw-btn sm" type="button" data-action="pre-update-backup" @click="eng()?.openLocalBackup?.()">
+                  {{ tr('先导出加密备份', 'Export Backup First') }}
+                </button>
+              </div>
+
               <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
                 <button
                   v-if="updateResult.verified && updateResult.asset && appVersionInfo.isAndroidNative"

@@ -474,6 +474,7 @@ const state={
   workspaces:null,
   searchMatches:[],
   authenticated:false,
+  accountChooserOpen:false,
   pendingGroupInvite:null,
   pendingGroupInvites:[],
   modManifest:null,
@@ -4404,9 +4405,38 @@ function switchMobileAccount(targetId){
   if(!reg.accounts.some(a=>a.id===targetId))return;
   persistNow();
   window.MobileNet?.stop?.();
+  try{sessionStorage.setItem('cfw_acct_chosen_session','1');}catch(_){}
   reg.activeId=targetId;
   saveAccountRegistry(reg);
   location.reload();
+}
+function evaluateMobileLaunchChooser(){
+  const reg=readAccountRegistry();
+  const accts=(reg.accounts||[]).filter(a=>a&&a.id);
+  let chosenAlready=false;
+  try{chosenAlready=sessionStorage.getItem('cfw_acct_chosen_session')==='1';}catch(_){}
+  if(chosenAlready){state.accountChooserOpen=false;return;}
+  const othersInitialized=accts.filter(a=>a.id!==activeAccountId&&(a.nick||a.fp));
+  // 1 个账号直接登入；有 ≥2 个本地账户（或当前槽位为空但本机已有其他已初始化账户）时，启动弹出账户选择器直接登入
+  if(accts.length>=2||(!state.authenticated&&othersInitialized.length>=1)){
+    state.accountChooserOpen=true;
+  }else{
+    state.accountChooserOpen=false;
+  }
+}
+function selectLaunchAccount(targetId){
+  try{sessionStorage.setItem('cfw_acct_chosen_session','1');}catch(_){}
+  if(!targetId||targetId===activeAccountId){
+    state.accountChooserOpen=false;
+    notifyF7('account-chooser');
+    return;
+  }
+  switchMobileAccount(targetId);
+}
+function dismissAccountChooser(){
+  try{sessionStorage.setItem('cfw_acct_chosen_session','1');}catch(_){}
+  state.accountChooserOpen=false;
+  notifyF7('account-chooser');
 }
 async function createMobileAccount(){
   const label=await askMobilePrompt('新建本地独立账户','账户 '+(readAccountRegistry().accounts.length+1),{placeholder:'例如：工作号'});
@@ -4415,6 +4445,7 @@ async function createMobileAccount(){
   const id='acct-'+Date.now().toString(36);
   persistNow();
   window.MobileNet?.stop?.();
+  try{sessionStorage.setItem('cfw_acct_chosen_session','1');}catch(_){}
   const reg=readAccountRegistry();
   reg.accounts.push({id,label:clean,nick:'',fp:''});
   reg.activeId=id;
@@ -7573,7 +7604,7 @@ window.CFWEngine={
   getGroupMeetingState,openGroupManage,openGroupCloudDrive,updateGroupInfo,setGroupMemberRole,inviteToExistingGroup,kickGroupMember,disbandMobileGroup,recallGroupMessage,syncGroupLedgerNow,
   askMobileAiBot,uploadGroupDriveFile,listGroupDriveFiles,downloadGroupDriveFile,deleteGroupDriveFile,sendBurnMediaClip,openBurnMediaClip,
   askMobileConfirm,askMobilePrompt,
-  exportMobileLocalBackup,importMobileLocalBackup,switchMobileAccount,createMobileAccount,resetLocalData,
+  exportMobileLocalBackup,importMobileLocalBackup,switchMobileAccount,createMobileAccount,selectLaunchAccount,dismissAccountChooser,resetLocalData,
   renameMobileDevice,revokeMobileDevice,closeModal,showToast,persist,render,renderChat,renderContacts,renderSpace,renderFiles,
   pullAttachment:fid=>requestMobileAttachmentPull(fid),
   openChatSession(chatId){
@@ -7780,6 +7811,7 @@ window.__cfwNativeLifecycle=function(phase){
   }
 };
 window.__cfwNativeStatusChanged=function(){notifyF7('native-status');};
+try{evaluateMobileLaunchChooser();notifyF7('account-chooser');}catch(_){}
 setTimeout(()=>{
   syncMobileKeepAliveStatus();
   // 原生隐私屏 / 保活档位偏好：进入主界面后按本机存储的偏好应用一次。

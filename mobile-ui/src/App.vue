@@ -82,6 +82,41 @@
     <AccountDrawer />
     <ModalsLayer />
 
+    <!-- 多本地账户启动选号器（仅本机存在 ≥2 个本地账户时启动呈现；单账户直接进入） -->
+    <div v-if="showAccountChooser" class="cfw-launch-chooser" role="dialog" aria-modal="true">
+      <div class="cfw-launch-chooser-card">
+        <img class="cfw-launch-chooser-hero" src="assets/mascot-whale-hero.jpg" alt="Chat for World" />
+        <h2>{{ tr('选择本地账号登录', 'Choose a Local Account') }}</h2>
+        <p class="cfw-launch-chooser-sub">
+          {{ tr('检测到本机有多个独立本地账号，点选任意账号直接进入', 'Multiple local accounts found on this device. Tap one to sign in directly.') }}
+        </p>
+        <div class="cfw-launch-chooser-list">
+          <button
+            v-for="(acct, idx) in launchAccounts"
+            :key="acct.id"
+            class="cfw-launch-chooser-item"
+            type="button"
+            @click="onPickLaunchAccount(acct.id)"
+          >
+            <div class="cfw-launch-chooser-left">
+              <img class="cfw-launch-chooser-av" :src="chooserAvatars[idx % chooserAvatars.length]" alt="" />
+              <div class="cfw-launch-chooser-meta">
+                <strong class="cfw-ellipsis">{{ acct.nick || acct.label || acct.id }}</strong>
+                <small class="cfw-ellipsis">{{ acct.fp ? acct.fp.slice(0, 20) : (acct.id === 'default' ? tr('默认本地槽位', 'Default Slot') : acct.id) }}</small>
+              </div>
+            </div>
+            <span class="cfw-launch-chooser-pill">
+              {{ acct.id === activeLaunchAccountId ? tr('直接进入', 'Enter') : tr('切换登入', 'Sign In') }}
+            </span>
+          </button>
+        </div>
+        <div class="cfw-launch-chooser-foot">
+          <button class="cfw-btn sm" type="button" @click="onChooserImportBackup">{{ tr('导入加密备份恢复', 'Restore Backup') }}</button>
+          <button class="cfw-btn sm" type="button" @click="onChooserCreateAccount">{{ tr('新建本地账号', 'New Account') }}</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 前台新消息顶部悬浮横幅（点击直达对应会话，4.2s 自动收起） -->
     <Transition name="banner-drop">
       <div
@@ -326,6 +361,42 @@ function openBannerChat() {
   } else {
     eng()?.openChatSession?.(b.chatId);
   }
+  bumpUI();
+}
+
+const chooserAvatars = [
+  'assets/av-whale.jpg',
+  'assets/av-hat.jpg',
+  'assets/av-kite.jpg',
+  'assets/av-scarf.jpg',
+  'assets/av-hp.jpg',
+  'assets/av-sprout.jpg'
+];
+const showAccountChooser = computed(() => {
+  void uiStore.tick;
+  return !!state.value.accountChooserOpen;
+});
+const launchAccounts = computed(() => {
+  void uiStore.tick;
+  const reg = eng()?.readAccountRegistry?.();
+  return Array.isArray(reg?.accounts) ? reg.accounts.filter(a => a && a.id) : [];
+});
+const activeLaunchAccountId = computed(() => {
+  void uiStore.tick;
+  return eng()?.activeAccountId || 'default';
+});
+function onPickLaunchAccount(id) {
+  eng()?.selectLaunchAccount?.(id);
+  bumpUI();
+}
+function onChooserImportBackup() {
+  eng()?.dismissAccountChooser?.();
+  eng()?.openLocalBackup?.();
+  bumpUI();
+}
+function onChooserCreateAccount() {
+  eng()?.dismissAccountChooser?.();
+  eng()?.createMobileAccount?.();
   bumpUI();
 }
 </script>

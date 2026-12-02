@@ -1088,6 +1088,18 @@
 <script src="js/version.js"></script>
 <script src="js/updater.js"></script>
 <script src="js/app.js"></script>
+<div id="deskAccountChooser" class="desk-chooser-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="deskChooserTitle">
+  <div class="desk-chooser-card">
+    <img class="desk-chooser-hero" src="img/mascot-whale-hero.jpg" alt="Chat for World">
+    <h2 id="deskChooserTitle">选择本地账号登录</h2>
+    <p class="desk-chooser-sub" id="deskChooserSub">检测到本机有多个独立本地账号，点击任意账号直接登入</p>
+    <div class="desk-chooser-list" id="deskChooserList"></div>
+    <div class="desk-chooser-foot">
+      <button type="button" class="btn-mini" onclick="openDesktopChooserBackupImport()">导入加密备份恢复</button>
+      <button type="button" class="btn-mini" onclick="createDesktopProfileFromChooser()">新建本地账号</button>
+    </div>
+  </div>
+</div>
 <div id="deskLockOverlay" class="desk-lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="deskLockTitle">
   <div class="desk-lock-card">
     <div class="desk-lock-icon">🔒</div>

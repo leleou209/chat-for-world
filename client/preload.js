@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('cfw', {
   },
   profiles: {
     list: () => ipcRenderer.invoke('profile:list'),
+    launchContext: () => ipcRenderer.invoke('profile:launch-context'),
     create: (label) => ipcRenderer.invoke('profile:create', label),
     switch: (id) => ipcRenderer.invoke('profile:switch', id)
   },

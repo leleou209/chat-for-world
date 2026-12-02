@@ -73,4 +73,54 @@ function idFromArg(argv) {
   return sanitizeId(arg ? arg.slice('--cfw-profile='.length) : DEFAULT_ID);
 }
 
-module.exports = { DEFAULT_ID, sanitizeId, dirFor, ensure, list, idFromArg };
+function explicitlySelected(argv) {
+  return (argv || process.argv).some(a => typeof a === 'string' && a.startsWith('--cfw-profile='));
+}
+
+// 防止因 productName 大小写或版本打包路径变更导致默认本地账户目录漂移：
+// 若规范目录 <appData>/chat-for-world-client 尚无身份/状态文件，自动扫描历史遗留目录
+// （chat for world / Chat for World）并无损复制迁移核心数据（保留旧目录作为额外保险）。
+function copyRecursiveSafe(src, dst) {
+  const st = fs.statSync(src);
+  if (st.isDirectory()) {
+    fs.mkdirSync(dst, { recursive: true });
+    for (const entry of fs.readdirSync(src)) {
+      copyRecursiveSafe(path.join(src, entry), path.join(dst, entry));
+    }
+    return;
+  }
+  if (!fs.existsSync(dst)) {
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+  }
+}
+
+function migrateLegacyDefaultDir() {
+  try {
+    const targetDir = dirFor(DEFAULT_ID);
+    const hasTargetData = fs.existsSync(path.join(targetDir, 'store.json')) || fs.existsSync(path.join(targetDir, 'app-state.json'));
+    if (hasTargetData) return { migrated: false, reason: 'already_present' };
+
+    const base = appDataDir();
+    const legacyNames = ['chat for world', 'Chat for World'];
+    const dataItems = ['store.json', 'store.json.bak', 'app-state.json', 'app-state.json.bak', 'profile.json', 'attachments'];
+    for (const name of legacyNames) {
+      const candidate = path.join(base, name);
+      if (candidate.toLowerCase() === targetDir.toLowerCase()) continue;
+      if (!fs.existsSync(candidate)) continue;
+      const hasLegacyData = fs.existsSync(path.join(candidate, 'store.json')) || fs.existsSync(path.join(candidate, 'app-state.json'));
+      if (!hasLegacyData) continue;
+      fs.mkdirSync(targetDir, { recursive: true });
+      for (const item of dataItems) {
+        const src = path.join(candidate, item);
+        if (fs.existsSync(src)) {
+          try { copyRecursiveSafe(src, path.join(targetDir, item)); } catch (_) {}
+        }
+      }
+      return { migrated: true, from: name };
+    }
+  } catch (_) {}
+  return { migrated: false, reason: 'none' };
+}
+
+module.exports = { DEFAULT_ID, sanitizeId, dirFor, ensure, list, idFromArg, explicitlySelected, migrateLegacyDefaultDir };

@@ -5784,8 +5784,89 @@ function seed(){
         hydrateAttachmentMessages().then(()=>{renderSessions();renderFilesPage();}).catch(()=>{});
       }
     }
+    if(typeof maybeShowDesktopAccountChooser==='function'){
+      await maybeShowDesktopAccountChooser();
+    }
   } catch (e) { /* 主进程不可用时静默 */ }
 })();
+
+/* ===== 多本地账号启动选择器（1 个账号直接登入；≥2 个本地账号启动选号直接登入） ===== */
+const DESKTOP_CHOOSER_AVATARS=['img/av-whale.jpg','img/av-hat.jpg','img/av-kite.jpg','img/av-scarf.jpg','img/av-hp.jpg','img/av-sprout.jpg'];
+async function maybeShowDesktopAccountChooser(){
+  if(!(window.cfw&&window.cfw.profiles&&typeof window.cfw.profiles.launchContext==='function'))return;
+  if(window.__DEV_AUTOFILL__)return;
+  try{
+    const ctx=await window.cfw.profiles.launchContext();
+    if(!ctx||ctx.explicitProfile)return;
+    const all=Array.isArray(ctx.profiles)?ctx.profiles:[];
+    const initialized=all.filter(p=>p&&p.hasIdentity);
+    // 1 个本地账号且就是当前默认账号：直接登入，零打扰
+    if(initialized.length===1&&initialized[0].id===ctx.activeId)return;
+    // ≥2 个本地账号，或当前默认槽位为空但存在其他已初始化本地账号：弹出启动选号器
+    if(initialized.length>=2||(!window.__restored&&initialized.length>=1)){
+      renderDesktopAccountChooser(initialized,ctx.activeId);
+    }
+  }catch(_){}
+}
+function renderDesktopAccountChooser(accounts,activeId){
+  const overlay=$('deskAccountChooser');
+  const listEl=$('deskChooserList');
+  if(!overlay||!listEl)return;
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  const titleEl=$('deskChooserTitle');
+  const subEl=$('deskChooserSub');
+  if(titleEl)titleEl.textContent=isEn?'Choose a Local Account':'选择本地账号登录';
+  if(subEl)subEl.textContent=isEn
+    ?'Multiple local accounts found on this device. Click one to sign in directly.'
+    :'检测到本机有多个独立本地账号，点击任意账号直接登入';
+  listEl.innerHTML=accounts.map((p,idx)=>{
+    const av=DESKTOP_CHOOSER_AVATARS[idx%DESKTOP_CHOOSER_AVATARS.length];
+    const name=p.nick||p.label||p.id;
+    const badge=p.id===activeId?(isEn?'Current':'直接进入'):(isEn?'Sign In':'切换登入');
+    return `<button type="button" class="desk-chooser-item" onclick="chooseDesktopAccount(${JSON.stringify(p.id)})">
+      <div class="desk-chooser-item-left">
+        <img class="desk-chooser-av" src="${av}" alt="">
+        <div class="desk-chooser-meta">
+          <div class="desk-chooser-name">${esc(name)}</div>
+          <div class="desk-chooser-id">${esc(p.id==='default'?(isEn?'Default Profile':'默认本地槽位'):p.id)}</div>
+        </div>
+      </div>
+      <span class="desk-chooser-pill">${esc(badge)}</span>
+    </button>`;
+  }).join('');
+  overlay.classList.remove('hidden');
+}
+async function chooseDesktopAccount(profileId){
+  const overlay=$('deskAccountChooser');
+  if(!(window.cfw&&window.cfw.profiles&&typeof window.cfw.profiles.switch==='function')){
+    if(overlay)overlay.classList.add('hidden');
+    return;
+  }
+  try{
+    const res=await window.cfw.profiles.switch(profileId);
+    if(res&&res.current){
+      if(overlay)overlay.classList.add('hidden');
+      if(window.__restored&&$('screen-app')&&$('screen-app').classList.contains('hidden'))enterApp();
+    }
+  }catch(err){
+    toast('切换账号失败：'+(err&&err.message||err),'err');
+  }
+}
+function openDesktopChooserBackupImport(){
+  const overlay=$('deskAccountChooser');
+  if(overlay)overlay.classList.add('hidden');
+  if(typeof openModal==='function')openModal('m-backup-import');
+}
+async function createDesktopProfileFromChooser(){
+  const label=window.prompt('新建本地独立账号名称（例如：工作号）','');
+  if(!label||!label.trim())return;
+  try{
+    const res=await window.cfw.profiles.create(label.trim());
+    if(res&&res.ok&&res.id)await window.cfw.profiles.switch(res.id);
+  }catch(err){
+    toast('新建账号失败：'+(err&&err.message||err),'err');
+  }
+}
 
 /* ===== B12：本地加密持久化（防抖全量保存；图片/文件本体不入盘，正式版分块落盘） ===== */
 let saveTimer=null;
@@ -10231,15 +10312,16 @@ function renderAboutVersionCard(){
 
   let actionHtml='';
   if(res.hasUpdate){
+    const backupGuardHtml=`<div class="update-backup-guard"><span>🛡️ ${esc(isEn?'Back up your local encrypted identity & chats before updating.':'升级前建议先导出本地加密备份，保护私钥与聊天记录万无一失')}</span><button type="button" class="btn-mini" id="btnPreUpdateBackup" onclick="openModal('m-backup-export')">${esc(isEn?'Export Backup First':'先导出加密备份')}</button></div>`;
     if(canDirectDownload){
       const btnLabel=desktopUpdateState.verifying
         ?tDesk('update.verifying','正在校验 SHA-256 完整性…')
         :desktopUpdateState.downloading
           ?tDesk('update.downloading','正在下载 {pct}%…',{pct:desktopUpdateState.progressPct||0})
           :tDesk('update.downloadBtn','下载并校验安装');
-      actionHtml=`<div class="update-install-row"><button type="button" class="btn-primary update-install-btn" id="btnInstallUpdate" ${desktopUpdateState.downloading||desktopUpdateState.verifying?'disabled':''} onclick="startDesktopUpdateDownload()"><svg class="ic"><use href="#i-download"/></svg><span>${esc(btnLabel)}</span></button></div>`;
+      actionHtml=`${backupGuardHtml}<div class="update-install-row"><button type="button" class="btn-primary update-install-btn" id="btnInstallUpdate" ${desktopUpdateState.downloading||desktopUpdateState.verifying?'disabled':''} onclick="startDesktopUpdateDownload()"><svg class="ic"><use href="#i-download"/></svg><span>${esc(btnLabel)}</span></button></div>`;
     }else{
-      actionHtml=`<div class="update-install-row"><button type="button" class="btn-mini acc update-install-btn" id="btnInstallUpdate" onclick="openDesktopReleasePage()"><svg class="ic"><use href="#i-download"/></svg><span>${esc(tDesk('update.openReleasePage','打开发布页下载'))}</span></button></div>`;
+      actionHtml=`${backupGuardHtml}<div class="update-install-row"><button type="button" class="btn-mini acc update-install-btn" id="btnInstallUpdate" onclick="openDesktopReleasePage()"><svg class="ic"><use href="#i-download"/></svg><span>${esc(tDesk('update.openReleasePage','打开发布页下载'))}</span></button></div>`;
     }
   }
 
