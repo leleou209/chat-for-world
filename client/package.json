@@ -1,6 +1,6 @@
 {
   "name": "chat-for-world-client",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Chat for World · 隐私 P2P 聊天（Electron 客户端）",
   "homepage": "https://github.com/leleou209/chat-for-world",
   "author": {

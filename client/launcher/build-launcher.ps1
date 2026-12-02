@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $PSScriptRoot 'Program.cs'
 $output = Join-Path $root 'dist\chat-for-world-launcher.exe'
