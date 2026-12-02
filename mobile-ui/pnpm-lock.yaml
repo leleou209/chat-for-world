@@ -15,8 +15,8 @@ importers:
         specifier: ^8.3.4
         version: 8.3.4
       lucide-vue-next:
-        specifier: ^0.468.0
-        version: 0.468.0(vue@3.5.46)
+        specifier: ^1.0.0
+        version: 1.0.0(vue@3.5.46)
       vue:
         specifier: ^3.5.13
         version: 3.5.46
@@ -427,8 +427,8 @@ packages:
   htm@3.1.1:
     resolution: {integrity: sha512-983Vyg8NwUE7JkZ6NmOqpCZ+sh1bKv2iYTlUkzlWmA5JD2acKoxd4KVxbMmxX/85mtfdnDmTFoNKcg5DGAvxNQ==}
 
-  lucide-vue-next@0.468.0:
-    resolution: {integrity: sha512-quV/6T8YB1XK0VOEnebg3Byd8Rsan5/m95cvjnuHV4vcS3qEnLAybkrSh0hk3ppavx+V7R1PjNW+mGDvcBdz4A==}
+  lucide-vue-next@1.0.0:
+    resolution: {integrity: sha512-V6SPvx1IHTj/UY+FrIYWV5faISsPSb8BnWSFDxAtezWKvWc9ZZ40PDrdu1/Qb5vg4lHWr1hs1BAMGVGm6V1Xdg==}
     deprecated: Package deprecated. Please use @lucide/vue instead.
     peerDependencies:
       vue: '>=3.0.1'
@@ -819,7 +819,7 @@ snapshots:
 
   htm@3.1.1: {}
 
-  lucide-vue-next@0.468.0(vue@3.5.46):
+  lucide-vue-next@1.0.0(vue@3.5.46):
     dependencies:
       vue: 3.5.46
 
