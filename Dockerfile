@@ -2,7 +2,7 @@
 # Build: docker build -t chat-for-world-server .
 # Run:   docker run -d --name cfw-server -p 8787:8787 -v cfw_data:/data --env-file server/cfw.env chat-for-world-server
 
-FROM node:22-alpine
+FROM node:25-alpine
 
 LABEL org.opencontainers.image.title="chat-for-world-server" \
       org.opencontainers.image.description="End-to-end encrypted, zero-plaintext micro-server for Chat for World" \
