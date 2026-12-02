@@ -114,11 +114,11 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > android/app/release.keystore
             printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-              "$RELEASE_KEYSTORE_PASSWORD" \
-              "${RELEASE_KEY_ALIAS:-cfw-release}" \
-              "${RELEASE_KEY_PASSWORD:-$RELEASE_KEYSTORE_PASSWORD}" > android/keystore.properties
+              "$(printf '%s' "$RELEASE_KEYSTORE_PASSWORD" | tr -d '\r\n')" \
+              "$(printf '%s' "${RELEASE_KEY_ALIAS:-cfw-release}" | tr -d '\r\n')" \
+              "$(printf '%s' "${RELEASE_KEY_PASSWORD:-$RELEASE_KEYSTORE_PASSWORD}" | tr -d '\r\n')" > android/keystore.properties
             npm run build:android:release
             rm -f android/keystore.properties android/app/release.keystore
           else
