@@ -88,7 +88,7 @@
         <div class="cfw-empty-medallion">
           <span class="cfw-empty-ripple r1" aria-hidden="true"></span>
           <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
-          <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
+          <img src="assets/empty-files.jpg" alt="泡泡鲸" />
         </div>
         <p v-if="activeFolder">{{ tr(`文件夹「${activeFolder.name}」暂无文件 · 点文件旁的「⋯」即可归档进来`, `No files in "${activeFolder.name}" yet`) }}</p>
         <p v-else-if="isLocal">{{ tr('暂无本机文件 · 所有账户收发的图片与文件都会汇总于此', t('files.empty')) }}</p>

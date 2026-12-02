@@ -204,6 +204,19 @@
                     <button v-if="localWsAvatar" class="cfw-btn sm" type="button" @click="resetMobileAvatar">{{ tr('恢复', 'Reset') }}</button>
                   </div>
                 </div>
+                <div v-if="isLocal" class="cfw-av-preset-row">
+                  <button
+                    v-for="av in MOBILE_AVATAR_PRESETS"
+                    :key="av.id"
+                    type="button"
+                    class="cfw-av-preset-btn"
+                    :class="{ active: localWsAvatar === av.src }"
+                    :title="tr(av.zh, av.en)"
+                    @click="pickMobilePresetAvatar(av.src)"
+                  >
+                    <img :src="av.src" :alt="tr(av.zh, av.en)" />
+                  </button>
+                </div>
                 <button class="cfw-list-row" type="button" data-action="open-local-backup" @click="openBackup('export')">
                   <HardDriveDownload :size="18" style="color:var(--tg-accent-ink);flex:none" />
                   <div class="cfw-row-main">
@@ -3498,6 +3511,18 @@ async function onMobileAvatarPicked(ev) {
   } finally {
     if (inputEl) inputEl.value = '';
   }
+}
+const MOBILE_AVATAR_PRESETS = [
+  { id: 'whale', src: 'assets/av-whale.jpg', zh: '原版泡泡鲸', en: 'Classic Whale' },
+  { id: 'hat', src: 'assets/av-hat.jpg', zh: '毛线帽鲸', en: 'Beanie Whale' },
+  { id: 'kite', src: 'assets/av-kite.jpg', zh: '放风筝鲸', en: 'Kite Whale' },
+  { id: 'scarf', src: 'assets/av-scarf.jpg', zh: '红围巾鲸', en: 'Scarf Whale' },
+  { id: 'hp', src: 'assets/av-hp.jpg', zh: '耳机乐手鲸', en: 'Music Whale' },
+  { id: 'sprout', src: 'assets/av-sprout.jpg', zh: '头顶小芽鲸', en: 'Sprout Whale' },
+];
+function pickMobilePresetAvatar(src) {
+  eng()?.setMobileWorkspaceAvatar?.(src);
+  bumpUI();
 }
 function resetMobileAvatar() {
   eng()?.clearMobileWorkspaceAvatar?.();

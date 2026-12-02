@@ -549,7 +549,7 @@ function avatarHTML(sp,fallbackName){
   const img=safeMediaUrl(obj.avatarImg||(obj.space&&obj.space.avatarImg));
   if(img)return '<img src="'+esc(img)+'" alt="">';
   const av=obj.avatar||(obj.space&&obj.space.avatar);
-  if(AV_IDS.includes(av))return '<svg class="wav" viewBox="0 0 96 96"><use href="#av-'+av+'"/></svg>';
+  if(AV_IDS.includes(av))return '<img class="av-preset" src="img/av-'+av+'.jpg" alt="'+esc(AV_NAMES[av]||av)+'">';
   const label=String(fallbackName||obj.name||obj.localNick||obj.cloudNick||av||'W').trim();
   const initial=(label[0]||'W').toUpperCase();
   return '<span class="av-init av-c'+avatarColorIdx(obj.fp||label)+'">'+esc(initial)+'</span>';
@@ -1882,7 +1882,7 @@ function renderContactsPage(){
     const emptyBtn=isCloudWs
       ?`<button class="btn-primary" type="button" style="margin-top:8px" onclick="openAddContact()"><svg class="ic"><use href="#i-contacts"/></svg>${esc(tDesk('contacts.add','添加联系人'))}</button>`
       :`<button class="btn-primary" type="button" style="margin-top:8px" onclick="openCloudJoinModal()"><svg class="ic"><use href="#i-plus"/></svg>${esc(tDesk('cloud.join','接入云端找好友'))}</button>`;
-    body.innerHTML=`<div class="detail-page"><div class="empty-chat"><svg viewBox="0 0 120 96"><use href="#i-whale"/></svg><div class="ec-t">${esc(isEn?'No Contacts Yet':'还没有联系人')}</div><div style="font-size:12px;max-width:340px;text-align:center;line-height:1.7">${esc(emptyDesc)}</div>${emptyBtn}</div></div>`;
+    body.innerHTML=`<div class="detail-page"><div class="empty-chat"><div class="empty-art-stage"><span class="empty-ripple r1" aria-hidden="true"></span><span class="empty-ripple r2" aria-hidden="true"></span><img class="empty-art-img" src="img/empty-contacts.jpg" alt="泡泡鲸"></div><div class="ec-t">${esc(isEn?'No Contacts Yet':'还没有联系人')}</div><div style="font-size:12px;max-width:340px;text-align:center;line-height:1.7">${esc(emptyDesc)}</div>${emptyBtn}</div></div>`;
     renderContactsSidebar();
     return;
   }
@@ -2180,7 +2180,7 @@ function renderFilesPage({resultsOnly=false}={}){
       const leading=safeThumb?'<img class="file-row-thumb" src="'+esc(safeThumb)+'" alt="" onclick="showImageLightbox(\''+esc(safeThumb)+'\',{name:\''+esc(r.name)+'\'})">':'<div class="file-icon"><svg class="ic"><use href="#i-'+(r.mediaType==='video'?'video':r.image?'img':'clip')+'"/></svg></div>';
       return `<div class="file-row">${leading}<div class="meta"><div class="name" title="${esc(r.name)}">${esc(r.name)}<span class="file-tag-row">${isLocal&&r.wsTag?'<span class="file-ws-tag">'+esc(r.wsTag)+'</span>':''}${fldName?'<span class="file-folder-tag">'+esc(fldName)+'</span>':''}</span></div><div class="sub">${esc(r.label)} · ${esc(r.size)} · ${esc(r.time)}</div>${fileProgressBar(r)}</div><span class="status ${r.pending||r.transferState==='failed'?'wait':''}">${esc(status)}</span>${renderActions(r)}</div>`;
     }).join('')
-  ):('<div class="hint mut" style="margin-top:14px">'+esc(tDesk('files.empty','这个分类或文件夹下还没有文件。可以在聊天窗口底部发送图片或附件。'))+'</div>');
+  ):('<div class="empty-chat files-empty-stage"><div class="empty-art-stage"><span class="empty-ripple r1" aria-hidden="true"></span><span class="empty-ripple r2" aria-hidden="true"></span><img class="empty-art-img" src="img/empty-files.jpg" alt="泡泡鲸"></div><div class="hint mut" style="margin-top:6px;text-align:center;max-width:360px">'+esc(tDesk('files.empty','这个分类或文件夹下还没有文件。可以在聊天窗口底部发送图片或附件。'))+'</div></div>');
   if(!$('filesResultsContainer')){
     body.innerHTML=`<div class="detail-page file-detail-page" style="max-width:960px">
       <div class="workspace-main-head">
@@ -4037,7 +4037,7 @@ async function doSearch(){
     }
     window._matches=matches;
     box.innerHTML='<div class="hint mut" style="margin-top:10px">发现 '+matches.length+' 条历史同名记录，请选中后填入其验证码：</div>'+
-      matches.map((r,i)=>`<div class="result-card"><div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><svg class="wav" style="width:17px;height:17px;border-radius:5px" viewBox="0 0 96 96"><use href="#av-${r.space.avatar}"/></svg>${r.online?'在线':'离线'}</span></div>
+      matches.map((r,i)=>`<div class="result-card"><div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><img class="av-preset" style="width:18px;height:18px;border-radius:50%" src="img/av-${esc(AV_IDS.includes(r.space.avatar)?r.space.avatar:'whale')}.jpg" alt="">${r.online?'在线':'离线'}</span></div>
       <div class="rf">服务器已绑定身份 · 验证后自动建立加密档案</div>
       <button class="btn-mini acc" style="margin-top:9px" onclick="renderPick(_matches[${i}])">选这位</button></div>`).join('');
   }catch(err){
@@ -4049,7 +4049,7 @@ function renderPick(r){
   pick=r;
   $('findResult').innerHTML=`
     <div class="result-card">
-      <div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><svg class="wav" style="width:17px;height:17px;border-radius:5px" viewBox="0 0 96 96"><use href="#av-${r.space.avatar}"/></svg>${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
+      <div class="rn"><span class="dot ${r.online?'on':''}"></span>${esc(r.name)}<span style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><img class="av-preset" style="width:18px;height:18px;border-radius:50%" src="img/av-${esc(AV_IDS.includes(r.space.avatar)?r.space.avatar:'whale')}.jpg" alt="">${r.online?'在线':'离线 · '+r.lastSeen}</span></div>
       <div class="rf">服务器已绑定身份 · 验证后自动建立加密档案</div>
     </div>
     <div class="field"><label>填入 ${esc(r.name)} 的<b>加好友验证码</b>（对方通过安全渠道告诉你）</label>
@@ -4562,7 +4562,7 @@ function clearAvatarImg(){
 }
 function renderAvGrid(){
   const g=$('avGrid');if(!g)return;
-  g.innerHTML=AV_IDS.map(id=>`<div class="av-sw ${(!me.space.avatarImg&&me.space.avatar===id)?'sel':''}" title="${AV_NAMES[id]}" onclick="pickAv('${id}')"><svg viewBox="0 0 96 96"><use href="#av-${id}"/></svg></div>`).join('');
+  g.innerHTML=AV_IDS.map(id=>`<div class="av-sw ${(!me.space.avatarImg&&me.space.avatar===id)?'sel':''}" title="${AV_NAMES[id]}" onclick="pickAv('${id}')"><img class="av-preset" src="img/av-${id}.jpg" alt="${AV_NAMES[id]}"></div>`).join('');
 }
 function pickAv(id){
   me.space.avatar=id;me.space.avatarImg=null;
@@ -4902,7 +4902,7 @@ function renderLook(){
   const pg=$('settingsAvatarPresets');
   if(pg&&me){
     const curAv=(me.space&&!me.space.avatarImg&&me.space.avatar)||'';
-    pg.innerHTML=DESKTOP_AVATAR_PRESETS.map(id=>`<button type="button" class="av-preset-btn ${curAv===id?'sel':''}" title="${id}" onclick="selectPresetAvatar('${id}')"><svg style="width:26px;height:26px;border-radius:50%" viewBox="0 0 96 96"><use href="#av-${id}"/></svg></button>`).join('');
+    pg.innerHTML=DESKTOP_AVATAR_PRESETS.map(id=>`<button type="button" class="av-preset-btn ${curAv===id?'sel':''}" title="${AV_NAMES[id]||id}" onclick="selectPresetAvatar('${id}')"><img class="av-preset" style="width:32px;height:32px;border-radius:50%" src="img/av-${id}.jpg" alt="${AV_NAMES[id]||id}"></button>`).join('');
   }
 }
 function onCloudJoinUrlInput(){

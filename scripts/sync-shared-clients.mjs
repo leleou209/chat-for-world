@@ -20,7 +20,8 @@ const SHARED_FILES = [
   'markdown-lite.js',
   'version.js',
   'updater.js',
-  'e2ee-envelope.js'
+  'e2ee-envelope.js',
+  'stickers.js'
 ];
 
 // 仅桌面端使用的共享模块：mobile/ 不引用它们（mobile-ui 的 Vue 源直接 import shared/），

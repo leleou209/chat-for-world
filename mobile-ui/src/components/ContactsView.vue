@@ -133,7 +133,7 @@
         <div class="cfw-empty-medallion">
           <span class="cfw-empty-ripple r1" aria-hidden="true"></span>
           <span class="cfw-empty-ripple r2" aria-hidden="true"></span>
-          <img src="assets/empty-ocean-whale.jpg" alt="泡泡鲸" />
+          <img src="assets/empty-contacts.jpg" alt="泡泡鲸" />
         </div>
         <p>{{ emptyMsg }}</p>
       </div>

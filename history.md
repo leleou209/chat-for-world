@@ -7,6 +7,14 @@
 
 ### 2026-12-02
 
+- **全端日系扁平水彩手绘美术重制 + 12 枚 60fps 真动态泡泡鲸贴纸包（Sprint 8：`37/37` 全绿，桌面/移动端实拍验收）**（局部验证）
+  - **统一日系水彩手绘美术资产体系（`client/renderer/img/**`、`mobile/assets/**`）**：
+    - 重绘并压缩落盘 6 套日系水彩预设头像（`av-whale` 原版、`av-hat` 毛线帽、`av-kite` 放风筝、`av-scarf` 红围巾、`av-hp` 耳机乐手、`av-sprout` 头顶小芽，单张仅 8–11 KB），彻底替换桌面端旧版扁平藏青色线条鱼，并同步为移动端设置页补齐一键 6 头像快选条（`ModalsLayer.vue` + `mobile/app.js`）。
+    - 重绘 3 张分场景空态水彩插画（聊天空态 `empty-ocean-whale.jpg` 泡泡鲸与纸飞机、联系人空态 `empty-contacts.jpg` 双鲸互递爱心信封、文件空态 `empty-files.jpg` 纸船与星星漂流瓶）接入桌面端与移动端三个页面，彻底告别复读同一张静止图。
+    - 同步升级首启欢迎页主视觉 `mascot-whale-hero.jpg` / `mascot-bubble-whale.png` / 应用图标及昼/夜双态吉卜力风海面水彩空间封面（`space-cover-day.jpg` / `space-cover-night.jpg`），并补齐 `@media (prefers-reduced-motion: reduce)` 无障碍动效收口。
+  - **12 枚 60fps 真动态手绘风贴纸包单一真源化（`shared/stickers.js` + `scripts/sync-shared-clients.mjs`）**：
+    - 收敛双端贴纸库至唯一真源 `shared/stickers.js` 并纳管 `npm run sync`；重制 12 枚 60fps 原生 SMIL 动态水彩泡泡鲸贴纸（会眨眼、摆尾、轻柔浮游、挥鳍、吐彩虹泡泡、冒 Zzz、转太阳、跳爱心、冒热气，保留全部旧 ID 并新增干杯/摸鱼喝茶/委屈巴巴/谢谢你 4 枚），通过 Playwright 12 宫格及移动端 6 屏实拍验收并顺手修正 `whale-hi`/`whale-ok` 动效锚点。
+
 - **端侧完整加密迁移包 `cfw-local-backup-v2` 跨端互通 + 桌面/Android 模拟器全链路真机实测与 UI 视觉修缮（Sprint 7：`37/37` 全绿）**（局部验证）
   - **跨端完整迁移包 `cfw-local-backup-v2`（`client/local-backup.js`、`client/renderer/{index.html,js/app.js}`、`mobile/{net,app}.js`、`mobile-ui/src/components/ModalsLayer.vue`、`mobile/ui/f7-ui.{js,css}`、`scripts/{cfw,test-backup-v2}.mjs`）**：
     - 保持 PBKDF2(210000, SHA-256) + AES-256-GCM 字节格式与 `cfw-local-backup-v1` 100% 向后兼容；导出界面新增默认勾选「包含本机聊天记录、群聊名册与黑名单（完整迁移包 v2）」，超大内嵌 media（>256KB）在导出层安全剥离以防内存溢出，导入时自动按 `mid`/`id` 去重合并恢复历史、群名册与黑名单。

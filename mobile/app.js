@@ -179,16 +179,18 @@ function getMobileWorkspaceAvatar(wsId){
   }catch(e){return '';}
 }
 function setMobileWorkspaceAvatar(dataUrl){
-  if(!dataUrl||!/^data:image\/[a-z0-9.+-]+;base64,/i.test(String(dataUrl)))return showToast('头像图片格式不支持',true);
+  const raw=String(dataUrl||'').trim();
+  const isPreset=/^assets\/av-(whale|hat|kite|scarf|hp|sprout)\.jpg$/i.test(raw);
+  if(!raw||(!isPreset&&!/^data:image\/[a-z0-9.+-]+;base64,/i.test(raw)))return showToast('头像图片格式不支持',true);
   const wss=ensureMobileWorkspaces();
   const cur=wss&&wss[state.activeWsId];
   if(cur){
     cur.space=cur.space||{sign:'',posts:[]};
-    cur.space.avatarImg=String(dataUrl);
+    cur.space.avatarImg=raw;
   }
-  state.space=cur?cur.space:{sign:'',posts:[],avatarImg:String(dataUrl)};
+  state.space=cur?cur.space:{sign:'',posts:[],avatarImg:raw};
   persist();render();broadcastMobileSpace();notifyF7('avatar');
-  showToast('已更新当前工作区自定义头像');
+  showToast(isPreset?'已切换预设水彩泡泡鲸头像':'已更新当前工作区自定义头像');
 }
 function clearMobileWorkspaceAvatar(){
   const wss=ensureMobileWorkspaces();
