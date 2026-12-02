@@ -3971,6 +3971,7 @@ async function joinMobileCloudServer(event,opts={}){
   const cred=String(opts.cred??document.getElementById('cloudJoinCred')?.value??'').trim();
   const inviteCode=String(opts.inviteCode??document.getElementById('cloudJoinInviteCode')?.value??'').trim();
   const emailTicket=String(opts.emailTicket??document.getElementById('cloudJoinEmailTicket')?.value??'').trim();
+  const accessSecret=String(opts.accessSecret??document.getElementById('cloudJoinAccessSecret')?.value??'').trim();
   if(!/^https?:\/\//i.test(url)){showToast('服务地址需要以 https:// 开头',true);return;}
   // P1-6：安卓正式版页面位于 https://appassets.androidplatform.net 且禁止明文流量，提前提示而非静默 Failed to fetch
   if(window.CfwNative&&location.protocol==='https:'&&!/^https:\/\//i.test(url)){
@@ -3999,8 +4000,17 @@ async function joinMobileCloudServer(event,opts={}){
   // P0-2：事务化接入 —— 全部网络请求与自举都成功前，绝不污染当前活跃工作区、state.servers 或关闭弹窗
   const prevApi=MobileNet.api, prevMe=MobileNet.me?{...MobileNet.me}:null, prevTok=MobileNet.sessionToken, prevExp=MobileNet.sessionExpiresAt;
   try{
+    const gateProbe=await inspectServerGates(url).catch(()=>null);
+    if(gateProbe&&gateProbe.coreMode==='shell'){
+      throw new Error('该节点为空核挂件（仅提供评分板/外挂框架），不提供聊天账号注册，请从评分板选用聊天服务器');
+    }
+    if(!cred&&gateProbe&&gateProbe.encryptedGate&&!accessSecret){
+      throw new Error('该服务器为加密核（限制加入），请填写服主发放的入服密钥或签名票据');
+    }
     const id=await MobileNet.ensureIdentity();
     let finalCode=null, finalCred=null, finalNick=cloudNick, finalBootstrapped=false;
+    const probedAccessMode=(gateProbe&&gateProbe.accessMode==='encrypted')?'encrypted':'open';
+    const probedEncryptedGate=Boolean((gateProbe&&gateProbe.encryptedGate)||probedAccessMode==='encrypted');
     if(cred){
       const res=await fetchWithTimeout(`${url}/registry/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nick:cloudNick,credentialCode:cred})});
       const data=await res.json().catch(()=>({}));
@@ -4029,6 +4039,13 @@ async function joinMobileCloudServer(event,opts={}){
       const idBody={code:reuseCode,fp:id.fp,pub:id.pub,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'};
       if(inviteCode)idBody.inviteCode=inviteCode;
       if(emailTicket)idBody.emailTicket=emailTicket;
+      if(accessSecret){
+        const MC=getMobileMC();
+        if(!MC||typeof MC.buildEncryptedAccessPayload!=='function')throw new Error('加密核认证模块未就绪');
+        const encRes=await MC.buildEncryptedAccessPayload(url,id.pub,accessSecret,{fetchImpl:modFetchImpl});
+        if(!encRes||!encRes.ok)throw new Error((encRes&&encRes.error)||'获取加密核挑战失败');
+        Object.assign(idBody,encRes.payload||{});
+      }
       const idRes=await fetchWithTimeout(`${url}/registry/identity`,{method:'POST',headers:{'content-type':'application/json',...reuseAuth},body:JSON.stringify(idBody)});
       const idData=await idRes.json().catch(()=>({}));
       if(!idRes.ok||!idData.ok||!idData.code)throw new Error(idData.error||`HTTP ${idRes.status}`);
@@ -4055,12 +4072,12 @@ async function joinMobileCloudServer(event,opts={}){
     if(!Array.isArray(state.servers))state.servers=[];
     let rec=state.servers.find(s=>normServerKey(s.url)===normServerKey(url));
     if(!rec){rec={url};state.servers.push(rec);}
-    rec.code=finalCode;rec.credentialCode=finalCred;rec.cloudNick=finalNick;rec.vc=vc||null;rec.bootstrapped=finalBootstrapped;
+    rec.code=finalCode;rec.credentialCode=finalCred;rec.cloudNick=finalNick;rec.vc=vc||null;rec.bootstrapped=finalBootstrapped;rec.accessMode=probedAccessMode;rec.encryptedGate=probedEncryptedGate;
     const wss=ensureMobileWorkspaces(),cid='cloud:'+normServerKey(url);
     if(!wss[cid]){
-      wss[cid]={id:cid,kind:'cloud',serverUrl:url,cloudNick:finalNick,code:finalCode,credentialCode:finalCred,vc:vc||null,bootstrapped:finalBootstrapped,space:{sign:'',posts:[]},friends:[],sessions:{}};
+      wss[cid]={id:cid,kind:'cloud',serverUrl:url,cloudNick:finalNick,code:finalCode,credentialCode:finalCred,vc:vc||null,bootstrapped:finalBootstrapped,accessMode:probedAccessMode,encryptedGate:probedEncryptedGate,space:{sign:'',posts:[]},friends:[],sessions:{}};
     }else{
-      wss[cid].code=finalCode;wss[cid].credentialCode=finalCred;wss[cid].cloudNick=finalNick;wss[cid].vc=vc||null;wss[cid].bootstrapped=finalBootstrapped;
+      wss[cid].code=finalCode;wss[cid].credentialCode=finalCred;wss[cid].cloudNick=finalNick;wss[cid].vc=vc||null;wss[cid].bootstrapped=finalBootstrapped;wss[cid].accessMode=probedAccessMode;wss[cid].encryptedGate=probedEncryptedGate;
     }
     state.activeWsId=cid;
     state.friends=wss[cid].friends;
@@ -4110,6 +4127,7 @@ function openCloudJoin(prefillUrl='',returnTo=null,extra=null){
       prefillUrl:String(prefillUrl||''),
       prefillName:String((extra&&extra.name)||''),
       prefillInvite:String((extra&&extra.invite)||''),
+      prefillAccessSecret:String((extra&&(extra.ticket||extra.key||extra.accessSecret))||''),
       returnTo:returnTo||null
     });
     return;
@@ -4791,8 +4809,14 @@ function hasActiveMod(id){
 async function inspectServerGates(apiBase){
   const MC=getMobileMC();
   const base=String(apiBase||'').trim().replace(/\/+$/,'');
-  if(!MC||!base)return {ok:false,inviteOnly:false,quotaGuard:null,emailGate:null,halfTierNotice:null,manifest:null};
+  if(!MC||!base)return {ok:false,coreMode:'full',accessMode:'open',encryptedGate:false,scoreboardEnabled:false,inviteOnly:false,quotaGuard:null,emailGate:null,halfTierNotice:null,manifest:null};
   return MC.inspectRegistrationRequirements(base,{fetchImpl:modFetchImpl,force:true});
+}
+async function fetchServerScoreboard(apiBase){
+  const MC=getMobileMC();
+  const base=String(apiBase||'').trim().replace(/\/+$/,'');
+  if(!MC||!base||typeof MC.fetchScoreboard!=='function')return {ok:false,coreMode:'full',servers:[]};
+  return MC.fetchScoreboard(base,{fetchImpl:modFetchImpl});
 }
 async function requestEmailGateOtp(apiBase,email){
   const MC=getMobileMC();
@@ -7060,7 +7084,7 @@ function parseAndApplyInviteLink(rawInput){
     return parsed||{ok:false,error:mobT('qr.invalidLink')};
   }
   if(parsed.kind==='join'){
-    openCloudJoin(parsed.server||'',null,{name:parsed.name||'',invite:parsed.invite||''});
+    openCloudJoin(parsed.server||'',null,{name:parsed.name||'',invite:parsed.invite||'',key:parsed.key||'',ticket:parsed.ticket||''});
     return {ok:true,parsed};
   }
   if(parsed.kind==='friend'){
@@ -7545,7 +7569,12 @@ async function probeMobileServerHealth(targetUrl){
         notifyF7('update');
       }
     }
-    window.__mobileServerCap={api:normServerKey(base),rtt,info,badge:(info.unitType||'服务')+' · '+rtt+'ms · '+(hasOffline?'含离线托管(降级)':'零留存')};
+    const accessTag=(info.accessMode==='encrypted'||info.encryptedGate)?'🔒 加密核':'🌐 开放核';
+    const srvRec=(state.servers||[]).find(s=>s&&normServerKey(s.url)===normServerKey(base));
+    if(srvRec){srvRec.accessMode=(info.accessMode==='encrypted'||info.encryptedGate)?'encrypted':'open';srvRec.encryptedGate=Boolean(info.encryptedGate||info.accessMode==='encrypted');}
+    const wssMap=ensureMobileWorkspaces(),wRec=wssMap['cloud:'+normServerKey(base)];
+    if(wRec){wRec.accessMode=(info.accessMode==='encrypted'||info.encryptedGate)?'encrypted':'open';wRec.encryptedGate=Boolean(info.encryptedGate||info.accessMode==='encrypted');}
+    window.__mobileServerCap={api:normServerKey(base),rtt,info,badge:(info.unitType||'服务')+' · '+accessTag+' · '+rtt+'ms · '+(hasOffline?'含离线托管(降级)':'零留存')};
     refreshMobileModManifest(base).catch(()=>{});
     updateHeader();
   }catch{}
@@ -7600,7 +7629,7 @@ window.CFWEngine={
   // Dual-Source Safe Updates (Ed25519 + SHA-256 + Privacy-First)
   getAppVersionInfo,checkMobileUpdates,startMobileUpdateInstall,openMobileInstallPermission,openExternalReleaseUrl,openAboutUpdates,dismissCompatWarning,
   // Unified 6-Mod & Liangshan Group Chat API
-  refreshMobileModManifest,hasActiveMod,inspectServerGates,requestEmailGateOtp,verifyEmailGateOtp,checkEmailGateAllowlist,
+  refreshMobileModManifest,hasActiveMod,inspectServerGates,fetchServerScoreboard,requestEmailGateOtp,verifyEmailGateOtp,checkEmailGateAllowlist,
   getGroupMeetingState,openGroupManage,openGroupCloudDrive,updateGroupInfo,setGroupMemberRole,inviteToExistingGroup,kickGroupMember,disbandMobileGroup,recallGroupMessage,syncGroupLedgerNow,
   askMobileAiBot,uploadGroupDriveFile,listGroupDriveFiles,downloadGroupDriveFile,deleteGroupDriveFile,sendBurnMediaClip,openBurnMediaClip,
   askMobileConfirm,askMobilePrompt,

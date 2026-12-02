@@ -53,7 +53,9 @@ const E2E_SUITES = [
   // Sprint 6：桌面 / 移动端 / Android 体验与隐私防线契约
   'test-sprint6-ux-and-privacy.mjs',
   // Sprint 7：跨端本地加密备份 v2 互通与防篡改
-  'test-backup-v2.mjs'
+  'test-backup-v2.mjs',
+  // 空核挂件（CFW_CORE_MODE=shell）、官方评分板（/scoreboard）与加密核准入（HMAC 挑战 / 签名票据）
+  'test-shell-and-encrypted-core.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);

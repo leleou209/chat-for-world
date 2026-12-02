@@ -21,6 +21,17 @@ import {
 } from './federation.js';
 import { handleTrustWall, runScheduledTrustProbes } from './trust-wall.js';
 import {
+  isShellCore,
+  shellCoreBlockedResponse,
+  getPublicAccessSummary,
+  handleAccessChallenge,
+  verifyEncryptedRegistration,
+  consumeEncryptedRegistration,
+  handlePublicScoreboard,
+  handleScoreboardAnnounce,
+  handleAdminAccessAndScoreboard
+} from './access-gate.js';
+import {
   handleAdminTopology,
   handleClusterInternal,
   maybeForwardClusterDelivery,
@@ -1419,6 +1430,9 @@ async function identityNewAccount(request, env, raw) {
       if (b && typeof b === 'object') parsedBody = b;
     } catch { /* ignore */ }
   }
+  const accessGate = await verifyEncryptedRegistration(env, request, parsedBody);
+  if (!accessGate.ok) return json(accessGate.body || { ok: false, error: 'encrypted_access_required' }, accessGate.status || 403);
+
   const gate = await evaluateRegistrationGates(env, request, parsedBody);
   if (!gate.ok) return json(gate.body || { ok: false, error: 'registration gate rejected' }, gate.status || 403);
 
@@ -1447,6 +1461,7 @@ async function identityNewAccount(request, env, raw) {
           body: JSON.stringify({ rank: allocated.rank })
         }));
         await finalizeRegistrationGates(env, gate, parsed.code);
+        await consumeEncryptedRegistration(env, accessGate);
       }
       return new Response(text, { status: upstream.status, headers: responseHeaders(upstream) });
     }
@@ -2390,10 +2405,13 @@ export default {
       });
     }
 
-    // 无痕临时云 App 快捷入口别名（仅 center 节点且 web-app Mod 启用时开放；worker 或未启用严格返 404）
+    // 无痕临时云 App 快捷入口别名（仅 center 节点、非空核且 web-app Mod 启用时开放；worker 或未启用严格返 404）
     if ((path === '/app' || path === '/app/') && request.method === 'GET') {
       if (!hasModule(env, 'center')) {
         return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+      }
+      if (isShellCore(env)) {
+        return shellCoreBlockedResponse();
       }
       const pluginState = await getEnabledPluginsState(env);
       if (!pluginState.enabled.includes('web-app')) {
@@ -2430,12 +2448,20 @@ export default {
         fanout: true,
         maxFanoutTargets: maxFanoutFor(env)
       };
-      const [topoSummary, pluginManifest, clusterSummary, releaseMirror] = await Promise.all([
+      const [topoSummary, pluginManifest, clusterSummary, releaseMirror, accessSummary] = await Promise.all([
         getHealthTopologySummary(env).catch(() => null),
         getPublicPluginsManifest(env).catch(() => null),
         hasModule(env, 'federation') ? getHealthClusterSummary(env).catch(() => null) : Promise.resolve(null),
-        loadReleaseMirrorState(env).catch(() => ({ manifest: null, mirrorUpdatedAt: null }))
+        loadReleaseMirrorState(env).catch(() => ({ manifest: null, mirrorUpdatedAt: null })),
+        getPublicAccessSummary(env).catch(() => ({ coreMode: 'full', accessMode: 'open', encryptedGate: false, scoreboardEnabled: true }))
       ]);
+      caps.coreMode = accessSummary.coreMode;
+      caps.accessMode = accessSummary.accessMode;
+      caps.encryptedGate = Boolean(accessSummary.encryptedGate);
+      caps.scoreboardEnabled = Boolean(accessSummary.scoreboardEnabled);
+      caps.capabilities.im = accessSummary.coreMode !== 'shell';
+      caps.capabilities.scoreboard = true;
+      caps.capabilities.encryptedAccess = Boolean(accessSummary.encryptedGate);
       caps.latestRelease = buildHealthLatestRelease(releaseMirror && releaseMirror.manifest);
       if (topoSummary) {
         caps.topology = topoSummary;
@@ -2478,6 +2504,25 @@ export default {
       }, 200);
     }
 
+    // 加密核入服挑战端点（零明文 HMAC-SHA256 挑战；纯 worker 节点也允许客户端查询状态）
+    if (path === '/access/challenge' && request.method === 'GET') {
+      return await handleAccessChallenge(env);
+    }
+
+    // 官方公共评分板（空核挂件/中心节点公开展示已接入官方评分的服务器列表及是否加密核）
+    if ((path === '/scoreboard' || path === '/trust-wall/scoreboard') && request.method === 'GET') {
+      if (!hasModule(env, 'center')) {
+        return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+      }
+      return await handlePublicScoreboard(env);
+    }
+    if (path === '/scoreboard/announce' && request.method === 'POST') {
+      if (!hasModule(env, 'center')) {
+        return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+      }
+      return await handleScoreboardAnnounce(request, env, { requireExternalAdmin });
+    }
+
     // 统一双底座三级 Mod 与功能插件入口（/plugins/* 业务件 + /admin/plugins* + /admin/mods* 中心热装卸台）
     if (
       path.startsWith('/plugins/')
@@ -2508,6 +2553,16 @@ export default {
     // 外挂块隔离守卫：纯运作器（CFW_ROLE=worker，未挂 center 块）彻底关闭 /admin/*，返回 404。
     if (path.startsWith('/admin/') && !hasModule(env, 'center')) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+
+    // 加密核准入配置、入服票据签发/吊销与官方评分板管理面（仅 center 节点）
+    if (
+      path === '/admin/access'
+      || path.startsWith('/admin/access/')
+      || path === '/admin/scoreboard'
+      || path.startsWith('/admin/scoreboard/')
+    ) {
+      return await handleAdminAccessAndScoreboard(request, env, path, { requireExternalAdmin, recordAdminAudit });
     }
 
     // 签名发布清单镜像管理面（仅 center 节点开放；强制 Ed25519 验签，拒绝篡改/未签名清单）
@@ -2926,6 +2981,14 @@ export default {
     }
     if (/\/kick$/.test(path)) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+    }
+
+    // 空核挂件模式守卫（CFW_CORE_MODE=shell）：不提供会话/聊天/注册/信令/中继，仅维持框架、评分板与挂件运行。
+    if (
+      isShellCore(env)
+      && (path.startsWith('/registry/') || path.startsWith('/signal/') || path.startsWith('/relay/') || path === '/mux/ws')
+    ) {
+      return shellCoreBlockedResponse();
     }
 
     // 真实套接字在线态批量查询（跨分片按 routingInstanceFor 扇出至对应 RelayDO）

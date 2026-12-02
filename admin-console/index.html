@@ -1193,6 +1193,96 @@
       <span id="govUnsupportedText">⚠️ 当前中心服务器尚未提供 <code>POST /admin/mods/action</code> 治理动作接口（可能是旧版本节点）；其余管理台功能不受影响。</span>
     </div>
 
+    <!-- ── Section 0 · 核心形态 · 加密核准入 · 官方评分板 ─────────── -->
+    <section class="panel" id="gov-sec-access-gate">
+      <div class="panel-head">
+        <div>
+          <h2>
+            🔒 核心形态 · 加密核准入 &amp; 官方评分板
+            <span class="pill green" id="accCoreModePill">完整 IM 核</span>
+            <span class="pill muted" id="accModePill">开放注册</span>
+          </h2>
+          <div class="panel-sub">开启加密核后，新用户注册须通过零明文 HMAC-SHA256 密钥挑战或签名票据（保持 🟢 隐私绿标，不收手机/邮箱）；空核模式（<code>CFW_CORE_MODE=shell</code>）仅承接挂件与公开评分板（<code>GET /scoreboard</code>）。</div>
+        </div>
+        <div class="panel-actions">
+          <button class="sm" id="btnRefreshAccess">刷新状态</button>
+        </div>
+      </div>
+
+      <div class="cluster-form-grid" style="margin-bottom:10px">
+        <select id="accModeSelect">
+          <option value="open">🌐 开放核（允许自由注册）</option>
+          <option value="encrypted">🔒 加密核（限制注册准入）</option>
+        </select>
+        <input id="accKeyInput" class="mono-in" type="password" placeholder="设置新入服密钥（≥6 位，留空保持不变）">
+        <button class="primary" id="btnSaveAccessMode">保存准入模式</button>
+        <button class="ok" id="btnGenAccessKey">🎲 生成随机入服密钥</button>
+      </div>
+      <div class="gov-result-box" id="accStatusBanner" style="display:none;margin-bottom:10px"></div>
+
+      <div class="gov-subhead" style="margin-top:8px">
+        <h3>🎫 签发限时 / 限次加密入服票据（<code>cfw://join?server=...&amp;ticket=...</code>）</h3>
+        <span class="pill muted" id="accTicketCount">0 张票据</span>
+      </div>
+      <div class="cluster-form-grid" style="margin-bottom:8px">
+        <input id="accTicketLabel" placeholder="票据备注（如：核心群朋友）">
+        <input id="accTicketMaxUses" type="number" min="1" max="1000" value="5" placeholder="可用次数">
+        <input id="accTicketTtlHours" type="number" min="1" max="8760" value="24" placeholder="有效小时">
+        <button class="primary" id="btnIssueAccessTicket">签发加密票据</button>
+      </div>
+      <div class="table-wrap" style="margin-bottom:12px">
+        <table>
+          <thead>
+            <tr>
+              <th>票据 ID</th>
+              <th>备注</th>
+              <th>已用 / 上限</th>
+              <th>过期时间</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="accTicketsBody">
+            <tr><td colspan="6" class="muted">暂无入服票据</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="gov-subhead" style="margin-top:8px">
+        <h3>📊 官方评分板服务器目录（<code>GET /scoreboard</code>）</h3>
+        <span class="pill muted" id="sbCountPill">0 台已入榜</span>
+      </div>
+      <div class="cluster-form-grid" style="margin-bottom:8px">
+        <input id="sbUrl" class="mono-in" placeholder="服务器地址（https://chat.example.com）">
+        <input id="sbName" placeholder="显示名称">
+        <select id="sbAccessMode">
+          <option value="open">🌐 开放核</option>
+          <option value="encrypted">🔒 加密核</option>
+        </select>
+        <input id="sbScore" type="number" min="0" max="100" value="95" placeholder="信任分 (0-100)">
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+        <button class="ok" id="btnSbUpsert">登记 / 更新到评分板</button>
+        <span class="muted" style="font-size:12px" id="sbHint"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th>地址</th>
+              <th>形态 / 准入</th>
+              <th>信任分</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="sbListBody">
+            <tr><td colspan="5" class="muted">暂无评分板记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- ── Section A · 自动扩容与自设内核 (auto-scaler) ─────── -->
     <section class="panel" id="gov-sec-auto-scaler">
       <div class="panel-head">
@@ -4040,8 +4130,157 @@
     $('tcGov').textContent = known > 0 ? `${enabled}/${known} 开启` : '—';
   }
 
+  async function loadAccessAndScoreboard() {
+    if (!token()) return;
+    try {
+      const [acc, sb] = await Promise.all([
+        adminFetch('/admin/access'),
+        fetch(apiBase() + '/scoreboard', { cache: 'no-store' }).then(r => r.json()).catch(() => null)
+      ]);
+      if (acc && acc.ok) {
+        const isShell = acc.coreMode === 'shell';
+        const isEnc = acc.accessMode === 'encrypted';
+        $('accCoreModePill').textContent = isShell ? '🧩 空核挂件 (shell)' : '完整 IM 核';
+        $('accCoreModePill').className = isShell ? 'pill warn' : 'pill green';
+        $('accModePill').textContent = isEnc ? '🔒 加密核' : '🌐 开放注册';
+        $('accModePill').className = isEnc ? 'pill green' : 'pill muted';
+        $('accModeSelect').value = isEnc ? 'encrypted' : 'open';
+        if (acc.keyHint) {
+          $('accKeyInput').placeholder = `当前密钥：${acc.keyHint}（输入新密钥可轮换）`;
+        }
+        const tickets = Array.isArray(acc.tickets) ? acc.tickets : [];
+        $('accTicketCount').textContent = `${tickets.length} 张票据`;
+        if (!tickets.length) {
+          $('accTicketsBody').innerHTML = '<tr><td colspan="6" class="muted">暂无入服票据</td></tr>';
+        } else {
+          $('accTicketsBody').innerHTML = tickets.map(t => {
+            const expired = t.expiresAt && Date.now() > Number(t.expiresAt);
+            const exhausted = Number(t.usedCount || 0) >= Number(t.maxUses || 1);
+            const statusTxt = t.revoked ? '已吊销' : (expired ? '已过期' : (exhausted ? '已用完' : '有效'));
+            const statusCls = t.revoked || expired || exhausted ? 'muted' : 'green';
+            return `<tr>
+              <td class="mono">${esc(t.id)}</td>
+              <td>${esc(t.label || '—')}</td>
+              <td class="mono">${Number(t.usedCount || 0)} / ${Number(t.maxUses || 1)}</td>
+              <td class="mono">${t.expiresAt ? esc(new Date(t.expiresAt).toLocaleString()) : '—'}</td>
+              <td><span class="pill ${statusCls}">${statusTxt}</span></td>
+              <td>${t.revoked ? '—' : `<button class="sm danger" data-action="acc-ticket-revoke" data-ticket-id="${esc(t.id)}">吊销</button>`}</td>
+            </tr>`;
+          }).join('');
+        }
+      }
+      if (sb && sb.ok) {
+        const list = Array.isArray(sb.servers) ? sb.servers : [];
+        $('sbCountPill').textContent = `${list.length} 台已入榜`;
+        if (!list.length) {
+          $('sbListBody').innerHTML = '<tr><td colspan="5" class="muted">暂无评分板记录</td></tr>';
+        } else {
+          $('sbListBody').innerHTML = list.map(s => {
+            const modeTag = s.coreMode === 'shell' ? '🧩 空核' : (s.accessMode === 'encrypted' ? '🔒 加密核' : '🌐 开放核');
+            return `<tr>
+              <td><strong>${esc(s.name)}</strong></td>
+              <td class="mono">${esc(s.url)}</td>
+              <td><span class="pill ${s.accessMode === 'encrypted' ? 'green' : 'muted'}">${modeTag}</span></td>
+              <td class="mono">${Number(s.score || 0)}</td>
+              <td><button class="sm danger" data-action="sb-remove" data-url="${esc(s.url)}">移除</button></td>
+            </tr>`;
+          }).join('');
+        }
+      }
+    } catch (e) {
+      // 兼容旧版节点
+    }
+  }
+
+  async function saveAccessMode(generateKey = false) {
+    const mode = $('accModeSelect').value;
+    const keyVal = $('accKeyInput').value.trim();
+    const payload = { accessMode: mode };
+    if (generateKey) payload.generateKey = true;
+    else if (keyVal) payload.accessKey = keyVal;
+    try {
+      const res = await adminFetch('/admin/access', { method: 'POST', body: JSON.stringify(payload) });
+      $('accKeyInput').value = '';
+      const banner = $('accStatusBanner');
+      banner.style.display = '';
+      banner.className = 'gov-result-box ok';
+      if (res && res.generatedKey) {
+        const joinLink = `cfw://join?server=${encodeURIComponent(apiBase())}&key=${encodeURIComponent(res.generatedKey)}`;
+        banner.innerHTML = `✅ 已切换为 <b>${res.accessMode === 'encrypted' ? '🔒 加密核' : '🌐 开放核'}</b>。新入服密钥（仅展示一次，请妥善保存）：<code>${esc(res.generatedKey)}</code><br>深链：<code>${esc(joinLink)}</code>`;
+      } else {
+        banner.textContent = `✅ 准入模式已保存：${res.accessMode === 'encrypted' ? '🔒 加密核' : '🌐 开放核'}`;
+      }
+      toast('加密核准入配置已更新', 'ok');
+      await loadAccessAndScoreboard();
+    } catch (e) {
+      toast('保存失败：' + (e.message || e), 'err');
+    }
+  }
+
+  async function issueAccessTicket() {
+    const label = $('accTicketLabel').value.trim();
+    const maxUses = Math.max(1, Number($('accTicketMaxUses').value) || 1);
+    const ttlHours = Math.max(1, Number($('accTicketTtlHours').value) || 24);
+    try {
+      const res = await adminFetch('/admin/access/tickets', {
+        method: 'POST',
+        body: JSON.stringify({ label, maxUses, ttlHours })
+      });
+      const banner = $('accStatusBanner');
+      banner.style.display = '';
+      banner.className = 'gov-result-box ok';
+      banner.innerHTML = `🎫 票据已签发（<code>${esc(res.ticketId)}</code>，限 ${res.maxUses} 次）：<br>票据：<code>${esc(res.ticket)}</code>${res.joinUrl ? `<br>扫码深链：<code>${esc(res.joinUrl)}</code>` : ''}`;
+      $('accTicketLabel').value = '';
+      toast('加密入服票据已签发', 'ok');
+      await loadAccessAndScoreboard();
+    } catch (e) {
+      toast('签发失败：' + (e.message || e), 'err');
+    }
+  }
+
+  async function revokeAccessTicket(ticketId) {
+    try {
+      await adminFetch('/admin/access/tickets/revoke', { method: 'POST', body: JSON.stringify({ ticketId }) });
+      toast('票据已吊销', 'ok');
+      await loadAccessAndScoreboard();
+    } catch (e) {
+      toast('吊销失败：' + (e.message || e), 'err');
+    }
+  }
+
+  async function upsertScoreboardServer() {
+    const url = $('sbUrl').value.trim();
+    const name = $('sbName').value.trim();
+    const accessMode = $('sbAccessMode').value;
+    const score = Number($('sbScore').value) || 85;
+    if (!url) return toast('请输入服务器 https:// 地址', 'err');
+    try {
+      await adminFetch('/admin/scoreboard/upsert', {
+        method: 'POST',
+        body: JSON.stringify({ url, name: name || url, accessMode, score })
+      });
+      $('sbUrl').value = '';
+      $('sbName').value = '';
+      toast('已登记到官方评分板', 'ok');
+      await loadAccessAndScoreboard();
+    } catch (e) {
+      toast('登记失败：' + (e.message || e), 'err');
+    }
+  }
+
+  async function removeScoreboardServer(url) {
+    try {
+      await adminFetch('/admin/scoreboard/remove', { method: 'POST', body: JSON.stringify({ url }) });
+      toast('已从评分板移除', 'ok');
+      await loadAccessAndScoreboard();
+    } catch (e) {
+      toast('移除失败：' + (e.message || e), 'err');
+    }
+  }
+
   async function loadGovernanceTab() {
     if (!token()) return;
+    loadAccessAndScoreboard().catch(() => {});
     const [asRes, arRes, egRes] = await Promise.allSettled([
       callModAction('auto-scaler', 'status', {}),
       callModAction('account-reaper', 'status', {}),
@@ -5139,8 +5378,13 @@
       else if (btn.dataset.action === 'peer-remove') removePeer(peerId);
     });
 
-    // Tab 5: Governance (Auto-Scaler / Account-Reaper / Email-Gate)
+    // Tab 5: Governance (Access Gate / Scoreboard / Auto-Scaler / Account-Reaper / Email-Gate)
     $('btnRefreshGov').addEventListener('click', loadGovernanceTab);
+    $('btnRefreshAccess').addEventListener('click', loadAccessAndScoreboard);
+    $('btnSaveAccessMode').addEventListener('click', () => saveAccessMode(false));
+    $('btnGenAccessKey').addEventListener('click', () => saveAccessMode(true));
+    $('btnIssueAccessTicket').addEventListener('click', issueAccessTicket);
+    $('btnSbUpsert').addEventListener('click', upsertScoreboardServer);
     $('asToggleChk').addEventListener('change', e => toggleGovMod('auto-scaler', e.target.checked, e.target));
     $('btnAsEvaluate').addEventListener('click', evaluateAutoScaler);
     $('btnAsTick').addEventListener('click', tickAutoScaler);
@@ -5168,6 +5412,10 @@
         removeEmailAllowlist(btn.dataset.hash || '', btn.dataset.email || '');
       } else if (act === 'eg-unbind') {
         unbindEmailQuota(btn.dataset.hash || '', btn.dataset.email || '');
+      } else if (act === 'acc-ticket-revoke') {
+        revokeAccessTicket(btn.dataset.ticketId || '');
+      } else if (act === 'sb-remove') {
+        removeScoreboardServer(btn.dataset.url || '');
       }
     });
 

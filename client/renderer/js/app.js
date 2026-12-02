@@ -2263,7 +2263,7 @@ function dispatchDesktopDeepLink(raw) {
   if (parsed.kind === 'join') {
     const serverUrl = String(parsed.server || '').trim();
     if (!serverUrl) { toast('加入链接缺少服务器地址', 'err'); return; }
-    openCloudJoinModal(serverUrl, '', { inviteCode: String(parsed.invite || ''), expandAdvanced: !!parsed.invite });
+    openCloudJoinModal(serverUrl, '', { inviteCode: String(parsed.invite || ''), key: String(parsed.key || ''), ticket: String(parsed.ticket || ''), expandAdvanced: !!parsed.invite });
   } else if (parsed.kind === 'friend') {
     const nick = String(parsed.nick || '').trim();
     const vc = String(parsed.vc || '').trim();
@@ -4915,6 +4915,7 @@ function onCloudJoinUrlInput(){
       urlEl.value=parsed.server;
       if(parsed.name&&$('cjServerName')&&!$('cjServerName').value.trim())$('cjServerName').value=String(parsed.name).slice(0,24);
       if(parsed.invite)window.__pendingJoinInviteCode=String(parsed.invite).trim();
+      if(parsed.ticket||parsed.key)window.__pendingJoinAccessSecret=String(parsed.ticket||parsed.key).trim();
       toast(window.CFWi18n&&CFWi18n.getLang()==='en'?'Invite link parsed — server URL filled':'已自动解析邀请链接并填入服务器地址','ok');
       if(typeof inspectCloudJoinGates==='function')inspectCloudJoinGates(true);
       if($('cjCloudNick'))$('cjCloudNick').focus();
@@ -4932,6 +4933,7 @@ function openCloudJoinModal(prefillUrl='',prefillName='',opts={}){
   if($('cjCredCode'))$('cjCredCode').value='';
   if(typeof resetCloudJoinGateState==='function')resetCloudJoinGateState();
   window.__pendingJoinInviteCode=String((opts&&opts.inviteCode)||'').trim();
+  window.__pendingJoinAccessSecret=String((opts&&(opts.ticket||opts.key||opts.accessSecret))||'').trim();
   const expandAdv=!!(opts&&opts.expandAdvanced);
   document.querySelectorAll('#m-cloud-join details.adv-disclosure:not(#deskTrustWallDisclosure)').forEach(el=>{el.open=expandAdv;});
   const twDisc=$('deskTrustWallDisclosure');
@@ -4999,9 +5001,19 @@ async function submitCloudJoin(){
       const existingTok=await NET.authenticate(true).catch(()=>null);
       if(existingTok)reuseCode=existingSrv.code;
     }
+    if(typeof cjGateState==='object'&&cjGateState&&cjGateState.apiBase===url&&cjGateState.coreMode==='shell'){
+      toast('该节点为空核挂件（仅托管评分板与外挂框架），不提供聊天注册，请从评分板选择聊天服务器','err');
+      return;
+    }
     const inviteCode=($('cjInviteCode')?.value||'').trim();
+    const accessSecret=($('cjAccessSecret')?.value||window.__pendingJoinAccessSecret||'').trim();
     const emailTicket=(typeof cjGateState==='object'&&cjGateState&&cjGateState.apiBase===url)?String(cjGateState.emailTicket||''):'';
     if(!cred&&typeof cjGateState==='object'&&cjGateState&&cjGateState.apiBase===url){
+      if(cjGateState.encryptedGate&&!accessSecret){
+        toast('该服务器为加密核（限制加入），请填写服主发放的入服密钥或签名票据','err');
+        if($('cjAccessSecret'))$('cjAccessSecret').focus();
+        return;
+      }
       if(cjGateState.inviteOnly&&!inviteCode){
         toast('该服务器已开启邀请制，请先填写邀请码','err');
         if($('cjInviteCode'))$('cjInviteCode').focus();
@@ -5013,10 +5025,19 @@ async function submitCloudJoin(){
         return;
       }
     }
+    let encryptedPayload={};
+    if(!cred&&accessSecret){
+      const MC=window.CFWModClient;
+      if(!MC||typeof MC.buildEncryptedAccessPayload!=='function')throw new Error('加密核认证模块未就绪');
+      const encRes=await MC.buildEncryptedAccessPayload(url,info.pub,accessSecret);
+      if(!encRes||!encRes.ok)throw new Error((encRes&&encRes.error)||'获取加密核挑战失败');
+      encryptedPayload=encRes.payload||{};
+    }
     const d=await api('/identity',{method:'POST',body:JSON.stringify({
       code:reuseCode,fp:info.fp,pub:info.pub,...devicePayload(info),
       ...(inviteCode?{inviteCode}:{}),
-      ...(emailTicket?{emailTicket}:{})
+      ...(emailTicket?{emailTicket}:{}),
+      ...encryptedPayload
     })});
     if(!d.code)throw new Error('服务器未返回路由号');
     if(window.NET){
@@ -5033,7 +5054,8 @@ async function submitCloudJoin(){
     const freshTok=window.NET?NET.sessionToken:null,freshExp=window.NET?NET.sessionExpiresAt:0;
     snapshotActiveWorkspace();
     let idx=me.servers.findIndex(x=>normalizeApi(x.url)===url);
-    const rec={name:srvName,url,code:d.code,credentialCode:d.credentialCode||existingSrv?.credentialCode||null,cloudNick,vc,bootstrapped:true};
+    const probedAccessMode=(typeof cjGateState==='object'&&cjGateState&&cjGateState.apiBase===url&&cjGateState.accessMode==='encrypted')?'encrypted':'open';
+    const rec={name:srvName,url,code:d.code,credentialCode:d.credentialCode||existingSrv?.credentialCode||null,cloudNick,vc,bootstrapped:true,accessMode:probedAccessMode,encryptedGate:probedAccessMode==='encrypted'};
     if(idx<0){me.servers.push(rec);idx=me.servers.length-1;}
     else{Object.assign(me.servers[idx],rec);}
     const st=ensureWsStore();
@@ -5113,13 +5135,14 @@ function renderServers(){
     const isCur=activeWs&&activeWs.kind==='cloud'&&normalizeApi(activeWs.serverUrl)===normalizeApi(s.url);
     d.className='provider-card'+(isCur?' active':'');
     const pill=isCur?'<span class="provider-pill">当前在线</span>':(s.code?'<span class="provider-pill mut">已接入</span>':'<span class="provider-pill mut">待注册</span>');
+    const accessPill=(s.accessMode==='encrypted'||s.encryptedGate)?'<span class="provider-pill" style="background:rgba(217,119,6,.16);color:#b45309">🔒 加密核</span>':(s.accessMode==='open'?'<span class="provider-pill mut">🌐 开放核</span>':'');
     const cloudTag=s.cloudNick?(' · 马甲 '+esc(s.cloudNick)):'';
     const bootTag=s.bootstrapped?' · 已公开':(s.code?'':' · 未注册');
     const actionLabel=s.code?'切换连接':'注册马甲';
     d.innerHTML=`<div class="provider-card-top">
         <div class="provider-ic"><svg class="ic"><use href="#i-radio"/></svg></div>
         <div class="provider-meta">
-          <div class="provider-name"><span>${esc(s.name)}</span>${pill}</div>
+          <div class="provider-name"><span>${esc(s.name)}</span>${pill}${accessPill}</div>
           <div class="provider-sub">${esc(s.url)}${cloudTag}${bootTag}</div>
         </div>
       </div>
@@ -7403,6 +7426,12 @@ function updateModComposerButtons(){
 function resetCloudJoinGateState(){
   cjGateState={
     apiBase:'',
+    coreMode:'full',
+    accessMode:'open',
+    encryptedGate:false,
+    scoreboardEnabled:false,
+    scoreboardServers:[],
+    scoreboardLoading:false,
     inviteOnly:false,
     quotaGuard:null,
     emailGate:null,
@@ -7414,10 +7443,37 @@ function resetCloudJoinGateState(){
   };
   const area=$('cjGateArea');
   if(area){area.innerHTML='';area.classList.add('hidden');}
+  const btn=$('cjSubmitBtn');
+  if(btn){btn.disabled=false;btn.textContent='注册 / 登录并接入此云服';}
 }
 function scheduleInspectCloudJoinGates(){
   clearTimeout(_cjGateDebounceTimer);
   _cjGateDebounceTimer=setTimeout(()=>inspectCloudJoinGates(false),360);
+}
+async function loadDesktopJoinScoreboard(rawUrl){
+  const MC=window.CFWModClient;
+  const url=normalizeApi(rawUrl||($('cjServerUrl')?.value||'').trim());
+  if(!MC||typeof MC.fetchScoreboard!=='function'||!url)return;
+  cjGateState.scoreboardLoading=true;
+  renderCloudJoinGateArea();
+  try{
+    const res=await MC.fetchScoreboard(url);
+    if(cjGateState.apiBase===url){
+      cjGateState.scoreboardServers=(res&&Array.isArray(res.servers))?res.servers:[];
+    }
+  }catch{
+    if(cjGateState.apiBase===url)cjGateState.scoreboardServers=[];
+  }finally{
+    cjGateState.scoreboardLoading=false;
+    renderCloudJoinGateArea();
+  }
+}
+function pickDesktopScoreboardServer(url,name=''){
+  if(!url)return;
+  if($('cjServerUrl'))$('cjServerUrl').value=String(url);
+  if(name&&$('cjServerName'))$('cjServerName').value=String(name).slice(0,24);
+  inspectCloudJoinGates(true);
+  if($('cjCloudNick'))$('cjCloudNick').focus();
 }
 async function inspectCloudJoinGates(force=false){
   const MC=window.CFWModClient;
@@ -7433,10 +7489,11 @@ async function inspectCloudJoinGates(force=false){
     cjGateState.emailVerified=false;
     cjGateState.otpRequested=false;
     cjGateState.verifiedEmail='';
+    cjGateState.scoreboardServers=[];
   }
   if(area){
     area.classList.remove('hidden');
-    area.innerHTML='<div class="hint mut" style="margin:0">正在探测服务器模块与注册准入门控…</div>';
+    area.innerHTML='<div class="hint mut" style="margin:0">正在探测服务器核心模式与注册准入门控…</div>';
   }
   try{
     const req=await MC.inspectRegistrationRequirements(url,{force});
@@ -7444,12 +7501,21 @@ async function inspectCloudJoinGates(force=false){
     if(req&&req.manifest)wsModManifests[url]=req.manifest;
     cjGateState=Object.assign({},cjGateState,{
       apiBase:url,
+      coreMode:(req&&req.coreMode==='shell')?'shell':'full',
+      accessMode:(req&&req.accessMode==='encrypted')?'encrypted':'open',
+      encryptedGate:Boolean(req&&(req.encryptedGate||req.accessMode==='encrypted')),
+      scoreboardEnabled:Boolean(req&&req.scoreboardEnabled),
+      scoreboardServers:[],
+      scoreboardLoading:false,
       inviteOnly:Boolean(req&&req.inviteOnly),
       quotaGuard:(req&&req.quotaGuard)||null,
       emailGate:(req&&req.emailGate)||null,
       halfTierNotice:(req&&req.halfTierNotice)||null
     });
     renderCloudJoinGateArea();
+    if(cjGateState.coreMode==='shell'){
+      loadDesktopJoinScoreboard(url);
+    }
     return req;
   }catch{
     if(area){area.innerHTML='';area.classList.add('hidden');}
@@ -7459,12 +7525,67 @@ async function inspectCloudJoinGates(force=false){
 function renderCloudJoinGateArea(){
   const area=$('cjGateArea');
   if(!area)return;
+  const btn=$('cjSubmitBtn');
+  if(btn){
+    if(cjGateState.coreMode==='shell'){
+      btn.disabled=true;
+      btn.textContent='空核挂件不提供聊天注册（请从上方评分板选服）';
+    }else{
+      btn.disabled=false;
+      btn.textContent='注册 / 登录并接入此云服';
+    }
+  }
   const parts=[];
+  if(cjGateState.coreMode==='shell'){
+    const sbRows=cjGateState.scoreboardLoading
+      ?'<div class="hint mut" style="margin:4px 0">正在加载官方评分板服务器列表…</div>'
+      :(cjGateState.scoreboardServers&&cjGateState.scoreboardServers.length
+        ?cjGateState.scoreboardServers.map(srv=>{
+            const encBadge=srv.accessMode==='encrypted'
+              ?'<span class="cj-email-badge" style="background:rgba(217,119,6,.16);color:#b45309">🔒 加密核</span>'
+              :'<span class="cj-email-badge">🌐 开放核</span>';
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;margin-top:6px">
+              <div style="min-width:0">
+                <div style="font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span>${esc(srv.name||srv.url)}</span>${encBadge}</div>
+                <div class="hint mut" style="margin:2px 0 0;font-size:11px">${Number(srv.cores)||1}核 · ⭐ ${srv.score??80}分 · ${esc(srv.url||'')}</div>
+              </div>
+              <button class="btn-mini acc" type="button" onclick="pickDesktopScoreboardServer('${esc(srv.url||'')}','${esc(srv.name||'')}')">选用此服</button>
+            </div>`;
+          }).join('')
+        :'<div class="hint mut" style="margin:4px 0">该评分板暂未登记聊天服务器。</div>');
+    parts.push(`<div class="cj-gate-card" style="border-color:rgba(14,165,233,.45)">
+      <div class="cj-gate-head"><span>🧩 空核挂件 · 官方评分板</span><span class="cj-email-badge">无聊天会话</span></div>
+      <div class="hint mut" style="margin:0 0 4px">此节点仅维持功能框架与评分板，不提供账号注册与消息会话。请点选下方已连接的聊天服务器：</div>
+      ${sbRows}
+    </div>`);
+  }else if(cjGateState.apiBase){
+    const modeHtml=cjGateState.encryptedGate
+      ?'<span style="font-weight:600;color:#b45309">🔒 加密核 · 限制注册（需入服密钥或签名票据）</span>'
+      :'<span style="font-weight:600">🌐 开放核 · 公开注册</span>';
+    const sbBtn=cjGateState.scoreboardEnabled
+      ?'<button class="btn-mini" type="button" onclick="loadDesktopJoinScoreboard()">📊 查看评分板</button>'
+      :'';
+    const extraSb=(cjGateState.scoreboardServers&&cjGateState.scoreboardServers.length)
+      ?cjGateState.scoreboardServers.map(srv=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;margin-top:6px">
+          <div style="min-width:0"><b style="font-size:12px">${esc(srv.name||srv.url)}</b> <span class="cj-email-badge">${srv.accessMode==='encrypted'?'🔒 加密核':'🌐 开放核'}</span><div class="hint mut" style="margin:2px 0 0;font-size:11px">⭐ ${srv.score??80}分 · ${esc(srv.url||'')}</div></div>
+          <button class="btn-mini acc" type="button" onclick="pickDesktopScoreboardServer('${esc(srv.url||'')}','${esc(srv.name||'')}')">选用</button>
+        </div>`).join('')
+      :'';
+    parts.push(`<div class="cj-gate-card"><div class="cj-gate-head">${modeHtml}${sbBtn}</div>${extraSb}</div>`);
+  }
+  if(cjGateState.coreMode!=='shell'&&(cjGateState.encryptedGate||window.__pendingJoinAccessSecret)){
+    const curSec=$('cjAccessSecret')?$('cjAccessSecret').value:(window.__pendingJoinAccessSecret||'');
+    parts.push(`<div class="cj-gate-card" style="border-color:rgba(217,119,6,.45)">
+      <div class="cj-gate-head"><span>🔒 加密核入服凭证</span><span class="cj-email-badge hash">零明文 HMAC 挑战</span></div>
+      <input id="cjAccessSecret" placeholder="输入服主发放的入服密钥，或 cfwt1.... 签名票据" value="${esc(curSec)}" style="font-family:var(--mono)">
+      <div class="hint mut" style="margin:4px 0 0">密钥仅在本机完成 HMAC-SHA256 挑战计算，绝不明文上传服务器。</div>
+    </div>`);
+  }
   const notice=cjGateState.halfTierNotice;
   if(notice&&notice.hasYellowMods){
     parts.push(`<div class="cj-gate-card"><span class="caution-pill">⚠️ 降半档提醒 · 含云端存储/隐私边界扩展</span><div class="hint mut" style="margin:0">${esc(notice.message||'该服启用了黄色数据扩展模块')}</div></div>`);
   }
-  if(cjGateState.inviteOnly){
+  if(cjGateState.coreMode!=='shell'&&cjGateState.inviteOnly){
     const curInv=$('cjInviteCode')?$('cjInviteCode').value:(window.__pendingJoinInviteCode||'');
     parts.push(`<div class="cj-gate-card"><div class="cj-gate-head"><span>🎟️ 邀请制准入（quota-guard）</span><span class="cj-email-badge">必填</span></div><input id="cjInviteCode" placeholder="输入管理员发放的邀请码" value="${esc(curInv)}" style="font-family:var(--mono)"></div>`);
   }
@@ -9701,7 +9822,7 @@ function applyImportedInviteLink(rawOverride){
   closeModal('m-qr-import');
 
   if(parsed.kind==='join'){
-    openCloudJoinModal(parsed.server,parsed.name||'',{inviteCode:parsed.invite||''});
+    openCloudJoinModal(parsed.server,parsed.name||'',{inviteCode:parsed.invite||'',key:parsed.key||'',ticket:parsed.ticket||''});
     toast('已载入服务器邀请信息，请确认昵称后接入','ok');
     return true;
   }

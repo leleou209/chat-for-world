@@ -14,6 +14,8 @@
     nick: 32,
     vc: 16,
     invite: 64,
+    key: 128,
+    ticket: 320,
     gid: 80,
     fp: 128,
     code: 64
@@ -107,16 +109,25 @@
     return parts.join('&');
   }
 
-  function buildServerJoinLink({ server = '', name = '', invite = '' } = {}) {
+  function buildServerJoinLink({ server = '', name = '', invite = '', key = '', ticket = '' } = {}) {
     const cleanServer = sanitizeServerUrl(server);
     if (!cleanServer) return '';
     const cleanName = trimCap(name, LIMITS.name);
     const cleanInvite = trimCap(invite, LIMITS.invite);
-    if (hasAnyControlChar(cleanName) || hasAnyControlChar(cleanInvite)) return '';
+    const cleanKey = trimCap(key, LIMITS.key);
+    const cleanTicket = trimCap(ticket, LIMITS.ticket);
+    if (
+      hasAnyControlChar(cleanName) ||
+      hasAnyControlChar(cleanInvite) ||
+      hasAnyControlChar(cleanKey) ||
+      hasAnyControlChar(cleanTicket)
+    ) return '';
     const qs = encodeQueryPairs([
       ['server', cleanServer],
       ['name', cleanName],
-      ['invite', cleanInvite]
+      ['invite', cleanInvite],
+      ['key', cleanKey],
+      ['ticket', cleanTicket]
     ]);
     return 'cfw://join?' + qs;
   }
@@ -259,13 +270,15 @@
     const rawServer = params.get('server');
     const rawName = params.get('name');
     const rawInvite = params.get('invite');
+    const rawKey = params.get('key');
+    const rawTicket = params.get('ticket');
     const rawNick = params.get('nick');
     const rawVc = params.get('vc');
     const rawGid = params.get('gid');
     const rawFp = params.get('fp');
     const rawCode = params.get('code');
 
-    const allRawVals = [rawServer, rawName, rawInvite, rawNick, rawVc, rawGid, rawFp, rawCode];
+    const allRawVals = [rawServer, rawName, rawInvite, rawKey, rawTicket, rawNick, rawVc, rawGid, rawFp, rawCode];
     for (let i = 0; i < allRawVals.length; i++) {
       if (allRawVals[i] != null && hasAnyControlChar(allRawVals[i])) {
         return { ok: false, error: 'Control characters are not allowed in invite parameters' };
@@ -282,6 +295,8 @@
 
     const name = trimCap(rawName, LIMITS.name);
     const invite = trimCap(rawInvite, LIMITS.invite);
+    const key = trimCap(rawKey, LIMITS.key);
+    const ticket = trimCap(rawTicket, LIMITS.ticket);
     const nick = trimCap(rawNick, LIMITS.nick);
     const vc = trimCap(rawVc, LIMITS.vc);
     const gid = trimCap(rawGid, LIMITS.gid);
@@ -308,6 +323,8 @@
       server,
       name,
       invite,
+      key,
+      ticket,
       nick,
       vc,
       gid,
@@ -360,6 +377,36 @@
     return { ok: false, error: 'No valid cfw:// or #cfw= invite link found' };
   }
 
+  function normalizeAccessPub(pub) {
+    if (!pub) return '';
+    if (typeof pub === 'string') return pub.trim();
+    if (typeof pub === 'object') {
+      const x = String(pub.x25519 || pub.pub || '').trim();
+      const e = String(pub.ed25519 || '').trim();
+      return x && e ? (x + ':' + e) : (x || e || '');
+    }
+    return String(pub).trim();
+  }
+
+  async function computeAccessChallengeProof(accessKey, nonce, pub) {
+    const c = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+    if (!c || !c.subtle) throw new Error('webcrypto_unavailable');
+    const enc = new TextEncoder();
+    const key = await c.subtle.importKey(
+      'raw',
+      enc.encode(String(accessKey || '')),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const payload = 'cfw-access-v1\n' + String(nonce || '') + '\n' + normalizeAccessPub(pub);
+    const sig = await c.subtle.sign('HMAC', key, enc.encode(payload));
+    const bytes = new Uint8Array(sig);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+    return hex;
+  }
+
   return Object.freeze({
     LIMITS,
     sanitizeServerUrl,
@@ -367,6 +414,7 @@
     buildFriendInviteLink,
     buildGroupInviteLink,
     buildWebAppShareLink,
-    parseInviteLink
+    parseInviteLink,
+    computeAccessChallengeProof
   });
 });

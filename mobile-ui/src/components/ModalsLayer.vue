@@ -872,6 +872,12 @@
                   <span class="cfw-pill-tag" :class="{ neutral: !isCurServer(detailServer.url) }">
                     {{ isCurServer(detailServer.url) ? '当前在线' : '已接入' }}
                   </span>
+                  <span v-if="detailServer.accessMode === 'encrypted' || detailServer.encryptedGate" class="cfw-pill-tag" style="background:rgba(217,119,6,.14);color:#b45309">
+                    🔒 {{ tr('加密核', 'Encrypted') }}
+                  </span>
+                  <span v-else-if="detailServer.accessMode === 'open'" class="cfw-pill-tag neutral">
+                    🌐 {{ tr('开放核', 'Open') }}
+                  </span>
                 </div>
                 <div class="cfw-provider-sub cfw-ellipsis">
                   {{ detailServer.code ? (i18nT('term.accountAddr') + ' ' + formatRoute(detailServer.code)) : srvLabel(detailServer.url) }}
@@ -1074,6 +1080,88 @@
               <strong>🔗 {{ uiLang === 'en' ? 'Server Invite Pre-filled' : '已从邀请链接自动填入服务器' }}：{{ modal.payload.prefillName }}</strong>
             </div>
 
+            <!-- 服务器核心模式与准入属性徽标（空核挂件 / 加密核 / 开放核） -->
+            <div v-if="joinGates && joinGates.ok && joinGates.coreMode === 'shell'" class="cfw-gate-card" style="border-color:rgba(14,165,233,.45);background:rgba(14,165,233,.06)">
+              <div class="cfw-gate-title">
+                <span>🧩 {{ tr('空核挂件 · 官方评分板', 'Shell Core Widget · Official Scoreboard') }}</span>
+                <span class="cfw-pill-tag" style="background:rgba(14,165,233,.16);color:#0369a1">{{ tr('无聊天会话', 'No IM') }}</span>
+              </div>
+              <p style="margin:0 0 8px;font-size:12px;color:var(--tg-muted);line-height:1.45">
+                {{ tr('此节点为空核挂件，仅维持外挂框架与评分板，不提供账号注册或聊天。请在下方评分板中点选已连接的聊天服务器：', 'This shell core hosts plugins and the official scoreboard only (no chat accounts). Pick a connected chat server below:') }}
+              </p>
+              <div v-if="joinScoreboardLoading" style="font-size:12px;color:var(--tg-muted);padding:6px 0">{{ tr('正在加载评分板服务器列表…', 'Loading scoreboard servers…') }}</div>
+              <div v-else-if="joinScoreboardServers.length" style="display:flex;flex-direction:column;gap:8px">
+                <div v-for="srv in joinScoreboardServers" :key="srv.url || srv.id" class="cfw-trust-card" style="margin:0">
+                  <div class="cfw-trust-card-top">
+                    <strong class="cfw-ellipsis">{{ srv.name || srv.url }}</strong>
+                    <span class="cfw-pill-tag" :style="srv.accessMode === 'encrypted' ? 'background:rgba(217,119,6,.16);color:#b45309' : ''">
+                      {{ srv.accessMode === 'encrypted' ? '🔒 加密核' : '🌐 开放核' }}
+                    </span>
+                  </div>
+                  <div class="cfw-trust-meta">
+                    <span>{{ srv.cores || 1 }}核</span>
+                    <span>⭐ {{ srv.score ?? 80 }}分</span>
+                    <span class="cfw-ellipsis">{{ srv.url }}</span>
+                  </div>
+                  <div class="cfw-trust-actions">
+                    <button class="cfw-btn sm primary" type="button" :disabled="!srv.url" @click="pickScoreboardServer(srv)">
+                      {{ tr('选用此聊天服', 'Use This Server') }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div v-else style="font-size:12px;color:var(--tg-muted);padding:4px 0">{{ tr('该评分板暂未登记聊天服务器。', 'No chat servers listed on this scoreboard yet.') }}</div>
+            </div>
+
+            <div v-else-if="joinGates && joinGates.ok" class="cfw-gate-notice info" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <strong v-if="joinGates.encryptedGate" style="color:#b45309">🔒 {{ tr('加密核 · 限制注册（需入服密钥或签名票据）', 'Encrypted Core · Restricted Registration') }}</strong>
+              <strong v-else>🌐 {{ tr('开放核 · 公开注册', 'Open Core · Public Registration') }}</strong>
+              <button v-if="joinGates.scoreboardEnabled" class="cfw-btn sm" type="button" @click="loadJoinScoreboard(joinApiUrl)">
+                📊 {{ tr('查看评分板', 'Scoreboard') }}
+              </button>
+            </div>
+            <div v-if="joinGates?.coreMode !== 'shell' && joinScoreboardServers.length" class="cfw-gate-card">
+              <div class="cfw-gate-title">
+                <span>📊 {{ tr('评分板服务器列表', 'Scoreboard Directory') }}</span>
+                <span class="cfw-pill-tag">{{ joinScoreboardServers.length }}</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px">
+                <div v-for="srv in joinScoreboardServers" :key="'sb-' + (srv.url || srv.id)" class="cfw-trust-card" style="margin:0">
+                  <div class="cfw-trust-card-top">
+                    <strong class="cfw-ellipsis">{{ srv.name || srv.url }}</strong>
+                    <span class="cfw-pill-tag" :style="srv.accessMode === 'encrypted' ? 'background:rgba(217,119,6,.16);color:#b45309' : ''">
+                      {{ srv.accessMode === 'encrypted' ? '🔒 加密核' : '🌐 开放核' }}
+                    </span>
+                  </div>
+                  <div class="cfw-trust-meta">
+                    <span>{{ srv.cores || 1 }}核</span>
+                    <span>⭐ {{ srv.score ?? 80 }}分</span>
+                    <span class="cfw-ellipsis">{{ srv.url }}</span>
+                  </div>
+                  <div class="cfw-trust-actions">
+                    <button class="cfw-btn sm primary" type="button" :disabled="!srv.url" @click="pickScoreboardServer(srv)">
+                      {{ tr('选用此聊天服', 'Use This Server') }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 加密核零明文准入卡片（HMAC-SHA256 挑战认证或签名票据） -->
+            <div v-if="joinGates?.coreMode !== 'shell' && ((joinGates && joinGates.encryptedGate) || joinAccessSecret)" class="cfw-gate-card" style="border-color:rgba(217,119,6,.45)">
+              <div class="cfw-gate-title">
+                <span>🔒 {{ tr('加密核入服凭证', 'Encrypted Core Access') }}</span>
+                <span class="cfw-pill-tag" style="background:rgba(217,119,6,.16);color:#b45309">{{ tr('零明文挑战认证', 'Zero-Plaintext HMAC') }}</span>
+              </div>
+              <div class="cfw-field" style="margin-bottom:4px">
+                <label for="cloudJoinAccessSecret">{{ joinGates && joinGates.encryptedGate ? tr('入服密钥或签名票据（必填）', 'Access Key or Signed Ticket (Required)') : tr('入服密钥或签名票据（已从链接预填）', 'Access Key or Ticket (Pre-filled)') }}</label>
+                <input id="cloudJoinAccessSecret" v-model="joinAccessSecret" :placeholder="tr('输入服主发放的入服密钥，或 cfwt1.... 签名票据', 'Enter server access key or cfwt1.... ticket')" :required="!!(joinGates && joinGates.encryptedGate)" />
+              </div>
+              <div style="font-size:11.5px;color:var(--tg-muted);line-height:1.4">
+                {{ tr('密钥仅在本地完成 HMAC-SHA256 挑战计算，绝不明文发送给服务器。', 'Keys are hashed locally via HMAC-SHA256 challenge-response and never sent in plaintext.') }}
+              </div>
+            </div>
+
             <!-- 降半档提醒（黄色数据扩展 Mod） -->
             <div v-if="joinGates && joinGates.halfTierNotice && joinGates.halfTierNotice.hasYellowMods" class="cfw-gate-notice warn">
               <strong>⚠️ 降半档提醒 · 含云端存储/隐私边界扩展</strong>
@@ -1129,24 +1217,26 @@
               <div v-else-if="joinEmailStatus" style="font-size:11.5px;color:var(--tg-muted);margin-top:4px">{{ joinEmailStatus }}</div>
             </div>
 
-            <div class="cfw-field">
-              <label for="cloudJoinNick">{{ tr('云端昵称（本服独立马甲）', 'Cloud Nickname (Isolated to This Server)') }}</label>
-              <input id="cloudJoinNick" value="" minlength="2" maxlength="16" :placeholder="tr('2–16 字符，不复用本地自称', '2–16 chars, separate from local alias')" required />
-            </div>
-            <details class="cfw-adv-disclosure">
-              <summary>{{ tr('高级选项：加好友验证码 / 12 位登录凭证', 'Advanced: Friend Verification Code / 12-Char Login Credential') }}</summary>
-              <div class="cfw-adv-body">
-                <div class="cfw-field">
-                  <label for="cloudJoinVc">{{ tr('加好友验证码（选填）', 'Friend Verification Code (Optional)') }}</label>
-                  <input id="cloudJoinVc" value="" :placeholder="tr('留空表示公开可添加', 'Leave blank to allow public requests')" />
-                </div>
-                <div class="cfw-field" style="margin-bottom:0">
-                  <label for="cloudJoinCred">{{ tr('12 位登录凭证（登录已有号时填写）', '12-Char Credential (Existing Account Only)') }}</label>
-                  <input id="cloudJoinCred" value="" :placeholder="tr('新注册留空；登录已有号填 CFW...', 'Leave blank for new registration; enter CFW... to sign in')" />
-                </div>
+            <template v-if="joinGates?.coreMode !== 'shell'">
+              <div class="cfw-field">
+                <label for="cloudJoinNick">{{ tr('云端昵称（本服独立马甲）', 'Cloud Nickname (Isolated to This Server)') }}</label>
+                <input id="cloudJoinNick" value="" minlength="2" maxlength="16" :placeholder="tr('2–16 字符，不复用本地自称', '2–16 chars, separate from local alias')" required />
               </div>
-            </details>
-            <button class="cfw-btn primary full" type="submit" style="padding:12px;margin-top:12px">{{ tr('注册 / 登录并接入此云服', 'Register / Sign In & Join Server') }}</button>
+              <details class="cfw-adv-disclosure">
+                <summary>{{ tr('高级选项：加好友验证码 / 12 位登录凭证', 'Advanced: Friend Verification Code / 12-Char Login Credential') }}</summary>
+                <div class="cfw-adv-body">
+                  <div class="cfw-field">
+                    <label for="cloudJoinVc">{{ tr('加好友验证码（选填）', 'Friend Verification Code (Optional)') }}</label>
+                    <input id="cloudJoinVc" value="" :placeholder="tr('留空表示公开可添加', 'Leave blank to allow public requests')" />
+                  </div>
+                  <div class="cfw-field" style="margin-bottom:0">
+                    <label for="cloudJoinCred">{{ tr('12 位登录凭证（登录已有号时填写）', '12-Char Credential (Existing Account Only)') }}</label>
+                    <input id="cloudJoinCred" value="" :placeholder="tr('新注册留空；登录已有号填 CFW...', 'Leave blank for new registration; enter CFW... to sign in')" />
+                  </div>
+                </div>
+              </details>
+              <button class="cfw-btn primary full" type="submit" style="padding:12px;margin-top:12px">{{ tr('注册 / 登录并接入此云服', 'Register / Sign In & Join Server') }}</button>
+            </template>
           </form>
         </template>
 
@@ -2980,6 +3070,9 @@ const joinApiUrl = ref('');
 const joinGates = ref(null);
 const joinGatesLoading = ref(false);
 const joinInviteCode = ref('');
+const joinAccessSecret = ref('');
+const joinScoreboardServers = ref([]);
+const joinScoreboardLoading = ref(false);
 const joinEmail = ref('');
 const joinEmailOtp = ref('');
 const joinEmailTicket = ref('');
@@ -3100,6 +3193,9 @@ watch(() => modal.value, (m) => {
     joinApiUrl.value = String(m?.payload?.prefillUrl || '');
     joinGates.value = null;
     joinInviteCode.value = String(m?.payload?.prefillInvite || '');
+    joinAccessSecret.value = String(m?.payload?.prefillAccessSecret || '');
+    joinScoreboardServers.value = [];
+    joinScoreboardLoading.value = false;
     joinEmail.value = '';
     joinEmailOtp.value = '';
     joinEmailTicket.value = '';
@@ -3707,14 +3803,39 @@ function onJoinApiInput() {
   }
   joinGatesTimer = setTimeout(() => inspectJoinServerGates(u), 500);
 }
+async function loadJoinScoreboard(rawUrl) {
+  const u = String(rawUrl || joinApiUrl.value || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(u)) return;
+  joinScoreboardLoading.value = true;
+  try {
+    const res = await eng()?.fetchServerScoreboard?.(u);
+    joinScoreboardServers.value = (res && Array.isArray(res.servers)) ? res.servers : [];
+    if (res && res.ok && joinGates.value && joinGates.value.coreMode !== 'shell' && joinScoreboardServers.value.length) {
+      eng()?.showToast?.(`已拉取评分板（${joinScoreboardServers.value.length} 台服务器）`);
+    }
+  } catch {
+    joinScoreboardServers.value = [];
+  } finally {
+    joinScoreboardLoading.value = false;
+  }
+}
+function pickScoreboardServer(srv) {
+  if (!srv || !srv.url) return;
+  joinScoreboardServers.value = [];
+  fillPreset(srv.url);
+}
 async function inspectJoinServerGates(rawUrl) {
   const u = String(rawUrl || joinApiUrl.value || '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(u)) return;
   joinGatesLoading.value = true;
+  joinScoreboardServers.value = [];
   try {
     const res = await eng()?.inspectServerGates?.(u);
     if (joinApiUrl.value.trim().replace(/\/+$/, '') === u) {
       joinGates.value = res || null;
+      if (res && res.coreMode === 'shell') {
+        loadJoinScoreboard(u);
+      }
     }
   } catch {
     joinGates.value = null;
@@ -3778,7 +3899,8 @@ async function onVerifyEmailOtp() {
 function onJoinCloud(ev) {
   eng()?.joinMobileCloudServer(ev, {
     inviteCode: joinInviteCode.value.trim(),
-    emailTicket: joinEmailTicket.value.trim()
+    emailTicket: joinEmailTicket.value.trim(),
+    accessSecret: joinAccessSecret.value.trim()
   });
 }
 

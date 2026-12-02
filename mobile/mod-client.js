@@ -188,7 +188,8 @@
         yellowPlugins: [],
         halfTierNotice: normalizeHalfTierNotice(null, [], []),
         plugins: [],
-        capabilities: (healthRes && healthRes.data && healthRes.data.capabilities) || {}
+        capabilities: (healthRes && healthRes.data && healthRes.data.capabilities) || {},
+        ...(healthRes && healthRes.data ? { health: healthRes.data } : {})
       };
       return fallback;
     }
@@ -259,17 +260,94 @@
     return manifest.halfTierNotice || normalizeHalfTierNotice(null, manifest.yellowPlugins, manifest.plugins);
   }
 
-  /* ==================== 2. 注册准入门控（quota-guard + email-gate） ==================== */
+  /* ==================== 2. 注册准入门控（核心加密门 + 空核挂件 + quota-guard + email-gate） ==================== */
+  function normalizeAccessPub(pub) {
+    if (!pub) return '';
+    if (typeof pub === 'string') return pub.trim();
+    if (typeof pub === 'object') {
+      const x = String(pub.x25519 || pub.pub || '').trim();
+      const e = String(pub.ed25519 || '').trim();
+      return x && e ? (x + ':' + e) : (x || e || '');
+    }
+    return String(pub).trim();
+  }
+
+  async function computeAccessChallengeProof(accessKey, nonce, pub) {
+    const enc = new TextEncoder();
+    const key = await getCrypto().subtle.importKey(
+      'raw',
+      enc.encode(String(accessKey || '')),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const payload = 'cfw-access-v1\n' + String(nonce || '') + '\n' + normalizeAccessPub(pub);
+    const sig = await getCrypto().subtle.sign('HMAC', key, enc.encode(payload));
+    const bytes = new Uint8Array(sig);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+    return hex;
+  }
+
+  async function fetchAccessChallenge(apiBase, { fetchImpl } = {}) {
+    const base = normalizeApiBase(apiBase);
+    const res = await requestJson(fetchImpl, `${base}/access/challenge`, { method: 'GET' });
+    return { ok: res.ok && Boolean(res.data && res.data.nonce), status: res.status, ...(res.data || {}) };
+  }
+
+  async function buildEncryptedAccessPayload(apiBase, pub, secretOrTicket, { fetchImpl } = {}) {
+    const clean = String(secretOrTicket || '').trim();
+    if (!clean) return { ok: true, mode: 'none', payload: {} };
+    if (clean.startsWith('cfwt1.')) {
+      return { ok: true, mode: 'ticket', payload: { accessTicket: clean } };
+    }
+    const ch = await fetchAccessChallenge(apiBase, { fetchImpl });
+    if (!ch || !ch.ok || !ch.nonce) {
+      return { ok: false, mode: 'challenge', error: (ch && ch.error) || 'access_challenge_failed', payload: {} };
+    }
+    const proof = await computeAccessChallengeProof(clean, ch.nonce, pub);
+    return { ok: true, mode: 'challenge', payload: { accessChallenge: { nonce: ch.nonce, proof } } };
+  }
+
+  async function fetchScoreboard(apiBase, { fetchImpl } = {}) {
+    const base = normalizeApiBase(apiBase);
+    if (!base) return { ok: false, coreMode: 'full', servers: [], error: 'apiBase required' };
+    let res = await requestJson(fetchImpl, `${base}/scoreboard`, { method: 'GET' });
+    if (!res.ok) {
+      res = await requestJson(fetchImpl, `${base}/trust-wall/scoreboard`, { method: 'GET' });
+    }
+    const data = (res && res.data && typeof res.data === 'object') ? res.data : {};
+    return {
+      ok: Boolean(res && res.ok && data.ok !== false),
+      status: res ? res.status : 0,
+      coreMode: data.coreMode === 'shell' ? 'shell' : 'full',
+      scoreboardEnabled: Boolean(data.scoreboardEnabled !== false && res && res.ok),
+      serverName: String(data.serverName || data.name || '').trim(),
+      servers: Array.isArray(data.servers) ? data.servers : [],
+      ...(data.error ? { error: data.error } : {})
+    };
+  }
+
   async function inspectRegistrationRequirements(apiBase, { fetchImpl, force = false } = {}) {
     const base = normalizeApiBase(apiBase);
-    const manifest = await fetchManifest(base, { fetchImpl, force });
+    const manifest = await fetchManifest(base, { fetchImpl, force, includeHealth: true });
+    const health = (manifest && manifest.health && typeof manifest.health === 'object') ? manifest.health : null;
+    const coreMode = (health && health.coreMode === 'shell') ? 'shell' : 'full';
+    const accessMode = (health && health.accessMode === 'encrypted') ? 'encrypted' : 'open';
+    const encryptedGate = Boolean((health && health.encryptedGate) || accessMode === 'encrypted');
+    const scoreboardEnabled = Boolean(
+      (health && health.scoreboardEnabled)
+      || (health && health.capabilities && health.capabilities.scoreboard)
+      || coreMode === 'shell'
+    );
+    const serverName = String((health && (health.name || health.nodeName)) || '').trim();
 
     let inviteOnly = false;
     let quotaGuard = null;
     let emailGate = null;
 
     const tasks = [];
-    if (hasMod(manifest, 'quota-guard')) {
+    if (coreMode !== 'shell' && hasMod(manifest, 'quota-guard')) {
       tasks.push(
         requestJson(fetchImpl, `${base}/plugins/quota-guard/status`, { method: 'GET' })
           .then(r => {
@@ -281,7 +359,7 @@
           .catch(() => {})
       );
     }
-    if (hasMod(manifest, 'email-gate')) {
+    if (coreMode !== 'shell' && hasMod(manifest, 'email-gate')) {
       tasks.push(
         requestJson(fetchImpl, `${base}/plugins/email-gate/policy`, { method: 'GET' })
           .then(r => {
@@ -303,7 +381,13 @@
     await Promise.all(tasks);
 
     return {
-      ok: manifest.ok,
+      ok: manifest.ok || Boolean(health && health.ok),
+      coreMode,
+      accessMode,
+      encryptedGate,
+      scoreboardEnabled,
+      serverName,
+      health,
       inviteOnly,
       quotaGuard,
       emailGate,
@@ -819,8 +903,12 @@
     getMod,
     getHalfTierNotice,
 
-    // Registration Gates
+    // Registration Gates & Shell/Encrypted Core
     inspectRegistrationRequirements,
+    computeAccessChallengeProof,
+    fetchAccessChallenge,
+    buildEncryptedAccessPayload,
+    fetchScoreboard,
     checkInviteCode,
     checkEmailAllowlist,
     requestEmailOtp,

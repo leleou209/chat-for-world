@@ -151,11 +151,11 @@ await gate('G-01b Worker 公共分发不再转发 /reset 与 /prune', async () =
   calls.length = 0;
   const ok = await json(await worker.fetch(request('/registry/identity', 'POST', { fp: 'g01b-fp' }), env));
   assert.equal(ok.body.ok, true);
-  // K04b 起新注册是一条多跳管线：先读插件门状态（注册门禁），再向 AdminDO 取候选台号，
+  // K04b 起新注册是一条多跳管线：先读加密核准入门与插件门状态（各一次 /admin/plugin/state），再向 AdminDO 取候选台号，
   // 落到那一台铸号，成功后回记 consume。仍按**路径序列**断言：省掉 allocate、铸号不落在
   // 候选台、成功后漏记账这三类退化都会当场现形，而只数调用条数会把它们都盖过去。
   assert.deepEqual(calls.map(call => call.path),
-    ['/admin/plugin/state', '/admin/allocate', '/registry/identity', '/admin/consume'],
+    ['/admin/plugin/state', '/admin/plugin/state', '/admin/allocate', '/registry/identity', '/admin/consume'],
     '新注册没有走「取候选台号 → 落到该台」这两跳');
 });
 
