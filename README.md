@@ -126,6 +126,8 @@
 | **双底座用户件** | `ai-bot` | `public` · 🟡 降半档提醒 | 仅显式 `@Bot`/私聊触发的隐私边界 AI 助手（严禁全群旁听，Ollama/OpenAI ↔ CF Workers AI） |
 | **免安装云 App** | `web-app` | `public` · 🟡 降半档提醒 *(默认关闭)* | 浏览器 `/app` 无痕临时云 App（零 Cookie、零 `localStorage`、仅内存 + `sessionStorage`，关窗即毁） |
 
+> **双轨独立发布（Client `v*` 与 Mod `mods-v*` 完全解耦）**：客户端/核心更新走 `v*` Release（GitHub `Latest`），而所有官方与热加载 Mod 单独走 **`mods-v*` Release**（每个 Mod 展开为独立 `.tar.gz` / `.zip` 压缩包 + `mods-catalog.json` + `SHA256SUMS.txt`），服主想要哪一个就下载哪一个，且不会误触发客户端升级弹窗。本地打包命令：`npm run pack:mods -- --tag mods-v1.0`。
+
 ### 关键客户端特性 / Key Client Capabilities
 - **梁山会议 + 云端账本双档加密群聊**：不可变 `groupId`、PGP 式单密文多信封（非好友群友互通、防坏主持篡改）、1 群主 / ≤3 管理员 / 不限人数主持人多方差集收敛与账本补录流光滑入动效；接入服务端核心盲扇出 `POST /relay/fanout`。
 - **二维码 & `cfw://` 一键拉新**：内置零依赖 ISO 标准二维码生成器与扫码/粘贴解析（`cfw://join` / `cfw://friend` / `cfw://group`）。

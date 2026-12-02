@@ -15,6 +15,7 @@
     "ver": "node scripts/cfw.mjs version",
     "version:bump": "node scripts/cfw.mjs version bump",
     "release": "node scripts/cfw.mjs release",
+    "pack:mods": "node scripts/pack-mods.mjs",
     "build:mobile": "node scripts/cfw.mjs build mobile",
     "build:android": "node scripts/cfw.mjs build android",
     "build:android:release": "node scripts/cfw.mjs build android-release",

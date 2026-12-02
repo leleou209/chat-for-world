@@ -1,0 +1,68 @@
+name: Release Mods
+
+# 独立 Mod 发布轨道（与客户端/核心 v* Release 完全解耦）：
+#   • tag mods-v* 推送 → 逐一打包所有独立/官方 Mod 为 .tar.gz + .zip → 生成 mods-catalog.json + SHA256SUMS.txt
+#   • 强制 make_latest: "false"，绝不覆盖客户端更新源 /releases/latest！
+on:
+  push:
+    tags: ["mods-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Preview tag name for dry-run packaging"
+        required: false
+        default: "mods-v1.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-mods-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pack-and-publish-mods:
+    name: Pack & Publish Standalone Mod Bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run fast safety gate (zero node:* & syntax)
+        run: npm run check:fast
+
+      - name: Pack standalone mod bundles & catalog
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF" != refs/tags/mods-v* ]]; then
+            TAG_NAME="${{ github.event.inputs.tag || 'mods-v1.0' }}"
+          fi
+          node scripts/pack-mods.mjs --tag "$TAG_NAME" --out dist/mods-release
+          ls -lh dist/mods-release
+
+      - name: Upload packed mod artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: standalone-mods
+          path: dist/mods-release/**
+          retention-days: 14
+
+      - name: Publish GitHub Mod Release (make_latest = false)
+        if: startsWith(github.ref, 'refs/tags/mods-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Mod Pack ${{ github.ref_name }}"
+          body_path: dist/mods-release/RELEASE_NOTES.md
+          make_latest: "false"
+          files: |
+            dist/mods-release/*.tar.gz
+            dist/mods-release/*.zip
+            dist/mods-release/mods-catalog.json
+            dist/mods-release/SHA256SUMS.txt

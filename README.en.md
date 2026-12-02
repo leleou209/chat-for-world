@@ -157,6 +157,8 @@ CI runs `npm run check` on Ubuntu and `npm run check:fast` on Windows, and build
 
 See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[docs/MOD_DEVELOPMENT.md](docs/MOD_DEVELOPMENT.md)**.
 
+> **Dual-Track Releases**: Client/core releases publish under `v*` tags (GitHub `Latest`), while standalone mod packs publish independently under **`mods-v*` tags** (`make_latest: false`) with per-mod `.tar.gz`/`.zip` bundles, `mods-catalog.json`, and `SHA256SUMS.txt` so operators can download only the mods they need without triggering client update prompts.
+
 ---
 
 ## Documentation
