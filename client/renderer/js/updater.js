@@ -202,6 +202,34 @@
     return out;
   }
 
+  function bytesToB64(bytes) {
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(bytes).toString('base64');
+    }
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  const EMBEDDED_MANIFEST_RE = /<!--\s*CFW-SIGNED-MANIFEST-V1:([A-Za-z0-9+/=_-]+)\s*-->/;
+
+  function encodeEmbeddedManifestTag(manifest) {
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(manifest));
+    return `<!-- CFW-SIGNED-MANIFEST-V1:${bytesToB64(jsonBytes)} -->`;
+  }
+
+  function extractEmbeddedManifestFromText(text) {
+    const m = EMBEDDED_MANIFEST_RE.exec(String(text || ''));
+    if (!m || !m[1]) return null;
+    try {
+      const raw = new TextDecoder().decode(b64ToBytes(m[1]));
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
   function bytesToHex(bytes) {
     let hex = '';
     for (let i = 0; i < bytes.length; i++) {
@@ -566,18 +594,44 @@
         continue;
       }
 
-      // 情形 3：GitHub Releases API 兜底（仅提示版本号与发布页，不自动下载未验签二进制）
+      // 情形 3：GitHub Releases API（国内网直连可达）：
+      //   优先提取正文隐藏注释中携带的 Ed25519 签名清单并执行完整公钥验签；
+      //   仅当无嵌入清单或验签失败时，才退化为未验签的版本提示（advisoryOnly: true）。
       if (src.kind === 'github-api' && data && typeof data.tag_name === 'string') {
         const parsed = parseVersion(data.tag_name);
         if (parsed) {
           const latestVer = formatExternalVersion(parsed);
+          const embedded = extractEmbeddedManifestFromText(data.body);
+          if (embedded) {
+            const sigRes = await verifyManifestSignature(embedded, { publicKeyX, publicKeySpkiB64, verifyEd25519 });
+            if (sigRes.verified && formatExternalVersion(embedded.version) === latestVer) {
+              const hasUpdate = compareExternalVersions(localVer, latestVer) < 0;
+              const asset = selectPlatformAsset(embedded, platform);
+              return {
+                ok: true,
+                source: 'github-api-embedded-manifest',
+                sourceLabel: 'GitHub API (Ed25519)',
+                verified: true,
+                advisoryOnly: false,
+                currentVersion: localVer,
+                latestVersion: latestVer,
+                hasUpdate,
+                manifest: embedded,
+                asset,
+                notes: embedded.notes || { 'zh-CN': '', en: '' },
+                errors
+              };
+            }
+            errors.push({ source: 'github-api-embedded-manifest', url: src.url, error: `manifest_verify_failed:${sigRes.reason || 'version_mismatch'}` });
+          }
           if (!advisoryCandidate || compareExternalVersions(advisoryCandidate.latestVersion, latestVer) <= 0) {
+            const cleanBody = String(data.body || '').replace(EMBEDDED_MANIFEST_RE, '').trim();
             advisoryCandidate = {
               source: src.id,
               sourceLabel: src.label,
               latestVersion: latestVer,
               htmlUrl: isSafeHttpsUrl(data.html_url) ? data.html_url : `https://github.com/${targetRepo}/releases`,
-              notes: { 'zh-CN': String(data.body || ''), en: String(data.body || '') }
+              notes: { 'zh-CN': cleanBody, en: cleanBody }
             };
           }
         }
@@ -626,6 +680,8 @@
     checkCompatibility,
     canonicalManifestBytes,
     verifyManifestSignature,
+    encodeEmbeddedManifestTag,
+    extractEmbeddedManifestFromText,
     sha256Hex,
     selectPlatformAsset,
     buildSourceList,

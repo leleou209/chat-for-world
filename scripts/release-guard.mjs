@@ -171,7 +171,7 @@ function parseSha256Sums(text) {
 }
 
 function fetchGhRelease(tag) {
-  const res = runCmd('gh', ['release', 'view', tag, '--json', 'tagName,name,isDraft,isPrerelease,url,assets']);
+  const res = runCmd('gh', ['release', 'view', tag, '--json', 'tagName,name,body,isDraft,isPrerelease,url,assets']);
   if (!res.ok) {
     throw new Error(`gh release view ${tag} failed: ${res.stderr || res.stdout}`);
   }
@@ -349,10 +349,42 @@ async function cmdSignGithub(args) {
     const up = runCmd('gh', ['release', 'upload', tag, mfOut, sumsOut, '--clobber']);
     if (!up.ok) throw new Error(`gh release upload failed: ${up.stderr || up.stdout}`);
 
+    // 将 Ed25519 签名清单以隐藏 HTML 注释内嵌到 Release 正文（供国内网直连 api.github.com 一次验签，网页不可见）
+    const embeddedTag = CFWUpdater.encodeEmbeddedManifestTag(manifest);
+    const prevBody = String(rel.body || '').replace(/\s*<!--\s*CFW-SIGNED-MANIFEST-V1:[A-Za-z0-9+/=_-]+\s*-->\s*/g, '').trim();
+    const nextBody = (prevBody ? prevBody + '\n\n' : `## Chat for World v${canonicalExt}\n\n${notesZh}\n\n`) + embeddedTag + '\n';
+    const bodyFile = path.join(tmpDir, 'release-body.md');
+    fs.writeFileSync(bodyFile, nextBody, 'utf8');
+    console.log(`[release-guard] Embedding Ed25519 manifest comment into ${tag} release body...`);
+    const editArgs = ['release', 'edit', tag, '--notes-file', bodyFile];
     if (shouldPublish && rel.isDraft) {
       console.log(`[release-guard] Promoting draft release ${tag} -> Published Latest...`);
-      const pub = runCmd('gh', ['release', 'edit', tag, '--draft=false', '--latest']);
-      if (!pub.ok) throw new Error(`gh release edit --draft=false failed: ${pub.stderr || pub.stdout}`);
+      editArgs.push('--draft=false', '--latest');
+    }
+    const ed = runCmd('gh', editArgs);
+    if (!ed.ok) throw new Error(`gh release edit failed: ${ed.stderr || ed.stdout}`);
+
+    // 自动镜像签名清单到本机配置的自托管/官方评分板节点 /admin/release-manifest（若存在 ~/.cfw/cf-workers-ops.json）
+    const opsPath = path.join(os.homedir(), '.cfw', 'cf-workers-ops.json');
+    if (fs.existsSync(opsPath)) {
+      try {
+        const ops = JSON.parse(fs.readFileSync(opsPath, 'utf8'));
+        for (const [label, node] of Object.entries(ops || {})) {
+          if (!node || !node.url || !node.ADMIN_RESET_TOKEN) continue;
+          const targetUrl = String(node.url).replace(/\/+$/, '') + '/admin/release-manifest';
+          const mr = await fetch(targetUrl, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-admin-token': String(node.ADMIN_RESET_TOKEN)
+            },
+            body: JSON.stringify(manifest)
+          });
+          console.log(`  [mirror] ${label} (${node.url}/version): HTTP ${mr.status}`);
+        }
+      } catch (e) {
+        console.log(`  [mirror] WARN: ${e && e.message || e}`);
+      }
     }
 
     console.log(`[release-guard] Signed ${tag} (${Object.keys(manifestAssets).join(', ')}). Running mandatory live audit...\n`);
@@ -487,6 +519,35 @@ async function cmdVerify(args) {
           okPlats.push(`${p}->v${res.latestVersion}`);
         }
         return okPlats.join(', ');
+      });
+
+      await check('6. Mainland-China fallback (api.github.com embedded Ed25519 manifest)', async () => {
+        const embedded = CFWUpdater.extractEmbeddedManifestFromText(rel.body || '');
+        if (!embedded) throw new Error('Missing <!-- CFW-SIGNED-MANIFEST-V1:... --> in GitHub Release body');
+        const sigRes = await CFWUpdater.verifyManifestSignature(embedded, {
+          publicKeyX: CFWVersion.releasePublicKeyX,
+          publicKeySpkiB64: CFWVersion.releasePublicKeySpkiB64
+        });
+        if (!sigRes.verified) throw new Error(`Embedded manifest Ed25519 verify failed: ${sigRes.reason}`);
+        if (manifest && embedded.signature !== manifest.signature) {
+          throw new Error('Embedded manifest signature differs from release-manifest.json asset');
+        }
+        // 模拟国内网：直连 release-manifest.json 阻断超时，仅 api.github.com 可达
+        const simOld = { ...CFWVersion, external: '0.10', version: '0.10', internal: '0.100', semver: '0.1.0', versionCode: 1000 };
+        const cnRes = await CFWUpdater.checkForUpdates({
+          currentVersion: simOld,
+          platform: 'android-apk',
+          fetchJson: async (url) => {
+            if (url.endsWith('/release-manifest.json')) throw new Error('ETIMEDOUT (simulated CN block)');
+            const r = await fetch(url, { headers: { Accept: 'application/json' } });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return await r.json();
+          }
+        });
+        if (!cnRes.ok || !cnRes.verified || cnRes.source !== 'github-api-embedded-manifest') {
+          throw new Error(`CN fallback failed: ${JSON.stringify(cnRes)}`);
+        }
+        return `verified via ${cnRes.source} (v${cnRes.latestVersion})`;
       });
     }
   } finally {

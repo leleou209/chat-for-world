@@ -7436,6 +7436,7 @@ function collectUpdateServerUrls(){
     Object.values(wss||{}).forEach(w=>{if(w&&w.kind==='cloud'&&w.serverUrl)push(w.serverUrl);});
   }catch(e){}
   (state.servers||[]).forEach(s=>{if(s&&s.url)push(s.url);});
+  if(window.CFWVersion&&window.CFWVersion.officialScoreboardUrl)push(window.CFWVersion.officialScoreboardUrl);
   return urls;
 }
 

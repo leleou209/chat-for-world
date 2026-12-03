@@ -10382,6 +10382,7 @@ function collectConnectedServerOrigins(){
       });
     }
   }
+  if(window.CFWVersion&&window.CFWVersion.officialScoreboardUrl)add(window.CFWVersion.officialScoreboardUrl);
   return list;
 }
 

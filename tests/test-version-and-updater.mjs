@@ -296,6 +296,54 @@ await runTest('checkForUpdates enforces local privacy guard, GitHub-first priori
   assert.equal(resFallback.verified, true);
   assert.equal(resFallback.source, 'github-release-manifest');
   assert.equal(resFallback.asset.url, 'https://example.com/chat-for-world-setup-0.3.1.exe');
+
+  // Mainland-China fallback: when release-manifest.json asset redirect is blocked/timed out,
+  // api.github.com release body with valid embedded Ed25519 manifest MUST verify cleanly!
+  const embeddedTag = CFWUpdater.encodeEmbeddedManifestTag(goodManifest);
+  const resCnEmbedded = await CFWUpdater.checkForUpdates({
+    currentVersion: '0.30',
+    platform: 'win-setup',
+    publicKeyX: pubX,
+    fetchJson: async (url) => {
+      if (url.endsWith('/release-manifest.json')) throw new Error('ETIMEDOUT');
+      if (url.includes('api.github.com')) {
+        return {
+          tag_name: 'v0.31',
+          html_url: 'https://github.com/leleou209/chat-for-world/releases/tag/v0.31',
+          body: 'Release v0.31 notes\n\n' + embeddedTag
+        };
+      }
+      throw new Error('unexpected');
+    }
+  });
+  assert.equal(resCnEmbedded.ok, true);
+  assert.equal(resCnEmbedded.verified, true);
+  assert.equal(resCnEmbedded.advisoryOnly, false);
+  assert.equal(resCnEmbedded.source, 'github-api-embedded-manifest');
+  assert.equal(resCnEmbedded.latestVersion, '0.31');
+  assert.equal(resCnEmbedded.asset.sha256, 'c'.repeat(64));
+
+  // Tampered embedded manifest in GitHub API body MUST be rejected and fall back to advisoryOnly!
+  const tamperedTag = CFWUpdater.encodeEmbeddedManifestTag(tampered);
+  const resCnTampered = await CFWUpdater.checkForUpdates({
+    currentVersion: '0.30',
+    platform: 'win-setup',
+    publicKeyX: pubX,
+    fetchJson: async (url) => {
+      if (url.endsWith('/release-manifest.json')) throw new Error('ETIMEDOUT');
+      if (url.includes('api.github.com')) {
+        return {
+          tag_name: 'v0.31',
+          html_url: 'https://github.com/leleou209/chat-for-world/releases/tag/v0.31',
+          body: 'Tampered release\n\n' + tamperedTag
+        };
+      }
+      throw new Error('unexpected');
+    }
+  });
+  assert.equal(resCnTampered.ok, true);
+  assert.equal(resCnTampered.verified, false);
+  assert.equal(resCnTampered.advisoryOnly, true);
 });
 
 // ── 5. Live Server Worker /health, /version & /admin/release-manifest ────────
