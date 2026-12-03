@@ -524,10 +524,7 @@ function checkZeroPersonalInfraLeaks() {
     ['leleou209', 'workers', 'dev'].join('.'),
     ['cfw-mobile-gateway', 'pages', 'dev'].join('.')
   ];
-  // 精准放行公开只读官方空核评分板域名，其余私有 Worker / 旧网关 / 测试 IP 一律继续拦截
-  const allowedPublicHosts = [
-    ['cfw-scoreboard', 'leleou209', 'workers', 'dev'].join('.')
-  ];
+  const allowedPublicHosts = [];
   const sanitizeAllowed = str => {
     let out = String(str || '').toLowerCase();
     for (const h of allowedPublicHosts) out = out.split(h).join('');
