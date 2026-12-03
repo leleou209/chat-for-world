@@ -58,7 +58,18 @@
       return { gen: Number(m[1]), feature: Number(m[2]), patch: Number(m[3]), internal: Number(m[4]) };
     }
 
-    // 3) 兼容旧 SemVer `G.F.P`（如 `0.1.0` / `0.2.1` / `0.1.180`）
+    // 3) 兼容四段修复号 `G.F.P.I`（如 `0.3.6.1` -> gen=0, feature=3, patch=6, internal=1）
+    m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(raw);
+    if (m) {
+      return {
+        gen: Number(m[1]),
+        feature: Math.min(9, Number(m[2])),
+        patch: Math.min(9, Number(m[3])),
+        internal: Number(m[4])
+      };
+    }
+
+    // 4) 兼容旧 SemVer `G.F.P`（如 `0.1.0` / `0.2.1` / `0.1.180`）
     m = /^(\d+)\.(\d+)\.(\d+)$/.exec(raw);
     if (m) {
       const gen = Number(m[1]);

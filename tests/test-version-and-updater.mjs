@@ -71,9 +71,13 @@ await runTest('0.000 4-digit internal -> 3-digit external parsing & comparisons'
   // Legacy SemVer compatibility
   assert.equal(CFWUpdater.compareExternalVersions('0.1.0', '0.20'), -1);
   assert.equal(CFWUpdater.compareExternalVersions('0.1.180', '0.20'), -1);
-  // Internal comparison distinguishes 4th digit
+  // Internal comparison distinguishes 4th digit (including 4-part hotfix tag like v0.3.6.1)
   assert.equal(CFWUpdater.compareInternalVersions('0.200', '0.201'), -1);
   assert.equal(CFWUpdater.compareInternalVersions('0.203', '0.203'), 0);
+  assert.equal(CFWUpdater.formatExternalVersion('v0.3.6.1'), '0.36');
+  assert.equal(CFWUpdater.formatInternalVersion('v0.3.6.1'), '0.361');
+  assert.equal(CFWUpdater.compareExternalVersions('0.36', 'v0.3.6.1'), 0);
+  assert.equal(CFWUpdater.compareInternalVersions('0.360', 'v0.3.6.1'), -1);
 
   // Compatibility guard
   const okCompat = CFWUpdater.checkCompatibility({ external: '0.20', protocol: 2 }, { serverVersion: '0.20', protocolVersion: 2, minClientVersion: '0.10' });
