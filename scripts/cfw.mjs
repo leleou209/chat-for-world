@@ -1475,11 +1475,10 @@ async function cmdRelease(args) {
     return 1;
   }
 
-  // Discover built artifacts (explicit flags take priority)
+  // Discover built artifacts (explicit flags take priority; NEVER fall back to debug APK)
   const discovered = {
     'android-apk': getFlagValue(args, '--apk') || pickFirstExisting([
-      'android/app/build/outputs/apk/release/app-release.apk',
-      'android/app/build/outputs/apk/debug/app-debug.apk'
+      'android/app/build/outputs/apk/release/app-release.apk'
     ]),
     'win-setup': getFlagValue(args, '--win-setup') || pickFirstExisting([
       `client/dist/chat-for-world-setup-${v.semver}.exe`

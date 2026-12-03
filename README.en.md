@@ -13,6 +13,26 @@
 
 ---
 
+## 📦 Quick Download & Install
+
+> **Official Client Releases**: [**GitHub Releases (Latest)**](https://github.com/leleou209/chat-for-world/releases/latest) · **Standalone Server Mods**: [**Mod Pack (`mods-v*`)**](https://github.com/leleou209/chat-for-world/releases?q=mods-v) · **Server Deployment**: [**Deployment Guide**](docs/DEPLOYMENT.md) · **Release & Verification Runbook**: [**`docs/release-ops.md`**](docs/release-ops.md)
+
+| Platform / Track | File to Download | Notes & Verification |
+| :--- | :--- | :--- |
+| **Android** | **`app-release.apk`** | Permanently signed release APK (`com.chatforworld.mobile`, pinned cert SHA-256 `d9c5c4...03f6f001`). Supports seamless in-place upgrades preserving local keys & chat history. |
+| **Windows** | **`chat-for-world-setup-<ver>.exe`** or **`chat-for-world-portable-<ver>.exe`** (or `Chat.for.World-<ver>-win.zip`) | NSIS installer or portable `.exe` with multi-account launch chooser & automatic `userData` migration. |
+| **Linux** | **`chat-for-world-linux-<ver>.AppImage`** or **`chat-for-world-linux-<ver>.deb`** | x86_64 AppImage / Debian & Ubuntu package. |
+| **Standalone Mods** | [**`mods-v*` Releases**](https://github.com/leleou209/chat-for-world/releases?q=mods-v) | Per-mod `.tar.gz` / `.zip` bundles + `mods-catalog.json`; drop into server `mods/` for hot reload without affecting client `releases/latest`. |
+| **Self-Hosted Server** | [Linux / Docker / Cloudflare Workers](#quick-start) | Supports Full IM Core, Encrypted Core (`CFW_ACCESS_MODE=encrypted`), and Shell Widget / Scoreboard Core (`CFW_CORE_MODE=shell`). |
+
+> [!WARNING]
+> **Android Upgrade Notice**:
+> - Always install **`app-release.apk`** (`com.chatforworld.mobile`) — never an old debug build (`app-debug.apk`, `com.chatforworld.mobile.debug`), which uses a different package name and signing key.
+> - **Migrating from an old debug build**: Export a local encrypted backup (`.cfwbackup.json`) inside the old app → uninstall the debug build → install **`app-release.apk`** → restore from backup on launch with zero data loss.
+> - Every official release asset is pinned in an offline Ed25519-signed `release-manifest.json` + `SHA256SUMS.txt` and verified end-to-end before publication (see [docs/release-ops.md](docs/release-ops.md)).
+
+---
+
 ## What it is
 
 `Chat for World` is a privacy-first instant messaging system built around one idea: **make running a server so cheap that everyone can own one.** A single zero-dependency codebase runs both as a plain Linux Node.js micro-server and on Cloudflare Workers + Durable Objects. Because servers are cheap, users naturally get **one local privacy root identity + N isolated cloud personas** — local direct connections and cloud workspaces stay physically separated.
@@ -163,7 +183,7 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[docs/MOD_DEVELOPMENT.md](docs/
 
 ## Documentation
 
-- **Deployment & operations**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md)
+- **Deployment & operations**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [docs/release-ops.md](docs/release-ops.md) (release signing, verification & recovery runbook) · [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md)
 - **Mod SDK**: [docs/MOD_DEVELOPMENT.md](docs/MOD_DEVELOPMENT.md)
 - **Security & privacy disclosures**: [SECURITY.md](SECURITY.md) · [docs/protocol-schema.md](docs/protocol-schema.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)

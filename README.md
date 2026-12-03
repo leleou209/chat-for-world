@@ -15,6 +15,26 @@
 
 ---
 
+## 📦 快速下载与安装 / Download & Install
+
+> **最新版本统一入口**：[**GitHub Releases (Latest)**](https://github.com/leleou209/chat-for-world/releases/latest) · 独立插件包：[**Mod Pack (`mods-v*`)**](https://github.com/leleou209/chat-for-world/releases?q=mods-v) · 服务端部署：[**部署指南**](docs/DEPLOYMENT.md) · 发版与校验运维手册：[**`docs/release-ops.md`**](docs/release-ops.md)
+
+| 平台 / 资源类型 | 应该下载哪个文件 | 说明与校验要点 |
+| :--- | :--- | :--- |
+| **Android 手机端** | **`app-release.apk`** | 正式签名包（包名 `com.chatforworld.mobile`，永久证书 SHA-256 `d9c5c4...03f6f001`），后续版本可直接覆盖升级保留全部本地密钥与聊天记录 |
+| **Windows 桌面端** | **`chat-for-world-setup-<ver>.exe`** 或 **`chat-for-world-portable-<ver>.exe`**（备选 `Chat.for.World-<ver>-win.zip`） | NSIS 一键安装版 / 免安装便携版；支持多本地账号启动选择与旧版目录自动迁移 |
+| **Linux 桌面端** | **`chat-for-world-linux-<ver>.AppImage`** 或 **`chat-for-world-linux-<ver>.deb`** | x86_64 通用 AppImage / Debian & Ubuntu 安装包 |
+| **独立服务端 Mods** | [**`mods-v*` 独立发行页**](https://github.com/leleou209/chat-for-world/releases?q=mods-v) | 按单个 Mod 拆包（`.tar.gz` / `.zip` + `mods-catalog.json`），按需下载放入服务端 `mods/` 目录热加载，不干扰客户端版本更新 |
+| **自建服务器（三轨独立）** | [Linux 独立部署 / Docker / Cloudflare Workers](#快速部署--quick-start) | 支持完整 IM 核、加密核（`CFW_ACCESS_MODE=encrypted`）与空核挂件/评分板（`CFW_CORE_MODE=shell`） |
+
+> [!WARNING]
+> **Android 安装必读（避免包名冲突与 SHA-256 校验失败）**：
+> - 请**只下载正式包 `app-release.apk`**，切勿使用旧测试构建的 `app-debug.apk`（debug 包名为 `com.chatforworld.mobile.debug`，与正式包 `com.chatforworld.mobile` 签名和包名不同，无法覆盖升级）。
+> - **如你之前误装了 `debug` 版**：先在旧 App 内「设置 → 本地加密迁移包」导出 `.cfwbackup.json` → 卸载 `debug` 版 → 安装最新正式版 **`app-release.apk`** → 启动时选择「离线导入迁移包」，即可无损保留所有私钥、联系人与聊天记录。
+> - **校验与安全**：正式版所有安装包均记录在经过离线 Ed25519 签名的 `release-manifest.json` 与 `SHA256SUMS.txt` 中，应用内「关于与更新」升级会自动执行 **Ed25519 签名 + SHA-256 逐字节双重校验**（详见 [docs/release-ops.md](docs/release-ops.md)）。
+
+---
+
 ### 第一性原理 / First Principles
 
 传统的即时通讯把所有用户塞进一座中心化巨塔，结果必然演变成「实名绑手机号 + 云端永久留存 + 单点审查与高昂运维成本」。`Chat for World` 从另一条起点出发：
@@ -221,7 +241,7 @@ scripts/                统一 CLI 脚手架（cfw.mjs）与全套自动化验�
 
 ## 文档导航 / Documentation
 
-- **部署与运维**：[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [server/ENVIRONMENTS.md](server/ENVIRONMENTS.md)
+- **部署与运维**：[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [docs/release-ops.md](docs/release-ops.md)（发版签名、固定校验与故障恢复手册） · [server/ENVIRONMENTS.md](server/ENVIRONMENTS.md)
 - **Mod 插件开发 SDK**：[docs/MOD_DEVELOPMENT.md](docs/MOD_DEVELOPMENT.md) · [server/mods-example/hello-mod](server/mods-example/hello-mod/index.mjs)
 - **安全与隐私披露**：[SECURITY.md](SECURITY.md) · [docs/protocol-schema.md](docs/protocol-schema.md) · [docs/rate-limits.md](docs/rate-limits.md)
 - **开源贡献指南**：[CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)

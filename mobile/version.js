@@ -31,6 +31,8 @@
     repo: "leleou209/chat-for-world",
     releaseKeyId: "cfw-release-v1",
     releasePublicKeyX: "2B-_0QoI7wYrnFaSYkZ9DCP-SgT7UaPcjfolrkT4iaA",
-    releasePublicKeySpkiB64: "MCowBQYDK2VwAyEA2B+/0QoI7wYrnFaSYkZ9DCP+SgT7UaPcjfolrkT4iaA="
+    releasePublicKeySpkiB64: "MCowBQYDK2VwAyEA2B+/0QoI7wYrnFaSYkZ9DCP+SgT7UaPcjfolrkT4iaA=",
+    androidApplicationId: "com.chatforworld.mobile",
+    androidReleaseCertSha256: "d9c5c4003233a2c6788145a737c487437c9ce1e204b4321d7f53262d03f6f001"
   });
 });

@@ -60,7 +60,9 @@ export function loadVersionSpec(rootDir = ROOT) {
     repo: String(raw.repo || 'leleou209/chat-for-world'),
     releaseKeyId: String(raw.releaseKeyId || 'cfw-release-v1'),
     releasePublicKeyX: String(raw.releasePublicKeyX || ''),
-    releasePublicKeySpkiB64: String(raw.releasePublicKeySpkiB64 || '')
+    releasePublicKeySpkiB64: String(raw.releasePublicKeySpkiB64 || ''),
+    androidApplicationId: String(raw.androidApplicationId || 'com.chatforworld.mobile'),
+    androidReleaseCertSha256: String(raw.androidReleaseCertSha256 || '').toLowerCase()
   };
 }
 
@@ -98,7 +100,9 @@ function renderSharedVersionJs(v) {
     repo: ${JSON.stringify(v.repo)},
     releaseKeyId: ${JSON.stringify(v.releaseKeyId)},
     releasePublicKeyX: ${JSON.stringify(v.releasePublicKeyX)},
-    releasePublicKeySpkiB64: ${JSON.stringify(v.releasePublicKeySpkiB64)}
+    releasePublicKeySpkiB64: ${JSON.stringify(v.releasePublicKeySpkiB64)},
+    androidApplicationId: ${JSON.stringify(v.androidApplicationId)},
+    androidReleaseCertSha256: ${JSON.stringify(v.androidReleaseCertSha256)}
   });
 });
 `;

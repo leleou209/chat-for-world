@@ -11,7 +11,9 @@
 | `npm run check:fast` | Static gates (`node --check`, zero `node:*`, zero WebApp storage, zero personal leaks, sync drift, terminology, resilience) |
 | `npm run check` | Full authoritative machine gate (`check:fast` + all E2E suites in `tests/`) — required before commit |
 | `npm run ver` / `npm run version:bump -- gen\|feature\|patch\|internal` | Inspect or bump `version.json` (`0.000` scheme) |
-| `npm run release -- --notes "..."` | SHA-256 hash artifacts & sign `release-manifest.json` with offline Ed25519 key |
+| `npm run release -- --notes "..."` | Generate local `release-manifest.json` & `SHA256SUMS.txt` with offline Ed25519 key (never accepts debug APK) |
+| `npm run release:sign-github -- --tag vX.XX --publish` | Sign live/draft GitHub Release assets with offline Ed25519 key, verify APK cert, publish & audit |
+| `npm run release:verify -- --tag vX.XX` | Mandatory post-release audit: zero debug APK, Ed25519 signature, SHA-256 parity, APK cert & live updater check |
 | `npm run build:all` | Sync + build Mobile UI (`build:mobile`) + Android APK (`build:android`) |
 | `npm run init:env` / `npm run deploy:linux` | Generate `server/cfw.env` or deploy to Linux host (`CFW_SSH_HOST`) |
 
