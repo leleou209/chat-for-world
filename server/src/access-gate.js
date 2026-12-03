@@ -538,8 +538,8 @@ export async function handleAdminAccessAndScoreboard(request, env, path, { requi
       st.accessKey = generatedKey;
     } else if (typeof body.accessKey === 'string') {
       const nextKey = body.accessKey.trim();
-      if (nextKey.length > 0 && nextKey.length < 6) {
-        return json({ ok: false, error: 'accessKey must be at least 6 characters' }, 400);
+      if (nextKey.length > 0 && nextKey.length < 4) {
+        return json({ ok: false, error: 'accessKey must be at least 4 characters' }, 400);
       }
       st.accessKey = nextKey;
     }

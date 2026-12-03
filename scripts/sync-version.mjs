@@ -62,7 +62,8 @@ export function loadVersionSpec(rootDir = ROOT) {
     releasePublicKeyX: String(raw.releasePublicKeyX || ''),
     releasePublicKeySpkiB64: String(raw.releasePublicKeySpkiB64 || ''),
     androidApplicationId: String(raw.androidApplicationId || 'com.chatforworld.mobile'),
-    androidReleaseCertSha256: String(raw.androidReleaseCertSha256 || '').toLowerCase()
+    androidReleaseCertSha256: String(raw.androidReleaseCertSha256 || '').toLowerCase(),
+    officialScoreboardUrl: String(raw.officialScoreboardUrl || '').trim().replace(/\/+$/, '')
   };
 }
 
@@ -102,7 +103,8 @@ function renderSharedVersionJs(v) {
     releasePublicKeyX: ${JSON.stringify(v.releasePublicKeyX)},
     releasePublicKeySpkiB64: ${JSON.stringify(v.releasePublicKeySpkiB64)},
     androidApplicationId: ${JSON.stringify(v.androidApplicationId)},
-    androidReleaseCertSha256: ${JSON.stringify(v.androidReleaseCertSha256)}
+    androidReleaseCertSha256: ${JSON.stringify(v.androidReleaseCertSha256)},
+    officialScoreboardUrl: ${JSON.stringify(v.officialScoreboardUrl)}
   });
 });
 `;

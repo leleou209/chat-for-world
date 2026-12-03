@@ -1,7 +1,7 @@
 {
   "gen": 0,
   "feature": 3,
-  "patch": 3,
+  "patch": 4,
   "internal": 0,
   "protocol": 2,
   "minClientVersion": "0.10",
@@ -11,5 +11,6 @@
   "releasePublicKeyX": "2B-_0QoI7wYrnFaSYkZ9DCP-SgT7UaPcjfolrkT4iaA",
   "releasePublicKeySpkiB64": "MCowBQYDK2VwAyEA2B+/0QoI7wYrnFaSYkZ9DCP+SgT7UaPcjfolrkT4iaA=",
   "androidApplicationId": "com.chatforworld.mobile",
-  "androidReleaseCertSha256": "d9c5c4003233a2c6788145a737c487437c9ce1e204b4321d7f53262d03f6f001"
+  "androidReleaseCertSha256": "d9c5c4003233a2c6788145a737c487437c9ce1e204b4321d7f53262d03f6f001",
+  "officialScoreboardUrl": "https://cfw-scoreboard.leleou209.workers.dev"
 }

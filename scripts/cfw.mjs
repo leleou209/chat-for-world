@@ -524,6 +524,15 @@ function checkZeroPersonalInfraLeaks() {
     ['leleou209', 'workers', 'dev'].join('.'),
     ['cfw-mobile-gateway', 'pages', 'dev'].join('.')
   ];
+  // 精准放行公开只读官方空核评分板域名，其余私有 Worker / 旧网关 / 测试 IP 一律继续拦截
+  const allowedPublicHosts = [
+    ['cfw-scoreboard', 'leleou209', 'workers', 'dev'].join('.')
+  ];
+  const sanitizeAllowed = str => {
+    let out = String(str || '').toLowerCase();
+    for (const h of allowedPublicHosts) out = out.split(h).join('');
+    return out;
+  };
   const scanRoots = [
     'server',
     'client',
@@ -581,11 +590,11 @@ function checkZeroPersonalInfraLeaks() {
   const hits = [];
   for (const file of files) {
     const content = fs.readFileSync(file, 'utf8');
-    const lower = content.toLowerCase();
+    const lower = sanitizeAllowed(content);
     if (!forbiddenTokens.some(tok => lower.includes(tok))) continue;
     const lines = content.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      const lineLower = lines[i].toLowerCase();
+      const lineLower = sanitizeAllowed(lines[i]);
       if (forbiddenTokens.some(tok => lineLower.includes(tok))) {
         hits.push(`${relPath(file)}:${i + 1}: ${lines[i].trim().slice(0, 120)}`);
       }

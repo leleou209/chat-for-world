@@ -117,31 +117,78 @@ function formatDesktopBlacklistMsg(bl){
   return `高危封锁（剩余 ${days} 天）：${bl.reason||'已被大服驱逐出集群'}（通报大服：${bl.issuedBy||'联合评议网'}）`;
 }
 async function fetchDesktopTrustWall(explicitSource=''){
+  const map=new Map();
+  DESK_OFFICIAL_SEED_SERVERS.forEach(s=>map.set(normalizeApi(s.endpoint),{...s}));
+  let authority=desktopTrustWall.authority;
+  let blacklist=Array.isArray(desktopTrustWall.blacklist)?desktopTrustWall.blacklist:[];
+  let fetchedAny=false;
+
+  // 1) 从内置官方公开空核评分板（CFWVersion.officialScoreboardUrl）拉取已登记节点
+  const officialSbUrl=String((window.CFWVersion&&window.CFWVersion.officialScoreboardUrl)||'').trim().replace(/\/+$/,'');
+  if(officialSbUrl&&/^https?:\/\//i.test(officialSbUrl)){
+    try{
+      const sbRes=await fetchWithTimeout(officialSbUrl+'/scoreboard',{scopeSignal:false},5000);
+      const sbData=await sbRes.json().catch(()=>null);
+      if(sbRes.ok&&sbData&&sbData.ok&&Array.isArray(sbData.servers)){
+        fetchedAny=true;
+        authority=sbData.scoreboardHost||authority||'官方评分板';
+        sbData.servers.forEach(s=>{
+          if(!s||!s.url)return;
+          const k=normalizeApi(s.url);
+          const sc=Number(s.score??80);
+          map.set(k,{
+            ...(map.get(k)||{}),
+            nodeId:s.id||s.url,
+            name:s.name||s.url,
+            endpoint:s.url,
+            cores:Number(s.cores)||1,
+            unitType:s.coreMode==='shell'?'shell':'official-scoreboard',
+            accessMode:s.accessMode==='encrypted'?'encrypted':'open',
+            encryptedGate:Boolean(s.encryptedGate||s.accessMode==='encrypted'),
+            trustScore:sc,
+            safetyGrade:sc>=90?'A+':(sc>=80?'A':'B'),
+            status:s.status||'verified',
+            verifiedStructure:(s.status||'verified')==='verified',
+            modules:Array.isArray(s.plugins)?s.plugins:[]
+          });
+        });
+      }
+    }catch(e){}
+  }
+
+  // 2) 合并已连接大服的 /trust/wall
   const sources=[explicitSource,API,OFFICIAL.url].map(s=>String(s||'').trim().replace(/\/+$/,'')).filter((v,i,a)=>v&&/^https?:\/\//i.test(v)&&a.indexOf(v)===i);
   for(const src of sources){
     try{
       const r=await fetchWithTimeout(src+'/trust/wall',{scopeSignal:false},5000);
       const data=await r.json().catch(()=>null);
       if(r.ok&&data&&data.ok&&Array.isArray(data.servers)){
-        const map=new Map();
-        DESK_OFFICIAL_SEED_SERVERS.forEach(s=>map.set(normalizeApi(s.endpoint),{...s}));
+        fetchedAny=true;
+        authority=data.authority||authority;
+        if(Array.isArray(data.blacklist))blacklist=data.blacklist;
         data.servers.forEach(s=>{
           const k=s.endpoint?normalizeApi(s.endpoint):('id:'+s.nodeId);
           map.set(k,{...(map.get(k)||{}),...s});
         });
-        desktopTrustWall={
-          authority:data.authority||desktopTrustWall.authority,
-          servers:[...map.values()],
-          blacklist:Array.isArray(data.blacklist)?data.blacklist:[],
-          updatedAt:Date.now()
-        };
-        saveDesktopTrustWall();
-        renderDesktopTrustWall();
-        return desktopTrustWall;
+        break;
       }
     }catch(e){}
   }
+
+  if(fetchedAny){
+    desktopTrustWall={
+      authority,
+      servers:[...map.values()].sort((a,b)=>(Number(b.trustScore??80)-Number(a.trustScore??80))),
+      blacklist,
+      updatedAt:Date.now()
+    };
+    saveDesktopTrustWall();
+  }
   renderDesktopTrustWall();
+  const twDisc=$('deskTrustWallDisclosure');
+  if(twDisc&&desktopTrustWall.servers&&desktopTrustWall.servers.length&&!($('cjServerUrl')?.value||'').trim()){
+    twDisc.open=true;
+  }
   return desktopTrustWall;
 }
 function reportDesktopTrustSighting(endpoint,action='search',nodeId=''){
@@ -214,7 +261,7 @@ function renderDesktopTrustWall(){
     const sponsor=s.sponsoredBy?`<span>担保：${esc(s.sponsoredBy)}</span>`:'';
     const yellowNote=(s.yellowPlugins&&s.yellowPlugins.length)?`<div style="font-size:11px;color:#d97706">含云端记忆/暂存降分插件（${esc(s.yellowPlugins.join(', '))}）</div>`:'';
     return `<div class="desk-tw-card${blocked?' blocked':''}">
-      <div class="desk-tw-top"><strong>${esc(s.name||s.nodeId)}</strong><span class="desk-tw-badge st-${esc(stCls)}">${esc(badgeTxt(s))}</span></div>
+      <div class="desk-tw-top"><strong>${esc(s.name||s.nodeId)}</strong><span style="display:inline-flex;align-items:center;gap:4px">${(s.accessMode==='encrypted'||s.encryptedGate)?'<span class="desk-tw-badge" style="background:rgba(217,119,6,.16);color:#b45309">🔒 加密核</span>':(s.accessMode==='open'?'<span class="desk-tw-badge">🌐 开放核</span>':'')}<span class="desk-tw-badge st-${esc(stCls)}">${esc(badgeTxt(s))}</span></span></div>
       <div class="desk-tw-meta"><span>${Number(s.cores)||1}核 · ${esc(s.unitType||'cluster')}</span>${s.status!=='unverified'?`<span>${esc(s.safetyGrade||'A')} · ${Number(s.trustScore??80)}分</span>`:''}${sponsor}${prog}</div>
       ${tags?`<div class="desk-tw-tags">${tags}</div>`:''}
       ${yellowNote}

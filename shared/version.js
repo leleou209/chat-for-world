@@ -14,17 +14,17 @@
   return Object.freeze({
     gen: 0,
     feature: 3,
-    patch: 3,
+    patch: 4,
     internal: 0,
     // External public version (3 digits: G.FP, omits internal 4th digit)
-    version: "0.33",
-    external: "0.33",
+    version: "0.34",
+    external: "0.34",
     // Internal diagnostic version (4 digits: G.FPI, internal use only)
-    internalVersion: "0.330",
+    internalVersion: "0.340",
     // Strict SemVer mapping for npm / electron-builder
-    semver: "0.3.3",
+    semver: "0.3.4",
     // Monotonic Android versionCode (gen*10000 + feature*1000 + patch*100 + internal)
-    versionCode: 3300,
+    versionCode: 3400,
     protocol: 2,
     minClientVersion: "0.10",
     channel: "stable",
@@ -33,6 +33,7 @@
     releasePublicKeyX: "2B-_0QoI7wYrnFaSYkZ9DCP-SgT7UaPcjfolrkT4iaA",
     releasePublicKeySpkiB64: "MCowBQYDK2VwAyEA2B+/0QoI7wYrnFaSYkZ9DCP+SgT7UaPcjfolrkT4iaA=",
     androidApplicationId: "com.chatforworld.mobile",
-    androidReleaseCertSha256: "d9c5c4003233a2c6788145a737c487437c9ce1e204b4321d7f53262d03f6f001"
+    androidReleaseCertSha256: "d9c5c4003233a2c6788145a737c487437c9ce1e204b4321d7f53262d03f6f001",
+    officialScoreboardUrl: "https://cfw-scoreboard.leleou209.workers.dev"
   });
 });

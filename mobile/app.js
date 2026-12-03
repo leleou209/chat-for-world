@@ -727,29 +727,73 @@ function formatBlacklistBlockMsg(bl){
 }
 function getMobileTrustWall(){return mobileTrustWallState;}
 async function fetchMobileTrustWall(explicitSource=''){
+  const mergedMap=new Map();
+  OFFICIAL_SEED_SERVERS.forEach(s=>mergedMap.set(normServerKey(s.endpoint),{...s}));
+  let authority=mobileTrustWallState.authority;
+  let blacklist=Array.isArray(mobileTrustWallState.blacklist)?mobileTrustWallState.blacklist:[];
+  let fetchedAny=false;
+
+  // 1) 优先从官方公开空核评分板（CFWVersion.officialScoreboardUrl）拉取已登记的评分服务器
+  const officialSbUrl=String((window.CFWVersion&&window.CFWVersion.officialScoreboardUrl)||'').trim().replace(/\/+$/,'');
+  if(officialSbUrl&&/^https?:\/\//i.test(officialSbUrl)){
+    try{
+      const sbRes=await fetchWithTimeout(`${officialSbUrl}/scoreboard`,{scopeSignal:false},5000);
+      const sbData=await sbRes.json().catch(()=>null);
+      if(sbRes.ok&&sbData&&sbData.ok&&Array.isArray(sbData.servers)){
+        fetchedAny=true;
+        authority=sbData.scoreboardHost||authority||'官方评分板';
+        sbData.servers.forEach(s=>{
+          if(!s||!s.url)return;
+          const k=normServerKey(s.url);
+          const sc=Number(s.score??80);
+          mergedMap.set(k,{
+            ...(mergedMap.get(k)||{}),
+            nodeId:s.id||s.url,
+            name:s.name||s.url,
+            endpoint:s.url,
+            cores:Number(s.cores)||1,
+            unitType:s.coreMode==='shell'?'shell':'official-scoreboard',
+            accessMode:s.accessMode==='encrypted'?'encrypted':'open',
+            encryptedGate:Boolean(s.encryptedGate||s.accessMode==='encrypted'),
+            trustScore:sc,
+            safetyGrade:sc>=90?'A+':(sc>=80?'A':'B'),
+            status:s.status||'verified',
+            verifiedStructure:(s.status||'verified')==='verified',
+            modules:Array.isArray(s.plugins)?s.plugins:[]
+          });
+        });
+      }
+    }catch(e){}
+  }
+
+  // 2) 同步拉取已连接大服的 /trust/wall（合并去重）
   const sources=[explicitSource,API,DEFAULT_API].map(s=>String(s||'').trim().replace(/\/+$/,'')).filter((v,i,a)=>v&&/^https?:\/\//i.test(v)&&a.indexOf(v)===i);
   for(const src of sources){
     try{
       const res=await fetchWithTimeout(`${src}/trust/wall`,{scopeSignal:false},5000);
       const data=await res.json().catch(()=>null);
       if(res.ok&&data&&data.ok&&Array.isArray(data.servers)){
-        const mergedMap=new Map();
-        OFFICIAL_SEED_SERVERS.forEach(s=>mergedMap.set(normServerKey(s.endpoint),{...s}));
+        fetchedAny=true;
+        authority=data.authority||authority;
+        if(Array.isArray(data.blacklist))blacklist=data.blacklist;
         data.servers.forEach(s=>{
           const k=s.endpoint?normServerKey(s.endpoint):('id:'+s.nodeId);
           mergedMap.set(k,{...(mergedMap.get(k)||{}),...s});
         });
-        mobileTrustWallState={
-          authority:data.authority||mobileTrustWallState.authority,
-          servers:[...mergedMap.values()],
-          blacklist:Array.isArray(data.blacklist)?data.blacklist:[],
-          updatedAt:Date.now()
-        };
-        saveMobileTrustWallCache();
-        notifyF7('trust-wall');
-        return mobileTrustWallState;
+        break;
       }
     }catch(e){}
+  }
+
+  if(fetchedAny){
+    mobileTrustWallState={
+      authority,
+      servers:[...mergedMap.values()].sort((a,b)=>(Number(b.trustScore??80)-Number(a.trustScore??80))),
+      blacklist,
+      updatedAt:Date.now()
+    };
+    saveMobileTrustWallCache();
+    notifyF7('trust-wall');
   }
   return mobileTrustWallState;
 }

@@ -1001,7 +1001,11 @@
               >
                 <div class="cfw-trust-card-top">
                   <strong class="cfw-ellipsis">{{ s.name || s.nodeId }}</strong>
-                  <span class="cfw-trust-badge" :class="'st-' + (s.status || 'unverified')">{{ trustStatusLabel(s) }}</span>
+                  <div style="display:flex;align-items:center;gap:4px;flex:none">
+                    <span v-if="s.accessMode === 'encrypted' || s.encryptedGate" class="cfw-pill-tag" style="background:rgba(217,119,6,.16);color:#b45309">🔒 加密核</span>
+                    <span v-else-if="s.accessMode === 'open'" class="cfw-pill-tag neutral">🌐 开放核</span>
+                    <span class="cfw-trust-badge" :class="'st-' + (s.status || 'unverified')">{{ trustStatusLabel(s) }}</span>
+                  </div>
                 </div>
                 <div class="cfw-trust-meta">
                   <span>{{ s.cores || 1 }}核 · {{ s.unitType || 'cluster' }}</span>
