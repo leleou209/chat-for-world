@@ -55,7 +55,9 @@ const E2E_SUITES = [
   // Sprint 7：跨端本地加密备份 v2 互通与防篡改
   'test-backup-v2.mjs',
   // 空核挂件（CFW_CORE_MODE=shell）、官方评分板（/scoreboard）与加密核准入（HMAC 挑战 / 签名票据）
-  'test-shell-and-encrypted-core.mjs'
+  'test-shell-and-encrypted-core.mjs',
+  // 一服一码（Ed25519 服务器身份验真）、评分板多入口合并与双端死入口治理
+  'test-server-identity-and-endpoints.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);

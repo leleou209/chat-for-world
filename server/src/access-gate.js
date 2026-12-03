@@ -4,6 +4,11 @@
 import { timingSafeEqualStr } from './auth.js';
 // 复用 dos.js 的限流桶与真实来源 IP 口径（零 node:*，双底座同构）
 import { consumeRate, rateLimited, clientAddress } from './dos.js';
+import {
+  isValidServerPubKey,
+  computeServerFp,
+  probeRemoteServerIdentity
+} from './server-identity.js';
 
 const ACCESS_STATE_NS = 'access-gate';
 const ACCESS_CHALLENGE_NS = 'access-challenges';
@@ -12,6 +17,9 @@ const CHALLENGE_TTL_MS = 60 * 1000;
 const MAX_ACTIVE_CHALLENGES = 512;
 const MAX_TICKETS = 200;
 const MAX_SCOREBOARD_SERVERS = 200;
+const MAX_ENDPOINTS_PER_SERVER = 8;
+const DEAD_ENDPOINT_FAIL_THRESHOLD = 3;
+const DEFAULT_DEAD_PRUNE_MS = 7 * 24 * 60 * 60 * 1000;
 const ACCESS_SIGN_DOMAIN = 'cfw-access-v1\n';
 const TICKET_PREFIX = 'cfwt1.';
 
@@ -419,13 +427,103 @@ function sanitizeServerUrl(raw) {
   return '';
 }
 
-function sanitizeScoreboardEntry(input, now = Date.now()) {
-  const url = sanitizeServerUrl(input && (input.url || input.endpoint));
+function normalizeEndpointRecord(item, now = Date.now()) {
+  const rawUrl = typeof item === 'string' ? item : (item && (item.url || item.endpoint));
+  const url = sanitizeServerUrl(rawUrl);
   if (!url) return null;
-  const id = String((input && (input.id || input.nodeId || input.peerId)) || url)
-    .trim()
-    .replace(/[^a-zA-Z0-9._:-]/g, '-')
-    .slice(0, 64);
+  const rawStatus = typeof item === 'object' && item ? String(item.status || '').trim().toLowerCase() : '';
+  const status = ['alive', 'degraded', 'dead', 'compromised'].includes(rawStatus) ? rawStatus : 'alive';
+  const failStreak = typeof item === 'object' && item ? Math.max(0, Math.floor(Number(item.failStreak) || 0)) : 0;
+  return {
+    url,
+    status,
+    failStreak,
+    lastOkAt: typeof item === 'object' && item && Number(item.lastOkAt) ? Number(item.lastOkAt) : (status === 'alive' ? now : null),
+    lastCheckedAt: typeof item === 'object' && item && Number(item.lastCheckedAt) ? Number(item.lastCheckedAt) : null,
+    firstFailAt: typeof item === 'object' && item && Number(item.firstFailAt) ? Number(item.firstFailAt) : null,
+    lastFailAt: typeof item === 'object' && item && Number(item.lastFailAt) ? Number(item.lastFailAt) : null,
+    lastError: typeof item === 'object' && item ? String(item.lastError || '').slice(0, 140) : ''
+  };
+}
+
+function mergeEndpointRecords(existingList = [], incomingList = [], now = Date.now()) {
+  const byUrl = new Map();
+  for (const raw of existingList) {
+    const rec = normalizeEndpointRecord(raw, now);
+    if (rec) byUrl.set(rec.url.toLowerCase(), rec);
+  }
+  for (const raw of incomingList) {
+    const rec = normalizeEndpointRecord(raw, now);
+    if (!rec) continue;
+    const key = rec.url.toLowerCase();
+    const prev = byUrl.get(key);
+    if (!prev) {
+      byUrl.set(key, rec);
+    } else if (typeof raw === 'object' && raw && raw.status) {
+      byUrl.set(key, {
+        ...prev,
+        ...rec,
+        lastOkAt: rec.lastOkAt || prev.lastOkAt || null
+      });
+    }
+  }
+  return Array.from(byUrl.values()).slice(0, MAX_ENDPOINTS_PER_SERVER);
+}
+
+function pickPrimaryEndpointUrl(endpoints, fallbackUrl = '') {
+  const list = Array.isArray(endpoints) ? endpoints : [];
+  const alive = list.find(e => e && e.status === 'alive');
+  if (alive) return alive.url;
+  const degraded = list.find(e => e && e.status === 'degraded');
+  if (degraded) return degraded.url;
+  const nonCompromised = list.find(e => e && e.status !== 'compromised');
+  if (nonCompromised) return nonCompromised.url;
+  return (list[0] && list[0].url) || sanitizeServerUrl(fallbackUrl);
+}
+
+function reconcileServerStatusFromEndpoints(entry) {
+  const eps = Array.isArray(entry.endpoints) ? entry.endpoints : [];
+  const aliveCount = eps.filter(e => e.status === 'alive').length;
+  const degradedCount = eps.filter(e => e.status === 'degraded').length;
+  const healthyCount = aliveCount + degradedCount;
+  const primaryUrl = pickPrimaryEndpointUrl(eps, entry.url);
+  let status = entry.status || 'verified';
+  if (eps.length > 0 && healthyCount === 0) {
+    status = 'offline';
+  } else if (status === 'offline' && aliveCount > 0) {
+    status = 'verified';
+  }
+  return {
+    ...entry,
+    url: primaryUrl || entry.url,
+    endpoints: eps,
+    endpointCount: eps.length,
+    aliveEndpointCount: aliveCount,
+    status
+  };
+}
+
+function sanitizeScoreboardEntry(input, now = Date.now()) {
+  const rawPrimaryUrl = sanitizeServerUrl(input && (input.url || input.endpoint));
+  const rawEndpoints = Array.isArray(input && input.endpoints) ? input.endpoints : [];
+  const endpoints = mergeEndpointRecords(
+    rawPrimaryUrl ? [{ url: rawPrimaryUrl, status: 'alive', failStreak: 0, lastOkAt: Number(input && input.lastSeenAt) || now }] : [],
+    rawEndpoints,
+    now
+  );
+  const url = pickPrimaryEndpointUrl(endpoints, rawPrimaryUrl);
+  if (!url) return null;
+
+  const rawPubKey = String((input && input.serverPubKey) || '').trim();
+  const serverPubKey = isValidServerPubKey(rawPubKey) ? rawPubKey : '';
+  const serverFp = String((input && input.serverFp) || '').trim().slice(0, 32);
+
+  const id = serverPubKey
+    ? `spk:${serverPubKey}`
+    : String((input && (input.id || input.nodeId || input.peerId)) || url)
+        .trim()
+        .replace(/[^a-zA-Z0-9._:-]/g, '-')
+        .slice(0, 64);
   const name = String((input && input.name) || id).trim().slice(0, 48) || id;
   const cores = Math.max(1, Math.min(4096, Math.floor(Number(input && input.cores) || 1)));
   const coreMode = String((input && input.coreMode) || 'full').trim().toLowerCase() === 'shell' ? 'shell' : 'full';
@@ -440,10 +538,14 @@ function sanitizeScoreboardEntry(input, now = Date.now()) {
     ? input.plugins.map(x => String(x || '').trim().slice(0, 40)).filter(Boolean).slice(0, 16)
     : [];
   const halfTierNotice = String((input && input.halfTierNotice) || '').trim().slice(0, 140);
-  return {
+
+  return reconcileServerStatusFromEndpoints({
     id,
+    serverPubKey,
+    serverFp,
     name,
     url,
+    endpoints,
     cores,
     coreMode,
     accessMode,
@@ -454,7 +556,49 @@ function sanitizeScoreboardEntry(input, now = Date.now()) {
     plugins,
     halfTierNotice,
     lastSeenAt: Number(input && input.lastSeenAt) || now
+  });
+}
+
+function mergeTwoScoreboardServers(base, incoming, now = Date.now()) {
+  const endpoints = mergeEndpointRecords(base.endpoints || [{ url: base.url }], incoming.endpoints || [{ url: incoming.url }], now);
+  const serverPubKey = incoming.serverPubKey || base.serverPubKey || '';
+  const serverFp = incoming.serverFp || base.serverFp || '';
+  const id = serverPubKey ? `spk:${serverPubKey}` : (base.id || incoming.id);
+  const merged = {
+    ...base,
+    ...incoming,
+    id,
+    serverPubKey,
+    serverFp,
+    // 保留官方核验状态与更高分，不被低权自动汇聚覆写降级
+    status: (base.status === 'verified' && incoming.status !== 'offline') ? 'verified' : (incoming.status || base.status),
+    score: Math.max(Number(base.score) || 0, Number(incoming.score) || 0),
+    endpoints,
+    lastSeenAt: Math.max(Number(base.lastSeenAt) || 0, Number(incoming.lastSeenAt) || 0, now)
   };
+  return reconcileServerStatusFromEndpoints(merged);
+}
+
+function deduplicateScoreboardList(items, now = Date.now()) {
+  const list = [];
+  for (const raw of items) {
+    const clean = sanitizeScoreboardEntry(raw, (raw && raw.lastSeenAt) || now);
+    if (!clean) continue;
+    const matchIdx = list.findIndex(existing => {
+      if (clean.serverPubKey && existing.serverPubKey && clean.serverPubKey === existing.serverPubKey) return true;
+      const existingUrls = new Set((existing.endpoints || []).map(e => e.url.toLowerCase()));
+      existingUrls.add(String(existing.url || '').toLowerCase());
+      const incomingUrls = (clean.endpoints || []).map(e => e.url.toLowerCase());
+      incomingUrls.push(String(clean.url || '').toLowerCase());
+      return incomingUrls.some(u => u && existingUrls.has(u));
+    });
+    if (matchIdx >= 0) {
+      list[matchIdx] = mergeTwoScoreboardServers(list[matchIdx], clean, now);
+    } else {
+      list.push(clean);
+    }
+  }
+  return list;
 }
 
 export async function handlePublicScoreboard(env) {
@@ -463,23 +607,25 @@ export async function handlePublicScoreboard(env) {
   const sbState = await readAdminNs(env, SCOREBOARD_STATE_NS);
   const trustState = await readTrustState(env);
 
-  const byUrl = new Map();
+  const combined = [];
   const storedList = sbState && Array.isArray(sbState.servers) ? sbState.servers : [];
   for (const item of storedList) {
-    const clean = sanitizeScoreboardEntry(item, item && item.lastSeenAt);
-    if (clean) byUrl.set(clean.url.toLowerCase(), clean);
+    if (item && typeof item === 'object') combined.push(item);
   }
 
-  // 自动汇聚已通过官方信任评分墙审计的节点，形成统一公开评分板
+  // 自动汇聚已通过官方信任评分墙审计的节点，严格按 serverPubKey（一服一码）+ URL 归并去重
   const trustPeers = trustState && trustState.peers && typeof trustState.peers === 'object'
     ? Object.values(trustState.peers)
     : [];
   for (const p of trustPeers) {
     if (!p || typeof p !== 'object') continue;
-    const clean = sanitizeScoreboardEntry({
+    combined.push({
       id: p.peerId || p.nodeId || p.id,
+      serverPubKey: p.serverPubKey || '',
+      serverFp: p.serverFp || '',
       name: p.name || p.peerId || p.nodeId,
       url: p.endpoint || p.url,
+      endpoints: Array.isArray(p.endpoints) ? p.endpoints : undefined,
       cores: p.effectiveCores || p.cores || 1,
       coreMode: p.coreMode || 'full',
       accessMode: p.accessMode || (p.encryptedGate ? 'encrypted' : 'open'),
@@ -490,14 +636,14 @@ export async function handlePublicScoreboard(env) {
       halfTierNotice: p.halfTierNotice || '',
       lastSeenAt: p.lastProbeAt || p.updatedAt || Date.now()
     });
-    if (clean && !byUrl.has(clean.url.toLowerCase())) {
-      byUrl.set(clean.url.toLowerCase(), clean);
-    }
   }
 
-  const servers = Array.from(byUrl.values()).sort((a, b) =>
-    (b.score - a.score) || (b.cores - a.cores) || (b.lastSeenAt - a.lastSeenAt)
-  );
+  const servers = deduplicateScoreboardList(combined).sort((a, b) => {
+    const aOff = a.status === 'offline' ? 1 : 0;
+    const bOff = b.status === 'offline' ? 1 : 0;
+    if (aOff !== bOff) return aOff - bOff;
+    return (b.score - a.score) || (b.cores - a.cores) || (b.lastSeenAt - a.lastSeenAt);
+  });
 
   return json({
     ok: true,
@@ -509,18 +655,189 @@ export async function handlePublicScoreboard(env) {
   }, 200);
 }
 
-async function upsertScoreboardEntry(env, rawEntry) {
-  const clean = sanitizeScoreboardEntry(rawEntry, Date.now());
+async function upsertScoreboardEntry(env, rawEntry, { fetchFn } = {}) {
+  const input = { ...(rawEntry || {}) };
+  const primaryUrl = sanitizeServerUrl(input.url || input.endpoint);
+  if (!primaryUrl) return { ok: false, error: 'valid https:// server url required' };
+
+  // 可选：登记时实时挑战目标入口的 /identity/prove，以密码学验真自动提取并锁定 serverPubKey
+  if (input.probe === true || input.verifyIdentity === true) {
+    const probeRes = await probeRemoteServerIdentity(primaryUrl, {
+      expectedPubKey: input.serverPubKey || '',
+      fetchFn
+    });
+    if (!probeRes.alive) {
+      return {
+        ok: false,
+        error: probeRes.compromised ? 'server_identity_mismatch' : 'endpoint_unreachable',
+        reason: probeRes.reason || 'probe_failed'
+      };
+    }
+    if (probeRes.serverPubKey) {
+      input.serverPubKey = probeRes.serverPubKey;
+      input.serverFp = probeRes.serverFp || await computeServerFp(probeRes.serverPubKey);
+    }
+    if (probeRes.coreMode) input.coreMode = probeRes.coreMode;
+    if (probeRes.accessMode) input.accessMode = probeRes.accessMode;
+  } else if (input.serverPubKey && isValidServerPubKey(input.serverPubKey) && !input.serverFp) {
+    input.serverFp = await computeServerFp(input.serverPubKey);
+  }
+
+  const now = Date.now();
+  const clean = sanitizeScoreboardEntry(input, now);
   if (!clean) return { ok: false, error: 'valid https:// server url required' };
+
   const cur = (await readAdminNs(env, SCOREBOARD_STATE_NS)) || { servers: [], updatedAt: null };
-  const list = Array.isArray(cur.servers) ? cur.servers.slice() : [];
-  const idx = list.findIndex(x => x && String(x.url || '').toLowerCase() === clean.url.toLowerCase());
-  if (idx >= 0) list[idx] = { ...list[idx], ...clean, lastSeenAt: Date.now() };
-  else list.unshift(clean);
+  const list = deduplicateScoreboardList(Array.isArray(cur.servers) ? cur.servers : [], now);
+
+  // 铁律：一服一码（优先按 serverPubKey 匹配归并；其次按已有任一入口 URL 归并）
+  let idx = -1;
+  if (clean.serverPubKey) {
+    idx = list.findIndex(x => x && x.serverPubKey && x.serverPubKey === clean.serverPubKey);
+  }
+  if (idx < 0) {
+    const incomingUrls = new Set((clean.endpoints || []).map(e => e.url.toLowerCase()));
+    incomingUrls.add(clean.url.toLowerCase());
+    idx = list.findIndex(x => {
+      if (!x) return false;
+      if (incomingUrls.has(String(x.url || '').toLowerCase())) return true;
+      return Array.isArray(x.endpoints) && x.endpoints.some(e => e && incomingUrls.has(String(e.url || '').toLowerCase()));
+    });
+  }
+
+  let savedEntry;
+  let merged = false;
+  if (idx >= 0) {
+    // 若旧记录已锁定不同的 serverPubKey，严禁被冒名覆盖
+    if (list[idx].serverPubKey && clean.serverPubKey && list[idx].serverPubKey !== clean.serverPubKey) {
+      return { ok: false, error: 'server_identity_conflict', existingServerPubKey: list[idx].serverPubKey };
+    }
+    savedEntry = mergeTwoScoreboardServers(list[idx], clean, now);
+    list[idx] = savedEntry;
+    merged = true;
+  } else {
+    savedEntry = clean;
+    list.unshift(savedEntry);
+  }
+
   const trimmed = list.slice(0, MAX_SCOREBOARD_SERVERS);
-  const next = { servers: trimmed, updatedAt: Date.now() };
+  const next = { servers: trimmed, updatedAt: now };
   await writeAdminNs(env, SCOREBOARD_STATE_NS, next);
-  return { ok: true, entry: clean, count: trimmed.length };
+  return { ok: true, merged, entry: savedEntry, count: trimmed.length };
+}
+
+/**
+ * 评分板死入口巡检与 Ed25519 真身验签：
+ *  - 对每个已登记服务器的全部入口逐一发起 `/identity/prove` 验真
+ *  - 公钥不匹配（域名易主/劫持）立即标红 `compromised` 并降级摘出主入口
+ *  - 连续失联 >= 3 次标为 `dead`，自动把其他 `alive` 入口提升为主入口
+ *  - 若服务器存在存活入口且死入口超时超过 `pruneDeadAfterMs`（默认 7 天），自动清理死入口
+ *  - 若全部入口失效，整台服务器标为 `offline` 沉底展示
+ */
+export async function probeScoreboardEndpoints(env, opts = {}) {
+  const now = Number(opts.now || Date.now());
+  const pruneDeadAfterMs = Number.isFinite(Number(opts.pruneDeadAfterMs))
+    ? Number(opts.pruneDeadAfterMs)
+    : DEFAULT_DEAD_PRUNE_MS;
+  const targetUrl = sanitizeServerUrl(opts.targetUrl || '');
+  const targetPub = String(opts.targetServerPubKey || '').trim();
+  const cur = (await readAdminNs(env, SCOREBOARD_STATE_NS)) || { servers: [], updatedAt: null };
+  const list = deduplicateScoreboardList(Array.isArray(cur.servers) ? cur.servers : [], now);
+  if (!list.length) {
+    return { ok: true, probedServers: 0, probedEndpoints: 0, prunedEndpoints: 0, results: [] };
+  }
+
+  let probedServers = 0;
+  let probedEndpoints = 0;
+  let prunedEndpoints = 0;
+  const results = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const srv = list[i];
+    if (targetPub && srv.serverPubKey !== targetPub) continue;
+    if (targetUrl) {
+      const hasUrl = String(srv.url || '').toLowerCase() === targetUrl.toLowerCase()
+        || (srv.endpoints || []).some(e => e.url.toLowerCase() === targetUrl.toLowerCase());
+      if (!hasUrl) continue;
+    }
+
+    probedServers++;
+    const nextEndpoints = [];
+    const epReports = [];
+
+    for (const ep of (srv.endpoints || [])) {
+      probedEndpoints++;
+      const res = await probeRemoteServerIdentity(ep.url, {
+        expectedPubKey: srv.serverPubKey || '',
+        fetchFn: opts.fetchFn,
+        timeoutMs: opts.timeoutMs || 6500
+      });
+
+      const updated = { ...ep, lastCheckedAt: now };
+      if (res.alive) {
+        updated.status = 'alive';
+        updated.failStreak = 0;
+        updated.lastOkAt = now;
+        updated.firstFailAt = null;
+        updated.lastError = '';
+        if (!srv.serverPubKey && res.serverPubKey) {
+          srv.serverPubKey = res.serverPubKey;
+          srv.serverFp = res.serverFp || await computeServerFp(res.serverPubKey);
+          srv.id = `spk:${srv.serverPubKey}`;
+        }
+        if (res.coreMode) srv.coreMode = res.coreMode;
+        if (res.accessMode) {
+          srv.accessMode = res.accessMode;
+          srv.encryptedGate = res.accessMode === 'encrypted';
+        }
+        srv.lastSeenAt = now;
+      } else if (res.compromised) {
+        updated.status = 'compromised';
+        updated.failStreak = (updated.failStreak || 0) + 1;
+        if (!updated.firstFailAt) updated.firstFailAt = now;
+        updated.lastFailAt = now;
+        updated.lastError = String(res.reason || 'server_identity_mismatch').slice(0, 140);
+      } else {
+        updated.failStreak = (updated.failStreak || 0) + 1;
+        if (!updated.firstFailAt) updated.firstFailAt = now;
+        updated.lastFailAt = now;
+        updated.lastError = String(res.reason || 'unreachable').slice(0, 140);
+        updated.status = updated.failStreak >= DEAD_ENDPOINT_FAIL_THRESHOLD ? 'dead' : 'degraded';
+      }
+      nextEndpoints.push(updated);
+      epReports.push({ url: updated.url, status: updated.status, failStreak: updated.failStreak, error: updated.lastError });
+    }
+
+    // 若本服已有至少 1 个存活入口，自动清理超过宽限期的死入口/异常入口
+    const hasAlive = nextEndpoints.some(e => e.status === 'alive');
+    const kept = [];
+    for (const ep of nextEndpoints) {
+      const deadSince = ep.firstFailAt || ep.lastOkAt || ep.lastFailAt || now;
+      const deadAge = Math.max(0, now - deadSince);
+      const shouldPrune = hasAlive && (ep.status === 'dead' || ep.status === 'compromised') && deadAge >= pruneDeadAfterMs;
+      if (shouldPrune) {
+        prunedEndpoints++;
+      } else {
+        kept.push(ep);
+      }
+    }
+
+    list[i] = reconcileServerStatusFromEndpoints({ ...srv, endpoints: kept });
+    results.push({
+      id: list[i].id,
+      serverPubKey: list[i].serverPubKey,
+      serverFp: list[i].serverFp,
+      name: list[i].name,
+      primaryUrl: list[i].url,
+      status: list[i].status,
+      endpoints: epReports
+    });
+  }
+
+  // 探活补全 serverPubKey 后再次按一服一码去重归并
+  const deduped = deduplicateScoreboardList(list, now).slice(0, MAX_SCOREBOARD_SERVERS);
+  await writeAdminNs(env, SCOREBOARD_STATE_NS, { servers: deduped, updatedAt: now, lastProbeAt: now });
+  return { ok: true, probedServers, probedEndpoints, prunedEndpoints, count: deduped.length, results };
 }
 
 export async function handleScoreboardAnnounce(request, env, { requireExternalAdmin } = {}) {
@@ -701,17 +1018,68 @@ export async function handleAdminAccessAndScoreboard(request, env, path, { requi
     return json(res, 200);
   }
 
+  // POST /admin/scoreboard/probe — 触发全量或单服入口 Ed25519 身份验真与死入口巡检
+  if (path === '/admin/scoreboard/probe' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const res = await probeScoreboardEndpoints(env, {
+      targetUrl: body && body.url,
+      targetServerPubKey: body && body.serverPubKey,
+      pruneDeadAfterMs: body && body.pruneDeadAfterMs
+    });
+    if (typeof recordAdminAudit === 'function') {
+      await recordAdminAudit(env, request, 'scoreboard.probe', {
+        probedServers: res.probedServers,
+        probedEndpoints: res.probedEndpoints,
+        prunedEndpoints: res.prunedEndpoints
+      }).catch(() => {});
+    }
+    return json(res, 200);
+  }
+
+  // POST /admin/scoreboard/endpoint/remove — 移除某台服务器的单个失效入口（不影响其他存活入口）
+  if (path === '/admin/scoreboard/endpoint/remove' && request.method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const targetUrl = sanitizeServerUrl(body && body.url);
+    const targetPub = String((body && body.serverPubKey) || '').trim();
+    const targetId = String((body && body.id) || '').trim();
+    if (!targetUrl) return json({ ok: false, error: 'valid endpoint url required' }, 400);
+    const cur = (await readAdminNs(env, SCOREBOARD_STATE_NS)) || { servers: [], updatedAt: null };
+    const list = deduplicateScoreboardList(Array.isArray(cur.servers) ? cur.servers : []);
+    const idx = list.findIndex(x => {
+      if (!x) return false;
+      if (targetPub && x.serverPubKey === targetPub) return true;
+      if (targetId && x.id === targetId) return true;
+      return Array.isArray(x.endpoints) && x.endpoints.some(e => e.url.toLowerCase() === targetUrl.toLowerCase());
+    });
+    if (idx < 0) return json({ ok: false, error: 'server_not_found' }, 404);
+    const remaining = (list[idx].endpoints || []).filter(e => e.url.toLowerCase() !== targetUrl.toLowerCase());
+    if (!remaining.length) {
+      return json({ ok: false, error: 'cannot_remove_last_endpoint', hint: 'Use /admin/scoreboard/remove to remove the whole server.' }, 400);
+    }
+    list[idx] = reconcileServerStatusFromEndpoints({ ...list[idx], endpoints: remaining });
+    await writeAdminNs(env, SCOREBOARD_STATE_NS, { servers: list, updatedAt: Date.now() });
+    if (typeof recordAdminAudit === 'function') {
+      await recordAdminAudit(env, request, 'scoreboard.endpoint.remove', { id: list[idx].id, url: targetUrl }).catch(() => {});
+    }
+    return json({ ok: true, entry: list[idx], count: list.length }, 200);
+  }
+
   // POST /admin/scoreboard/remove — 管理台移除评分板服务器
   if (path === '/admin/scoreboard/remove' && request.method === 'POST') {
     const body = await request.json().catch(() => null);
     const targetUrl = sanitizeServerUrl(body && body.url);
     const targetId = String((body && body.id) || '').trim();
-    if (!targetUrl && !targetId) return json({ ok: false, error: 'url or id required' }, 400);
+    const targetPub = String((body && body.serverPubKey) || '').trim();
+    if (!targetUrl && !targetId && !targetPub) return json({ ok: false, error: 'url, id, or serverPubKey required' }, 400);
     const cur = (await readAdminNs(env, SCOREBOARD_STATE_NS)) || { servers: [], updatedAt: null };
     const before = Array.isArray(cur.servers) ? cur.servers : [];
     const after = before.filter(x => {
       if (!x) return false;
-      if (targetUrl && String(x.url || '').toLowerCase() === targetUrl.toLowerCase()) return false;
+      if (targetPub && String(x.serverPubKey || '') === targetPub) return false;
+      if (targetUrl) {
+        if (String(x.url || '').toLowerCase() === targetUrl.toLowerCase()) return false;
+        if (Array.isArray(x.endpoints) && x.endpoints.some(e => e && String(e.url || '').toLowerCase() === targetUrl.toLowerCase())) return false;
+      }
       if (targetId && String(x.id || '') === targetId) return false;
       return true;
     });

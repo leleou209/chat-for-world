@@ -509,6 +509,46 @@
     }
   }
 
+  /**
+   * 通用 Ed25519 载荷验签（WebCrypto 优先，自动无缝降级纯 JS BigInt RFC 8032）。
+   * 供服务器身份挑战证明（CFWServerIdentity）与签名清单共用，零重复密码学实现。
+   */
+  async function verifyEd25519Payload(pubX, sigB64, payloadBytes) {
+    const cleanPub = String(pubX || '').trim();
+    const cleanSig = String(sigB64 || '').trim();
+    if (!cleanPub || !cleanSig) return { verified: false, reason: 'missing_key_or_sig' };
+    const pubBytes = b64ToBytes(cleanPub);
+    const sigBytes = b64ToBytes(cleanSig);
+    if (pubBytes.length !== 32) return { verified: false, reason: 'invalid_public_key_length' };
+    if (sigBytes.length !== 64) return { verified: false, reason: 'invalid_signature_length' };
+    const msg = payloadBytes instanceof Uint8Array
+      ? payloadBytes
+      : new TextEncoder().encode(String(payloadBytes || ''));
+
+    const c = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+    if (c && c.subtle) {
+      try {
+        const key = await c.subtle.importKey(
+          'jwk',
+          { kty: 'OKP', crv: 'Ed25519', x: cleanPub, ext: true },
+          { name: 'Ed25519' },
+          false,
+          ['verify']
+        );
+        const ok = await c.subtle.verify('Ed25519', key, sigBytes, msg);
+        return ok ? { verified: true, reason: 'ok' } : { verified: false, reason: 'signature_mismatch' };
+      } catch (_) {
+        // fallback to pure JS
+      }
+    }
+    try {
+      const ok = await verifyEd25519PureJs(pubBytes, msg, sigBytes);
+      return ok ? { verified: true, reason: 'ok_pure_js' } : { verified: false, reason: 'signature_mismatch' };
+    } catch (e) {
+      return { verified: false, reason: 'verify_failed', error: String(e && e.message || e) };
+    }
+  }
+
   /* ==================== 平台资产匹配与多源拉取 ==================== */
 
   function isSafeHttpsUrl(raw) {
@@ -860,6 +900,7 @@
     checkCompatibility,
     canonicalManifestBytes,
     verifyManifestSignature,
+    verifyEd25519Payload,
     verifyEd25519PureJs,
     encodeEmbeddedManifestTag,
     extractEmbeddedManifestFromText,

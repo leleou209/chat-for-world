@@ -896,11 +896,87 @@
               class="cfw-btn primary full"
               type="button"
               data-action="switch-ws"
-              :data-ws-id="'cloud:' + normKey(detailServer.url)"
+              :data-ws-id="detailServer.wsId || ('cloud:' + normKey(detailServer.url))"
               @click="switchServerWs(detailServer.url)"
             >
               切换至此服务器
             </button>
+          </div>
+
+          <!-- 一服一码多入口与死入口管理 -->
+          <div class="cfw-card" style="margin-bottom:12px;padding:12px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+              <div>
+                <div style="font-size:13.5px;font-weight:700">
+                  {{ tr('服务器入口', 'Server Entrypoints') }}（{{ detailEndpoints.length }}）
+                </div>
+                <div style="font-size:11.5px;color:var(--tg-muted);font-family:monospace">
+                  {{ detailServer.serverFp ? (tr('节点指纹 ', 'ID ') + detailServer.serverFp) : tr('历史工作区 · 添加新入口时自动核验补锁 Ed25519 节点指纹', 'Legacy workspace · Verifies & pins Ed25519 ID on new entry') }}
+                </div>
+              </div>
+              <button
+                v-if="detailDeadEndpointCount > 0 && detailEndpoints.length > 1"
+                class="cfw-btn sm"
+                type="button"
+                @click="onPruneDeadEndpoints"
+              >
+                {{ tr('清理死入口', 'Prune Dead') }}
+              </button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
+              <div
+                v-for="(ep, idx) in detailEndpoints"
+                :key="ep.url"
+                style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;background:var(--tg-bg);border:1px solid var(--tg-sep)"
+              >
+                <div style="min-width:0;flex:1">
+                  <div style="font-size:12.5px;font-weight:600;word-break:break-all">
+                    {{ ep.status === 'mismatch' ? '🔴' : (ep.status === 'dead' ? '⚪' : (ep.status === 'cooldown' ? '🟡' : '🟢')) }}
+                    {{ tr('入口', 'Entry') }} {{ idx + 1 }} · {{ srvLabel(ep.url) }}
+                    <span v-if="ep.active" class="cfw-pill-tag" style="margin-left:4px;font-size:10.5px">{{ tr('当前', 'Active') }}</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--tg-muted);word-break:break-all">
+                    {{ ep.url }}
+                    <span v-if="ep.status === 'mismatch'" style="color:#dc2626"> · {{ tr('节点指纹不匹配（已熔断）', 'ID mismatch (blocked)') }}</span>
+                    <span v-else-if="ep.status === 'dead'" style="color:#b45309"> · {{ tr('连续失联', 'Dead') }} ({{ ep.failCount }})</span>
+                    <span v-else-if="ep.status === 'cooldown'" style="color:#d97706"> · {{ tr('暂不可达', 'Unreachable') }} ({{ ep.failCount }})</span>
+                  </div>
+                </div>
+                <div style="display:flex;gap:4px;flex:none">
+                  <button
+                    v-if="!ep.active && ep.status !== 'mismatch'"
+                    class="cfw-btn sm primary"
+                    type="button"
+                    :disabled="endpointBusy"
+                    @click="onSwitchDetailEndpoint(ep.url)"
+                  >{{ tr('切换', 'Use') }}</button>
+                  <button
+                    v-if="detailEndpoints.length > 1"
+                    class="cfw-btn sm danger"
+                    type="button"
+                    :disabled="endpointBusy"
+                    @click="onRemoveDetailEndpoint(ep.url)"
+                  >{{ tr('移除', 'Remove') }}</button>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <input
+                v-model="newEndpointInput"
+                type="url"
+                style="flex:1;min-width:0;font-size:12.5px;padding:7px 10px;border-radius:10px;border:1px solid var(--tg-sep);background:var(--tg-bg);color:var(--tg-ink)"
+                :placeholder="tr('输入同服新域名，如 https://chat.254755.xyz', 'Add new entry URL, e.g. https://...')"
+              />
+              <button
+                class="cfw-btn sm primary"
+                type="button"
+                :disabled="endpointBusy || !newEndpointInput.trim()"
+                @click="onAddDetailEndpoint"
+              >
+                {{ endpointBusy ? tr('验真中…', 'Verifying…') : tr('验真切换', 'Verify & Add') }}
+              </button>
+            </div>
+            <div v-if="endpointFeedback" style="margin-top:6px;font-size:11.5px;color:#dc2626">{{ endpointFeedback }}</div>
           </div>
 
           <div class="cfw-inset-list" style="margin-bottom:12px">
@@ -1010,9 +1086,26 @@
                 <div class="cfw-trust-meta">
                   <span>{{ s.cores || 1 }}核 · {{ s.unitType || 'cluster' }}</span>
                   <span v-if="s.status !== 'unverified'">{{ s.safetyGrade || 'A' }} · {{ s.trustScore ?? 80 }}分</span>
+                  <span v-if="s.serverFp" style="font-family:monospace">{{ s.serverFp }}</span>
+                  <span v-if="(s.endpoints || []).length > 1">{{ (s.endpoints || []).length }} 个入口</span>
                   <span v-if="s.sponsoredBy">担保：{{ s.sponsoredBy }}</span>
                   <span v-if="s.introducedBy">引荐：{{ s.introducedBy }}</span>
                   <span v-if="s.totalBigNodes > 1">大服复核 {{ s.greenCount || 0 }}/{{ s.totalBigNodes }}</span>
+                </div>
+                <div v-if="(s.endpoints || []).length > 1" style="display:flex;flex-wrap:wrap;gap:4px;margin:6px 0">
+                  <button
+                    v-for="(ep, epIdx) in s.endpoints"
+                    :key="ep.url"
+                    type="button"
+                    class="cfw-trust-tag"
+                    style="cursor:pointer;border:1px solid var(--tg-sep)"
+                    :style="{ opacity: (ep.status === 'dead' || ep.status === 'compromised') ? 0.45 : 1 }"
+                    :disabled="ep.status === 'compromised'"
+                    @click="selectWallServer({ ...s, endpoint: ep.url })"
+                  >
+                    {{ ep.status === 'compromised' ? '🔴' : (ep.status === 'dead' ? '⚪' : (ep.status === 'degraded' ? '🟡' : '🟢')) }}
+                    入口{{ epIdx + 1 }}: {{ srvLabel(ep.url) }}
+                  </button>
                 </div>
                 <div v-if="(s.modules || []).length" class="cfw-trust-tags">
                   <span v-for="m in s.modules.slice(0, 5)" :key="m" class="cfw-trust-tag">{{ m }}</span>
@@ -3220,17 +3313,111 @@ watch(() => modal.value, (m) => {
 });
 
 const detailServer = computed(() => {
+  void uiStore.tick;
   if (modal.value?.type !== 'server-detail') return null;
-  const targetKey = normKey(modal.value?.payload?.url || '');
+  const targetUrl = modal.value?.payload?.url || '';
+  const targetKey = normKey(targetUrl);
+  const ws = eng()?.findMobileCloudWorkspace?.(modal.value?.payload?.wsId || targetUrl)
+    || (eng()?.ensureMobileWorkspaces?.() || {})['cloud:' + targetKey];
+  if (ws && ws.kind === 'cloud') {
+    return {
+      wsId: ws.id,
+      url: ws.serverUrl,
+      serverPubKey: ws.serverPubKey || '',
+      serverFp: ws.serverFp || '',
+      endpoints: Array.isArray(ws.endpoints) && ws.endpoints.length ? ws.endpoints : (ws.serverUrl ? [ws.serverUrl] : []),
+      endpointStates: ws.endpointStates || {},
+      cloudNick: ws.cloudNick,
+      code: ws.code,
+      credentialCode: ws.credentialCode,
+      bootstrapped: !!ws.bootstrapped,
+      accessMode: ws.accessMode || '',
+      encryptedGate: !!ws.encryptedGate
+    };
+  }
   const hit = joinedServers.value.find(s => normKey(s.url) === targetKey);
   if (hit) return hit;
-  const wss = eng()?.ensureMobileWorkspaces() || {};
-  const ws = wss['cloud:' + targetKey];
-  if (ws && ws.kind === 'cloud') {
-    return { url: ws.serverUrl, cloudNick: ws.cloudNick, code: ws.code, credentialCode: ws.credentialCode, bootstrapped: !!ws.bootstrapped };
-  }
   return null;
 });
+
+const newEndpointInput = ref('');
+const endpointBusy = ref(false);
+const endpointFeedback = ref('');
+const detailEndpoints = computed(() => {
+  void uiStore.tick;
+  const ds = detailServer.value;
+  if (!ds) return [];
+  const rawList = Array.isArray(ds.endpoints) && ds.endpoints.length ? ds.endpoints : (ds.url ? [ds.url] : []);
+  const states = ds.endpointStates || {};
+  const activeKey = normKey(ds.url || '');
+  return rawList.map(u => {
+    const url = typeof u === 'string' ? u : (u && u.url);
+    const st = states[url] || {};
+    return {
+      url,
+      active: normKey(url) === activeKey,
+      status: st.status || 'unknown',
+      failCount: Number(st.failCount) || 0,
+      lastError: st.lastError || ''
+    };
+  }).filter(x => x.url);
+});
+const detailDeadEndpointCount = computed(() => detailEndpoints.value.filter(e => e.status === 'dead' || e.status === 'mismatch').length);
+
+async function onAddDetailEndpoint() {
+  const ds = detailServer.value;
+  const nextUrl = newEndpointInput.value.trim();
+  if (!ds || !nextUrl || endpointBusy.value) return;
+  endpointBusy.value = true;
+  endpointFeedback.value = '';
+  try {
+    const res = await eng()?.addOrSwitchMobileWorkspaceEndpoint?.(ds.wsId || ds.url, nextUrl, { makeActive: true });
+    if (!res || !res.ok) {
+      endpointFeedback.value = (res && res.error) || tr('添加入口失败', 'Failed to add entry');
+      return;
+    }
+    newEndpointInput.value = '';
+    if (modal.value && modal.value.payload) modal.value.payload.url = res.activeUrl || nextUrl;
+    bumpUI();
+  } finally {
+    endpointBusy.value = false;
+  }
+}
+async function onSwitchDetailEndpoint(targetUrl) {
+  const ds = detailServer.value;
+  if (!ds || !targetUrl || endpointBusy.value) return;
+  endpointBusy.value = true;
+  endpointFeedback.value = '';
+  try {
+    const res = await eng()?.switchMobileWorkspaceEndpoint?.(ds.wsId || ds.url, targetUrl);
+    if (!res || !res.ok) {
+      endpointFeedback.value = (res && res.error) || tr('切换入口失败', 'Failed to switch entry');
+      return;
+    }
+    if (modal.value && modal.value.payload) modal.value.payload.url = res.activeUrl || targetUrl;
+    bumpUI();
+  } finally {
+    endpointBusy.value = false;
+  }
+}
+function onRemoveDetailEndpoint(targetUrl) {
+  const ds = detailServer.value;
+  if (!ds || !targetUrl) return;
+  endpointFeedback.value = '';
+  const res = eng()?.removeMobileWorkspaceEndpoint?.(ds.wsId || ds.url, targetUrl);
+  if (!res || !res.ok) {
+    endpointFeedback.value = (res && res.error) || tr('移除入口失败', 'Failed to remove entry');
+    return;
+  }
+  if (modal.value && modal.value.payload && res.activeUrl) modal.value.payload.url = res.activeUrl;
+  bumpUI();
+}
+function onPruneDeadEndpoints() {
+  const ds = detailServer.value;
+  if (!ds) return;
+  eng()?.pruneMobileWorkspaceDeadEndpoints?.(ds.wsId || ds.url);
+  bumpUI();
+}
 
 const localRealFriends = computed(() => (state.value.friends || []).filter(f => f && f.real));
 const filteredLocalFriends = computed(() => {
@@ -4414,7 +4601,7 @@ function createAndMove(fileKey) { eng()?.createFolderAndMove(fileKey); }
 function copyCredValue(code) {
   if (code) {
     navigator.clipboard?.writeText?.(String(code)).catch(() => {});
-    eng()?.showToast('已复制 12 位身份码凭证');
+    eng()?.showToast('已复制 12 位节点指纹凭证');
   }
 }
 function copyFp(fp) {

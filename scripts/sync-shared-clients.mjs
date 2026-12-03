@@ -20,6 +20,7 @@ const SHARED_FILES = [
   'markdown-lite.js',
   'version.js',
   'updater.js',
+  'server-identity.js',
   'e2ee-envelope.js',
   'stickers.js'
 ];

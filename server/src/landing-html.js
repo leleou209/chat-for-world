@@ -808,11 +808,39 @@ export function renderLandingHtml(opts = {}) {
       var title = document.createElement('div');
       title.className = 'sb-name';
       title.textContent = s.name || s.url;
-      var url = document.createElement('div');
-      url.className = 'sb-url';
-      url.textContent = s.url;
       left.appendChild(title);
-      left.appendChild(url);
+      if (s.serverFp) {
+        var fpEl = document.createElement('div');
+        fpEl.className = 'dl-meta';
+        fpEl.textContent = (lang === 'en' ? 'Identity: ' : '节点指纹: ') + s.serverFp;
+        left.appendChild(fpEl);
+      }
+      var eps = Array.isArray(s.endpoints) && s.endpoints.length ? s.endpoints : [{ url: s.url, status: 'alive' }];
+      eps.forEach(function (ep, idx) {
+        if (!ep || !ep.url) return;
+        var epRow = document.createElement('div');
+        epRow.className = 'sb-url';
+        epRow.style.display = 'flex';
+        epRow.style.alignItems = 'center';
+        epRow.style.gap = '6px';
+        epRow.style.marginTop = '3px';
+        var dot = ep.status === 'compromised' ? '🔴' : (ep.status === 'dead' ? '⚪' : (ep.status === 'degraded' ? '🟡' : '🟢'));
+        var label = document.createElement('span');
+        label.textContent = dot + ' ' + (eps.length > 1 ? ((lang === 'en' ? 'Entry ' : '入口 ') + (idx + 1) + ': ') : '') + ep.url;
+        if (ep.status === 'dead' || ep.status === 'compromised') label.style.opacity = '0.55';
+        epRow.appendChild(label);
+        if (eps.length > 1 && ep.status !== 'compromised') {
+          var cp = document.createElement('button');
+          cp.type = 'button';
+          cp.className = 'btn-ghost';
+          cp.style.padding = '2px 7px';
+          cp.style.fontSize = '11px';
+          cp.textContent = t('btnCopy');
+          cp.addEventListener('click', function () { copyText(ep.url); });
+          epRow.appendChild(cp);
+        }
+        left.appendChild(epRow);
+      });
 
       var right = document.createElement('div');
       right.style.display = 'flex';

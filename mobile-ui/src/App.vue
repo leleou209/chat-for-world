@@ -11,19 +11,28 @@
       :status-class="statusClass"
     />
 
-    <!-- 精简一键重连网络条（仅离线 / 连接中 / 断开时显示，Telegram 级顺滑进退场） -->
+    <!-- 精简一键重连网络条（仅离线 / 连接中 / 断开时显示，断连时右侧直达「换入口」） -->
     <Transition name="net-strip-slide">
-      <button
+      <div
         v-if="showGlobalNavbar && netBanner"
         class="cfw-net-strip"
         :class="netBanner.kind"
-        type="button"
+        role="button"
+        tabindex="0"
         @click="tapReconnect"
       >
         <WifiOff v-if="netBanner.kind !== 'connecting'" :size="14" style="flex:none" />
         <RefreshCw v-else :size="14" class="cfw-spin" style="flex:none" />
-        <span>{{ netBanner.text }}</span>
-      </button>
+        <span style="flex:1;text-align:center">{{ netBanner.text }}</span>
+        <button
+          v-if="!isLocal && netBanner.kind === 'disconnected'"
+          type="button"
+          style="flex:none;border:0;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:700;background:rgba(255,255,255,.85);color:#b91c1c;cursor:pointer"
+          @click.stop="openEndpointManager"
+        >
+          {{ tr('换入口', 'Switch') }}
+        </button>
+      </div>
     </Transition>
 
     <!-- 安卓后台保活放行提醒条（仅当未加入电池优化白名单时显示，防止 vivo/华为/小米 切后台 5 秒冻结收信） -->
@@ -349,6 +358,10 @@ function tapReconnect() {
   } else {
     window.MobileNet?.resume?.();
   }
+  bumpUI();
+}
+function openEndpointManager() {
+  eng()?.openCurrentAccountSettings?.(null);
   bumpUI();
 }
 

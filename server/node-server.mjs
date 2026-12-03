@@ -69,6 +69,8 @@ const env = {
   CFW_CORE_MODE: process.env.CFW_CORE_MODE || 'full',
   CFW_ACCESS_MODE: process.env.CFW_ACCESS_MODE || '',
   CFW_ACCESS_KEY: process.env.CFW_ACCESS_KEY || '',
+  CFW_SERVER_IDENTITY_KEY: process.env.CFW_SERVER_IDENTITY_KEY || '',
+  CFW_PUBLIC_ENDPOINTS: process.env.CFW_PUBLIC_ENDPOINTS || '',
   SCOREBOARD_ANNOUNCE_TOKEN: process.env.SCOREBOARD_ANNOUNCE_TOKEN || '',
   TURN_URLS: process.env.TURN_URLS || persistedSecrets.TURN_URLS || '',
   TURN_SECRET: process.env.TURN_SECRET || persistedSecrets.TURN_SECRET || '',

@@ -134,9 +134,12 @@ const curAvatar = computed(() => {
 const otherWorkspaces = computed(() => Object.values(wss.value).filter(w => w.id !== state.value.activeWsId));
 
 const curName = computed(() => wsName(curWs.value));
-const curSub = computed(() => curWs.value.kind === 'local'
-  ? tr('本地账号 · 仅 P2P 直连', 'Local Account · P2P Direct Only')
-  : `${eng()?.friendlyServerLabel(curWs.value.serverUrl)} · ${tr('点击管理', 'Tap to manage')}`);
+const curSub = computed(() => {
+  if (curWs.value.kind === 'local') return tr('本地账号 · 仅 P2P 直连', 'Local Account · P2P Direct Only');
+  const epCount = Array.isArray(curWs.value.endpoints) ? curWs.value.endpoints.length : 1;
+  const epTag = epCount > 1 ? ` · ${epCount}${tr('入口', ' entries')}` : '';
+  return `${eng()?.friendlyServerLabel(curWs.value.serverUrl)}${epTag} · ${tr('点击管理', 'Tap to manage')}`;
+});
 
 const curMeta = computed(() => {
   if (curWs.value.kind === 'cloud' && state.value.me?.code) {
@@ -152,7 +155,9 @@ function wsName(w) {
 }
 function wsSub(w) {
   if (w.kind === 'local') return tr('仅 P2P 直连 · 全机文件', 'P2P Direct Only · All Local Files');
-  return `${eng()?.friendlyServerLabel(w.serverUrl)} · ${tr('仅中继', 'Relay Only')}`;
+  const epCount = Array.isArray(w.endpoints) ? w.endpoints.length : 1;
+  const epTag = epCount > 1 ? ` · ${epCount}${tr('入口', ' entries')}` : '';
+  return `${eng()?.friendlyServerLabel(w.serverUrl)}${epTag} · ${tr('仅中继', 'Relay Only')}`;
 }
 function wsUnread(w) {
   return Object.values(w.sessions || {}).reduce((sum, s) => sum + (Number(s?.unread) || 0), 0);

@@ -1262,16 +1262,17 @@
         </select>
         <input id="sbScore" type="number" min="0" max="100" value="95" placeholder="信任分 (0-100)">
       </div>
-      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
-        <button class="ok" id="btnSbUpsert">登记 / 更新到评分板</button>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+        <button class="ok" id="btnSbUpsert">登记 / 更新到评分板（验真归并）</button>
+        <button id="btnSbProbe">🔍 全量探活 &amp; 死入口巡检</button>
         <span class="muted" style="font-size:12px" id="sbHint"></span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>名称</th>
-              <th>地址</th>
+              <th>名称 / 节点指纹</th>
+              <th>入口列表（一服一码 · 多入口）</th>
               <th>形态 / 准入</th>
               <th>信任分</th>
               <th>操作</th>
@@ -4178,12 +4179,24 @@
         } else {
           $('sbListBody').innerHTML = list.map(s => {
             const modeTag = s.coreMode === 'shell' ? '🧩 空核' : (s.accessMode === 'encrypted' ? '🔒 加密核' : '🌐 开放核');
+            const eps = Array.isArray(s.endpoints) && s.endpoints.length ? s.endpoints : [{ url: s.url, status: 'alive', failStreak: 0 }];
+            const epHtml = eps.map((ep, idx) => {
+              const st = ep.status || 'alive';
+              const icon = st === 'compromised' ? '🔴' : (st === 'dead' ? '⚪' : (st === 'degraded' ? '🟡' : '🟢'));
+              const rmBtn = eps.length > 1
+                ? ` <button class="sm danger" style="padding:1px 6px;font-size:11px" data-action="sb-ep-remove" data-url="${esc(ep.url)}" data-spk="${esc(s.serverPubKey || '')}">删入口</button>`
+                : '';
+              const failNote = ep.failStreak > 0 ? ` <span class="muted">(失联 ${ep.failStreak})</span>` : '';
+              return `<div class="mono" style="font-size:12px;margin:2px 0">${icon} ${eps.length > 1 ? `入口${idx + 1}: ` : ''}${esc(ep.url)}${failNote}${rmBtn}</div>`;
+            }).join('');
+            const fpSub = s.serverFp ? `<div class="mono muted" style="font-size:11px">${esc(s.serverFp)}</div>` : '<div class="muted" style="font-size:11px">未探活节点指纹</div>';
+            const statusPill = s.status === 'offline' ? ' <span class="pill danger">全入口失联</span>' : '';
             return `<tr>
-              <td><strong>${esc(s.name)}</strong></td>
-              <td class="mono">${esc(s.url)}</td>
-              <td><span class="pill ${s.accessMode === 'encrypted' ? 'green' : 'muted'}">${modeTag}</span></td>
+              <td><strong>${esc(s.name)}</strong>${fpSub}</td>
+              <td>${epHtml}</td>
+              <td><span class="pill ${s.accessMode === 'encrypted' ? 'green' : 'muted'}">${modeTag}</span>${statusPill}</td>
               <td class="mono">${Number(s.score || 0)}</td>
-              <td><button class="sm danger" data-action="sb-remove" data-url="${esc(s.url)}">移除</button></td>
+              <td><button class="sm danger" data-action="sb-remove" data-url="${esc(s.url)}" data-spk="${esc(s.serverPubKey || '')}">移除整服</button></td>
             </tr>`;
           }).join('');
         }
@@ -4256,22 +4269,48 @@
     const score = Number($('sbScore').value) || 85;
     if (!url) return toast('请输入服务器 https:// 地址', 'err');
     try {
-      await adminFetch('/admin/scoreboard/upsert', {
+      const res = await adminFetch('/admin/scoreboard/upsert', {
         method: 'POST',
-        body: JSON.stringify({ url, name: name || url, accessMode, score })
+        body: JSON.stringify({ url, name: name || url, accessMode, score, probe: true })
       });
       $('sbUrl').value = '';
       $('sbName').value = '';
-      toast('已登记到官方评分板', 'ok');
+      toast(res && res.merged ? '已按相同节点指纹归并为同一服务器的新入口' : '已验真并登记到官方评分板', 'ok');
       await loadAccessAndScoreboard();
     } catch (e) {
       toast('登记失败：' + (e.message || e), 'err');
     }
   }
 
-  async function removeScoreboardServer(url) {
+  async function probeScoreboardNow() {
     try {
-      await adminFetch('/admin/scoreboard/remove', { method: 'POST', body: JSON.stringify({ url }) });
+      $('sbHint').textContent = '正在执行全量 Ed25519 探活与死入口巡检…';
+      const res = await adminFetch('/admin/scoreboard/probe', { method: 'POST', body: JSON.stringify({}) });
+      $('sbHint').textContent = `巡检完成：已探活 ${res.probedServers || 0} 台 / ${res.probedEndpoints || 0} 个入口，清理死入口 ${res.prunedEndpoints || 0} 个`;
+      toast('评分板探活巡检完成', 'ok');
+      await loadAccessAndScoreboard();
+    } catch (e) {
+      $('sbHint').textContent = '';
+      toast('巡检失败：' + (e.message || e), 'err');
+    }
+  }
+
+  async function removeScoreboardEndpoint(url, serverPubKey = '') {
+    try {
+      await adminFetch('/admin/scoreboard/endpoint/remove', {
+        method: 'POST',
+        body: JSON.stringify({ url, serverPubKey })
+      });
+      toast('已移除失效入口', 'ok');
+      await loadAccessAndScoreboard();
+    } catch (e) {
+      toast('移除入口失败：' + (e.message || e), 'err');
+    }
+  }
+
+  async function removeScoreboardServer(url, serverPubKey = '') {
+    try {
+      await adminFetch('/admin/scoreboard/remove', { method: 'POST', body: JSON.stringify({ url, serverPubKey }) });
       toast('已从评分板移除', 'ok');
       await loadAccessAndScoreboard();
     } catch (e) {
@@ -5386,6 +5425,7 @@
     $('btnGenAccessKey').addEventListener('click', () => saveAccessMode(true));
     $('btnIssueAccessTicket').addEventListener('click', issueAccessTicket);
     $('btnSbUpsert').addEventListener('click', upsertScoreboardServer);
+    $('btnSbProbe').addEventListener('click', probeScoreboardNow);
     $('asToggleChk').addEventListener('change', e => toggleGovMod('auto-scaler', e.target.checked, e.target));
     $('btnAsEvaluate').addEventListener('click', evaluateAutoScaler);
     $('btnAsTick').addEventListener('click', tickAutoScaler);
@@ -5415,8 +5455,10 @@
         unbindEmailQuota(btn.dataset.hash || '', btn.dataset.email || '');
       } else if (act === 'acc-ticket-revoke') {
         revokeAccessTicket(btn.dataset.ticketId || '');
+      } else if (act === 'sb-ep-remove') {
+        removeScoreboardEndpoint(btn.dataset.url || '', btn.dataset.spk || '');
       } else if (act === 'sb-remove') {
-        removeScoreboardServer(btn.dataset.url || '');
+        removeScoreboardServer(btn.dataset.url || '', btn.dataset.spk || '');
       }
     });
 

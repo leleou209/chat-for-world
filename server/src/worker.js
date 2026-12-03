@@ -29,8 +29,13 @@ import {
   consumeEncryptedRegistration,
   handlePublicScoreboard,
   handleScoreboardAnnounce,
-  handleAdminAccessAndScoreboard
+  handleAdminAccessAndScoreboard,
+  probeScoreboardEndpoints
 } from './access-gate.js';
+import {
+  getPublicServerIdentity,
+  handleIdentityProve
+} from './server-identity.js';
 import {
   handleAdminTopology,
   handleClusterInternal,
@@ -2482,20 +2487,29 @@ export default {
         fanout: true,
         maxFanoutTargets: maxFanoutFor(env)
       };
-      const [topoSummary, pluginManifest, clusterSummary, releaseMirror, accessSummary] = await Promise.all([
+      const [topoSummary, pluginManifest, clusterSummary, releaseMirror, accessSummary, serverIdentity] = await Promise.all([
         getHealthTopologySummary(env).catch(() => null),
         getPublicPluginsManifest(env).catch(() => null),
         hasModule(env, 'federation') ? getHealthClusterSummary(env).catch(() => null) : Promise.resolve(null),
         loadReleaseMirrorState(env).catch(() => ({ manifest: null, mirrorUpdatedAt: null })),
-        getPublicAccessSummary(env).catch(() => ({ coreMode: 'full', accessMode: 'open', encryptedGate: false, scoreboardEnabled: true }))
+        getPublicAccessSummary(env).catch(() => ({ coreMode: 'full', accessMode: 'open', encryptedGate: false, scoreboardEnabled: true })),
+        hasModule(env, 'center') ? getPublicServerIdentity(env).catch(() => null) : Promise.resolve(null)
       ]);
       caps.coreMode = accessSummary.coreMode;
       caps.accessMode = accessSummary.accessMode;
       caps.encryptedGate = Boolean(accessSummary.encryptedGate);
       caps.scoreboardEnabled = Boolean(accessSummary.scoreboardEnabled);
+      if (serverIdentity && serverIdentity.serverPubKey) {
+        caps.serverPubKey = serverIdentity.serverPubKey;
+        caps.serverFp = serverIdentity.serverFp;
+        if (Array.isArray(serverIdentity.endpoints) && serverIdentity.endpoints.length) {
+          caps.endpoints = serverIdentity.endpoints;
+        }
+      }
       caps.capabilities.im = accessSummary.coreMode !== 'shell';
       caps.capabilities.scoreboard = true;
       caps.capabilities.encryptedAccess = Boolean(accessSummary.encryptedGate);
+      caps.capabilities.serverIdentity = Boolean(serverIdentity && serverIdentity.serverPubKey);
       caps.latestRelease = buildHealthLatestRelease(releaseMirror && releaseMirror.manifest);
       if (topoSummary) {
         caps.topology = topoSummary;
@@ -2536,6 +2550,19 @@ export default {
         releaseManifest: releaseMirror && releaseMirror.manifest ? releaseMirror.manifest : null,
         mirrorUpdatedAt: releaseMirror && releaseMirror.mirrorUpdatedAt ? releaseMirror.mirrorUpdatedAt : null
       }, 200);
+    }
+
+    // 服务器永久身份 Ed25519 实时防伪挑战证明（一服一码，防止假服抄码；纯 worker 节点严格返回 404）
+    if (path === '/identity/prove' && (request.method === 'GET' || request.method === 'POST')) {
+      if (!hasModule(env, 'center')) {
+        return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+      }
+      const accessSummary = await getPublicAccessSummary(env).catch(() => ({
+        coreMode: isShellCore(env) ? 'shell' : 'full',
+        accessMode: 'open',
+        encryptedGate: false
+      }));
+      return await handleIdentityProve(request, env, accessSummary);
     }
 
     // 加密核入服挑战端点（零明文 HMAC-SHA256 挑战；纯 worker 节点也允许客户端查询状态）
@@ -3098,10 +3125,15 @@ export default {
 
   async scheduled(event, env, ctx) {
     const task = (async () => {
-      const out = { trustProbes: null, modJobs: null };
+      const out = { trustProbes: null, scoreboardProbes: null, modJobs: null };
       try {
         if (!(hasModule(env, 'trust-wall') && !(await isSystemModEnabled(env, 'trust-wall')))) {
           out.trustProbes = await runScheduledTrustProbes(env);
+        }
+      } catch { /* isolated */ }
+      try {
+        if (hasModule(env, 'center')) {
+          out.scoreboardProbes = await probeScoreboardEndpoints(env);
         }
       } catch { /* isolated */ }
       try {

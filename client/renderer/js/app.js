@@ -139,7 +139,15 @@ async function fetchDesktopTrustWall(explicitSource=''){
   let blacklist=Array.isArray(desktopTrustWall.blacklist)?desktopTrustWall.blacklist:[];
   let fetchedAny=false;
 
-  // 1) 从内置官方公开空核评分板（CFWVersion.officialScoreboardUrl）拉取已登记节点
+  // 1) 从内置官方公开空核评分板（CFWVersion.officialScoreboardUrl）拉取已登记节点（按一服一码 serverPubKey 严格去重）
+  const spkMap=new Map();
+  const resolveDeskKey=(s)=>{
+    const spk=String((s&&s.serverPubKey)||'').trim();
+    if(spk&&spkMap.has(spk))return spkMap.get(spk);
+    const k=spk?('spk:'+spk):(s&&s.url?normalizeApi(s.url):(s&&s.endpoint?normalizeApi(s.endpoint):('id:'+(s&&s.nodeId||''))));
+    if(spk)spkMap.set(spk,k);
+    return k;
+  };
   const officialSbUrl=String((window.CFWVersion&&window.CFWVersion.officialScoreboardUrl)||'').trim().replace(/\/+$/,'');
   if(officialSbUrl&&/^https?:\/\//i.test(officialSbUrl)){
     try{
@@ -150,13 +158,21 @@ async function fetchDesktopTrustWall(explicitSource=''){
         authority=sbData.scoreboardHost||authority||'官方评分板';
         sbData.servers.forEach(s=>{
           if(!s||!s.url)return;
-          const k=normalizeApi(s.url);
+          const k=resolveDeskKey(s);
           const sc=Number(s.score??80);
+          const eps=Array.isArray(s.endpoints)&&s.endpoints.length
+            ? s.endpoints.map(e=>typeof e==='string'?{url:e,status:'alive'}:{url:e.url,status:e.status||'alive',failStreak:Number(e.failStreak)||0}).filter(e=>e.url)
+            : [{url:s.url,status:'alive',failStreak:0}];
           map.set(k,{
             ...(map.get(k)||{}),
             nodeId:s.id||s.url,
+            serverPubKey:String(s.serverPubKey||'').trim(),
+            serverFp:String(s.serverFp||'').trim(),
             name:s.name||s.url,
             endpoint:s.url,
+            endpoints:eps,
+            endpointCount:eps.length,
+            aliveEndpointCount:eps.filter(e=>e.status==='alive').length,
             cores:Number(s.cores)||1,
             unitType:s.coreMode==='shell'?'shell':'official-scoreboard',
             accessMode:s.accessMode==='encrypted'?'encrypted':'open',
@@ -1604,7 +1620,7 @@ function renderIdentity(){
   const setCode=$('setCode');
   if(setCode)setCode.value=ws&&ws.kind==='local'?'（本地账户无需云端路由号）':(me.code?displayRouteId(me.code):'（未连接服务器）');
   const setCred=$('setCredCode');
-  if(setCred)setCred.value=ws&&ws.kind==='local'?'（切至云端工作区后查看该服 12 位身份码凭证）':(me.credentialCode||'（待签发）');
+  if(setCred)setCred.value=ws&&ws.kind==='local'?'（切至云端工作区后查看该服 12 位节点指纹凭证）':(me.credentialCode||'（待签发）');
   const bootBtn=$('bootBtn');
   if(bootBtn){bootBtn.innerHTML='<svg class="ic"><use href="#i-radio"/></svg>'+(s&&s.bootstrapped?'已公开':'公开名片');bootBtn.title=(s&&s.bootstrapped)?'管理公开名片或设为私密':'把云端昵称+验证码发布到当前服务器'}
   renderWorkspaceRail();
@@ -5061,7 +5077,7 @@ async function submitCloudJoin(){
     if(cred){
       await loginWithCredential(cloudNick,cred,url);
       closeModal('m-cloud-join');
-      toast(`已通过 12 位身份码凭证登录「${srvName} · ${cloudNick}」`,'ok');
+      toast(`已通过 12 位节点指纹凭证登录「${srvName} · ${cloudNick}」`,'ok');
       return;
     }
     setActiveServer({url});
@@ -5099,6 +5115,28 @@ async function submitCloudJoin(){
         return;
       }
     }
+    const idProbe=(window.CFWServerIdentity&&typeof CFWServerIdentity.probeServerIdentity==='function')
+      ? await CFWServerIdentity.probeServerIdentity(url,{timeoutMs:6500,fetchFn:(u,o)=>fetchWithTimeout(u,{...(o||{}),scopeSignal:false},6500)}).catch(()=>null)
+      : null;
+    // 一服一码自动归并：若目标入口背后的 Ed25519 节点指纹与本地已有服务器一致，不建重复工作区，直接合并为同一服的新入口并切过去！
+    if(!cred&&idProbe&&idProbe.verified&&idProbe.serverPubKey&&window.CFWServerIdentity){
+      const existingIdx=(me.servers||[]).findIndex(x=>x&&x.serverPubKey&&x.serverPubKey===idProbe.serverPubKey);
+      if(existingIdx>=0){
+        const sameSrv=me.servers[existingIdx];
+        CFWServerIdentity.mergeEndpointIntoWorkspace(sameSrv,url,{verifiedPubKey:idProbe.serverPubKey,verifiedFp:idProbe.serverFp,makeActive:true});
+        sameSrv.url=url;
+        const stSame=ensureWsStore();
+        const wsSame=stSame?CFWWorkspaces.listWorkspaces(stSame).find(w=>w.kind==='cloud'&&(w.serverPubKey===idProbe.serverPubKey||normalizeApi(w.serverUrl)===normalizeApi(sameSrv.url))):null;
+        if(wsSame){
+          wsSame.serverUrl=url;wsSame.serverPubKey=idProbe.serverPubKey;wsSame.serverFp=idProbe.serverFp;
+          wsSame.endpoints=sameSrv.endpoints;wsSame.endpointStates=sameSrv.endpointStates;
+        }
+        persistState();closeModal('m-cloud-join');
+        toast(`检测到与现有服务器「${sameSrv.name||sameSrv.cloudNick||url}」同一节点指纹（${idProbe.serverFp}），已合并为新入口并切换`,'ok');
+        await switchServer(existingIdx,{silentSwitch:true});
+        return;
+      }
+    }
     let encryptedPayload={};
     if(!cred&&accessSecret){
       const MC=window.CFWModClient;
@@ -5129,7 +5167,10 @@ async function submitCloudJoin(){
     snapshotActiveWorkspace();
     let idx=me.servers.findIndex(x=>normalizeApi(x.url)===url);
     const probedAccessMode=(typeof cjGateState==='object'&&cjGateState&&cjGateState.apiBase===url&&cjGateState.accessMode==='encrypted')?'encrypted':'open';
-    const rec={name:srvName,url,code:d.code,credentialCode:d.credentialCode||existingSrv?.credentialCode||null,cloudNick,vc,bootstrapped:true,accessMode:probedAccessMode,encryptedGate:probedAccessMode==='encrypted'};
+    const verifiedPub=(idProbe&&idProbe.verified&&idProbe.serverPubKey)||'';
+    const verifiedFp=(idProbe&&idProbe.verified&&idProbe.serverFp)||'';
+    const normEps=(window.CFWServerIdentity?CFWServerIdentity.normalizeWorkspaceEndpoints({url,endpoints:[url,...((idProbe&&idProbe.endpoints)||[])]}):{endpoints:[url],endpointStates:{}});
+    const rec={name:srvName,url,serverPubKey:verifiedPub,serverFp:verifiedFp,endpoints:normEps.endpoints,endpointStates:normEps.endpointStates,code:d.code,credentialCode:d.credentialCode||existingSrv?.credentialCode||null,cloudNick,vc,bootstrapped:true,accessMode:probedAccessMode,encryptedGate:probedAccessMode==='encrypted'};
     if(idx<0){me.servers.push(rec);idx=me.servers.length-1;}
     else{Object.assign(me.servers[idx],rec);}
     const st=ensureWsStore();
@@ -5370,7 +5411,28 @@ async function connectServer(i,opts={}){
     }catch(e){
       if(isDesktopSupersededError(e)||myEpoch!==desktopWsEpoch)return false;
     }
-    if(ws){ws.code=s.code;ws.credentialCode=s.credentialCode||null;ws.cloudNick=s.cloudNick||'';ws.bootstrapped=!!s.bootstrapped;}
+    if(ws){
+      ws.code=s.code;ws.credentialCode=s.credentialCode||null;ws.cloudNick=s.cloudNick||'';ws.bootstrapped=!!s.bootstrapped;
+      if(s.serverPubKey)ws.serverPubKey=s.serverPubKey;
+      if(s.serverFp)ws.serverFp=s.serverFp;
+      if(Array.isArray(s.endpoints))ws.endpoints=s.endpoints;
+      if(s.endpointStates)ws.endpointStates=s.endpointStates;
+    }
+    if(window.CFWServerIdentity){
+      CFWServerIdentity.recordEndpointHealth(s,s.url,{ok:true});
+      CFWServerIdentity.probeServerIdentity(s.url,{expectedPubKey:s.serverPubKey||'',timeoutMs:6500,fetchFn:(u,o)=>fetchWithTimeout(u,{...(o||{}),scopeSignal:false},6500)}).then(idRes=>{
+        if(!idRes)return;
+        if(idRes.verified&&idRes.serverPubKey&&!s.serverPubKey){
+          s.serverPubKey=idRes.serverPubKey;s.serverFp=idRes.serverFp||'';
+          if(ws){ws.serverPubKey=s.serverPubKey;ws.serverFp=s.serverFp;}
+          persistState();
+        }else if(idRes.mismatch&&s.serverPubKey){
+          CFWServerIdentity.recordEndpointHealth(s,s.url,{mismatch:true,error:idRes.reason||'server_identity_mismatch'});
+          persistState();
+          toast('安全警告：当前入口的服务器节点指纹（Ed25519）与原服务器不匹配，可能遭遇域名劫持','err');
+        }
+      }).catch(()=>{});
+    }
     me.bootstrapped=!!s.bootstrapped;me.vc=s.vc||'';
     syncDesktopWorkspacePeers();
     if(window.NET&&me.code){
@@ -5394,6 +5456,42 @@ async function connectServer(i,opts={}){
     // 快速切换工作区导致的中断静默退出：绝不回滚覆盖当前新服务器，也不激发假报错
     if(myEpoch!==desktopWsEpoch||isDesktopSupersededError(err))return false;
     const isTo=isDesktopTimeoutError(err);
+    if(window.CFWServerIdentity){
+      CFWServerIdentity.recordEndpointHealth(s,s.url,{ok:false,error:String(err&&err.message||err||'unreachable')});
+      persistState();
+      // 死入口自动容灾：优先探测同服其他备用入口，再按已钉扎 serverPubKey 查官方评分板新存活入口
+      const triedDesk=new Set([normalizeApi(s.url)]);
+      let failoverUrl='';
+      const localAlt=CFWServerIdentity.pickNextFallbackEndpoint(s,s.url);
+      if(localAlt&&!triedDesk.has(normalizeApi(localAlt))){
+        triedDesk.add(normalizeApi(localAlt));
+        const altProbe=await CFWServerIdentity.probeServerIdentity(localAlt,{expectedPubKey:s.serverPubKey||'',timeoutMs:6000,fetchFn:(u,o)=>fetchWithTimeout(u,{...(o||{}),scopeSignal:false},6000)}).catch(()=>null);
+        if(altProbe&&altProbe.verified){failoverUrl=localAlt;s.serverPubKey=altProbe.serverPubKey;s.serverFp=altProbe.serverFp;}
+        else if(altProbe&&altProbe.mismatch){CFWServerIdentity.recordEndpointHealth(s,localAlt,{mismatch:true,error:altProbe.reason});}
+      }
+      if(!failoverUrl&&s.serverPubKey){
+        const sbBase=String((window.CFWVersion&&window.CFWVersion.officialScoreboardUrl)||'').trim().replace(/\/+$/,'');
+        if(sbBase&&/^https?:\/\//i.test(sbBase)){
+          try{
+            const sr=await fetchWithTimeout(sbBase+'/scoreboard',{scopeSignal:false},5000);
+            const sd=await sr.json().catch(()=>null);
+            const hit=sd&&sd.ok&&Array.isArray(sd.servers)?sd.servers.find(x=>x&&x.serverPubKey===s.serverPubKey):null;
+            const cands=hit?(Array.isArray(hit.endpoints)?hit.endpoints.filter(e=>e&&e.status!=='dead'&&e.status!=='compromised').map(e=>e.url):[hit.url]).filter(u=>u&&!triedDesk.has(normalizeApi(u))):[];
+            for(const cand of cands){
+              const cp=await CFWServerIdentity.probeServerIdentity(cand,{expectedPubKey:s.serverPubKey,timeoutMs:6000,fetchFn:(u,o)=>fetchWithTimeout(u,{...(o||{}),scopeSignal:false},6000)}).catch(()=>null);
+              if(cp&&cp.verified){failoverUrl=cand;break;}
+            }
+          }catch(_){}
+        }
+      }
+      if(failoverUrl&&myEpoch===desktopWsEpoch){
+        CFWServerIdentity.mergeEndpointIntoWorkspace(s,failoverUrl,{verifiedPubKey:s.serverPubKey,verifiedFp:s.serverFp,makeActive:true});
+        s.url=failoverUrl;
+        persistState();
+        toast(`原入口不可达，已自动切换至同服存活入口 ${failoverUrl}（Ed25519 已验真）`,'ok');
+        return await switchServer(i,{silentSwitch:true,epoch:myEpoch});
+      }
+    }
     setDesktopNetPhase(isTo?'timeout':'offline',targetWsId,isTo?`连接 ${s.name} 加载超时`:`暂时无法连接 ${s.name}`,0);
     if(!silentSwitch){
       me.cur=prevCur;me.code=prevCode;me.credentialCode=prevCred;
