@@ -318,6 +318,29 @@ async function createAuthedUser(deviceId, platform) {
 try {
   serverProc = await startNodeServer(port, dataDir);
 
+  await gate('H-00 GET / 返回产品介绍页（零存储 + CSP + 内嵌脚本可解析 + worker 404）', async () => {
+    const res = await fetch(`${baseUrl}/`);
+    assert.equal(res.status, 200, `GET / 状态应为 200，实际 ${res.status}`);
+    assert.match(res.headers.get('content-type') || '', /text\/html/i);
+    assert.match(res.headers.get('content-security-policy') || '', /default-src 'none'/i);
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    const html = await res.text();
+    assert.match(html, /Chat for World/);
+    assert.doesNotMatch(html, /\b(localStorage|sessionStorage|document\.cookie|indexedDB)\b/i, '介绍页严禁使用任何浏览器持久化存储');
+    const scriptCount = assertInlineScriptsParse('landing', html);
+    assert.ok(scriptCount >= 1, '介绍页应包含可解析的内嵌脚本');
+
+    const headRes = await fetch(`${baseUrl}/`, { method: 'HEAD' });
+    assert.equal(headRes.status, 200, `HEAD / 应返回 200，实际 ${headRes.status}`);
+
+    const workerMod = await import(pathToFileURL(path.join(ROOT, 'server', 'src', 'worker.js')).href);
+    const workerRes = await workerMod.default.fetch(
+      new Request('https://worker.example.com/', { method: 'GET' }),
+      { CFW_ROLE: 'worker', CFW_MODULES: '' }
+    );
+    assert.equal(workerRes.status, 404, `纯 worker 节点 GET / 必须严格返回 404，实际 ${workerRes.status}`);
+  });
+
   await gate('H-01 GET /app 启用 web-app 时返回无痕页面', async () => {
     const res = await fetch(`${baseUrl}/app`);
     assert.equal(res.status, 200, `GET /app 状态应为 200，实际 ${res.status}`);

@@ -47,6 +47,7 @@ import {
   runScheduledModJobs
 } from './plugin-host.js';
 import { CONSOLE_HTML } from './console-html.js';
+import { renderLandingHtml } from './landing-html.js';
 import { SERVER_VERSION } from './version.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
@@ -2385,6 +2386,39 @@ export default {
     // 标准 Prometheus 指标端点（强制管理员/METRICS_TOKEN 鉴权，绝不外泄用户标识）
     if (path === '/metrics' && request.method === 'GET') {
       return await handleMetrics(request, env);
+    }
+
+    // 中心服务器内置产品介绍官网与节点名片（仅 center 节点开放；CFW_ROLE=worker 纯运作器严格返回 404）
+    if (path === '/' && (request.method === 'GET' || request.method === 'HEAD')) {
+      if (!hasModule(env, 'center')) {
+        return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
+      }
+      const caps = nodeCapabilities(env);
+      const accessSummary = await getPublicAccessSummary(env).catch(() => ({
+        coreMode: isShellCore(env) ? 'shell' : 'full',
+        accessMode: 'open',
+        encryptedGate: false
+      }));
+      const html = renderLandingHtml({
+        nodeId: caps.nodeId,
+        nodeName: (env && env.CFW_NODE_NAME) || caps.nodeId || 'Chat for World',
+        serverVersion: SERVER_VERSION.external,
+        protocolVersion: SERVER_VERSION.protocol,
+        repo: SERVER_VERSION.repo,
+        coreMode: accessSummary.coreMode,
+        encryptedGate: Boolean(accessSummary.encryptedGate)
+      });
+      return new Response(request.method === 'HEAD' ? null : html, {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-cache',
+          'x-content-type-options': 'nosniff',
+          'x-frame-options': 'DENY',
+          'referrer-policy': 'no-referrer',
+          'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        }
+      });
     }
 
     // 中心服务器内置 Web 控制台（仅 center 节点开放；CFW_ROLE=worker 纯运作器严格返回 404）
