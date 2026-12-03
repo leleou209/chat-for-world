@@ -9,6 +9,9 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -20,41 +23,52 @@ import android.util.Log;
 import java.util.Locale;
 
 /**
- * 轻量前台保活服务：
- * 1. 提升进程优先级，避免退到后台或息屏后被 Android Cached Apps Freezer 瞬间冻结。
- * 2. 通过原生主线程 Handler 周期触发一次 MainActivity.onKeepAliveTick()：
- *    balanced（默认省电）息屏退避至 60s / aggressive（高实时）保持 22s；
- *    优先直接驱动原生 Java TLS/WebSocket 通道发送心跳（即使息屏或 WebView 挂起也持续保活），
- *    随后辅助唤醒 WebView 进行上层状态检查，绕过 Chromium 后台定时器节流。
- * 3. 用户从最近任务主动划掉应用时在 onTaskRemoved 中体面退出，不流氓驻留。
+ * 类 QQ :MSF 风格的轻量前台保活宿主服务：
+ * 1. 脱离 Activity 独立监听系统网络变化（ConnectivityManager.NetworkCallback），
+ *    即使 MainActivity 被系统内存回收，断网/切网依然由原生层自动重连。
+ * 2. 驱动 Mars 风格自适应智慧心跳（NativeTransportManager.ensureConnectedOrHeartbeat），
+ *    断线时直接在原生 Java 线程拉起重连，绝不空转。
+ * 3. 实时订阅原生通道状态快照，通知栏如实显示「在线 / 后台重连中 / 等待网络」，彻底消除假保活。
+ * 4. WebView 冻结或渲染进程崩溃期间，收到真实加密消息时直接由原生层弹出高优先级消息通知。
  */
 public final class KeepAliveService extends Service {
     public static final String CHANNEL_KEEPALIVE = "cfw_keepalive_v1";
     public static final int FOREGROUND_NOTIFY_ID = 1001;
+    private static final int BG_PENDING_MSG_NOTIFY_ID = 1998;
     private static final String ACTION_START = "com.chatforworld.mobile.action.KEEPALIVE_START";
     private static final String ACTION_UPDATE = "com.chatforworld.mobile.action.KEEPALIVE_UPDATE";
     private static final String ACTION_STOP = "com.chatforworld.mobile.action.KEEPALIVE_STOP";
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_SUBTITLE = "subtitle";
-    /** 与 MainActivity.APP_PREFS 指向同一个 SharedPreferences 文件。 */
     public static final String PREFS_NAME = "cfw-native-prefs";
     public static final String PREF_KEEP_ALIVE_MODE = "keep_alive_mode";
     public static final String MODE_BALANCED = "balanced";
     public static final String MODE_AGGRESSIVE = "aggressive";
-    private static final long TICK_INTERVAL_MS = 22_000L;              // aggressive: 22s compact heartbeat
-    private static final long BALANCED_SCREEN_OFF_INTERVAL_MS = 60_000L; // balanced: 60s when screen is off
-    private static final long BG_ALARM_INTERVAL_MS = 30_000L;          // aggressive: 30s exact fallback
-    private static final long BALANCED_BG_ALARM_INTERVAL_MS = 300_000L; // balanced: 5min inexact fallback
+
+    private static final long AGGRESSIVE_TICK_INTERVAL_MS = 22_000L;
+    private static final long BG_ALARM_INTERVAL_MS = 30_000L;
+    private static final long BALANCED_ALARM_MIN_MS = 65_000L;
+    private static final long BALANCED_ALARM_MAX_MS = 135_000L;
     private static final int ALARM_REQ_CODE = 1099;
 
     private static volatile boolean running = false;
     private static volatile KeepAliveService runningInstance = null;
     private static volatile String pendingTitle = null;
     private static volatile String pendingSubtitle = null;
+    private static volatile long lastBgMsgNotifyAtMs = 0L;
+
     private Handler handler;
     private PowerManager.WakeLock tickWakeLock;
+    private ConnectivityManager serviceCm;
+    private ConnectivityManager.NetworkCallback serviceNetCallback;
     private String currentTitle = "Chat for World";
-    private String currentSubtitle = "后台加密通道运行中 · 点击返回";
+    private String currentSubtitle = "后台就绪 · 点击返回";
+    private String lastPostedSubtitle = "";
+
+    private final NativeTransportManager.StatusListener transportStatusListener = snapshot -> {
+        if (!running || handler == null) return;
+        handler.post(() -> refreshTruthfulNotification(snapshot));
+    };
 
     private final Runnable heartbeatTask = new Runnable() {
         @Override
@@ -78,10 +92,6 @@ public final class KeepAliveService extends Service {
         return running;
     }
 
-    /**
-     * 统一保活档位枚举：高实时档历史上有 aggressive / high 两种写法（旧配置与新 UI），
-     * 二者都归一到 MODE_AGGRESSIVE；其余一律视为省电档 balanced。
-     */
     public static String normalizeKeepAliveMode(String mode) {
         String raw = String.valueOf(mode == null ? "" : mode).trim().toLowerCase(Locale.US);
         return (MODE_AGGRESSIVE.equals(raw) || "high".equals(raw)) ? MODE_AGGRESSIVE : MODE_BALANCED;
@@ -95,10 +105,6 @@ public final class KeepAliveService extends Service {
         return normalizeKeepAliveMode(mode);
     }
 
-    /**
-     * 持久化保活档位并即时刷新运行中的调度参数。
-     * balanced = 默认省电档；aggressive / high = 高实时档（统一落盘为 aggressive）。
-     */
     public static boolean setKeepAliveMode(Context context, String mode) {
         if (context == null) return false;
         String raw = String.valueOf(mode == null ? "" : mode).trim().toLowerCase(Locale.US);
@@ -107,6 +113,7 @@ public final class KeepAliveService extends Service {
         Context app = context.getApplicationContext();
         app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(PREF_KEEP_ALIVE_MODE, raw).apply();
+        MainActivity.getTransportManager().setAggressiveMode(MODE_AGGRESSIVE.equals(raw));
         KeepAliveService instance = runningInstance;
         if (instance != null) instance.rescheduleHeartbeat();
         if (running && !MainActivity.isCurrentlyInForeground()) {
@@ -116,12 +123,9 @@ public final class KeepAliveService extends Service {
     }
 
     private long heartbeatIntervalMs() {
-        if (MODE_AGGRESSIVE.equals(getKeepAliveMode(this))) return TICK_INTERVAL_MS;
-        try {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null && !pm.isInteractive()) return BALANCED_SCREEN_OFF_INTERVAL_MS;
-        } catch (Exception ignored) {}
-        return TICK_INTERVAL_MS;
+        if (MODE_AGGRESSIVE.equals(getKeepAliveMode(this))) return AGGRESSIVE_TICK_INTERVAL_MS;
+        long smartMs = MainActivity.getTransportManager().getRecommendedHeartbeatMs();
+        return Math.max(25_000L, Math.min(120_000L, smartMs));
     }
 
     private void rescheduleHeartbeat() {
@@ -152,6 +156,15 @@ public final class KeepAliveService extends Service {
         if (title != null && !title.isEmpty()) pendingTitle = title;
         if (subtitle != null && !subtitle.isEmpty()) pendingSubtitle = subtitle;
         if (context == null || !running) return;
+        KeepAliveService inst = runningInstance;
+        if (inst != null && inst.handler != null) {
+            inst.handler.post(() -> {
+                if (title != null && !title.isEmpty()) inst.currentTitle = title;
+                if (subtitle != null && !subtitle.isEmpty()) inst.currentSubtitle = subtitle;
+                inst.refreshTruthfulNotification(MainActivity.getTransportManager().getStatusSnapshot());
+            });
+            return;
+        }
         Context app = context.getApplicationContext();
         Intent intent = new Intent(app, KeepAliveService.class);
         intent.setAction(ACTION_UPDATE);
@@ -172,6 +185,47 @@ public final class KeepAliveService extends Service {
         } catch (Exception ignored) {}
     }
 
+    /** WebView 冻结/重建期间原生层收到真实加密消息时，直接通过系统通知提醒用户点击查看。 */
+    public static void notifyEncryptedMessagePending(Context context, int bufferedCount) {
+        if (context == null || MainActivity.isCurrentlyInForeground()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastBgMsgNotifyAtMs < 3500L) return;
+        lastBgMsgNotifyAtMs = now;
+        try {
+            Context app = context.getApplicationContext();
+            NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            Intent launch = new Intent(app, MainActivity.class);
+            launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                    | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent pi = PendingIntent.getActivity(app, BG_PENDING_MSG_NOTIFY_ID, launch, piFlags);
+            String body = bufferedCount > 1
+                    ? ("收到 " + bufferedCount + " 条新加密消息 · 点击打开查看")
+                    : "收到新的端到端加密消息 · 点击打开查看";
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(app, "cfw_messages_v2")
+                    : new Notification.Builder(app);
+            b.setSmallIcon(R.drawable.ic_stat_cfw)
+                    .setColor(0xFF11A8E8)
+                    .setContentTitle("Chat for World")
+                    .setContentText(body)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setPriority(Notification.PRIORITY_HIGH)
+                    .setContentIntent(pi);
+            nm.notify(BG_PENDING_MSG_NOTIFY_ID, b.build());
+        } catch (Exception ignored) {}
+    }
+
+    public static void cancelPendingBgMessageNotification(Context context) {
+        if (context == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) context.getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(BG_PENDING_MSG_NOTIFY_ID);
+        } catch (Exception ignored) {}
+    }
+
     private static PendingIntent buildAlarmPendingIntent(Context context, boolean create) {
         Context app = context.getApplicationContext();
         Intent intent = new Intent(app, KeepAliveAlarmReceiver.class);
@@ -188,26 +242,19 @@ public final class KeepAliveService extends Service {
             if (am == null) return;
             PendingIntent pi = buildAlarmPendingIntent(context, true);
             boolean aggressive = MODE_AGGRESSIVE.equals(getKeepAliveMode(context));
-            long triggerAt = SystemClock.elapsedRealtime()
-                    + (aggressive ? BG_ALARM_INTERVAL_MS : BALANCED_BG_ALARM_INTERVAL_MS);
-            if (aggressive) {
-                // 高实时档：保留原有 30s 精确兜底（含 S+ 精确闹钟权限回退）
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    if (am.canScheduleExactAlarms()) {
-                        am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
-                    } else {
-                        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
-                    }
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            long smartMs = MainActivity.getTransportManager().getRecommendedHeartbeatMs();
+            long intervalMs = aggressive
+                    ? BG_ALARM_INTERVAL_MS
+                    : Math.max(BALANCED_ALARM_MIN_MS, Math.min(BALANCED_ALARM_MAX_MS, smartMs + 15_000L));
+            long triggerAt = SystemClock.elapsedRealtime() + intervalMs;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (am.canScheduleExactAlarms()) {
                     am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
                 } else {
-                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
                 }
-                return;
-            }
-            // 默认省电档：5 分钟非精确 setIdle 兜底，显著降低 Doze 唤醒与耗电焦虑
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
             } else {
                 am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
             }
@@ -228,12 +275,97 @@ public final class KeepAliveService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private String formatTruthfulSubtitle(NativeTransportManager.StatusSnapshot snap) {
+        if (snap == null || snap.managedCount == 0) {
+            return currentSubtitle != null && !currentSubtitle.isEmpty()
+                    ? currentSubtitle
+                    : "本地模式运行中 · 点击返回";
+        }
+        String extra = snap.bufferedCount > 0 ? (" · " + snap.bufferedCount + " 条待查看") : "";
+        if ("online".equals(snap.state)) {
+            long sec = Math.max(15L, snap.smartHeartbeatMs / 1000L);
+            return "后台加密通道在线（智慧心跳 " + sec + "s）" + extra;
+        }
+        if ("reconnecting".equals(snap.state)) {
+            return "后台正在自动重连加密通道…" + extra;
+        }
+        return "等待网络恢复后自动重连" + extra;
+    }
+
+    private void refreshTruthfulNotification(NativeTransportManager.StatusSnapshot snap) {
+        if (!running) return;
+        String text = formatTruthfulSubtitle(snap);
+        if (text.equals(lastPostedSubtitle)) return;
+        lastPostedSubtitle = text;
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            try {
+                nm.notify(FOREGROUND_NOTIFY_ID, buildNotification(currentTitle, text));
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void registerServiceNetworkCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        try {
+            serviceCm = (ConnectivityManager) getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (serviceCm == null || serviceNetCallback != null) return;
+            serviceNetCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    syncServiceNetworkState();
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    syncServiceNetworkState();
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    syncServiceNetworkState();
+                }
+            };
+            serviceCm.registerDefaultNetworkCallback(serviceNetCallback);
+            syncServiceNetworkState();
+        } catch (Exception error) {
+            Log.w("CfwKeepAlive", "registerServiceNetworkCallback failed: " + error.getMessage());
+        }
+    }
+
+    private void unregisterServiceNetworkCallback() {
+        if (serviceCm != null && serviceNetCallback != null) {
+            try { serviceCm.unregisterNetworkCallback(serviceNetCallback); } catch (Exception ignored) {}
+        }
+        serviceNetCallback = null;
+    }
+
+    private void syncServiceNetworkState() {
+        if (serviceCm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            Network active = serviceCm.getActiveNetwork();
+            NetworkCapabilities caps = active == null ? null : serviceCm.getNetworkCapabilities(active);
+            boolean online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            String transport = "unknown";
+            if (online) {
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) transport = "wifi";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) transport = "cellular";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) transport = "ethernet";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) transport = "vpn";
+            }
+            MainActivity.getTransportManager().onNetworkStateChanged(online, transport);
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         runningInstance = this;
         handler = new Handler(Looper.getMainLooper());
         ensureChannel();
+        MainActivity.getTransportManager().setAggressiveMode(MODE_AGGRESSIVE.equals(getKeepAliveMode(this)));
+        MainActivity.getTransportManager().setStatusListener(transportStatusListener);
+        registerServiceNetworkCallback();
     }
 
     @Override
@@ -253,7 +385,10 @@ public final class KeepAliveService extends Service {
             if (pendingTitle != null && !pendingTitle.isEmpty()) currentTitle = pendingTitle;
             if (pendingSubtitle != null && !pendingSubtitle.isEmpty()) currentSubtitle = pendingSubtitle;
         }
-        Notification notif = buildNotification(currentTitle, currentSubtitle);
+        MainActivity.getTransportManager().setAggressiveMode(MODE_AGGRESSIVE.equals(getKeepAliveMode(this)));
+        String truthfulSub = formatTruthfulSubtitle(MainActivity.getTransportManager().getStatusSnapshot());
+        lastPostedSubtitle = truthfulSub;
+        Notification notif = buildNotification(currentTitle, truthfulSub);
         if (!running) {
             running = true;
             startForegroundCompat(notif);
@@ -314,7 +449,7 @@ public final class KeepAliveService extends Service {
                         "后台连接保活",
                         NotificationManager.IMPORTANCE_LOW
                 );
-                ch.setDescription("保持端到端加密消息与通话实时在线");
+                ch.setDescription("真实显示端到端加密通道的后台在线与自动重连状态");
                 ch.setShowBadge(false);
                 ch.enableVibration(false);
                 ch.setSound(null, null);
@@ -376,6 +511,8 @@ public final class KeepAliveService extends Service {
         if (runningInstance == this) runningInstance = null;
         if (handler != null) handler.removeCallbacks(heartbeatTask);
         cancelBackgroundAlarm(this);
+        unregisterServiceNetworkCallback();
+        MainActivity.getTransportManager().setStatusListener(null);
         releaseWakeLock();
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -389,7 +526,8 @@ public final class KeepAliveService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // 用户在最近任务中主动划掉卡片时体面关闭保活服务
+        // 用户在最近任务中主动划掉卡片时体面关闭保活服务与连接
+        MainActivity.getTransportManager().closeAll();
         stopSelfClean();
         super.onTaskRemoved(rootIntent);
     }
@@ -399,6 +537,8 @@ public final class KeepAliveService extends Service {
         running = false;
         if (runningInstance == this) runningInstance = null;
         if (handler != null) handler.removeCallbacks(heartbeatTask);
+        unregisterServiceNetworkCallback();
+        MainActivity.getTransportManager().setStatusListener(null);
         releaseWakeLock();
         super.onDestroy();
     }

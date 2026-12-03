@@ -305,7 +305,10 @@ const netBanner = computed(() => {
   return { kind: 'disconnected', text: (ns.wsId === state.value.activeWsId && ns.message) || tr('云端连接已断开 · 点此一键重连', 'Cloud disconnected · Tap to reconnect') };
 });
 
-const bgHintDismissed = ref(false);
+const BG_HINT_DISMISSED_KEY = 'cfw-bg-opt-hint-dismissed-v1';
+const bgHintDismissed = ref((() => {
+  try { return localStorage.getItem(BG_HINT_DISMISSED_KEY) === '1'; } catch { return false; }
+})());
 const showBgKeepAliveStrip = computed(() => {
   void uiStore.tick;
   if (bgHintDismissed.value || !isAuth.value || !showGlobalNavbar.value || page.value !== 'chat') return false;
@@ -321,6 +324,7 @@ function openOemBgPower() {
 }
 function dismissBgHint() {
   bgHintDismissed.value = true;
+  try { localStorage.setItem(BG_HINT_DISMISSED_KEY, '1'); } catch {}
 }
 
 const compatWarning = computed(() => {

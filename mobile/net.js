@@ -848,9 +848,21 @@
     if (!sock) return;
     const text = decodeBase64Utf8(payloadB64);
     if (eventType === 'open') {
-      if (sock.readyState !== 0) return;
+      const wasOpen = sock.readyState === 1;
       sock.readyState = 1;
-      try { sock.onopen && sock.onopen({}); } catch (e) {}
+      sock._nativeReconnecting = false;
+      if (!wasOpen) {
+        try { sock.onopen && sock.onopen({}); } catch (e) {}
+      }
+      return;
+    }
+    if (eventType === 'reconnecting') {
+      // 原生类 :MSF 层正在自主退避重连，保留 sock 句柄避免 JS 侧并发重复建连
+      if (sock.readyState === 3) return;
+      sock.readyState = 0;
+      sock._nativeReconnecting = true;
+      _hasDisconnectedSinceOpen = true;
+      notifyServerState();
       return;
     }
     if (eventType === 'message') {
@@ -1602,6 +1614,8 @@
         return;
       }
       if (cur && cur.readyState === 0) {
+        // 原生类 :MSF 层已在后台自主重连的句柄交由 Java 侧全权托管，禁止 JS 侧拆毁抢连
+        if (cur._isNative && cur._nativeReconnecting) return;
         if (now - (cur._cfwOpenedAt || 0) < 12000) return;
         detachSocket(cur, 'bg-connecting-timeout');
         clearSlotSocket(kind, cur);

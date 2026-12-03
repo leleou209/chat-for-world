@@ -677,9 +677,14 @@ await gate('K-05 Android KeepAliveService / NativeWsClient / MainActivity 后台
     || wsSrc.includes('sendPing();\r\n                sendText("{\\"t\\":\\"ping\\"}");'),
     'NativeWsClient readLoop 超时必须同时发送 RFC 6455 Ping 与 JSON ping');
 
+  const tmSrc = fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/com/chatforworld/mobile/NativeTransportManager.java'), 'utf8');
   assert.match(maSrc, /"close"\.equals\(eventType\)/, 'MainActivity 后台收到原生 WS close 事件时必须唤醒 WebView 定时器以触发自动重连');
-  assert.match(maSrc, /onResume[\s\S]{0,400}TRANSPORT_MANAGER\.heartbeatAll\(\)/, 'MainActivity.onResume 必须立即触发原生 WS 心跳探活');
+  assert.match(maSrc, /onResume[\s\S]{0,650}TRANSPORT_MANAGER\.(?:heartbeatAll|ensureConnectedOrHeartbeat)\(/, 'MainActivity.onResume 必须立即触发原生 WS 心跳探活/重连');
   assert.match(maSrc, /onPause[\s\S]{0,400}TRANSPORT_MANAGER\.heartbeatAll\(\)/, 'MainActivity.onPause 切后台瞬间必须刷新一次原生心跳');
+  assert.match(maSrc, /onRenderProcessGone\(/, 'MainActivity 必须实现 onRenderProcessGone 以在 WebView 渲染进程被杀后自动重建自愈');
+  assert.match(maSrc, /onDestroy[\s\S]{0,400}!KeepAliveService\.isRunning\(\)/, 'MainActivity.onDestroy 在保活服务运行时不得误杀原生保活服务与连接');
+  assert.match(tmSrc, /ensureConnectedOrHeartbeat\(/, 'NativeTransportManager 必须提供原生自主重连与智慧心跳驱动入口');
+  assert.match(tmSrc, /bufferFrame\(/, 'NativeTransportManager 必须在 WebView 不可达时缓冲业务消息帧');
 });
 
 const failed = gates.filter(g => !g.ok);

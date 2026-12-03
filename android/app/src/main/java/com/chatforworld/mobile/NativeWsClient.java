@@ -140,6 +140,7 @@ public final class NativeWsClient {
     private volatile Socket socket;
     private volatile OutputStream outputStream;
     private volatile boolean open = false;
+    private volatile long heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS;
     private volatile long lastActivityAt = 0L;
     private volatile long lastHeartbeatAt = 0L;
     private volatile long probeDeadlineMs = 0L;
@@ -251,6 +252,19 @@ public final class NativeWsClient {
         return open && !closed.get();
     }
 
+    public void setHeartbeatIntervalMs(long intervalMs) {
+        long clamped = Math.max(15_000L, Math.min(120_000L, intervalMs));
+        this.heartbeatIntervalMs = clamped;
+    }
+
+    public long getHeartbeatIntervalMs() {
+        return this.heartbeatIntervalMs;
+    }
+
+    private long effectiveStaleTimeoutMs() {
+        return Math.max(STALE_TIMEOUT_MS, this.heartbeatIntervalMs * 2L + 25_000L);
+    }
+
     public void connect() {
         Thread readerThread = new Thread(this::runConnection, "cfw-ws-read-" + connId + "-" + THREAD_SEQ.getAndIncrement());
         readerThread.setDaemon(true);
@@ -339,7 +353,7 @@ public final class NativeWsClient {
             }
             return;
         }
-        if (idleMs > STALE_TIMEOUT_MS) {
+        if (idleMs > effectiveStaleTimeoutMs()) {
             // Do not kill immediately after CPU suspend (PowerGenie / PEM): send probe and allow 9s window.
             probeDeadlineMs = now + PROBE_TIMEOUT_MS;
             lastHeartbeatAt = now;
@@ -697,7 +711,7 @@ public final class NativeWsClient {
                     }
                     continue;
                 }
-                if (idleMs > STALE_TIMEOUT_MS) {
+                if (idleMs > effectiveStaleTimeoutMs()) {
                     probeDeadlineMs = now + PROBE_TIMEOUT_MS;
                     lastHeartbeatAt = now;
                     Log.i(TAG, "ws read wakeup probe id=" + connId + " idleMs=" + idleMs);
@@ -975,7 +989,7 @@ public final class NativeWsClient {
         cancelHeartbeat();
         heartbeatFuture = HEARTBEAT_SCHEDULER.scheduleAtFixedRate(() -> {
             try {
-                checkHeartbeat(HEARTBEAT_INTERVAL_MS);
+                checkHeartbeat(this.heartbeatIntervalMs);
             } catch (Exception ignored) {
             }
         }, WATCHDOG_TICK_MS, WATCHDOG_TICK_MS, TimeUnit.MILLISECONDS);

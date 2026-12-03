@@ -50,6 +50,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.widget.EditText;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -117,6 +118,7 @@ public final class MainActivity extends Activity {
     private static volatile boolean currentlyInForeground = false;
 
     private WebView webView;
+    private volatile boolean webViewRenderDead = false;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
     private ConnectivityManager connectivityManager;
@@ -134,15 +136,20 @@ public final class MainActivity extends Activity {
         return currentlyInForeground;
     }
 
+    public static NativeTransportManager getTransportManager() {
+        return TRANSPORT_MANAGER;
+    }
+
     public static void onKeepAliveTick() {
-        // Drive native TLS+WebSocket heartbeats directly on background executor before waking WebView
-        TRANSPORT_MANAGER.heartbeatAll();
+        // 类 :MSF 原生直驱：先推进原生智慧心跳或直接拉起已断通道重连（不依赖 WebView 存活）
+        TRANSPORT_MANAGER.ensureConnectedOrHeartbeat(false);
         MainActivity inst = activeInstance.get();
-        if (inst == null || inst.isFinishing() || inst.isDestroyed()) return;
+        if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) return;
         WebView wv = inst.webView;
         if (wv == null) return;
         wv.post(() -> {
             try {
+                if (inst.webViewRenderDead || inst.webView == null) return;
                 wv.resumeTimers();
                 wv.evaluateJavascript(
                         "window.MobileNet && window.MobileNet.backgroundTick && window.MobileNet.backgroundTick()",
@@ -161,6 +168,20 @@ public final class MainActivity extends Activity {
         applyPrivacyScreenFlag(getSharedPreferences(APP_PREFS, MODE_PRIVATE)
                 .getBoolean(PREF_PRIVACY_SCREEN, false));
 
+        ensureNotificationChannels();
+        activeInstance = new WeakReference<>(this);
+        handleLaunchIntent(getIntent(), false);
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        registerNetworkCallback();
+        initWebView(true);
+    }
+
+    private void initWebView(boolean clearHttpCache) {
+        if (webView != null) {
+            try { webView.destroy(); } catch (Exception ignored) {}
+            webView = null;
+        }
+        webViewRenderDead = false;
         webView = new WebView(this);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         final boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
@@ -186,12 +207,7 @@ public final class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setTextZoom(100);
         CookieManager.getInstance().setAcceptCookie(true);
-        ensureNotificationChannels();
-        activeInstance = new WeakReference<>(this);
-        handleLaunchIntent(getIntent(), false);
         webView.addJavascriptInterface(new NativeSecretBridge(this), "CfwNative");
-        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        registerNetworkCallback();
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -217,6 +233,28 @@ public final class MainActivity extends Activity {
                 WebResourceResponse asset = loadBundledAsset(uri);
                 if (asset != null) return asset;
                 return null;
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                boolean didCrash = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail != null && detail.didCrash();
+                Log.w("CfwNative", "WebView render process gone (didCrash=" + didCrash
+                        + ", fg=" + currentlyInForeground + ") — keeping native transport alive & scheduling recovery");
+                webViewRenderDead = true;
+                if (view == webView) {
+                    webView = null;
+                }
+                try { view.destroy(); } catch (Exception ignored) {}
+                // 前台立即重建避免白屏卡死；后台暂不抢占内存，由 KeepAliveService + NativeTransportManager 缓冲消息，
+                // 用户点回 App 时在 onResume() 瞬间重建并无缝接管已存活的原生 WebSocket！
+                if (currentlyInForeground && !isFinishing() && !isDestroyed()) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed() && webView == null) {
+                            initWebView(false);
+                        }
+                    });
+                }
+                return true;
             }
         });
         webView.setWebChromeClient(new WebChromeClient() {
@@ -387,7 +425,9 @@ public final class MainActivity extends Activity {
         });
         // Use a secure virtual origin so the page can call the HTTPS Worker normally.
         // 清理 WebView HTTP 缓存（不影响 localStorage/IndexedDB/Keystore 保险库），确保每次覆盖安装后立刻加载最新 APK 资产
-        try { webView.clearCache(true); } catch (Exception ignored) {}
+        if (clearHttpCache) {
+            try { webView.clearCache(true); } catch (Exception ignored) {}
+        }
         webView.loadUrl("https://" + APP_ASSET_HOST + "/assets/index.html");
         setContentView(webView);
     }
@@ -1108,7 +1148,21 @@ public final class MainActivity extends Activity {
                     Log.i("CfwNative", "ws error id=" + id + " err=" + NativeWsClient.redactUrl(safeErr));
                     activity.dispatchNativeWsEvent(id, "error", safeErr);
                 }
+
+                @Override
+                public void onReconnecting(String id, int attempt, long delayMs, String reason) {
+                    String safeReason = reason == null ? "" : reason;
+                    String rcJson = "{\"attempt\":" + attempt
+                            + ",\"delayMs\":" + delayMs
+                            + ",\"reason\":" + JSONObject.quote(safeReason) + "}";
+                    activity.dispatchNativeWsEvent(id, "reconnecting", rcJson);
+                }
             });
+        }
+
+        @JavascriptInterface
+        public String wsGetStatus() {
+            return TRANSPORT_MANAGER.getStatusSnapshot().toJson();
         }
 
         @JavascriptInterface
@@ -1508,15 +1562,22 @@ public final class MainActivity extends Activity {
     }
 
     private void dispatchNativeWsEvent(String connId, String eventType, String payloadUtf8) {
-        if (isFinishing() || isDestroyed()) return;
-        WebView wv = this.webView;
-        if (wv == null) return;
         if (!NativeTransportManager.isValidConnId(connId)) return;
         final boolean isBgDataMessage = !currentlyInForeground
                 && "message".equals(eventType)
-                && payloadUtf8 != null
-                && !payloadUtf8.isEmpty()
-                && !payloadUtf8.contains("\"t\":\"pong\"");
+                && NativeTransportManager.isUserPayloadFrame(payloadUtf8);
+        WebView wv = this.webView;
+        if (isFinishing() || isDestroyed() || webViewRenderDead || wv == null) {
+            // Activity 已被内存回收或 WebView 渲染进程已死：仅对真实业务消息帧缓冲并由原生层直接发系统通知提醒！
+            if ("message".equals(eventType) && NativeTransportManager.isUserPayloadFrame(payloadUtf8)) {
+                TRANSPORT_MANAGER.bufferFrame(connId, payloadUtf8);
+                KeepAliveService.notifyEncryptedMessagePending(
+                        getApplicationContext(),
+                        TRANSPORT_MANAGER.getStatusSnapshot().bufferedCount
+                );
+            }
+            return;
+        }
         final boolean isBgDisconnect = !currentlyInForeground
                 && ("close".equals(eventType) || "error".equals(eventType));
         final boolean isBgWakeEvent = isBgDataMessage || isBgDisconnect;
@@ -1531,13 +1592,19 @@ public final class MainActivity extends Activity {
                 + connId + "', '" + eventType + "', '" + payloadB64 + "')";
         wv.post(() -> {
             WebView activeWv = this.webView;
-            if (activeWv != null && !isFinishing() && !isDestroyed()) {
+            if (activeWv != null && !webViewRenderDead && !isFinishing() && !isDestroyed()) {
                 try {
                     if (isBgWakeEvent) {
                         activeWv.resumeTimers();
                     }
                     activeWv.evaluateJavascript(script, null);
                 } catch (Exception ignored) {}
+            } else if ("message".equals(eventType) && NativeTransportManager.isUserPayloadFrame(payloadUtf8)) {
+                TRANSPORT_MANAGER.bufferFrame(connId, payloadUtf8);
+                KeepAliveService.notifyEncryptedMessagePending(
+                        getApplicationContext(),
+                        TRANSPORT_MANAGER.getStatusSnapshot().bufferedCount
+                );
             }
         });
     }
@@ -1774,13 +1841,19 @@ public final class MainActivity extends Activity {
         super.onResume();
         currentlyInForeground = true;
         KeepAliveService.cancelBackgroundAlarm(this);
+        KeepAliveService.cancelPendingBgMessageNotification(this);
         activeInstance = new WeakReference<>(this);
-        // 立刻驱动原生 Java WebSocket 探活/刷新服务端 lastSeen，无需等待 WebView 180ms 延迟
-        TRANSPORT_MANAGER.heartbeatAll();
+        // 若后台期间 WebView 渲染进程曾被厂商墓碑杀掉，回到前台瞬间自动重建 WebView 并无缝接管原生存活通道！
+        if (webViewRenderDead || webView == null) {
+            Log.i("CfwNative", "onResume rebuilding dead WebView cleanly");
+            initWebView(false);
+        }
+        // 立刻驱动原生 Java WebSocket 探活/重连，无需等待 WebView 180ms 延迟
+        TRANSPORT_MANAGER.ensureConnectedOrHeartbeat(false);
         if (webView != null) {
             webView.resumeTimers();
             webView.postDelayed(() -> {
-                if (webView == null) return;
+                if (webView == null || webViewRenderDead) return;
                 webView.evaluateJavascript(
                         "window.__cfwNativeLifecycle && window.__cfwNativeLifecycle('foreground');"
                                 + "window.MobileNet && window.MobileNet.resume && window.MobileNet.resume('android-resume');"
@@ -1917,6 +1990,7 @@ public final class MainActivity extends Activity {
         lastReportedOnline = online;
         lastReportedTransport = transport;
         Log.i("CfwNative", "netChanged online=" + online + " transport=" + transport + " force=" + force);
+        TRANSPORT_MANAGER.onNetworkStateChanged(online, transport);
         final String script = "window.MobileNet && window.MobileNet.onNativeNetworkChanged && window.MobileNet.onNativeNetworkChanged({online:"
                 + online + ",transport:'" + transport + "'})";
         WebView wv = webView;
@@ -2040,9 +2114,18 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         currentlyInForeground = false;
-        KeepAliveService.stop(this);
+        // 关键修复（类 QQ :MSF 隔离）：后台保活服务运行时，绝不在 Activity 被系统内存回收或返回键销毁时
+        // 误杀 KeepAliveService 与原生 WebSocket！只有用户主动在最近任务划掉（onTaskRemoved）或关闭保活开关才停服。
+        if (!KeepAliveService.isRunning()) {
+            KeepAliveService.stop(this);
+            if (activeInstance.get() == this) {
+                TRANSPORT_MANAGER.closeAll();
+            }
+        } else {
+            Log.i("CfwNative", "MainActivity.onDestroy preserving KeepAliveService & native transport");
+        }
         if (activeInstance.get() == this) {
-            TRANSPORT_MANAGER.closeAll();
+            activeInstance = new WeakReference<>(null);
         }
         unregisterNetworkCallback();
         try {
