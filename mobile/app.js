@@ -922,7 +922,7 @@ function formatNetworkError(err,targetUrl){
   const isTimeout=isTimeoutError(err);
   const isWorkers=String(targetUrl||API).includes('workers.dev');
   if(isTimeout||/Failed to fetch|NetworkError|Load failed/i.test(msg)){
-    if(isWorkers)return '连接超时：国内直连 *.workers.dev 常被阻断，请改选「新加坡 3核（国内直连）」或自建 HTTPS 节点';
+    if(isWorkers)return '连接超时：*.workers.dev 默认域名在部分网络下可能无法直连，请切换网络、为节点绑定自定义域名，或改用自建 HTTPS 服务器';
     return isTimeout?'服务器加载超时，请检查网络或点击重试':'暂时无法连接到该服务器，请检查网络或服务器地址';
   }
   return msg;
