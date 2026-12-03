@@ -46,8 +46,24 @@ function setActiveServer(s){
   API=normalizeApi(s&&s.url);
   if(window.NET&&NET.setApi)NET.setApi(API);
 }
+const DESK_GATE_ERROR_TEXT={
+  encrypted_access_required:'该服务器为加密核，请输入服主发放的入服密钥或签名票据',
+  invalid_access_proof:'入服密钥错误，请核对后重试',
+  access_challenge_expired:'入服挑战已过期，请直接再试一次',
+  access_ticket_exhausted:'该签名票据已用尽，请联系服主重新签发',
+  access_ticket_revoked:'该签名票据已吊销，请联系服主重新签发',
+  invalid_access_ticket:'签名入服票据无效，请检查链接或联系服主',
+  shell_core_no_im:'该节点为空核挂件，不提供聊天注册，请从评分板选择聊天服务器',
+  rate_limited:'操作过于频繁，请稍后再试'
+};
+function friendlyDesktopGateError(msg){
+  const m=String(msg||'').match(/encrypted_access_required|invalid_access_proof|access_challenge_expired|access_ticket_exhausted|access_ticket_revoked|invalid_access_ticket|shell_core_no_im|rate_limited/);
+  return m?(DESK_GATE_ERROR_TEXT[m[0]]||''):'';
+}
 function formatDesktopNetError(err,targetUrl){
   const msg=String(err&&err.message||err||'网络异常');
+  const mapped=friendlyDesktopGateError(msg);
+  if(mapped)return mapped;
   const isTimeout=err&&err.name==='AbortError';
   const isWorkers=String(targetUrl||API).includes('workers.dev');
   if(isTimeout||/Failed to fetch|NetworkError|Load failed/i.test(msg)){
@@ -118,7 +134,7 @@ function formatDesktopBlacklistMsg(bl){
 }
 async function fetchDesktopTrustWall(explicitSource=''){
   const map=new Map();
-  DESK_OFFICIAL_SEED_SERVERS.forEach(s=>map.set(normalizeApi(s.endpoint),{...s}));
+  DESK_OFFICIAL_SEED_SERVERS.forEach(s=>map.set(normalizeApi(s.endpoint),{...s,fromOfficialScoreboard:true}));
   let authority=desktopTrustWall.authority;
   let blacklist=Array.isArray(desktopTrustWall.blacklist)?desktopTrustWall.blacklist:[];
   let fetchedAny=false;
@@ -149,6 +165,7 @@ async function fetchDesktopTrustWall(explicitSource=''){
             safetyGrade:sc>=90?'A+':(sc>=80?'A':'B'),
             status:s.status||'verified',
             verifiedStructure:(s.status||'verified')==='verified',
+            fromOfficialScoreboard:true,
             modules:Array.isArray(s.plugins)?s.plugins:[]
           });
         });
@@ -168,7 +185,17 @@ async function fetchDesktopTrustWall(explicitSource=''){
         if(Array.isArray(data.blacklist))blacklist=data.blacklist;
         data.servers.forEach(s=>{
           const k=s.endpoint?normalizeApi(s.endpoint):('id:'+s.nodeId);
-          map.set(k,{...(map.get(k)||{}),...s});
+          const prev=map.get(k)||{};
+          const merged={...prev,...s};
+          // 官方评分板条目受保护：除非明确 high-risk，否则不得降级为 unverified。
+          if(prev.fromOfficialScoreboard&&s.status!=='high-risk'){
+            merged.status='verified';
+            merged.verifiedStructure=true;
+            if(prev.accessMode)merged.accessMode=prev.accessMode;
+            if(prev.encryptedGate)merged.encryptedGate=prev.encryptedGate;
+            merged.fromOfficialScoreboard=true;
+          }
+          map.set(k,merged);
         });
         break;
       }

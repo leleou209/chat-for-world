@@ -237,13 +237,24 @@ function setMobilePrivacyScreen(enabled){
   if(bridge&&typeof bridge.setPrivacyScreen==='function'){try{return !!bridge.setPrivacyScreen(!!enabled);}catch(e){return false;}}
   return false;
 }
-function getMobileKeepAliveMode(){try{const v=localStorage.getItem(KEEPALIVE_MODE_KEY);return v==='high'?'high':'balanced';}catch(e){return 'balanced';}}
+// 高实时档在历史配置里存在 high / aggressive 两种写法，统一识别为 'high'（UI 口径）。
+function getMobileKeepAliveMode(){try{const v=String(localStorage.getItem(KEEPALIVE_MODE_KEY)||'').trim().toLowerCase();return (v==='high'||v==='aggressive')?'high':'balanced';}catch(e){return 'balanced';}}
 function setMobileKeepAliveMode(mode){
   const next=mode==='high'?'high':'balanced';
-  try{localStorage.setItem(KEEPALIVE_MODE_KEY,next);}catch(e){}
   const bridge=window.CfwNative||window.CFWNative;
-  if(bridge&&typeof bridge.setKeepAliveMode==='function'){try{return !!bridge.setKeepAliveMode(next);}catch(e){return false;}}
-  return false;
+  // 先尝试原生落盘；失败时以原生实际档位回滚本地缓存，避免 UI 与原生长期不一致。
+  if(bridge&&typeof bridge.setKeepAliveMode==='function'){
+    let ok=false;
+    try{ok=!!bridge.setKeepAliveMode(next);}catch(e){ok=false;}
+    if(!ok){
+      let actual='balanced';
+      try{const raw=String((typeof bridge.getKeepAliveMode==='function'?bridge.getKeepAliveMode():'')||'').trim().toLowerCase();actual=(raw==='aggressive'||raw==='high')?'high':'balanced';}catch(e){}
+      try{localStorage.setItem(KEEPALIVE_MODE_KEY,actual);}catch(e){}
+      return false;
+    }
+  }
+  try{localStorage.setItem(KEEPALIVE_MODE_KEY,next);}catch(e){}
+  return true;
 }
 function nativeMobileBridge(){return window.CfwNative||window.CFWNative||null;}
 let _lastMsgChimeAt=0;
@@ -454,7 +465,15 @@ function localFingerprint(){
 function readAccountRegistry(){
   try{
     const raw=JSON.parse(mobileVaultRead(ACCOUNTS_KEY)||'null');
-    if(raw&&Array.isArray(raw.accounts)&&raw.accounts.length)return raw;
+    if(raw&&Array.isArray(raw.accounts)){
+      const accounts=raw.accounts.filter(a=>a&&a.id);
+      if(accounts.length){
+        raw.accounts=accounts;
+        // activeId 必须真实存在，否则安全回退到首个账号（防 registry 损坏进入空槽位）。
+        if(!accounts.some(a=>a.id===String(raw.activeId||'default')))raw.activeId=accounts[0].id||'default';
+        return raw;
+      }
+    }
   }catch(e){}
   return {activeId:'default',accounts:[{id:'default',label:'默认账户',nick:'',fp:''}]};
 }
@@ -728,7 +747,7 @@ function formatBlacklistBlockMsg(bl){
 function getMobileTrustWall(){return mobileTrustWallState;}
 async function fetchMobileTrustWall(explicitSource=''){
   const mergedMap=new Map();
-  OFFICIAL_SEED_SERVERS.forEach(s=>mergedMap.set(normServerKey(s.endpoint),{...s}));
+  OFFICIAL_SEED_SERVERS.forEach(s=>mergedMap.set(normServerKey(s.endpoint),{...s,fromOfficialScoreboard:true}));
   let authority=mobileTrustWallState.authority;
   let blacklist=Array.isArray(mobileTrustWallState.blacklist)?mobileTrustWallState.blacklist:[];
   let fetchedAny=false;
@@ -759,6 +778,7 @@ async function fetchMobileTrustWall(explicitSource=''){
             safetyGrade:sc>=90?'A+':(sc>=80?'A':'B'),
             status:s.status||'verified',
             verifiedStructure:(s.status||'verified')==='verified',
+            fromOfficialScoreboard:true,
             modules:Array.isArray(s.plugins)?s.plugins:[]
           });
         });
@@ -778,7 +798,18 @@ async function fetchMobileTrustWall(explicitSource=''){
         if(Array.isArray(data.blacklist))blacklist=data.blacklist;
         data.servers.forEach(s=>{
           const k=s.endpoint?normServerKey(s.endpoint):('id:'+s.nodeId);
-          mergedMap.set(k,{...(mergedMap.get(k)||{}),...s});
+          const prev=mergedMap.get(k)||{};
+          const merged={...prev,...s};
+          // 官方评分板条目默认受保护：除非 /trust/wall 明确标为 high-risk，否则不得把
+          // 已核验状态/准入形态降级覆盖为 unverified，避免「选用此服」误弹陌生服务器提醒。
+          if(prev.fromOfficialScoreboard&&s.status!=='high-risk'){
+            merged.status='verified';
+            merged.verifiedStructure=true;
+            if(prev.accessMode)merged.accessMode=prev.accessMode;
+            if(prev.encryptedGate)merged.encryptedGate=prev.encryptedGate;
+            merged.fromOfficialScoreboard=true;
+          }
+          mergedMap.set(k,merged);
         });
         break;
       }
@@ -869,9 +900,25 @@ function abortWorkspaceInFlight(){
   }
   if(typeof AbortController==='function')mobileWsAbortCtrl=new AbortController();
 }
+const CFW_GATE_ERROR_TEXT={
+  encrypted_access_required:'该服务器为加密核，请输入服主发放的入服密钥或签名票据',
+  invalid_access_proof:'入服密钥错误，请核对后重试',
+  access_challenge_expired:'入服挑战已过期，请直接再试一次',
+  access_ticket_exhausted:'该签名票据已用尽，请联系服主重新签发',
+  access_ticket_revoked:'该签名票据已吊销，请联系服主重新签发',
+  invalid_access_ticket:'签名入服票据无效，请检查链接或联系服主',
+  shell_core_no_im:'该节点为空核挂件，不提供聊天注册，请从评分板选择聊天服务器',
+  rate_limited:'操作过于频繁，请稍后再试'
+};
+function friendlyCfwGateError(msg){
+  const m=String(msg||'').match(/encrypted_access_required|invalid_access_proof|access_challenge_expired|access_ticket_exhausted|access_ticket_revoked|invalid_access_ticket|shell_core_no_im|rate_limited/);
+  return m?(CFW_GATE_ERROR_TEXT[m[0]]||''):'';
+}
 function formatNetworkError(err,targetUrl){
   if(isSupersededError(err))return '';
   const msg=String(err&&err.message||err||'网络异常');
+  const mapped=friendlyCfwGateError(msg);
+  if(mapped)return mapped;
   const isTimeout=isTimeoutError(err);
   const isWorkers=String(targetUrl||API).includes('workers.dev');
   if(isTimeout||/Failed to fetch|NetworkError|Load failed/i.test(msg)){
@@ -7529,7 +7576,10 @@ async function startMobileUpdateInstall(){
     return {ok:false,reason:'unverified_advisory_only'};
   }
   if(window.CFWUpdater&&typeof window.CFWUpdater.verifyManifestSignature==='function'){
-    const recheck=await window.CFWUpdater.verifyManifestSignature(res.manifest);
+    const recheck=await window.CFWUpdater.verifyManifestSignature(res.manifest,{
+      publicKeyX:window.CFWVersion&&window.CFWVersion.releasePublicKeyX,
+      publicKeySpkiB64:window.CFWVersion&&window.CFWVersion.releasePublicKeySpkiB64
+    });
     if(!recheck||!recheck.verified){
       showToast(mobT('update.unverifiedWarn'),true);
       return {ok:false,reason:'signature_recheck_failed'};

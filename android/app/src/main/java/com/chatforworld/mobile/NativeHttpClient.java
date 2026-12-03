@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class NativeHttpClient {
     private static final String TAG = "CfwNative";
-    private static final String USER_AGENT = "ChatForWorld-Android-Native/0.30";
+    private static final String USER_AGENT = "ChatForWorld-Android-Native/0.35";
 
     private static final int POOL_THREADS = 6;
     private static final int MAX_QUEUE_SIZE = 256;
@@ -166,6 +166,58 @@ public final class NativeHttpClient {
         }
     }
 
+    private static boolean isRedirectStatus(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    private static HttpURLConnection openConfiguredConnection(
+            String method,
+            URL url,
+            Map<String, String> headers,
+            boolean forceFreshConnection,
+            int connectTimeout,
+            int readTimeout) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(connectTimeout);
+        conn.setReadTimeout(readTimeout);
+        conn.setUseCaches(false);
+        conn.setInstanceFollowRedirects(false);
+
+        boolean hasUserAgent = false;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            String key = entry.getKey();
+            if ("user-agent".equalsIgnoreCase(key)) {
+                hasUserAgent = true;
+            }
+            conn.setRequestProperty(key, entry.getValue());
+        }
+        if (!hasUserAgent) {
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+        }
+        if (forceFreshConnection) {
+            conn.setRequestProperty("Connection", "close");
+        }
+        return conn;
+    }
+
+    private static void writeRequestBody(HttpURLConnection conn, String method, byte[] bodyBytes) throws IOException {
+        boolean shouldSendBody = bodyBytes != null
+                || "POST".equals(method)
+                || "PUT".equals(method)
+                || "PATCH".equals(method);
+        if (!shouldSendBody || "GET".equals(method) || "HEAD".equals(method)) return;
+        byte[] outBytes = bodyBytes != null ? bodyBytes : new byte[0];
+        conn.setDoOutput(true);
+        conn.setFixedLengthStreamingMode(outBytes.length);
+        try (OutputStream os = conn.getOutputStream()) {
+            if (outBytes.length > 0) {
+                os.write(outBytes);
+            }
+            os.flush();
+        }
+    }
+
     private static String executeOnce(
             String method,
             URL url,
@@ -177,100 +229,96 @@ public final class NativeHttpClient {
         HttpURLConnection conn = null;
         boolean errored = true;
         try {
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod(method);
-            conn.setConnectTimeout(connectTimeout);
-            conn.setReadTimeout(readTimeout);
-            conn.setUseCaches(false);
-            conn.setInstanceFollowRedirects(false);
+            String currentMethod = method;
+            byte[] currentBody = bodyBytes;
+            URL currentUrl = url;
 
-            boolean hasUserAgent = false;
-            for (Map.Entry<String, String> entry : headers.entrySet()) {
-                String key = entry.getKey();
-                if ("user-agent".equalsIgnoreCase(key)) {
-                    hasUserAgent = true;
-                }
-                conn.setRequestProperty(key, entry.getValue());
-            }
-            if (!hasUserAgent) {
-                conn.setRequestProperty("User-Agent", USER_AGENT);
-            }
-            if (forceFreshConnection) {
-                conn.setRequestProperty("Connection", "close");
-            }
+            // 安全跟随最多 5 跳重定向：每跳重新做 URL 合法性与协议校验，防止内网 SSRF/不安全协议。
+            for (int hop = 0; hop <= 5; hop++) {
+                conn = openConfiguredConnection(currentMethod, currentUrl, headers, forceFreshConnection, connectTimeout, readTimeout);
+                writeRequestBody(conn, currentMethod, currentBody);
 
-            boolean shouldSendBody = bodyBytes != null
-                    || "POST".equals(method)
-                    || "PUT".equals(method)
-                    || "PATCH".equals(method);
-            if (shouldSendBody && !"GET".equals(method) && !"HEAD".equals(method)) {
-                byte[] outBytes = bodyBytes != null ? bodyBytes : new byte[0];
-                conn.setDoOutput(true);
-                conn.setFixedLengthStreamingMode(outBytes.length);
-                try (OutputStream os = conn.getOutputStream()) {
-                    if (outBytes.length > 0) {
-                        os.write(outBytes);
+                int status = conn.getResponseCode();
+                if (isRedirectStatus(status) && hop < 5) {
+                    String location = conn.getHeaderField("Location");
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) {
+                        throw new IOException("empty_redirect");
                     }
-                    os.flush();
+                    URL next;
+                    try {
+                        next = validateAndParseUrl(new URL(currentUrl, location.trim()).toString());
+                    } catch (Exception ignored) {
+                        next = null;
+                    }
+                    if (next == null) throw new IOException("redirect_blocked");
+                    // 303 一律切 GET；301/302 的 POST 按浏览器惯例切 GET 并丢弃请求体。
+                    if (status == 303 || ((status == 301 || status == 302) && "POST".equals(currentMethod))) {
+                        currentMethod = "GET";
+                        currentBody = null;
+                    }
+                    currentUrl = next;
+                    continue;
                 }
-            }
 
-            int status = conn.getResponseCode();
-            String statusText = conn.getResponseMessage();
-            if (statusText == null) statusText = "";
+                String statusText = conn.getResponseMessage();
+                if (statusText == null) statusText = "";
 
-            JSONObject respHeaders = new JSONObject();
-            Map<String, List<String>> rawHeaders = conn.getHeaderFields();
-            if (rawHeaders != null) {
-                for (Map.Entry<String, List<String>> entry : rawHeaders.entrySet()) {
-                    String key = entry.getKey();
-                    if (key == null || key.isEmpty()) continue;
-                    List<String> values = entry.getValue();
-                    if (values == null || values.isEmpty()) continue;
-                    String joined;
-                    if (values.size() == 1) {
-                        joined = values.get(0) == null ? "" : values.get(0);
-                    } else {
-                        StringBuilder sb = new StringBuilder();
-                        for (int i = 0; i < values.size(); i++) {
-                            if (i > 0) sb.append(", ");
-                            String v = values.get(i);
-                            if (v != null) sb.append(v);
+                JSONObject respHeaders = new JSONObject();
+                Map<String, List<String>> rawHeaders = conn.getHeaderFields();
+                if (rawHeaders != null) {
+                    for (Map.Entry<String, List<String>> entry : rawHeaders.entrySet()) {
+                        String key = entry.getKey();
+                        if (key == null || key.isEmpty()) continue;
+                        List<String> values = entry.getValue();
+                        if (values == null || values.isEmpty()) continue;
+                        String joined;
+                        if (values.size() == 1) {
+                            joined = values.get(0) == null ? "" : values.get(0);
+                        } else {
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < values.size(); i++) {
+                                if (i > 0) sb.append(", ");
+                                String v = values.get(i);
+                                if (v != null) sb.append(v);
+                            }
+                            joined = sb.toString();
                         }
-                        joined = sb.toString();
+                        try {
+                            respHeaders.put(key.toLowerCase(Locale.US), joined);
+                        } catch (Exception ignored) {}
                     }
-                    try {
-                        respHeaders.put(key.toLowerCase(Locale.US), joined);
-                    } catch (Exception ignored) {}
                 }
-            }
 
-            String respBody = "";
-            if (!"HEAD".equals(method) && status != HttpURLConnection.HTTP_NO_CONTENT
-                    && status != HttpURLConnection.HTTP_NOT_MODIFIED) {
-                InputStream in = null;
-                if (status >= 400) {
-                    in = conn.getErrorStream();
-                } else {
-                    try {
-                        in = conn.getInputStream();
-                    } catch (IOException streamErr) {
+                String respBody = "";
+                if (!"HEAD".equals(currentMethod) && status != HttpURLConnection.HTTP_NO_CONTENT
+                        && status != HttpURLConnection.HTTP_NOT_MODIFIED) {
+                    InputStream in = null;
+                    if (status >= 400) {
                         in = conn.getErrorStream();
-                        if (in == null) {
-                            throw streamErr;
+                    } else {
+                        try {
+                            in = conn.getInputStream();
+                        } catch (IOException streamErr) {
+                            in = conn.getErrorStream();
+                            if (in == null) {
+                                throw streamErr;
+                            }
+                        }
+                    }
+                    if (in != null) {
+                        try (InputStream stream = in) {
+                            respBody = readUtf8Bounded(stream, MAX_RESPONSE_BYTES);
                         }
                     }
                 }
-                if (in != null) {
-                    try (InputStream stream = in) {
-                        respBody = readUtf8Bounded(stream, MAX_RESPONSE_BYTES);
-                    }
-                }
-            }
 
-            errored = false;
-            boolean ok = status >= 200 && status < 300;
-            return buildResultJson(ok, status, statusText, respHeaders, respBody, "");
+                errored = false;
+                boolean ok = status >= 200 && status < 300;
+                return buildResultJson(ok, status, statusText, respHeaders, respBody, "");
+            }
+            throw new IOException("too_many_redirects");
         } finally {
             if (conn != null && (errored || forceFreshConnection)) {
                 try {
@@ -286,10 +334,11 @@ public final class NativeHttpClient {
         int total = 0;
         int n;
         while ((n = in.read(buf)) != -1) {
-            total += n;
-            if (total > maxBytes) {
+            // 先判边界再写入，避免超限后多写一个 buffer（最多 8KB）。
+            if (total + n > maxBytes) {
                 throw new ResponseTooLargeException("Response exceeded " + maxBytes + " byte limit");
             }
+            total += n;
             bos.write(buf, 0, n);
         }
         return new String(bos.toByteArray(), StandardCharsets.UTF_8);

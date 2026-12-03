@@ -441,6 +441,68 @@ try {
     assert.ok(mobUi.includes('cloudJoinAccessSecret'), 'Mobile f7-ui.js missing encrypted access input');
     assert.ok(mobUi.includes('空核挂件'), 'Mobile f7-ui.js missing shell core widget UI');
   });
+  // T-06: 跨实例/跨 isolate 挑战持久化 + 空核守卫 + mod-client 超时保护
+  const enc2Port = await getFreePort();
+  const enc2Srv = await startNodeServer(enc2Port, path.join(tmpRoot, 'encrypted'), {
+    CFW_CORE_MODE: 'full',
+    CFW_ACCESS_MODE: 'encrypted',
+    CFW_ACCESS_KEY: ACCESS_KEY,
+    CFW_NODE_NAME: 'Encrypted Core 2 (shared AdminDO)'
+  });
+  serversToStop.push(enc2Srv);
+
+  await gate('T-06 Cross-instance challenge persistence & shell guard & mod-client timeout', async () => {
+    // A 实例发挑战（写入共享 AdminDO 持久层）；Linux 进程内 AdminDO 带内存快照，
+    // 因此这里重启 B 实例以模拟新 isolate/新实例从持久层载入挑战（CF 上 DO 天然持久，无需重启）。
+    const ch = await fetchJson(`${encSrv.baseUrl}/access/challenge`);
+    assert.equal(ch.status, 200);
+    assert.ok(ch.data.nonce);
+    await new Promise(resolve => setTimeout(resolve, 350)); // 等 A 的 80ms 防抖落盘
+    await enc2Srv.stop().catch(() => {});
+    const enc3Srv = await startNodeServer(enc2Port, path.join(tmpRoot, 'encrypted'), {
+      CFW_CORE_MODE: 'full',
+      CFW_ACCESS_MODE: 'encrypted',
+      CFW_ACCESS_KEY: ACCESS_KEY,
+      CFW_NODE_NAME: 'Encrypted Core 3 (restarted isolate)'
+    });
+    serversToStop.push(enc3Srv);
+    const pub = { x25519: 'x-pub-cross' };
+    const proof = await CFWModClient.computeAccessChallengeProof(ACCESS_KEY, ch.data.nonce, pub);
+    const regB = await fetchJson(`${enc3Srv.baseUrl}/registry/identity`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ fp: 'fp-cross-instance-1', pub, accessChallenge: { nonce: ch.data.nonce, proof } })
+    });
+    assert.equal(regB.status, 200, `跨实例注册应成功：${regB.text}`);
+
+    // 同一 nonce 重放仍必须 403
+    const replay = await fetchJson(`${enc3Srv.baseUrl}/registry/identity`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ fp: 'fp-cross-instance-2', pub, accessChallenge: { nonce: ch.data.nonce, proof } })
+    });
+    assert.equal(replay.status, 403);
+    assert.equal(replay.data.error, 'access_challenge_expired');
+
+    // 空核 /access/challenge 不生成 nonce，且不允许切加密核
+    const sh = await fetchJson(`${shellSrv.baseUrl}/access/challenge`);
+    assert.equal(sh.status, 200);
+    assert.equal(sh.data.nonce, null);
+    assert.equal(sh.data.encryptedGate, false);
+    const sw = await fetchJson(`${shellSrv.baseUrl}/admin/access`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN_TOKEN },
+      body: JSON.stringify({ accessMode: 'encrypted' })
+    });
+    assert.equal(sw.status, 400);
+    assert.equal(sw.data.error, 'shell_core_no_im_access_gate');
+
+    // mod-client 超时保护：注入不理会 signal 的挂死 fetch，也必须在预算内结束（不无限挂起）
+    const t0 = Date.now();
+    const timeoutRes = await CFWModClient.fetchScoreboard('http://127.0.0.1:9', { fetchImpl: () => new Promise(() => {}), timeoutMs: 250 });
+    assert.ok(Date.now() - t0 < 2500, '超时保护应在预算内返回');
+    assert.equal(timeoutRes.ok, false);
+  });
 } finally {
   for (const s of serversToStop) {
     await s.stop().catch(() => {});

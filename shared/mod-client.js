@@ -78,7 +78,7 @@
     return headers;
   }
 
-  async function requestJson(fetchImpl, url, { method = 'GET', headers = {}, body } = {}) {
+  async function requestJson(fetchImpl, url, { method = 'GET', headers = {}, body, timeoutMs = 8000, signal } = {}) {
     const fn = resolveFetch(fetchImpl);
     const reqHeaders = { ...headers };
     let serializedBody;
@@ -88,18 +88,34 @@
       }
       serializedBody = typeof body === 'string' ? body : JSON.stringify(body);
     }
-    const res = await fn(url, {
+    // 默认 8s 超时（调用方可用 timeoutMs / signal 覆盖），避免黑洞网络把 UI 永久挂起。
+    const ctrl = signal ? null : (typeof AbortController !== 'undefined' ? new AbortController() : null);
+    const budget = Math.max(100, Number(timeoutMs) || 8000);
+    let timer = null;
+    // 即使调用方注入的 fetchImpl 不理会 signal，也用竞速硬上限保证不无限挂起。
+    const timeoutPromise = ctrl ? new Promise((_, reject) => {
+      timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} reject(new Error('request_timeout')); }, budget);
+    }) : null;
+    const useSignal = signal || (ctrl ? ctrl.signal : null);
+    const init = {
       method,
       headers: reqHeaders,
-      ...(serializedBody !== undefined ? { body: serializedBody } : {})
-    });
-    const data = await res.json().catch(() => null);
-    return {
-      ok: Boolean(res.ok && (!data || data.ok !== false)),
-      httpOk: Boolean(res.ok),
-      status: res.status,
-      data
+      ...(serializedBody !== undefined ? { body: serializedBody } : {}),
+      ...(useSignal ? { signal: useSignal } : {})
     };
+    try {
+      const fetchPromise = fn(url, init);
+      const res = timeoutPromise ? await Promise.race([fetchPromise, timeoutPromise]) : await fetchPromise;
+      const data = await res.json().catch(() => null);
+      return {
+        ok: Boolean(res.ok && (!data || data.ok !== false)),
+        httpOk: Boolean(res.ok),
+        status: res.status,
+        data
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   function normalizeHalfTierNotice(rawNotice, yellowPlugins, plugins) {
@@ -309,12 +325,21 @@
     return { ok: true, mode: 'challenge', payload: { accessChallenge: { nonce: ch.nonce, proof } } };
   }
 
-  async function fetchScoreboard(apiBase, { fetchImpl } = {}) {
+  async function fetchScoreboard(apiBase, { fetchImpl, timeoutMs } = {}) {
     const base = normalizeApiBase(apiBase);
     if (!base) return { ok: false, coreMode: 'full', servers: [], error: 'apiBase required' };
-    let res = await requestJson(fetchImpl, `${base}/scoreboard`, { method: 'GET' });
-    if (!res.ok) {
-      res = await requestJson(fetchImpl, `${base}/trust-wall/scoreboard`, { method: 'GET' });
+    let res = null;
+    try {
+      res = await requestJson(fetchImpl, `${base}/scoreboard`, { method: 'GET', timeoutMs });
+    } catch (_) {
+      res = null;
+    }
+    if (!res || !res.ok) {
+      try {
+        res = await requestJson(fetchImpl, `${base}/trust-wall/scoreboard`, { method: 'GET', timeoutMs });
+      } catch (_) {
+        if (!res) res = null;
+      }
     }
     const data = (res && res.data && typeof res.data === 'object') ? res.data : {};
     return {

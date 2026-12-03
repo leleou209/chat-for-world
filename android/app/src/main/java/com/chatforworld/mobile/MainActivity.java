@@ -1419,7 +1419,7 @@ public final class MainActivity extends Activity {
                 conn.setReadTimeout(60_000);
                 conn.setUseCaches(false);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "ChatForWorld-Android-Updater/0.20");
+                conn.setRequestProperty("User-Agent", "ChatForWorld-Android-Updater/0.35");
                 int code = conn.getResponseCode();
                 if (code == HttpURLConnection.HTTP_MOVED_PERM
                         || code == HttpURLConnection.HTTP_MOVED_TEMP
@@ -1666,6 +1666,9 @@ public final class MainActivity extends Activity {
                     && url.equals(pendingDeepLinkUrl)) {
                 try {
                     activeWv.evaluateJavascript(script, null);
+                    // 派发成功后立即原子清空：避免 consumePendingDeepLink() 兜底逻辑
+                    // 再次消费同一条 cfw:// 深链（双弹加入云服/重复加好友）。
+                    pendingDeepLinkUrl = null;
                 } catch (Exception ignored) {}
             }
         }, 150);

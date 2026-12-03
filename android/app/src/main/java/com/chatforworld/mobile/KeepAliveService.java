@@ -78,10 +78,13 @@ public final class KeepAliveService extends Service {
         return running;
     }
 
+    /**
+     * 统一保活档位枚举：高实时档历史上有 aggressive / high 两种写法（旧配置与新 UI），
+     * 二者都归一到 MODE_AGGRESSIVE；其余一律视为省电档 balanced。
+     */
     public static String normalizeKeepAliveMode(String mode) {
-        return MODE_AGGRESSIVE.equalsIgnoreCase(String.valueOf(mode == null ? "" : mode).trim())
-                ? MODE_AGGRESSIVE
-                : MODE_BALANCED;
+        String raw = String.valueOf(mode == null ? "" : mode).trim().toLowerCase(Locale.US);
+        return (MODE_AGGRESSIVE.equals(raw) || "high".equals(raw)) ? MODE_AGGRESSIVE : MODE_BALANCED;
     }
 
     public static String getKeepAliveMode(Context context) {
@@ -94,12 +97,13 @@ public final class KeepAliveService extends Service {
 
     /**
      * 持久化保活档位并即时刷新运行中的调度参数。
-     * balanced = 默认省电档；aggressive = 高实时档。
+     * balanced = 默认省电档；aggressive / high = 高实时档（统一落盘为 aggressive）。
      */
     public static boolean setKeepAliveMode(Context context, String mode) {
         if (context == null) return false;
         String raw = String.valueOf(mode == null ? "" : mode).trim().toLowerCase(Locale.US);
-        if (!MODE_BALANCED.equals(raw) && !MODE_AGGRESSIVE.equals(raw)) return false;
+        if (!MODE_BALANCED.equals(raw) && !MODE_AGGRESSIVE.equals(raw) && !"high".equals(raw)) return false;
+        raw = normalizeKeepAliveMode(raw);
         Context app = context.getApplicationContext();
         app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(PREF_KEEP_ALIVE_MODE, raw).apply();

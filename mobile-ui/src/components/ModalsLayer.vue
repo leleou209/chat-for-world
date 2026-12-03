@@ -4335,8 +4335,17 @@ function togglePrivacyScreen() {
   eng()?.setMobilePrivacyScreen?.(privacyScreenOn.value);
 }
 function setKaMode(mode) {
-  keepAliveMode.value = mode === 'high' ? 'high' : 'balanced';
-  eng()?.setMobileKeepAliveMode?.(keepAliveMode.value);
+  const next = mode === 'high' ? 'high' : 'balanced';
+  const ok = eng()?.setMobileKeepAliveMode?.(next);
+  if (ok === false) {
+    // 原生拒绝（或桥不可用）时按本地缓存/原生实际档位回滚，避免 UI 与实际不一致。
+    keepAliveMode.value = (eng()?.getMobileKeepAliveMode?.()) || 'balanced';
+    eng()?.showToast?.(tr('保活模式切换失败，已恢复当前档位', 'Keep-alive mode switch failed; restored current mode'), true);
+    bumpUI();
+    return;
+  }
+  keepAliveMode.value = next;
+  bumpUI();
 }
 async function startQrCamera() {
   if (qrCamActive.value) { stopQrCamera(); return; }

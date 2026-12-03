@@ -20,9 +20,10 @@ function dirFor(id) {
 }
 function manifestPath(id) { return path.join(dirFor(id), 'profile.json'); }
 
-function readManifest(id) {
+function readManifest(id, dir) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(manifestPath(id), 'utf8'));
+    const filePath = path.join(dir || dirFor(id), 'profile.json');
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch (e) { return {}; }
 }
@@ -51,10 +52,12 @@ function list(activeId) {
   names.forEach(entry => {
     if (!entry.isDirectory()) return;
     if (entry.name !== PREFIX && !entry.name.startsWith(PREFIX + '-')) return;
-    const id = entry.name === PREFIX ? DEFAULT_ID : sanitizeId(entry.name.slice(PREFIX.length + 1));
-    const dir = dirFor(id);
+    // 目录定位必须使用真实目录名，不能重算 sanitizeId（非 ASCII/非法字符会指向不存在的规范目录）。
+    const rawId = entry.name === PREFIX ? DEFAULT_ID : entry.name.slice(PREFIX.length + 1);
+    const id = sanitizeId(rawId);
+    const dir = path.join(appDataDir(), entry.name);
     if (!fs.existsSync(path.join(dir, 'store.json')) && !fs.existsSync(path.join(dir, 'app-state.json')) && id !== active) return;
-    const m = readManifest(id);
+    const m = readManifest(id, dir);
     result.push({
       id,
       label: m.label || (id === DEFAULT_ID ? '默认账号' : id),

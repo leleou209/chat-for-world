@@ -25,6 +25,7 @@
 4. **Shared client single source of truth**: edit `shared/*.js` and run `npm run sync`; never hand-edit synced copies in `client/renderer/js/` or `mobile/`.
 5. **`/console` single source of truth**: edit `admin-console/index.html` and run `npm run sync`; never hand-edit `server/src/console-html.js`.
 6. **Verify before commit**: pass `npm run check` and enforce terminology (`路由号` vs 12-char `credentialCode` per `docs/protocol-schema.md` §1.1).
+7. **Daily 18:00 single release window & mandatory pre-release trial-run QA**: NEVER auto-publish a new `v*` GitHub Release on every commit/fix. Releases are batched to **once per day at 18:00 local time** ONLY after the **Terminal Grid engineering team** (`小P` / `小C` + trial-run & bug-hunt rounds) completes real runtime testing, reports bugs & optimization feedback across rounds, and confirms zero open bugs (`docs/release-ops.md` §0).
 
 ## 3. Repository Layout
 

@@ -2506,7 +2506,7 @@ export default {
 
     // 加密核入服挑战端点（零明文 HMAC-SHA256 挑战；纯 worker 节点也允许客户端查询状态）
     if (path === '/access/challenge' && request.method === 'GET') {
-      return await handleAccessChallenge(env);
+      return await handleAccessChallenge(env, request);
     }
 
     // 官方公共评分板（空核挂件/中心节点公开展示已接入官方评分的服务器列表及是否加密核）

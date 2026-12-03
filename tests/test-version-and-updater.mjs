@@ -499,5 +499,78 @@ await runTest('Desktop, Mobile & Android wire version, updater & native install 
   assert.match(activityJava, /sha256_mismatch/);
 });
 
+// ── 7. 纯 JS Ed25519 验签兜底（老 Android WebView）──────────────────────
+await runTest('Pure-JS Ed25519 verify accepts real signatures and rejects tampering', async () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pubJwk = publicKey.export({ format: 'jwk' });
+  const pub = new Uint8Array(Buffer.from(pubJwk.x, 'base64url'));
+  const msg = new TextEncoder().encode('cfw-manifest-message-001');
+  const sig = new Uint8Array(crypto.sign(null, msg, privateKey));
+  assert.equal(sig.length, 64);
+
+  assert.equal(await CFWUpdater.verifyEd25519PureJs(pub, msg, sig), true, '真实签名应通过');
+
+  const badMsg = new Uint8Array(msg);
+  badMsg[0] ^= 0x01;
+  assert.equal(await CFWUpdater.verifyEd25519PureJs(pub, badMsg, sig), false, '篡改消息 1 bit 应拒绝');
+
+  const badSig = new Uint8Array(sig);
+  badSig[10] ^= 0x01;
+  assert.equal(await CFWUpdater.verifyEd25519PureJs(pub, msg, badSig), false, '篡改签名 1 bit 应拒绝');
+
+  const other = crypto.generateKeyPairSync('ed25519');
+  const otherPub = new Uint8Array(Buffer.from(other.publicKey.export({ format: 'jwk' }).x, 'base64url'));
+  assert.equal(await CFWUpdater.verifyEd25519PureJs(otherPub, msg, sig), false, '错误公钥应拒绝');
+
+  // S >= L：构造 S = L（小端）应被拒
+  const L = (1n << 252n) + 27742317777372353535851937790883648493n;
+  const sBytes = new Uint8Array(32);
+  let tmp = L;
+  for (let i = 0; i < 32; i++) { sBytes[i] = Number(tmp & 0xffn); tmp >>= 8n; }
+  const malleable = new Uint8Array(sig);
+  malleable.set(sBytes, 32);
+  assert.equal(await CFWUpdater.verifyEd25519PureJs(pub, msg, malleable), false, 'S >= L 应拒绝（防延展性）');
+});
+
+await runTest('verifyManifestSignature falls back to pure-JS Ed25519 when WebCrypto Ed25519 unsupported', async () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pubJwk = publicKey.export({ format: 'jwk' });
+  const manifest = {
+    schema: 'cfw-release-manifest/v1',
+    version: '0.36',
+    semver: '0.3.6',
+    protocol: 2,
+    minClientVersion: '0.10',
+    channel: 'stable',
+    publishedAt: '2026-12-02T00:00:00.000Z',
+    notes: { 'zh-CN': '', en: '' },
+    assets: { 'win-setup': { fileName: 'w.exe', size: 1, sha256: 'a'.repeat(64), url: 'https://example.com/w.exe' } }
+  };
+  const msg = CFWUpdater.canonicalManifestBytes(manifest);
+  const sig = crypto.sign(null, msg, privateKey);
+  manifest.signature = Buffer.from(sig).toString('base64');
+  manifest.keyId = 'test-key';
+
+  // 原生路径仍可用
+  const nativeRes = await CFWUpdater.verifyManifestSignature(manifest, { publicKeyX: pubJwk.x });
+  assert.equal(nativeRes.verified, true);
+
+  // 模拟老 WebView：WebCrypto Ed25519 importKey 抛 NotSupportedError → 纯 JS 兜底
+  const subtle = globalThis.crypto.subtle;
+  const originalImportKey = subtle.importKey;
+  subtle.importKey = async () => { throw new Error('NotSupportedError'); };
+  try {
+    const fallback = await CFWUpdater.verifyManifestSignature(manifest, { publicKeyX: pubJwk.x });
+    assert.equal(fallback.verified, true, 'WebCrypto 不支持时应自动纯 JS 兜底');
+    assert.equal(fallback.reason, 'ok_pure_js');
+
+    const badManifest = { ...manifest, version: '0.37' };
+    const bad = await CFWUpdater.verifyManifestSignature(badManifest, { publicKeyX: pubJwk.x });
+    assert.equal(bad.verified, false, '篡改版本后纯 JS 兜底也必须拒绝');
+  } finally {
+    subtle.importKey = originalImportKey;
+  }
+});
+
 console.log(`=== Result: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) process.exit(1);
