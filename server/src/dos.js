@@ -248,7 +248,7 @@ export class RegistryDO {
     if (guard) return guard;
     try {
       const limit = registryRateRule(sub);
-      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/resolve-peers', '/devices/rename', '/devices/revoke', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
+      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/resolve-peers', '/devices/rename', '/devices/revoke', '/pqc-key', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
       const body = request.method === 'POST' && bodyRoutes.includes(sub) ? await request.json() : null;
       if (limit) {
         const keys = [`ip:${clientAddress(request)}|${sub}`];
@@ -269,6 +269,7 @@ export class RegistryDO {
       if (sub === '/devices' && request.method === 'GET') return await this.devices(url.searchParams.get('code'));
       if (sub === '/devices/rename' && request.method === 'POST') return await this.renameDevice(body);
       if (sub === '/devices/revoke' && request.method === 'POST') return await this.revokeDevice(body);
+      if (sub === '/pqc-key' && request.method === 'POST') return await this.setPqcKey(body);
       if (sub === '/auth/challenge' && request.method === 'POST') return await this.authChallenge(body);
       if (sub === '/auth/verify' && request.method === 'POST') return await this.authVerify(body);
       if (sub === '/search' && request.method === 'GET') return await this.search(url);
@@ -660,8 +661,42 @@ export class RegistryDO {
     throw new Error('路由号空间已耗尽');
   }
 
+  isValidMlKem768Pub(raw) {
+    if (typeof raw !== 'string') return false;
+    const s = raw.trim();
+    // FIPS 203 ML-KEM-768 ek = 1184 bytes -> base64url (unpadded) 固定 1579 字符
+    if (s.length !== 1579 || !/^[A-Za-z0-9_-]+$/.test(s)) return false;
+    return true;
+  }
+
+  sanitizePub(pub) {
+    if (!pub || typeof pub !== 'object' || Array.isArray(pub)) return null;
+    const out = {};
+    if (typeof pub.x25519 === 'string' && pub.x25519.trim()) out.x25519 = pub.x25519.trim().slice(0, 128);
+    if (typeof pub.ed25519 === 'string' && pub.ed25519.trim()) out.ed25519 = pub.ed25519.trim().slice(0, 128);
+    if (typeof pub.mlkem768 === 'string' && this.isValidMlKem768Pub(pub.mlkem768)) {
+      out.mlkem768 = pub.mlkem768.trim();
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  async setPqcKey({ code, mlkem768 }) {
+    const cleanCode = String(code || '').trim();
+    if (!cleanCode) return j({ ok: false, error: 'code required' }, 400);
+    if (!this.isValidMlKem768Pub(mlkem768)) {
+      return j({ ok: false, error: 'invalid mlkem768 public key (expected FIPS 203 1184B base64url)' }, 400);
+    }
+    const u = await this.userByCode(cleanCode);
+    if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    u.pub = Object.assign({}, u.pub || {}, { mlkem768: String(mlkem768).trim() });
+    u.lastSeen = Date.now();
+    await this.saveUser(u);
+    return j({ ok: true, code: u.code, pub: u.pub });
+  }
+
   async identity({ fp, pub, password, recovery, deviceId, platform, deviceLabel }, req) {
     if (!fp) return j({ ok: false, error: 'fp required' }, 400);
+    const cleanPub = this.sanitizePub(pub);
     const isNewRegistration = !!(req && req.headers && req.headers.get('x-cfw-new-registration') === '1');
     const existed = await this.userByFp(fp);
     if (existed) {
@@ -674,12 +709,13 @@ export class RegistryDO {
       if (isNewRegistration) {
         return j({ ok: false, error: 'identity already registered; authenticate with existing code' }, 409);
       }
-      if (pub && existed.pub && existed.pub.x25519 && pub.x25519 && existed.pub.x25519 !== pub.x25519) {
+      if (cleanPub && existed.pub && existed.pub.x25519 && cleanPub.x25519 && existed.pub.x25519 !== cleanPub.x25519) {
         return j({ ok: false, error: 'public key mismatch for existing identity' }, 409);
       }
       // 旧客户端可能在身份创建时没有提交公钥；仅当原公钥为空时允许首次补写。
-      if (pub && (!existed.pub || !existed.pub.x25519)) {
-        existed.pub = pub;
+      // 存量账号的 mlkem768 升级必须走已鉴权接口 POST /registry/pqc-key，绝不走无鉴权覆盖。
+      if (cleanPub && (!existed.pub || !existed.pub.x25519)) {
+        existed.pub = cleanPub;
       }
       if (password !== undefined || recovery !== undefined) {
         if (typeof password !== 'string' || password.length < 8 || !recovery || !recovery.salt || !recovery.iv || !recovery.ct) return j({ ok: false, error: 'recovery password must be at least 8 characters' }, 400);
@@ -712,7 +748,7 @@ export class RegistryDO {
       const credSalt = randomHex(16);
       const credHash = await hashCredentialCode(issued.compact, credSalt);
       const u = {
-        code, fp, pub: pub || null, nick: null, vcHash: null, vcSalt: null,
+        code, fp, pub: cleanPub || null, nick: null, vcHash: null, vcSalt: null,
         credSalt, credHash,
         listed: false, lastSeen: Date.now(), created: Date.now(), devices: []
       };
@@ -1051,7 +1087,7 @@ export class RegistryDO {
       const actualPubX = String(u.pub && u.pub.x25519 || '').trim();
       if (!actualPubX || actualPubX !== pubX) continue;
       const route = u.renumberedTo || u.code;
-      resolved.push({ fp: u.fp, code: route, nick: u.nick || null, listed: !!u.listed, lastSeen: Number(u.lastSeen) || 0 });
+      resolved.push({ fp: u.fp, code: route, nick: u.nick || null, listed: !!u.listed, lastSeen: Number(u.lastSeen) || 0, pub: u.pub || null });
     }
     return j({ ok: true, peers: resolved });
   }

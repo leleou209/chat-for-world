@@ -4,6 +4,7 @@ const { app, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const mlkem768 = require('./renderer/js/ml-kem-768.js');
 
 let cache = null;
 
@@ -22,9 +23,18 @@ function rawPair(kp) {
   return { pub: pub.x, priv: priv.d };
 }
 
+function generateMlKem768Pair() {
+  const kp = mlkem768.keygen();
+  return {
+    ek: mlkem768.bytesToB64url(kp.ek),
+    dk: mlkem768.bytesToB64url(kp.dk)
+  };
+}
+
 function generate() {
   const x = crypto.generateKeyPairSync('x25519');   // 会话密钥协商（B9）
   const e = crypto.generateKeyPairSync('ed25519');  // 身份签名（B7 好友请求防伪）
+  const pq = generateMlKem768Pair();                // FIPS 203 ML-KEM-768 混合后量子密钥对
   const rawPub = Buffer.from(x.publicKey.export({ format: 'jwk' }).x, 'base64url');
   const fp = crypto.createHash('sha256').update(rawPub).digest('hex')
     .slice(0, 16).toUpperCase().match(/../g).join(':');
@@ -37,6 +47,7 @@ function generate() {
     deviceLabel: '我的电脑',
     x25519: rawPair(x),
     ed25519: rawPair(e),
+    mlkem768: pq,
     code: null,
     nick: null,
     vc: null
@@ -112,12 +123,18 @@ function init() {
     cache = generate();
     persist();
   }
+  let migrated = false;
   if (!cache.deviceId) {
     cache.deviceId = 'win:' + crypto.randomBytes(12).toString('hex');
     cache.platform = 'windows';
     cache.deviceLabel = '我的电脑';
-    persist();
+    migrated = true;
   }
+  if (!cache.mlkem768 || !cache.mlkem768.ek || !cache.mlkem768.dk) {
+    cache.mlkem768 = generateMlKem768Pair();
+    migrated = true;
+  }
+  if (migrated) persist();
   return cache;
 }
 
@@ -135,7 +152,11 @@ function publicInfo() {
     credentialCode: id.credentialCode || null,
     nick: id.nick,
     createdAt: id.createdAt,
-    pub: { x25519: id.x25519.pub, ed25519: id.ed25519.pub }, // 供服务器登记（B6）
+    pub: {
+      x25519: id.x25519.pub,
+      ed25519: id.ed25519.pub,
+      mlkem768: id.mlkem768 && id.mlkem768.ek ? id.mlkem768.ek : null
+    }, // 供服务器登记（B6 + Hybrid PQC）
     encrypted: storageOk(),
     storePath: storePath()
   };
@@ -150,13 +171,16 @@ function setFields(patch) {
 }
 
 // G3-I01：从端侧本地密码迁移包还原 X25519 密钥对与指纹（私钥不出主进程）
-function restoreFromX25519({ x, d, nick }) {
+function restoreFromX25519({ x, d, nick, mlkem768: restoredPq }) {
   const rawPub = Buffer.from(String(x || ''), 'base64url');
   if (rawPub.length !== 32 || !d) throw new Error('无效的 X25519 密钥材料');
   const fp = crypto.createHash('sha256').update(rawPub).digest('hex')
     .slice(0, 16).toUpperCase().match(/../g).join(':');
   const cur = get();
   const e = cur.ed25519 && cur.ed25519.pub && cur.ed25519.priv ? cur.ed25519 : rawPair(crypto.generateKeyPairSync('ed25519'));
+  const pq = (restoredPq && restoredPq.ek && restoredPq.dk && mlkem768.isValidEkB64(restoredPq.ek))
+    ? { ek: restoredPq.ek, dk: restoredPq.dk }
+    : generateMlKem768Pair();
   cache = {
     v: 1,
     createdAt: cur.createdAt || new Date().toISOString(),
@@ -166,6 +190,7 @@ function restoreFromX25519({ x, d, nick }) {
     deviceLabel: cur.deviceLabel || '我的电脑',
     x25519: { pub: x, priv: d },
     ed25519: e,
+    mlkem768: pq,
     code: null,
     credentialCode: null,
     nick: nick || cur.nick || null,

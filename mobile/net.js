@@ -268,6 +268,17 @@
     clearStoredIdentity();
     NET.identity = null;
   };
+  function getMlKemLib() {
+    return (typeof window !== 'undefined' && window.CFWMLKEM768)
+      || (typeof globalThis !== 'undefined' && globalThis.CFWMLKEM768)
+      || null;
+  }
+  function generateMlKemPair() {
+    const lib = getMlKemLib();
+    if (!lib || typeof lib.keygen !== 'function') return null;
+    const kp = lib.keygen();
+    return { ek: lib.bytesToB64url(kp.ek), dk: lib.bytesToB64url(kp.dk) };
+  }
   NET.ensureIdentity = async function () {
     if (NET.identity) return NET.identity;
     if (!crypto.subtle || !crypto.subtle.generateKey) throw new Error('此设备不支持端到端密钥');
@@ -277,8 +288,16 @@
         const parsed = JSON.parse(saved);
         if (parsed && parsed.privateJwk && parsed.publicJwk) {
           const deviceId = parsed.deviceId || newDeviceId();
-          NET.identity = { privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, pub: { x25519: parsed.publicJwk.x }, fp: parsed.fp || await fingerprint(parsed.publicJwk.x), deviceId };
-          if (!parsed.deviceId) persistStoredIdentity(JSON.stringify({ privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, fp: NET.identity.fp, deviceId }));
+          let mlkem768 = (parsed.mlkem768 && parsed.mlkem768.ek && parsed.mlkem768.dk) ? parsed.mlkem768 : null;
+          let dirty = !parsed.deviceId;
+          if (!mlkem768) {
+            mlkem768 = generateMlKemPair();
+            if (mlkem768) dirty = true;
+          }
+          const pubObj = { x25519: parsed.publicJwk.x };
+          if (mlkem768 && mlkem768.ek) pubObj.mlkem768 = mlkem768.ek;
+          NET.identity = { privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, mlkem768, pub: pubObj, fp: parsed.fp || await fingerprint(parsed.publicJwk.x), deviceId };
+          if (dirty) persistStoredIdentity(JSON.stringify({ privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, mlkem768, fp: NET.identity.fp, deviceId }));
           return NET.identity;
         }
       } catch (e) { clearStoredIdentity(); }
@@ -297,8 +316,11 @@
       publicJwk = { kty: 'OKP', crv: 'X25519', x: bufToB64url(pub) };
       privateJwk = { kty: 'OKP', crv: 'X25519', x: bufToB64url(pub), d: bufToB64url(priv) };
     }
-    const id = { privateJwk, publicJwk, pub: { x25519: publicJwk.x }, fp: await fingerprint(publicJwk.x), deviceId: newDeviceId() };
-    persistStoredIdentity(JSON.stringify({ privateJwk, publicJwk, fp: id.fp, deviceId: id.deviceId }));
+    const mlkem768 = generateMlKemPair();
+    const pubObj = { x25519: publicJwk.x };
+    if (mlkem768 && mlkem768.ek) pubObj.mlkem768 = mlkem768.ek;
+    const id = { privateJwk, publicJwk, mlkem768, pub: pubObj, fp: await fingerprint(publicJwk.x), deviceId: newDeviceId() };
+    persistStoredIdentity(JSON.stringify({ privateJwk, publicJwk, mlkem768, fp: id.fp, deviceId: id.deviceId }));
     NET.identity = id;
     return id;
   };
@@ -311,7 +333,7 @@
     if (typeof password !== 'string' || password.length < 8) throw new Error('登录密码至少需要 8 位');
     const id = await NET.ensureIdentity(), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await passwordKey(password, salt, ['encrypt']);
-    const clear = new TextEncoder().encode(JSON.stringify({ privateJwk: id.privateJwk, publicJwk: id.publicJwk, fp: id.fp }));
+    const clear = new TextEncoder().encode(JSON.stringify({ privateJwk: id.privateJwk, publicJwk: id.publicJwk, mlkem768: id.mlkem768 || null, fp: id.fp }));
     const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, clear);
     return { salt: bufToB64(salt), iv: bufToB64(iv), ct: bufToB64(cipher) };
   };
@@ -328,8 +350,11 @@
     const fp = await fingerprint(parsed.publicJwk.x);
     if (expectedFp && fp !== expectedFp) throw new Error('身份指纹不一致，已拒绝恢复');
     const deviceId = NET.identity?.deviceId || newDeviceId();
-    NET.identity = { privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, pub: { x25519: parsed.publicJwk.x }, fp, deviceId };
-    persistStoredIdentity(JSON.stringify({ privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, fp, deviceId }));
+    const mlkem768 = (parsed.mlkem768 && parsed.mlkem768.ek && parsed.mlkem768.dk) ? parsed.mlkem768 : generateMlKemPair();
+    const pubObj = { x25519: parsed.publicJwk.x };
+    if (mlkem768 && mlkem768.ek) pubObj.mlkem768 = mlkem768.ek;
+    NET.identity = { privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, mlkem768, pub: pubObj, fp, deviceId };
+    persistStoredIdentity(JSON.stringify({ privateJwk: parsed.privateJwk, publicJwk: parsed.publicJwk, mlkem768, fp, deviceId }));
     return NET.identity;
   };
   // G3-I01：端侧本地密码加密迁移包。
@@ -806,6 +831,7 @@
       if (NET.api !== reqApi || NET.me.code !== reqCode) return null;
       NET.sessionToken = v.token;
       NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
+      syncMobilePqcKey(reqApi, reqCode, v.token).catch(() => null);
       return NET.sessionToken;
     })().finally(() => {
       if (_authInFlight === run) { _authInFlight = null; _authInFlightKey = ''; }
@@ -813,6 +839,21 @@
     _authInFlight = run;
     return run;
   };
+  const _mobilePqcSynced = new Set();
+  async function syncMobilePqcKey(apiBase, code, token) {
+    if (!apiBase || !code || !token) return;
+    const id = NET.identity || await NET.ensureIdentity().catch(() => null);
+    const ek = id && id.pub && typeof id.pub.mlkem768 === 'string' ? id.pub.mlkem768.trim() : '';
+    if (!ek || ek.length !== 1579) return;
+    const syncKey = apiBase + '|' + code + '|' + ek.slice(0, 24);
+    if (_mobilePqcSynced.has(syncKey)) return;
+    const res = await timedFetch(apiBase + '/registry/pqc-key', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ code, mlkem768: ek })
+    }).catch(() => null);
+    if (res && (res.ok || res.status === 404)) _mobilePqcSynced.add(syncKey);
+  }
   async function ensureAuthReady() {
     if (!NET.me.code) return null;
     if (!NET.sessionToken || Date.now() > (Number(NET.sessionExpiresAt) || 0) - 60000) {
@@ -1865,36 +1906,69 @@
   const E2E = E2E_LIB || createE2eFallback();
   const _e2eReplay = E2E.createReplayCache();
 
-  async function keyFor(fp, explicitPub = null) {
-    if (!explicitPub && NET.keys[fp]) return NET.keys[fp];
-    if (!NET.identity) await NET.ensureIdentity().catch(() => null);
+  function extractPeerKeys(fp, explicitPub = null) {
     const peer = explicitPub || NET.peerPubs[fp] || NET.cloudPeerPubs[fp];
-    const x = typeof peer === 'string'
-      ? peer
-      : (peer && (peer.x25519 || (peer.pub && (typeof peer.pub === 'string' ? peer.pub : peer.pub.x25519))));
-    if (!x || !NET.identity) throw new Error('缺少对方 X25519 公钥');
+    if (typeof peer === 'string') return { x25519: peer, mlkem768: null };
+    if (!peer || typeof peer !== 'object') return { x25519: null, mlkem768: null };
+    const x = peer.x25519 || (peer.pub && (typeof peer.pub === 'string' ? peer.pub : peer.pub.x25519)) || null;
+    const pq = peer.mlkem768 || (peer.pub && typeof peer.pub === 'object' ? peer.pub.mlkem768 : null) || null;
+    return {
+      x25519: typeof x === 'string' && x.trim() ? x.trim() : null,
+      mlkem768: typeof pq === 'string' && pq.trim().length === 1579 ? pq.trim() : null
+    };
+  }
+  NET.pqcInfo = { suite: 'X25519+ML-KEM-768', standard: 'FIPS-203' };
+  NET.isPeerPqcReady = function (fp, explicitPub = null) {
+    if (!fp || String(fp).startsWith('self:')) return false;
+    return !!extractPeerKeys(fp, explicitPub).mlkem768;
+  };
+  async function deriveRawX25519Bytes(peerX) {
+    if (!NET.identity) await NET.ensureIdentity().catch(() => null);
+    if (!peerX || !NET.identity) throw new Error('缺少对方 X25519 公钥');
     let shared;
     if (await detectX25519Subtle()) {
       const privateKey = await crypto.subtle.importKey('jwk', NET.identity.privateJwk, { name: 'X25519' }, false, ['deriveBits']);
-      const publicKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'X25519', x }, { name: 'X25519' }, false, []);
+      const publicKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'X25519', x: peerX }, { name: 'X25519' }, false, []);
       shared = await crypto.subtle.deriveBits({ name: 'X25519', public: publicKey }, privateKey, 256);
     } else {
       // 老 WebView 兜底：纯 JS 标量乘，输出与 WebCrypto deriveBits 逐字节一致
-      shared = xjsScalarMult(b64ToBuf(NET.identity.privateJwk.d), b64ToBuf(x));
+      shared = xjsScalarMult(b64ToBuf(NET.identity.privateJwk.d), b64ToBuf(peerX));
     }
     // RFC 7748 §6.1：拒绝低阶点产生的全零共享密钥
     const sharedView = shared instanceof Uint8Array ? shared : new Uint8Array(shared);
     let nonZero = 0;
     for (let i = 0; i < sharedView.length; i++) nonZero |= sharedView[i];
     if (nonZero === 0) throw new Error('拒绝不安全的全零 X25519 共享密钥');
-    const raw = await crypto.subtle.digest('SHA-256', shared);
+    return sharedView;
+  }
+  async function keyFor(fp, explicitPub = null) {
+    if (!explicitPub && NET.keys[fp]) return NET.keys[fp];
+    const { x25519: x } = extractPeerKeys(fp, explicitPub);
+    const sharedView = await deriveRawX25519Bytes(x);
+    const raw = await crypto.subtle.digest('SHA-256', sharedView);
     const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
     if (!explicitPub) NET.keys[fp] = key;
     return key;
   }
   async function encryptFor(fp, object, explicitPub = null, aadCtx = null) {
-    const key = await keyFor(fp, explicitPub), iv = crypto.getRandomValues(new Uint8Array(12));
-    const header = E2E.buildHeader({ fp, meFp: NET.me.fp, obj: object, ctx: aadCtx });
+    const peerKeys = extractPeerKeys(fp, explicitPub);
+    const mlkem = getMlKemLib();
+    const useHybrid = !String(fp || '').startsWith('self:')
+      && !!peerKeys.x25519
+      && !!peerKeys.mlkem768
+      && !!(mlkem && typeof mlkem.encaps === 'function');
+    let key, pqCt = '';
+    if (useHybrid) {
+      const rawX = await deriveRawX25519Bytes(peerKeys.x25519);
+      const { ct, ss } = mlkem.encaps(mlkem.b64urlToBytes(peerKeys.mlkem768));
+      const hybridRaw = mlkem.combineHybridSecret(rawX, ss);
+      key = await crypto.subtle.importKey('raw', hybridRaw, 'AES-GCM', false, ['encrypt']);
+      pqCt = mlkem.bytesToB64url(ct);
+    } else {
+      key = await keyFor(fp, explicitPub);
+    }
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const header = E2E.buildHeader({ fp, meFp: NET.me.fp, obj: object, ctx: aadCtx, pq: pqCt || undefined });
     const params = { name: 'AES-GCM', iv };
     if (header) params.additionalData = E2E.aadBytes(header);
     const data = new TextEncoder().encode(JSON.stringify(object));
@@ -1902,9 +1976,24 @@
     return Object.assign(header || {}, { iv: bufToB64(iv), ct: bufToB64(cipher) });
   }
   async function decryptFrom(fp, envelope) {
-    const key = await keyFor(fp);
     const header = E2E.headerOf(envelope);
     if (header) E2E.verifyHeader(header, { fp, meFp: NET.me.fp });
+    let key;
+    if (header && header.aad === 2 && header.pq) {
+      const mlkem = getMlKemLib();
+      if (!mlkem || typeof mlkem.decaps !== 'function') throw new Error('当前环境缺少混合后量子解封装模块');
+      if (!NET.identity) await NET.ensureIdentity().catch(() => null);
+      if (!NET.identity || !NET.identity.mlkem768 || !NET.identity.mlkem768.dk) {
+        throw new Error('本地缺少 ML-KEM-768 解封装私钥');
+      }
+      const { x25519: x } = extractPeerKeys(fp);
+      const rawX = await deriveRawX25519Bytes(x);
+      const pqSs = mlkem.decaps(mlkem.b64urlToBytes(NET.identity.mlkem768.dk), mlkem.b64urlToBytes(header.pq));
+      const hybridRaw = mlkem.combineHybridSecret(rawX, pqSs);
+      key = await crypto.subtle.importKey('raw', hybridRaw, 'AES-GCM', false, ['decrypt']);
+    } else {
+      key = await keyFor(fp);
+    }
     const params = { name: 'AES-GCM', iv: b64ToBuf(envelope.iv) };
     if (header) params.additionalData = E2E.aadBytes(header);
     const plain = await crypto.subtle.decrypt(params, key, b64ToBuf(envelope.ct));

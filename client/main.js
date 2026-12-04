@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const identity = require('./identity');
+const mlkem768 = require('./renderer/js/ml-kem-768.js');
 const localBackup = require('./local-backup');
 const appstore = require('./appstore');
 const attachments = require('./attachments');
@@ -273,7 +274,9 @@ app.whenReady().then(() => {
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     const clear = Buffer.from(JSON.stringify({
       privateJwk: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub, d: id.x25519.priv },
-      publicJwk: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub }, fp: id.fp
+      publicJwk: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub },
+      mlkem768: id.mlkem768 || null,
+      fp: id.fp
     }), 'utf8');
     const ct = Buffer.concat([cipher.update(clear), cipher.final(), cipher.getAuthTag()]);
     return { salt: salt.toString('base64'), iv: iv.toString('base64'), ct: ct.toString('base64') };
@@ -378,13 +381,40 @@ app.whenReady().then(() => {
     pendingDeepLinkUrl = null;
     return url;
   });
-  // B9：ECDH 派生与好友的对称密钥（X25519 + SHA256），交给渲染层做 AES-GCM
+  // B9：ECDH 派生与好友的对称密钥（X25519 + SHA256），交给渲染层做 AES-GCM（v1 兼容）
   ipcMain.handle('crypto:shared', (e, peerPubB64url) => {
     const id = identity.get();
     const priv = crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub, d: id.x25519.priv }, format: 'jwk' });
     const pub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: peerPubB64url }, format: 'jwk' });
     const shared = crypto.diffieHellman({ privateKey: priv, publicKey: pub });
     return crypto.createHash('sha256').update(shared).digest('base64');
+  });
+  // Hybrid PQC (FIPS 203)：X25519 + ML-KEM-768 封装派生 32B AES-256 密钥（私钥不出主进程）
+  ipcMain.handle('crypto:shared-hybrid-encaps', (e, peerX25519B64url, peerMlKemEkB64url) => {
+    const id = identity.get();
+    const priv = crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub, d: id.x25519.priv }, format: 'jwk' });
+    const pub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: peerX25519B64url }, format: 'jwk' });
+    const xRaw = crypto.diffieHellman({ privateKey: priv, publicKey: pub });
+    const ekBytes = mlkem768.b64urlToBytes(peerMlKemEkB64url);
+    const { ct, ss } = mlkem768.encaps(ekBytes);
+    const hybridKey = mlkem768.combineHybridSecret(xRaw, ss);
+    return {
+      keyB64: Buffer.from(hybridKey).toString('base64'),
+      pqCtB64url: mlkem768.bytesToB64url(ct)
+    };
+  });
+  // Hybrid PQC (FIPS 203)：X25519 + ML-KEM-768 解封装派生 32B AES-256 密钥（dk 私钥不出主进程）
+  ipcMain.handle('crypto:shared-hybrid-decaps', (e, peerX25519B64url, pqCtB64url) => {
+    const id = identity.get();
+    if (!id.mlkem768 || !id.mlkem768.dk) throw new Error('本地缺少 ML-KEM-768 解封装私钥');
+    const priv = crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', x: id.x25519.pub, d: id.x25519.priv }, format: 'jwk' });
+    const pub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: peerX25519B64url }, format: 'jwk' });
+    const xRaw = crypto.diffieHellman({ privateKey: priv, publicKey: pub });
+    const dkBytes = mlkem768.b64urlToBytes(id.mlkem768.dk);
+    const ctBytes = mlkem768.b64urlToBytes(pqCtB64url);
+    const pqSs = mlkem768.decaps(dkBytes, ctBytes);
+    const hybridKey = mlkem768.combineHybridSecret(xRaw, pqSs);
+    return Buffer.from(hybridKey).toString('base64');
   });
 
   // 安全更新 IPC：显式按需拉取 JSON / 流式下载并强制 SHA-256 校验 / 受限打开安装包

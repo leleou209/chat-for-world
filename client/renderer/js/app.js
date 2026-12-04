@@ -6363,7 +6363,7 @@ async function healDesktopStalePeerRoutes(targetFps=null,{force=false}={}){
   if(__resolveUnsupportedApi===API)return false;
   const now=Date.now();
   const fpsSet=Array.isArray(targetFps)?new Set(targetFps):null;
-  const candidates=(friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp&&f.pub&&f.pub.x25519&&(!fpsSet?(!f.online):(fpsSet.has(f.fp)))&&(force||(now-Number(__lastRouteHealAt[f.fp]||0)>=15000)));
+  const candidates=(friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp&&f.pub&&f.pub.x25519&&(!fpsSet?(!f.online||!f.pub.mlkem768):(fpsSet.has(f.fp)))&&(force||(now-Number(__lastRouteHealAt[f.fp]||0)>=15000)));
   if(!candidates.length)return false;
   candidates.forEach(f=>{__lastRouteHealAt[f.fp]=now;});
   const res=await NET.resolvePeers(candidates.map(f=>({fp:f.fp,pubX25519:f.pub.x25519}))).catch(()=>null);
@@ -6380,6 +6380,12 @@ async function healDesktopStalePeerRoutes(targetFps=null,{force=false}={}){
       routeChanged=true;uiChanged=true;
       const localCopy=st&&st.workspaces&&st.workspaces.local&&Array.isArray(st.workspaces.local.friends)?st.workspaces.local.friends.find(x=>x&&x.fp===p.fp):null;
       if(localCopy)localCopy.code=String(p.code);
+    }
+    if(p.pub&&typeof p.pub==='object'&&typeof p.pub.mlkem768==='string'&&p.pub.mlkem768.length===1579&&p.pub.x25519===f.pub.x25519&&f.pub.mlkem768!==p.pub.mlkem768){
+      f.pub=Object.assign({},f.pub,{mlkem768:p.pub.mlkem768});
+      routeChanged=true;
+      const localCopy=st&&st.workspaces&&st.workspaces.local&&Array.isArray(st.workspaces.local.friends)?st.workspaces.local.friends.find(x=>x&&x.fp===p.fp):null;
+      if(localCopy&&localCopy.pub)localCopy.pub=Object.assign({},localCopy.pub,{mlkem768:p.pub.mlkem768});
     }
     if(p.nick&&typeof p.nick==='string'){
       const cleanNick=p.nick.trim().slice(0,32);

@@ -2484,7 +2484,7 @@ async function healMobileStalePeerRoutes(targetFps=null,{force=false}={}){
   if(mobileResolveUnsupportedApi&&mobileResolveUnsupportedApi===MobileNet.api)return false;
   const now=Date.now();
   const fpsSet=Array.isArray(targetFps)?new Set(targetFps):null;
-  const candidates=(state.friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp&&f.pub&&f.pub.x25519&&(!fpsSet?(!f.online):(fpsSet.has(f.fp)))&&(force||(now-Number(mobileLastRouteHealAt[f.fp]||0)>=15000)));
+  const candidates=(state.friends||[]).filter(f=>f&&f.real&&!f.group&&f.fp&&f.pub&&f.pub.x25519&&(!fpsSet?(!f.online||!f.pub.mlkem768):(fpsSet.has(f.fp)))&&(force||(now-Number(mobileLastRouteHealAt[f.fp]||0)>=15000)));
   if(!candidates.length)return false;
   candidates.forEach(f=>{mobileLastRouteHealAt[f.fp]=now;});
   const res=await MobileNet.resolvePeers(candidates.map(f=>({fp:f.fp,pubX25519:f.pub.x25519}))).catch(()=>null);
@@ -2501,6 +2501,12 @@ async function healMobileStalePeerRoutes(targetFps=null,{force=false}={}){
       routeChanged=true;uiChanged=true;
       const localCopy=wss&&wss.local&&Array.isArray(wss.local.friends)?wss.local.friends.find(x=>x&&x.fp===p.fp):null;
       if(localCopy)localCopy.code=String(p.code);
+    }
+    if(p.pub&&typeof p.pub==='object'&&typeof p.pub.mlkem768==='string'&&p.pub.mlkem768.length===1579&&p.pub.x25519===f.pub.x25519&&f.pub.mlkem768!==p.pub.mlkem768){
+      f.pub=Object.assign({},f.pub,{mlkem768:p.pub.mlkem768});
+      routeChanged=true;
+      const localCopy=wss&&wss.local&&Array.isArray(wss.local.friends)?wss.local.friends.find(x=>x&&x.fp===p.fp):null;
+      if(localCopy&&localCopy.pub)localCopy.pub=Object.assign({},localCopy.pub,{mlkem768:p.pub.mlkem768});
     }
     if(p.nick&&String(p.nick).trim()&&String(p.nick).trim()!==String(f.cloudNick||'')){
       const nextNick=String(p.nick).trim().slice(0,32);

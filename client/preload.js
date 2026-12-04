@@ -19,7 +19,9 @@ contextBridge.exposeInMainWorld('cfw', {
     switch: (id) => ipcRenderer.invoke('profile:switch', id)
   },
   crypto: {
-    shared: (peerPubB64url) => ipcRenderer.invoke('crypto:shared', peerPubB64url)
+    shared: (peerPubB64url) => ipcRenderer.invoke('crypto:shared', peerPubB64url),
+    sharedHybridEncaps: (peerX25519, peerMlKemEk) => ipcRenderer.invoke('crypto:shared-hybrid-encaps', peerX25519, peerMlKemEk),
+    sharedHybridDecaps: (peerX25519, pqCt) => ipcRenderer.invoke('crypto:shared-hybrid-decaps', peerX25519, pqCt)
   },
   appstore: {
     save: (json) => ipcRenderer.invoke('appstore:save', json),

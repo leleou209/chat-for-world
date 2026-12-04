@@ -21,6 +21,7 @@ const SHARED_FILES = [
   'version.js',
   'updater.js',
   'server-identity.js',
+  'ml-kem-768.js',
   'e2ee-envelope.js',
   'stickers.js'
 ];

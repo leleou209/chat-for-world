@@ -10,6 +10,9 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const VERSION = 1;
+  const VERSION_HYBRID = 2; // X25519 + ML-KEM-768 (FIPS 203) 混合后量子信封
+  const PQ_MIN_LEN = 1400;
+  const PQ_MAX_LEN = 1520;
   // 精确重放缓存：同一信封 iv 在窗口内重复到达即拒收（新 iv 的正常重试不受影响）
   const REPLAY_TTL_MS = 10 * 60 * 1000;
   const REPLAY_MAX = 1024;
@@ -27,31 +30,47 @@
   }
 
   // 构建绑定头：call 信令绑定 callId；消息（带 id+ts）绑定 mid/ts；其余包绑定随机 nonce。
+  // 当传入 opts.pq（ML-KEM-768 1088B 密文 base64url）时自动升级为 aad=2 混合后量子信封。
   function buildHeader(opts) {
     const fp = opts && opts.fp;
     const meFp = opts && opts.meFp;
     const obj = opts && opts.obj;
     const ctx = opts && opts.ctx;
+    const pq = opts && typeof opts.pq === 'string' && opts.pq.trim() ? opts.pq.trim() : '';
     const from = str(meFp);
     const to = routeFp(fp, meFp);
     if (!from || !to) return null; // 初始化前无身份：退化为 legacy（仅限尚未登录阶段）
+    const ver = pq ? VERSION_HYBRID : VERSION;
+    let h;
     if (ctx && ctx.k === 'call') {
-      return { aad: VERSION, k: 'call', f: from, t: to, m: str(ctx.m) };
+      h = { aad: ver, k: 'call', f: from, t: to, m: str(ctx.m) };
+    } else if (obj && obj.id != null && obj.ts != null && isFiniteNumber(obj.ts)) {
+      h = { aad: ver, k: 'dm', f: from, t: to, m: str(obj.id), s: Number(obj.ts) };
+    } else {
+      h = { aad: ver, k: 'pkt', f: from, t: to, n: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
     }
-    if (obj && obj.id != null && obj.ts != null && isFiniteNumber(obj.ts)) {
-      return { aad: VERSION, k: 'dm', f: from, t: to, m: str(obj.id), s: Number(obj.ts) };
-    }
-    return { aad: VERSION, k: 'pkt', f: from, t: to, n: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
+    if (pq) h.pq = pq;
+    return h;
   }
 
   // 解析并校验信封头字段（无 aad 字段的历史信封返回 null，调用方按 legacy 处理）
   function headerOf(env) {
     if (!env || env.aad == null) return null;
-    if (env.aad !== VERSION) throw new Error('未知的 E2E AAD 版本');
+    if (env.aad !== VERSION && env.aad !== VERSION_HYBRID) throw new Error('未知的 E2E AAD 版本');
+    const ver = env.aad;
     const k = str(env.k), f = str(env.f), t = str(env.t);
     if (k !== 'pkt' && k !== 'dm' && k !== 'call') throw new Error('E2E AAD 类型无效');
     if (!f || !t || f.length > 256 || t.length > 256) throw new Error('E2E AAD 路由指纹无效');
-    const h = { aad: VERSION, k: k, f: f, t: t };
+    const h = { aad: ver, k: k, f: f, t: t };
+    if (ver === VERSION_HYBRID) {
+      const pq = typeof env.pq === 'string' ? env.pq.trim() : '';
+      if (!pq || pq.length < PQ_MIN_LEN || pq.length > PQ_MAX_LEN || !/^[A-Za-z0-9_-]+$/.test(pq)) {
+        throw new Error('E2E 混合后量子密文头无效');
+      }
+      h.pq = pq;
+    } else if (env.pq != null) {
+      throw new Error('E2E v1 信封不允许携带 pq 字段');
+    }
     if (k === 'pkt') {
       h.n = str(env.n);
       if (!h.n || h.n.length > 64) throw new Error('E2E AAD nonce 无效');
@@ -67,6 +86,11 @@
   }
 
   function aadText(h) {
+    if (h.aad === VERSION_HYBRID) {
+      if (h.k === 'dm') return 'cfw-dm-v2:' + h.f + ':' + h.t + ':' + h.m + ':' + h.s + ':' + h.pq;
+      if (h.k === 'call') return 'cfw-call-v2:' + h.f + ':' + h.t + ':' + h.m + ':' + h.pq;
+      return 'cfw-pkt-v2:' + h.f + ':' + h.t + ':' + h.n + ':' + h.pq;
+    }
     if (h.k === 'dm') return 'cfw-dm-v1:' + h.f + ':' + h.t + ':' + h.m + ':' + h.s;
     if (h.k === 'call') return 'cfw-call-v1:' + h.f + ':' + h.t + ':' + h.m;
     return 'cfw-pkt-v1:' + h.f + ':' + h.t + ':' + h.n;
@@ -124,6 +148,7 @@
 
   return {
     VERSION: VERSION,
+    VERSION_HYBRID: VERSION_HYBRID,
     REPLAY_TTL_MS: REPLAY_TTL_MS,
     REPLAY_MAX: REPLAY_MAX,
     TS_PAST_WINDOW_MS: TS_PAST_WINDOW_MS,

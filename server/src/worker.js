@@ -2510,6 +2510,7 @@ export default {
       caps.capabilities.scoreboard = true;
       caps.capabilities.encryptedAccess = Boolean(accessSummary.encryptedGate);
       caps.capabilities.serverIdentity = Boolean(serverIdentity && serverIdentity.serverPubKey);
+      caps.capabilities.hybridPqc = 'X25519+ML-KEM-768';
       caps.latestRelease = buildHealthLatestRelease(releaseMirror && releaseMirror.manifest);
       if (topoSummary) {
         caps.topology = topoSummary;

@@ -115,11 +115,27 @@
       if (API !== targetApi || NET.me.code !== targetCode) return null;
       NET.sessionToken = v.token;
       NET.sessionExpiresAt = Number(v.expiresAt) || (Date.now() + 10 * 60 * 60 * 1000);
+      syncPqcKeyToServer(targetApi, targetCode, v.token).catch(() => null);
       return NET.sessionToken;
     })().finally(() => { if (_authInFlight === run) { _authInFlight = null; _authInFlightKey = ''; } });
     _authInFlight = run;
     return run;
   };
+  const _pqcSyncedKeys = new Set();
+  async function syncPqcKeyToServer(apiBase, code, token) {
+    if (!apiBase || !code || !token || !(window.cfw && window.cfw.identity && window.cfw.identity.get)) return;
+    const info = await window.cfw.identity.get().catch(() => null);
+    const ek = info && info.pub && typeof info.pub.mlkem768 === 'string' ? info.pub.mlkem768.trim() : '';
+    if (!ek || ek.length !== 1579) return;
+    const syncKey = apiBase + '|' + code + '|' + ek.slice(0, 24);
+    if (_pqcSyncedKeys.has(syncKey)) return;
+    const res = await fetch(apiBase + '/registry/pqc-key', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ code, mlkem768: ek })
+    }).catch(() => null);
+    if (res && (res.ok || res.status === 404)) _pqcSyncedKeys.add(syncKey);
+  }
 
   /* ---------- WS（B7 信令 + B10 中继共用连接管理） ---------- */
   NET._watchedCodes = [];
@@ -895,10 +911,25 @@
   const E2E = E2E_LIB || createE2eFallback();
   const _e2eReplay = E2E.createReplayCache();
 
+  function extractPeerKeys(fp, explicitPub) {
+    const registered = explicitPub || NET.peerPubs[fp] || (NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].pub);
+    if (typeof registered === 'string') return { x25519: registered, mlkem768: null };
+    if (!registered || typeof registered !== 'object') return { x25519: null, mlkem768: null };
+    const x = registered.x25519 || (registered.pub && (typeof registered.pub === 'string' ? registered.pub : registered.pub.x25519)) || null;
+    const pq = registered.mlkem768 || (registered.pub && typeof registered.pub === 'object' ? registered.pub.mlkem768 : null) || null;
+    return {
+      x25519: typeof x === 'string' && x.trim() ? x.trim() : null,
+      mlkem768: typeof pq === 'string' && pq.trim().length === 1579 ? pq.trim() : null
+    };
+  }
+  NET.pqcInfo = { suite: 'X25519+ML-KEM-768', standard: 'FIPS-203' };
+  NET.isPeerPqcReady = function (fp, explicitPub) {
+    if (!fp || String(fp).startsWith('self:')) return false;
+    return !!extractPeerKeys(fp, explicitPub).mlkem768;
+  };
   async function keyFor(fp, explicitPub) {
     if (!explicitPub && NET.keys[fp]) return NET.keys[fp];
-    const registered = explicitPub || NET.peerPubs[fp] || (NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].pub);
-    const pub = typeof registered === 'string' ? registered : registered && registered.x25519;
+    const { x25519: pub } = extractPeerKeys(fp, explicitPub);
     if (!pub) throw new Error('缺少对方 X25519 公钥');
     const raw = await window.cfw.crypto.shared(pub); // 主进程 ECDH+SHA256 → 32B
     const k = await crypto.subtle.importKey('raw', b64ToBuf(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
@@ -906,18 +937,41 @@
     return k;
   }
   async function encryptFor(fp, obj, explicitPub, aadCtx) {
-    const k = await keyFor(fp, explicitPub);
+    const peerKeys = extractPeerKeys(fp, explicitPub);
+    const useHybrid = !String(fp || '').startsWith('self:')
+      && !!peerKeys.x25519
+      && !!peerKeys.mlkem768
+      && !!(window.cfw && window.cfw.crypto && typeof window.cfw.crypto.sharedHybridEncaps === 'function');
+    let k, pqCt = '';
+    if (useHybrid) {
+      const hybrid = await window.cfw.crypto.sharedHybridEncaps(peerKeys.x25519, peerKeys.mlkem768);
+      k = await crypto.subtle.importKey('raw', b64ToBuf(hybrid.keyB64), 'AES-GCM', false, ['encrypt']);
+      pqCt = hybrid.pqCtB64url;
+    } else {
+      k = await keyFor(fp, explicitPub);
+    }
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const header = E2E.buildHeader({ fp, meFp: NET.me.fp, obj, ctx: aadCtx });
+    const header = E2E.buildHeader({ fp, meFp: NET.me.fp, obj, ctx: aadCtx, pq: pqCt || undefined });
     const params = { name: 'AES-GCM', iv };
     if (header) params.additionalData = E2E.aadBytes(header);
     const ct = await crypto.subtle.encrypt(params, k, new TextEncoder().encode(JSON.stringify(obj)));
     return Object.assign(header || {}, { iv: bufToB64(iv), ct: bufToB64(new Uint8Array(ct)) });
   }
   async function decryptFrom(fp, env) {
-    const k = await keyFor(fp);
     const header = E2E.headerOf(env);
     if (header) E2E.verifyHeader(header, { fp, meFp: NET.me.fp });
+    let k;
+    if (header && header.aad === 2 && header.pq) {
+      const { x25519: pub } = extractPeerKeys(fp);
+      if (!pub) throw new Error('缺少对方 X25519 公钥');
+      if (!(window.cfw && window.cfw.crypto && typeof window.cfw.crypto.sharedHybridDecaps === 'function')) {
+        throw new Error('当前环境缺少混合后量子解封装能力');
+      }
+      const keyB64 = await window.cfw.crypto.sharedHybridDecaps(pub, header.pq);
+      k = await crypto.subtle.importKey('raw', b64ToBuf(keyB64), 'AES-GCM', false, ['decrypt']);
+    } else {
+      k = await keyFor(fp);
+    }
     const params = { name: 'AES-GCM', iv: b64ToBuf(env.iv) };
     if (header) params.additionalData = E2E.aadBytes(header);
     const pt = await crypto.subtle.decrypt(params, k, b64ToBuf(env.ct));
