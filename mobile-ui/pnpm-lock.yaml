@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       framework7:
-        specifier: ^8.3.4
-        version: 8.3.4
+        specifier: ^9.4.0
+        version: 9.4.0
       framework7-vue:
         specifier: ^8.3.4
         version: 8.3.4
@@ -416,8 +416,8 @@ packages:
   framework7-vue@8.3.4:
     resolution: {integrity: sha512-gy1rwwsJ2TQ1BU7wlyn2yGEdS/zpfE9kvRxZZqBKwjqR6Gej3/mJzmMsEQRSgYwsz6cN/sIrdO7sWW+BNDX3Yw==}
 
-  framework7@8.3.4:
-    resolution: {integrity: sha512-RKrEeNTxKEzhxJMaw8hLoIZbzHMzLZDFmQlpbxYFUqxyGDH8r6+NFGDCxOFnpkP1VI+L5UsDenrxo8vEzh929Q==}
+  framework7@9.4.0:
+    resolution: {integrity: sha512-c8LmfzJt8PbJ8nS0ujf1OJb8j0MzGgOT0nVjJCVl+Muem+xCbh90wiarWqhpqw6bFJERjgQVarHoaOc1bSIn0Q==}
 
   fsevents@2.3.3:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
@@ -470,8 +470,11 @@ packages:
   ssr-window@4.0.2:
     resolution: {integrity: sha512-ISv/Ch+ig7SOtw7G2+qkwfVASzazUnvlDTwypdLoPoySv+6MqlOV10VwPSE6EWkGjhW50lUmghPmpYZXMu/+AQ==}
 
-  swiper@10.3.1:
-    resolution: {integrity: sha512-24Wk3YUdZHxjc9faID97GTu6xnLNia+adMt6qMTZG/HgdSUt4fS0REsGUXJOgpTED0Amh/j+gRGQxsLayJUlBQ==}
+  ssr-window@5.0.1:
+    resolution: {integrity: sha512-WVXlhQsm54HC+FnJfEbccEgNF7mKXtnFUB8Xn7rx2dsWHOlBdqezdX88Vjh6pVGaa0ZvL+PoSu7rEcBuNmxt6g==}
+
+  swiper@12.2.0:
+    resolution: {integrity: sha512-K8uXsBZU6ME97Ia3xbBge8IRCnR1lOmIILzvY/jGVic7dSTQ530s3uO8RvXbPUtkkXLWIwmZLRPbtDxRWVAFdg==}
     engines: {node: '>= 4.7.0'}
 
   tinyglobby@0.2.17:
@@ -805,14 +808,14 @@ snapshots:
 
   framework7-vue@8.3.4: {}
 
-  framework7@8.3.4:
+  framework7@9.4.0:
     dependencies:
       dom7: 4.0.6
       htm: 3.1.1
       path-to-regexp: 6.3.0
       skeleton-elements: 4.0.1
-      ssr-window: 4.0.2
-      swiper: 10.3.1
+      ssr-window: 5.0.1
+      swiper: 12.2.0
 
   fsevents@2.3.3:
     optional: true
@@ -879,7 +882,9 @@ snapshots:
 
   ssr-window@4.0.2: {}
 
-  swiper@10.3.1: {}
+  ssr-window@5.0.1: {}
+
+  swiper@12.2.0: {}
 
   tinyglobby@0.2.17:
     dependencies:
