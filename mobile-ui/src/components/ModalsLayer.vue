@@ -355,6 +355,23 @@
                     ></button>
                   </div>
 
+                  <div v-if="supportsNotifyPrivacyMode" class="cfw-setting-row">
+                    <Shield :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                    <div class="cfw-row-main">
+                      <div class="cfw-row-title" style="font-size:14px">{{ tr('锁屏通知隐私摘要', 'Lockscreen Notification Privacy') }}</div>
+                      <div class="cfw-row-sub" style="font-size:12px">{{ tr('开启后锁屏仅显示「收到 1 条新加密消息」，不暴露发件人与内容。', 'Hide sender and message preview on lockscreen ("1 new encrypted message").') }}</div>
+                    </div>
+                    <button
+                      class="cfw-switch"
+                      :class="{ on: notifyPrivacyModeOn }"
+                      type="button"
+                      role="switch"
+                      :aria-checked="notifyPrivacyModeOn"
+                      data-action="toggle-notify-privacy-mode"
+                      @click="toggleNotifyPrivacyMode"
+                    ></button>
+                  </div>
+
                   <div v-if="supportsKeepAliveMode" class="cfw-setting-row">
                     <Radio :size="17" style="color:var(--tg-accent-ink);flex:none" />
                     <div class="cfw-row-main">
@@ -3199,6 +3216,7 @@ const qrCamStream = ref(null);
 const qrCamActive = ref(false);
 let qrCamRafId = null;
 const privacyScreenOn = ref(!!(typeof eng()?.getMobilePrivacyScreenPref === 'function' && eng().getMobilePrivacyScreenPref()));
+const notifyPrivacyModeOn = ref(typeof eng()?.getMobileNotifyPrivacyMode === 'function' ? !!eng().getMobileNotifyPrivacyMode() : true);
 const keepAliveMode = ref(eng()?.getMobileKeepAliveMode?.() || 'balanced');
 const friendVcDraft = ref('');
 const prefillFriendBusy = ref(false);
@@ -3209,6 +3227,7 @@ const onboardStep = ref(1);
 
 const nativeBridge = computed(() => window.CfwNative || window.CFWNative || null);
 const supportsPrivacyScreen = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setPrivacyScreen === 'function'));
+const supportsNotifyPrivacyMode = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setNotifyPrivacyMode === 'function'));
 const supportsKeepAliveMode = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setKeepAliveMode === 'function'));
 const blockedPeers = computed(() => { void uiStore.tick; return eng()?.getMobileBlockedPeers?.() || []; });
 
@@ -4520,6 +4539,11 @@ function unblockPeer(b) { eng()?.unblockMobilePeer?.(b.fp || b.cloudNick || b.na
 function togglePrivacyScreen() {
   privacyScreenOn.value = !privacyScreenOn.value;
   eng()?.setMobilePrivacyScreen?.(privacyScreenOn.value);
+}
+function toggleNotifyPrivacyMode() {
+  notifyPrivacyModeOn.value = !notifyPrivacyModeOn.value;
+  eng()?.setMobileNotifyPrivacyMode?.(notifyPrivacyModeOn.value);
+  bumpUI();
 }
 function setKaMode(mode) {
   const next = mode === 'high' ? 'high' : 'balanced';

@@ -18,6 +18,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.RingtoneManager;
@@ -88,6 +89,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
@@ -102,6 +104,8 @@ public final class MainActivity extends Activity {
     private static final String PREF_KEEPALIVE_ENABLED = "keepalive_enabled";
     private static final String PREF_BOOT_AUTOSTART = "boot_autostart_enabled";
     private static final String PREF_PRIVACY_SCREEN = "privacy_screen";
+    private static final String PREF_NOTIF_LOCKSCREEN_PRIVATE = "pref_notif_lockscreen_private";
+    private static final String PREF_PENDING_MARK_READ_IDS = "pending_mark_read_ids";
     private static final int MAX_DEEP_LINK_LENGTH = 8192;
     private static final String CHANNEL_MSG_LEGACY = "cfw_msg_v1";
     private static final String CHANNEL_CALL_LEGACY = "cfw_call_v1";
@@ -735,6 +739,48 @@ public final class MainActivity extends Activity {
                     try {
                         builder.setFullScreenIntent(pi, true);
                     } catch (Exception ignored) {}
+                } else {
+                    boolean lockscreenPrivate = isNotifyPrivacyModeEnabled(context);
+                    if (lockscreenPrivate) {
+                        builder.setVisibility(Notification.VISIBILITY_PRIVATE);
+                        Notification.Builder pubBuilder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                                ? new Notification.Builder(context, channelId)
+                                : new Notification.Builder(context);
+                        String publicText = unreadCount > 1
+                                ? ("收到 " + unreadCount + " 条新加密消息")
+                                : "收到 1 条新加密消息";
+                        pubBuilder.setSmallIcon(R.drawable.ic_stat_cfw)
+                                .setColor(0xFF11A8E8)
+                                .setContentTitle("Chat for World")
+                                .setContentText(publicText)
+                                .setWhen(System.currentTimeMillis())
+                                .setShowWhen(true)
+                                .setAutoCancel(true)
+                                .setCategory(Notification.CATEGORY_MESSAGE)
+                                .setVisibility(Notification.VISIBILITY_PUBLIC);
+                        if (unreadCount > 0) {
+                            pubBuilder.setNumber(unreadCount);
+                        }
+                        builder.setPublicVersion(pubBuilder.build());
+                    } else {
+                        builder.setVisibility(Notification.VISIBILITY_PUBLIC);
+                    }
+                    Intent markReadIntent = new Intent(context, NotificationActionReceiver.class);
+                    markReadIntent.setAction(NotificationActionReceiver.ACTION_MARK_READ);
+                    markReadIntent.putExtra(NotificationActionReceiver.EXTRA_CHAT_ID, safeChatId);
+                    markReadIntent.putExtra(NotificationActionReceiver.EXTRA_NOTIFY_ID, notifyId);
+                    PendingIntent markReadPi = PendingIntent.getBroadcast(
+                            context,
+                            notifyId,
+                            markReadIntent,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    );
+                    Notification.Action markReadAction = new Notification.Action.Builder(
+                            Icon.createWithResource(context, R.drawable.ic_stat_cfw),
+                            "标记已读",
+                            markReadPi
+                    ).build();
+                    builder.addAction(markReadAction);
                 }
                 nm.notify(notifyId, builder.build());
                 return true;
@@ -794,6 +840,23 @@ public final class MainActivity extends Activity {
             String url = activity.pendingDeepLinkUrl;
             activity.pendingDeepLinkUrl = null;
             return url == null ? "" : url;
+        }
+
+        @JavascriptInterface
+        public String consumePendingMarkReadIds() {
+            return consumePendingMarkReadQueueJson(context);
+        }
+
+        @JavascriptInterface
+        public boolean setNotifyPrivacyMode(boolean enabled) {
+            context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_NOTIF_LOCKSCREEN_PRIVATE, enabled).apply();
+            return enabled;
+        }
+
+        @JavascriptInterface
+        public boolean getNotifyPrivacyMode() {
+            return isNotifyPrivacyModeEnabled(context);
         }
 
         @JavascriptInterface
@@ -861,6 +924,7 @@ public final class MainActivity extends Activity {
             String mfg = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.replace("\"", "").replace("\\", "");
             boolean privacyScreen = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .getBoolean(PREF_PRIVACY_SCREEN, false);
+            boolean notifyLockscreenPrivate = isNotifyPrivacyModeEnabled(context);
             String keepAliveMode = KeepAliveService.getKeepAliveMode(context);
             return "{\"notifGranted\":" + notifGranted
                     + ",\"batteryIgnored\":" + batteryIgnored
@@ -868,6 +932,7 @@ public final class MainActivity extends Activity {
                     + ",\"keepAliveRunning\":" + KeepAliveService.isRunning()
                     + ",\"keepAliveMode\":\"" + keepAliveMode + "\""
                     + ",\"privacyScreen\":" + privacyScreen
+                    + ",\"notifyLockscreenPrivate\":" + notifyLockscreenPrivate
                     + ",\"bootAutoStart\":" + bootAutoPref
                     + ",\"sdkInt\":" + Build.VERSION.SDK_INT
                     + ",\"manufacturer\":\"" + mfg + "\"}";
@@ -1652,10 +1717,102 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private static int chatNotifyId(String chatId) {
+    static boolean isNotifyPrivacyModeEnabled(Context ctx) {
+        if (ctx == null) return true;
+        return ctx.getApplicationContext()
+                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(PREF_NOTIF_LOCKSCREEN_PRIVATE, true);
+    }
+
+    static int chatNotifyId(String chatId) {
         int h = chatId.hashCode();
         if (h == Integer.MIN_VALUE) h = 0;
         return 3000 + (Math.abs(h) % 50000);
+    }
+
+    static void removeActiveMsgNotifyId(int notifyId, String chatId) {
+        if (notifyId > 0) {
+            ACTIVE_MSG_NOTIFY_IDS.remove(notifyId);
+        }
+        if (chatId != null && !chatId.trim().isEmpty()) {
+            ACTIVE_MSG_NOTIFY_IDS.remove(chatNotifyId(chatId.trim()));
+        }
+    }
+
+    static synchronized void enqueuePendingMarkRead(Context ctx, String chatId) {
+        if (ctx == null || chatId == null) return;
+        String clean = chatId.trim();
+        if (clean.isEmpty()) return;
+        SharedPreferences prefs = ctx.getApplicationContext()
+                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE);
+        JSONArray arr = new JSONArray();
+        try {
+            String raw = prefs.getString(PREF_PENDING_MARK_READ_IDS, "[]");
+            JSONArray existing = new JSONArray(raw == null ? "[]" : raw);
+            boolean exists = false;
+            for (int i = 0; i < existing.length(); i++) {
+                String item = existing.optString(i, "");
+                if (!item.isEmpty()) {
+                    arr.put(item);
+                    if (clean.equals(item)) exists = true;
+                }
+            }
+            if (!exists && arr.length() < 128) {
+                arr.put(clean);
+            }
+        } catch (Exception ignored) {
+            arr = new JSONArray();
+            arr.put(clean);
+        }
+        prefs.edit().putString(PREF_PENDING_MARK_READ_IDS, arr.toString()).commit();
+    }
+
+    static synchronized String consumePendingMarkReadQueueJson(Context ctx) {
+        if (ctx == null) return "[]";
+        SharedPreferences prefs = ctx.getApplicationContext()
+                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE);
+        String raw = prefs.getString(PREF_PENDING_MARK_READ_IDS, "[]");
+        if (raw == null || raw.isEmpty() || "[]".equals(raw)) {
+            return "[]";
+        }
+        prefs.edit().putString(PREF_PENDING_MARK_READ_IDS, "[]").commit();
+        return raw;
+    }
+
+    static void handleMarkReadAction(Context appContext, String chatId) {
+        if (appContext == null || chatId == null) return;
+        final String clean = chatId.trim();
+        if (clean.isEmpty()) return;
+        MainActivity inst = activeInstance.get();
+        if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) {
+            enqueuePendingMarkRead(appContext, clean);
+            return;
+        }
+        WebView wv = inst.webView;
+        if (wv == null) {
+            enqueuePendingMarkRead(appContext, clean);
+            return;
+        }
+        inst.acquireShortRxWakeLock();
+        final String script = "window.__cfwNativeMarkRead ? !!window.__cfwNativeMarkRead("
+                + JSONObject.quote(clean) + ") : false";
+        wv.post(() -> {
+            WebView activeWv = inst.webView;
+            if (activeWv == null || inst.webViewRenderDead || inst.isFinishing() || inst.isDestroyed()) {
+                enqueuePendingMarkRead(appContext, clean);
+                return;
+            }
+            try {
+                activeWv.resumeTimers();
+                activeWv.evaluateJavascript(script, value -> {
+                    if (!"true".equals(value)) {
+                        enqueuePendingMarkRead(appContext, clean);
+                    }
+                });
+            } catch (Exception ignored) {
+                enqueuePendingMarkRead(appContext, clean);
+            }
+        });
     }
 
     private void ensureNotificationChannels() {
