@@ -3374,7 +3374,7 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     }
   }
   wireMobileNetHooks();
-  try{consumePendingMobileMarkRead();}catch(_){}
+  try{consumePendingMobileMarkRead();consumePendingMobileQuickReply();}catch(_){}
   if(!state.me.code&&!registerIfMissing){
     try{
       const id=await MobileNet.ensureIdentity();
@@ -4515,7 +4515,7 @@ async function joinMobileCloudServer(event,opts={}){
     state.me.code=finalCode;state.me.credentialCode=finalCred;state.me.name=finalNick;state.me.vc=vc||null;state.me.bootstrapped=finalBootstrapped;
     state.chatId=null;state.contactId=null;state.spaceId='me';state.fileFilter='all';window.__mobileReplyTo=null;
     wireMobileNetHooks();
-  try{consumePendingMobileMarkRead();}catch(_){}
+  try{consumePendingMobileMarkRead();consumePendingMobileQuickReply();}catch(_){}
     syncMobileWorkspacePeers();
     MobileNet.setApi(API);
     MobileNet.setMe({code:finalCode,fp:id.fp,pub:id.pub,nick:finalNick,deviceId:id.deviceId,platform:'android',deviceLabel:'我的手机'});
@@ -4921,7 +4921,7 @@ async function setupLocalOnlyAccount(event){
     state.activeWsId='local';
     ensureMobileWorkspaces();
     wireMobileNetHooks();
-  try{consumePendingMobileMarkRead();}catch(_){}
+  try{consumePendingMobileMarkRead();consumePendingMobileQuickReply();}catch(_){}
     persist();render();
     showToast(state.uiLang==='en'?'Local account created (no cloud server connected)':'本地账户已创建（未连接任何云端服务器）');
     setTimeout(()=>{try{openOnboardingModal(false);}catch(e){}},260);
@@ -8280,6 +8280,95 @@ window.__cfwNativeMarkRead=function(rawId){
   syncMobileKeepAliveStatus();
   return true;
 };
+function decodeMobileB64Utf8(b64){
+  if(!b64)return '';
+  try{
+    const bin=atob(b64);
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes).trim();
+  }catch(_){
+    try{return atob(b64).trim();}catch(e){return '';}
+  }
+}
+window.__cfwNativeQuickReply=function(rawId,textB64){
+  const target=String(rawId||'').trim();
+  const text=decodeMobileB64Utf8(textB64);
+  if(!target||!text||!state.authenticated)return false;
+  const cleanText=text.length>4000?text.slice(0,4000):text;
+  const f=friend(target);
+  const sessionId=f?f.id:(state.sessions[target]?target:null);
+  if(!f&&!sessionId)return false;
+  if(f&&f.pubAlert)return false;
+  if(f&&f.group){
+    normalizeMobileGroup(f,state.friends);
+    const meeting=getGroupMeetingState(f);
+    if(meeting.muted||!meeting.canSend)return false;
+  }
+  const s=state.sessions[sessionId]||(state.sessions[sessionId]={messages:[]});
+  const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
+  const now=Date.now();
+  const myNick=currentMobileDisplayNick();
+  const burnSec=normalizeBurnSec(s.burnSec!==undefined&&s.burnSec!==null?s.burnSec:0);
+  const message={
+    who:'me',
+    from:myNick,
+    authorFp:state.me.fp,
+    text:cleanText,
+    replyTo:null,
+    time:nowTime(),
+    ts:now,
+    mid,
+    receipt:'blocked',
+    ...(burnSec>0?{burnSec,burnAt:null}:{})
+  };
+  s.messages=s.messages||[];
+  s.messages.push(message);
+  s.last=cleanText;
+  s.time=nowTime();
+  s.lastTs=now;
+  if(f&&f.group){
+    persist();
+    const GP=getMobileGP();
+    if(GP){
+      sendSealedGroupMessage(f,{text:cleanText,from:myNick,...(burnSec>0?{burnSec}:{})},{mid,ts:now,localMessage:message}).catch(()=>{});
+    }else{
+      const targetFps=new Set((f.memberFps||[]).filter(tfp=>tfp&&tfp!==state.me.fp));
+      if(f.ownerFp&&f.ownerFp!==state.me.fp)targetFps.add(f.ownerFp);
+      targetFps.forEach(tfp=>{
+        state.outbox.push({id:'gmsg:'+mid+':'+tfp,kind:'group-message',wsId:state.activeWsId||'local',sessionId,fp:tfp,mid,payload:{t:'gmsg',gid:f.name,from:myNick,text:cleanText,id:mid,...(burnSec>0?{burnSec}:{})},attempts:0,nextAt:0,createdAt:now});
+      });
+      targetFps.forEach(tfp=>{flushMobileOutbox(tfp,false,{force:true}).catch(()=>{});});
+    }
+  }else{
+    if(!f?.real&&burnSec>0)armBurnMessage(message);
+    persist();
+    if(f?.real&&window.MobileNet){
+      queueMobileMessage(sessionId,f.fp,message,{t:'msg',kind:'text',id:mid,text:cleanText,replyTo:null,ts:now,...(burnSec>0?{burnSec}:{})});
+      flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
+    }
+  }
+  try{window.CfwNative&&window.CfwNative.cancelNotification&&window.CfwNative.cancelNotification(target);}catch(e){}
+  notifyF7('chat');
+  syncMobileKeepAliveStatus();
+  return true;
+};
+function consumePendingMobileQuickReply(){
+  if(!state.authenticated)return;
+  const bridge=nativeMobileBridge();
+  if(!(bridge&&typeof bridge.consumePendingQuickReplies==='function'))return;
+  let items=[];
+  try{
+    const raw=bridge.consumePendingQuickReplies();
+    const parsed=raw?JSON.parse(raw):[];
+    if(Array.isArray(parsed))items=parsed;
+  }catch(e){items=[];}
+  for(const item of items){
+    if(item&&item.chatId&&item.textB64&&typeof window.__cfwNativeQuickReply==='function'){
+      try{window.__cfwNativeQuickReply(item.chatId,item.textB64);}catch(e){}
+    }
+  }
+}
 function consumePendingMobileMarkRead(){
   if(!state.authenticated)return;
   const bridge=nativeMobileBridge();
@@ -8329,6 +8418,7 @@ window.__cfwNativeLifecycle=function(phase){
     try{refreshMobilePeerPresenceNow&&refreshMobilePeerPresenceNow();}catch(e){}
     try{flushAllMobileOutbox&&flushAllMobileOutbox({force:true});}catch(e){}
     consumePendingMobileMarkRead();
+    consumePendingMobileQuickReply();
     if(window.CfwNative&&typeof window.CfwNative.consumePendingChatId==='function'){
       const pending=window.CfwNative.consumePendingChatId();
       if(pending)window.__cfwOpenChatFromNotification(pending);
@@ -8347,6 +8437,7 @@ setTimeout(()=>{
     if(typeof bridge.setKeepAliveMode==='function'){try{bridge.setKeepAliveMode(getMobileKeepAliveMode());}catch(e){}}
   }
   consumePendingMobileMarkRead();
+  consumePendingMobileQuickReply();
   const pendingLink=consumePendingMobileDeepLink();
   if(pendingLink)handleDeepLinkUrl(pendingLink);
   if(window.CfwNative&&typeof window.CfwNative.consumePendingChatId==='function'){

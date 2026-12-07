@@ -7,6 +7,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.RemoteInput;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentResolver;
@@ -106,6 +107,8 @@ public final class MainActivity extends Activity {
     private static final String PREF_PRIVACY_SCREEN = "privacy_screen";
     private static final String PREF_NOTIF_LOCKSCREEN_PRIVATE = "pref_notif_lockscreen_private";
     private static final String PREF_PENDING_MARK_READ_IDS = "pending_mark_read_ids";
+    private static final String PREF_PENDING_QUICK_REPLIES = "pending_quick_replies_encrypted";
+    private static final String QUICK_REPLY_KEYSTORE_ALIAS = "cfw.quickreply.v1";
     private static final int MAX_DEEP_LINK_LENGTH = 8192;
     private static final String CHANNEL_MSG_LEGACY = "cfw_msg_v1";
     private static final String CHANNEL_CALL_LEGACY = "cfw_call_v1";
@@ -781,6 +784,30 @@ public final class MainActivity extends Activity {
                             markReadPi
                     ).build();
                     builder.addAction(markReadAction);
+
+                    Intent replyIntent = new Intent(context, NotificationActionReceiver.class);
+                    replyIntent.setAction(NotificationActionReceiver.ACTION_QUICK_REPLY);
+                    replyIntent.putExtra(NotificationActionReceiver.EXTRA_CHAT_ID, safeChatId);
+                    replyIntent.putExtra(NotificationActionReceiver.EXTRA_NOTIFY_ID, notifyId);
+                    int replyFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        replyFlags |= PendingIntent.FLAG_MUTABLE;
+                    }
+                    PendingIntent replyPi = PendingIntent.getBroadcast(
+                            context,
+                            notifyId + 50000,
+                            replyIntent,
+                            replyFlags
+                    );
+                    RemoteInput remoteInput = new RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT_REPLY)
+                            .setLabel("回复加密消息…")
+                            .build();
+                    Notification.Action replyAction = new Notification.Action.Builder(
+                            Icon.createWithResource(context, R.drawable.ic_stat_cfw),
+                            "回复",
+                            replyPi
+                    ).addRemoteInput(remoteInput).build();
+                    builder.addAction(replyAction);
                 }
                 nm.notify(notifyId, builder.build());
                 return true;
@@ -845,6 +872,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public String consumePendingMarkReadIds() {
             return consumePendingMarkReadQueueJson(context);
+        }
+
+        @JavascriptInterface
+        public String consumePendingQuickReplies() {
+            return consumePendingQuickRepliesJson(context);
         }
 
         @JavascriptInterface
@@ -1811,6 +1843,181 @@ public final class MainActivity extends Activity {
                 });
             } catch (Exception ignored) {
                 enqueuePendingMarkRead(appContext, clean);
+            }
+        });
+    }
+
+    private static SecretKey getOrCreateKeystoreSecretKey(String alias) throws Exception {
+        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+        keyStore.load(null);
+        if (keyStore.containsAlias(alias)) {
+            return ((KeyStore.SecretKeyEntry) keyStore.getEntry(alias, null)).getSecretKey();
+        }
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(alias,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build());
+        return generator.generateKey();
+    }
+
+    static String encryptStringWithKeystore(String clearText, String alias) {
+        if (clearText == null || clearText.isEmpty()) return "";
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreSecretKey(alias));
+            byte[] encrypted = cipher.doFinal(clearText.getBytes(StandardCharsets.UTF_8));
+            byte[] packed = new byte[12 + encrypted.length];
+            System.arraycopy(cipher.getIV(), 0, packed, 0, 12);
+            System.arraycopy(encrypted, 0, packed, 12, encrypted.length);
+            return Base64.encodeToString(packed, Base64.NO_WRAP);
+        } catch (Exception err) {
+            return "plain:" + Base64.encodeToString(clearText.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        }
+    }
+
+    static String decryptStringWithKeystore(String packedB64, String alias) {
+        if (packedB64 == null || packedB64.isEmpty()) return "";
+        if (packedB64.startsWith("plain:")) {
+            try {
+                return new String(Base64.decode(packedB64.substring(6), Base64.NO_WRAP), StandardCharsets.UTF_8);
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+        try {
+            byte[] value = Base64.decode(packedB64, Base64.NO_WRAP);
+            if (value.length <= 12) return "";
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeystoreSecretKey(alias),
+                    new GCMParameterSpec(128, value, 0, 12));
+            return new String(cipher.doFinal(value, 12, value.length - 12), StandardCharsets.UTF_8);
+        } catch (Exception err) {
+            return "";
+        }
+    }
+
+    static synchronized void enqueuePendingQuickReplyEncrypted(Context ctx, String chatId, String clearText) {
+        if (ctx == null || chatId == null || clearText == null) return;
+        String cleanId = chatId.trim();
+        String text = clearText.length() > 4000 ? clearText.substring(0, 4000) : clearText;
+        if (cleanId.isEmpty() || text.isEmpty()) return;
+
+        SharedPreferences prefs = ctx.getApplicationContext()
+                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE);
+        JSONArray arr = new JSONArray();
+        try {
+            String raw = prefs.getString(PREF_PENDING_QUICK_REPLIES, "[]");
+            JSONArray existing = new JSONArray(raw == null ? "[]" : raw);
+            for (int i = 0; i < existing.length() && i < 64; i++) {
+                String item = existing.optString(i, "");
+                if (!item.isEmpty()) arr.put(item);
+            }
+
+            JSONObject entry = new JSONObject();
+            entry.put("chatId", cleanId);
+            entry.put("textB64", Base64.encodeToString(text.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+            entry.put("ts", System.currentTimeMillis());
+
+            String payloadStr = entry.toString();
+            String packedB64 = encryptStringWithKeystore(payloadStr, QUICK_REPLY_KEYSTORE_ALIAS);
+            if (packedB64 != null && !packedB64.isEmpty()) {
+                arr.put(packedB64);
+            }
+        } catch (Exception ignored) {}
+        prefs.edit().putString(PREF_PENDING_QUICK_REPLIES, arr.toString()).commit();
+    }
+
+    static synchronized String consumePendingQuickRepliesJson(Context ctx) {
+        if (ctx == null) return "[]";
+        SharedPreferences prefs = ctx.getApplicationContext()
+                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE);
+        String raw = prefs.getString(PREF_PENDING_QUICK_REPLIES, "[]");
+        if (raw == null || raw.isEmpty() || "[]".equals(raw)) {
+            return "[]";
+        }
+        prefs.edit().putString(PREF_PENDING_QUICK_REPLIES, "[]").commit();
+
+        JSONArray out = new JSONArray();
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                String packedB64 = arr.optString(i, "");
+                if (packedB64.isEmpty()) continue;
+                String decrypted = decryptStringWithKeystore(packedB64, QUICK_REPLY_KEYSTORE_ALIAS);
+                if (decrypted != null && !decrypted.isEmpty()) {
+                    JSONObject obj = new JSONObject(decrypted);
+                    out.put(obj);
+                }
+            }
+        } catch (Exception ignored) {}
+        return out.toString();
+    }
+
+    static void wakeMainActivityForPending(Context appContext) {
+        if (appContext == null) return;
+        try {
+            Intent launch = new Intent(appContext, MainActivity.class);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            appContext.startActivity(launch);
+        } catch (Exception ignored) {}
+    }
+
+    static void handleQuickReplyAction(Context appContext, String chatId, String replyText, int notifyId) {
+        if (appContext == null || chatId == null || replyText == null) return;
+        final String cleanChatId = chatId.trim();
+        final String cleanText = replyText.length() > 4000 ? replyText.substring(0, 4000) : replyText;
+        if (cleanChatId.isEmpty() || cleanText.isEmpty()) return;
+
+        final String textB64 = Base64.encodeToString(cleanText.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        MainActivity inst = activeInstance.get();
+        if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) {
+            enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
+            wakeMainActivityForPending(appContext);
+            return;
+        }
+        WebView wv = inst.webView;
+        if (wv == null) {
+            enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
+            wakeMainActivityForPending(appContext);
+            return;
+        }
+        inst.acquireShortRxWakeLock();
+        final String script = "window.__cfwNativeQuickReply ? !!window.__cfwNativeQuickReply("
+                + JSONObject.quote(cleanChatId) + ", "
+                + JSONObject.quote(textB64) + ") : false";
+        wv.post(() -> {
+            WebView activeWv = inst.webView;
+            if (activeWv == null || inst.webViewRenderDead || inst.isFinishing() || inst.isDestroyed()) {
+                enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
+                wakeMainActivityForPending(appContext);
+                return;
+            }
+            try {
+                activeWv.resumeTimers();
+                activeWv.evaluateJavascript(script, value -> {
+                    if ("true".equals(value)) {
+                        try {
+                            NotificationManager nm = (NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+                            if (nm != null) {
+                                if (notifyId > 0) {
+                                    nm.cancel(notifyId);
+                                } else {
+                                    nm.cancel(chatNotifyId(cleanChatId));
+                                }
+                            }
+                            removeActiveMsgNotifyId(notifyId, cleanChatId);
+                        } catch (Exception ignored) {}
+                    } else {
+                        enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
+                        wakeMainActivityForPending(appContext);
+                    }
+                });
+            } catch (Exception ignored) {
+                enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
+                wakeMainActivityForPending(appContext);
             }
         });
     }

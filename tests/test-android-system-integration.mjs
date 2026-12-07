@@ -6,6 +6,10 @@
 //   2. T5-01-B Android 通知栏「标记已读」Action（NotificationActionReceiver / Manifest / 离线待同步队列）
 //   3. T5-01-C 移动端设置 UI 开关与桥接消费逻辑契约
 //   4. T5-01-D VM 沙箱实测锁屏隐私偏好读写、原生标记已读清零未读与待消费队列回放
+//   5. T5-02-A Android 通知栏快捷回复 RemoteInput 与 Action 契约（显式组件 Intent / FLAG_MUTABLE / Keystore 加密待发队列）
+//   6. T5-02-B 无明文日志泄露与 4000 字符截断安全门禁
+//   7. T5-02-C 移动端 __cfwNativeQuickReply 与 consumePendingMobileQuickReply 契约
+//   8. T5-02-D VM 沙箱实测原生快捷回复直发、加密入库与离线回放
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -214,6 +218,172 @@ await gate('T5-01-D VM 沙箱实测锁屏隐私开关、标记已读与待消费
   assert.equal(sandbox.state.sessions['chat-offline'].messages[0].read, true);
   assert.equal(pendingQueue.length, 0);
   assert.ok(persistCalls >= 2 && notifyCalls >= 2 && keepAliveSyncs >= 2);
+});
+
+/* ── T5-02-A Android 通知栏快捷回复 RemoteInput 与 Action 契约 ── */
+await gate('T5-02-A Android 通知栏快捷回复 RemoteInput 与 Action 契约', async () => {
+  const receiver = read('android/app/src/main/java/com/chatforworld/mobile/NotificationActionReceiver.java');
+  requireAll(receiver, [
+    'ACTION_QUICK_REPLY',
+    'KEY_TEXT_REPLY = "cfw_quick_reply_text"',
+    'RemoteInput.getResultsFromIntent',
+    'MainActivity.handleQuickReplyAction'
+  ], 'NotificationActionReceiver.java');
+
+  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  requireAll(activity, [
+    'NotificationActionReceiver.ACTION_QUICK_REPLY',
+    'NotificationActionReceiver.KEY_TEXT_REPLY',
+    'RemoteInput.Builder',
+    '"回复加密消息…"',
+    'PendingIntent.FLAG_MUTABLE',
+    '.addRemoteInput(remoteInput)',
+    'public String consumePendingQuickReplies()',
+    'handleQuickReplyAction(',
+    'enqueuePendingQuickReplyEncrypted(',
+    'wakeMainActivityForPending(',
+    'window.__cfwNativeQuickReply'
+  ], 'MainActivity.java');
+});
+
+/* ── T5-02-B 无明文日志泄露与 4000 字符截断安全门禁 ── */
+await gate('T5-02-B 无明文日志泄露与 4000 字符截断安全门禁', async () => {
+  const receiver = read('android/app/src/main/java/com/chatforworld/mobile/NotificationActionReceiver.java');
+  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+
+  // 严禁在日志中输出用户输入的回复内容
+  assert.ok(!receiver.includes('Log.') || !/Log\.[a-z]\([^)]*(?:replyText|replyStr|clearText)/.test(receiver),
+    'NotificationActionReceiver 严禁使用 Log 打印用户回复文本');
+  assert.ok(!/Log\.[a-z]\([^)]*(?:replyText|replyStr|clearText)/.test(activity),
+    'MainActivity 严禁使用 Log 打印用户回复文本');
+
+  // 4000 字符截断校验
+  assert.ok(receiver.includes('4000'), 'NotificationActionReceiver 必须有 4000 字符长度防护');
+  assert.ok(activity.includes('4000'), 'MainActivity 必须有 4000 字符长度防护');
+
+  // 显式组件 Intent 防隐式劫持
+  assert.ok(
+    activity.includes('new Intent(context, NotificationActionReceiver.class)') &&
+    activity.includes('replyIntent.setAction(NotificationActionReceiver.ACTION_QUICK_REPLY)'),
+    '快捷回复 Intent 必须显式指定 NotificationActionReceiver.class'
+  );
+});
+
+/* ── T5-02-C 移动端 __cfwNativeQuickReply 与消费队列契约 ── */
+await gate('T5-02-C 移动端 __cfwNativeQuickReply 与消费队列契约', async () => {
+  const mobileApp = read('mobile/app.js');
+  requireAll(mobileApp, [
+    'decodeMobileB64Utf8',
+    'window.__cfwNativeQuickReply',
+    'consumePendingMobileQuickReply',
+    'consumePendingQuickReplies'
+  ], 'mobile/app.js');
+});
+
+/* ── T5-02-D VM 沙箱实测原生快捷回复直发、加密入库与离线回放 ── */
+await gate('T5-02-D VM 沙箱实测原生快捷回复直发、加密入库与离线回放', async () => {
+  const mobileApp = read('mobile/app.js');
+
+  const qrStart = mobileApp.indexOf('function decodeMobileB64Utf8(b64){');
+  const qrEnd = mobileApp.indexOf('window.__cfwNativeLifecycle=function(phase){', qrStart);
+  assert.ok(qrStart !== -1 && qrEnd > qrStart, '未定位到 __cfwNativeQuickReply 区块');
+
+  const snippet = mobileApp.slice(qrStart, qrEnd);
+
+  const queuedMessages = [];
+  const queuedOutbox = [];
+  const cancelledIds = [];
+  let pendingReplies = [
+    { chatId: 'chat-offline', textB64: Buffer.from('离线回复测试').toString('base64'), ts: Date.now() }
+  ];
+
+  const sandbox = {
+    Buffer,
+    atob: b64 => Buffer.from(b64, 'base64').toString('binary'),
+    btoa: str => Buffer.from(str, 'binary').toString('base64'),
+    TextDecoder: class {
+      decode(bytes) { return Buffer.from(bytes).toString('utf8'); }
+    },
+    Uint8Array,
+    window: {
+      MobileNet: {},
+      CfwNative: {
+        cancelNotification: id => cancelledIds.push(id),
+        consumePendingQuickReplies: () => {
+          const out = JSON.stringify(pendingReplies);
+          pendingReplies = [];
+          return out;
+        }
+      }
+    },
+    nativeMobileBridge: () => sandbox.window.CfwNative,
+    friend: id => sandbox.state.friends.find(f => f.id === id),
+    currentMobileDisplayNick: () => 'Me',
+    nowTime: () => '12:00',
+    normalizeBurnSec: sec => Number(sec || 0),
+    armBurnMessage: () => false,
+    queueMobileMessage: (sessionId, fp, msg, payload) => queuedMessages.push({ sessionId, fp, msg, payload }),
+    flushMobileOutbox: async () => {},
+    persist: () => {},
+    notifyF7: () => {},
+    syncMobileKeepAliveStatus: () => {},
+    state: {
+      authenticated: true,
+      activeWsId: 'local',
+      me: { fp: 'MY_FP', name: 'Me' },
+      friends: [
+        { id: 'chat-live', fp: 'FP_LIVE', real: true, group: false },
+        { id: 'chat-offline', fp: 'FP_OFFLINE', real: true, group: false }
+      ],
+      sessions: {
+        'chat-live': {
+          unread: 0,
+          messages: []
+        },
+        'chat-offline': {
+          unread: 0,
+          messages: []
+        }
+      },
+      outbox: queuedOutbox
+    },
+    Array,
+    JSON,
+    String,
+    Number,
+    Date,
+    Math
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(snippet, sandbox);
+
+  // 1. 直发快捷回复（在线场景）
+  const liveText = '你好，世界！快捷回复直发测试';
+  const liveB64 = Buffer.from(liveText, 'utf8').toString('base64');
+  const res = sandbox.window.__cfwNativeQuickReply('chat-live', liveB64);
+  assert.equal(res, true, '__cfwNativeQuickReply 应该成功返回 true');
+
+  const liveMsgs = sandbox.state.sessions['chat-live'].messages;
+  assert.equal(liveMsgs.length, 1);
+  assert.equal(liveMsgs[0].who, 'me');
+  assert.equal(liveMsgs[0].text, liveText);
+  assert.equal(sandbox.state.sessions['chat-live'].last, liveText);
+  assert.equal(queuedMessages.length, 1);
+  assert.equal(queuedMessages[0].sessionId, 'chat-live');
+  assert.equal(queuedMessages[0].payload.text, liveText);
+  assert.deepEqual(cancelledIds, ['chat-live']);
+
+  // 2. 离线待发缓冲回放（模拟 WebView 重启或切回前台）
+  sandbox.consumePendingMobileQuickReply();
+  const offlineMsgs = sandbox.state.sessions['chat-offline'].messages;
+  assert.equal(offlineMsgs.length, 1);
+  assert.equal(offlineMsgs[0].who, 'me');
+  assert.equal(offlineMsgs[0].text, '离线回复测试');
+  assert.equal(queuedMessages.length, 2);
+  assert.equal(queuedMessages[1].sessionId, 'chat-offline');
+  assert.equal(queuedMessages[1].payload.text, '离线回复测试');
+  assert.equal(pendingReplies.length, 0);
 });
 
 const failed = gates.filter(g => !g.ok);
