@@ -99,6 +99,15 @@ export function clearInAppBanner() {
   uiStore.inAppBanner = null;
 }
 
+export function setComposerDraft(wsId, chatId, text) {
+  if (!chatId) return;
+  const k = `${wsId || 'local'}:${chatId}`;
+  const val = String(text || '');
+  if (val.trim()) uiStore.drafts[k] = val;
+  else delete uiStore.drafts[k];
+  bumpUI();
+}
+
 export function openUiModal(type, payload = {}) {
   if (uiStore.toast && !uiStore.toast.isError) clearUiToast();
   if (type === 'account-drawer') {

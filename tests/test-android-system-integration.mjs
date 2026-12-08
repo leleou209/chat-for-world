@@ -386,6 +386,248 @@ await gate('T5-02-D VM 沙箱实测原生快捷回复直发、加密入库与离
   assert.equal(pendingReplies.length, 0);
 });
 
+/* ── T5-03-A AndroidManifest 系统分享 ACTION_SEND / ACTION_SEND_MULTIPLE 声明 ── */
+await gate('T5-03-A AndroidManifest 系统分享 ACTION_SEND / ACTION_SEND_MULTIPLE 契约', async () => {
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  requireAll(manifest, [
+    'android:launchMode="singleTask"',
+    'android.intent.action.SEND',
+    'android.intent.action.SEND_MULTIPLE',
+    'android:mimeType="text/plain"',
+    'android:mimeType="image/*"',
+    'android:mimeType="*/*"'
+  ], 'AndroidManifest.xml');
+});
+
+/* ── T5-03-B MainActivity 分享解析、content:// 强校验与共享目录隔离契约 ── */
+await gate('T5-03-B MainActivity content:// 强校验、OOM 限流与零路径泄露契约', async () => {
+  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  requireAll(activity, [
+    'SHARED_IN_DIR_NAME = "shared_in"',
+    'MAX_SHARED_FILES = 9',
+    'MAX_SHARED_FILE_BYTES',
+    'MAX_SHARED_BATCH_BYTES',
+    'isAllowedShareContentUri(',
+    'ContentResolver.SCHEME_CONTENT',
+    'isValidShareRef(',
+    'getCanonicalPath()',
+    'parseShareIntent(',
+    'public String consumePendingShare()',
+    'public String readSharedFileBase64(String fileRef)',
+    'public void clearPendingShareFiles()',
+    'window.__cfwNativeSharePending'
+  ], 'MainActivity.java');
+
+  // 严禁在日志打印分享文本或文件名
+  assert.ok(!/Log\.[a-z]\([^)]*(?:sharedText|rawDisplayName|safeName|fileRef)/.test(activity),
+    'MainActivity 严禁在日志输出系统分享明文或文件路径');
+});
+
+/* ── T5-03-C 移动端分享目标选择弹窗与桥接契约 ── */
+await gate('T5-03-C 移动端分享目标选择弹窗与桥接契约', async () => {
+  const modals = read('mobile-ui/src/components/ModalsLayer.vue');
+  requireAll(modals, [
+    "modal.type === 'share-target'",
+    'share-send-target',
+    'share-fill-target',
+    'submitShareTarget',
+    'cancelShareTarget',
+    '发送给好友或群聊'
+  ], 'ModalsLayer.vue');
+
+  const mobileApp = read('mobile/app.js');
+  requireAll(mobileApp, [
+    'consumePendingMobileShare',
+    'submitPendingShareToTarget',
+    'cancelPendingShare',
+    'sharedFileMetaToFile',
+    'window.__cfwNativeSharePending'
+  ], 'mobile/app.js');
+});
+
+/* ── T5-03-D VM 沙箱实测分享文本/多文件加密发送、草稿填入与越权过滤 ── */
+await gate('T5-03-D VM 沙箱实测系统分享直发、草稿填入、多文件传输与越权过滤', async () => {
+  const mobileApp = read('mobile/app.js');
+  const shStart = mobileApp.indexOf('let pendingNativeSharePayload=null;');
+  const shEnd = mobileApp.indexOf('window.__cfwNativeStatusChanged=function', shStart);
+  assert.ok(shStart !== -1 && shEnd > shStart, '未定位到 T5-03 分享消费区块');
+
+  const snippet = mobileApp.slice(shStart, shEnd);
+
+  let nativePendingShare = JSON.stringify({
+    text: 'https://example.com/e2ee-note',
+    files: [
+      { fileRef: '../etc/passwd', name: 'evil.txt', mime: 'text/plain', size: 12 },
+      { fileRef: 'shr_img_1', name: 'photo.jpg', mime: 'image/jpeg', size: 5 },
+      { fileRef: 'shr_doc_2', name: 'report.pdf', mime: 'application/pdf', size: 4 }
+    ],
+    skippedCount: 1,
+    ts: Date.now()
+  });
+  const nativeFileContents = {
+    shr_img_1: Buffer.from('IMG_1').toString('base64'),
+    shr_doc_2: Buffer.from('PDF2').toString('base64')
+  };
+  let clearCalls = 0;
+  const openedModals = [];
+  const openedChats = [];
+  const filledDrafts = [];
+  const queuedMessages = [];
+  const addedFiles = [];
+  const uploadedDriveFiles = [];
+  const toasts = [];
+
+  const sandbox = {
+    Buffer,
+    Blob,
+    File: typeof File === 'function' ? File : undefined,
+    Uint8Array,
+    atob: b64 => Buffer.from(b64, 'base64').toString('binary'),
+    document: { getElementById: () => null },
+    window: {
+      __CFW_F7_ACTIVE__: true,
+      __cfwF7Modal: (type, payload) => openedModals.push({ type, payload }),
+      __cfwSetComposerDraft: (wsId, chatId, text) => filledDrafts.push({ wsId, chatId, text }),
+      MobileNet: {},
+      CFWEngine: {
+        openChatSession: id => {
+          openedChats.push(id);
+          sandbox.state.chatId = id;
+        }
+      },
+      CfwNative: {
+        consumePendingShare: () => {
+          const out = nativePendingShare || '';
+          nativePendingShare = '';
+          return out;
+        },
+        readSharedFileBase64: ref => {
+          const v = nativeFileContents[ref] || '';
+          delete nativeFileContents[ref];
+          return v;
+        },
+        clearPendingShareFiles: () => { clearCalls++; }
+      }
+    },
+    nativeMobileBridge: () => sandbox.window.CfwNative,
+    API: 'https://relay.example.com',
+    findMobileBlacklistedEntry: () => null,
+    friend: id => sandbox.state.friends.find(f => f.id === id),
+    normalizeMobileGroup: () => {},
+    getGroupMeetingState: () => ({ muted: false, canSend: true }),
+    getMobileGP: () => ({}),
+    sendSealedGroupMessage: async () => {},
+    uploadGroupDriveFile: async (gid, file) => {
+      uploadedDriveFiles.push({ gid, name: file.name, type: file.type, size: file.size });
+      return { ok: true };
+    },
+    hasActiveMod: mod => mod === 'cloud-drive',
+    addLocalFile: file => {
+      addedFiles.push({ chatId: sandbox.state.chatId, name: file.name, type: file.type, size: file.size });
+    },
+    currentMobileDisplayNick: () => 'Me',
+    nowTime: () => '12:05',
+    normalizeBurnSec: sec => Number(sec || 0),
+    armBurnMessage: () => false,
+    queueMobileMessage: (sessionId, fp, msg, payload) => queuedMessages.push({ sessionId, fp, msg, payload }),
+    flushMobileOutbox: async () => {},
+    persist: () => {},
+    renderChat: () => {},
+    setPage: () => {},
+    closeModal: () => {},
+    notifyF7: () => {},
+    syncMobileKeepAliveStatus: () => {},
+    showToast: (msg, isErr) => toasts.push({ msg, isErr: !!isErr }),
+    mobT: k => k,
+    state: {
+      authenticated: false,
+      accountChooserOpen: true,
+      activeWsId: 'cloud:relay.example.com',
+      chatId: null,
+      me: { fp: 'MY_FP', name: 'Me' },
+      friends: [
+        { id: 'chat-1', fp: 'FP_1', real: true, group: false },
+        { id: 'chat-grp', groupId: 'grp-1', group: true, name: '加密群' }
+      ],
+      sessions: {
+        'chat-1': { unread: 0, messages: [] },
+        'chat-grp': { unread: 0, messages: [] }
+      },
+      outbox: []
+    },
+    Array,
+    JSON,
+    String,
+    Number,
+    Date,
+    Math,
+    Object,
+    Set
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(snippet, sandbox);
+
+  // 1. 未登录或选号器未关时绝不提前消费原生队列
+  assert.equal(sandbox.consumePendingMobileShare(), false);
+  assert.ok(nativePendingShare.length > 0, '未登录前不应清空原生 pendingShare');
+
+  // 2. 登录并关闭选号器后消费，且越权 fileRef 已被过滤
+  sandbox.state.authenticated = true;
+  sandbox.state.accountChooserOpen = false;
+  assert.equal(sandbox.consumePendingMobileShare(), true);
+  assert.equal(nativePendingShare, '');
+  assert.equal(openedModals.length, 1);
+  assert.equal(openedModals[0].type, 'share-target');
+  assert.equal(openedModals[0].payload.share.files.length, 2, '越权路径 ../etc/passwd 必须被过滤');
+  assert.deepEqual(Array.from(openedModals[0].payload.share.files, x => x.fileRef), ['shr_img_1', 'shr_doc_2']);
+
+  // 3. 发送文本 + 多文件到 1v1 好友
+  const sendRes = await sandbox.submitPendingShareToTarget('chat-1', { mode: 'send' });
+  assert.equal(sendRes.ok, true);
+  assert.equal(sendRes.sentText, true);
+  assert.equal(sendRes.sentFiles, 2);
+  assert.deepEqual(Array.from(openedChats), ['chat-1']);
+  assert.equal(queuedMessages.length, 1);
+  assert.equal(queuedMessages[0].payload.text, 'https://example.com/e2ee-note');
+  assert.equal(addedFiles.length, 2);
+  assert.equal(addedFiles[0].name, 'photo.jpg');
+  assert.equal(addedFiles[0].type, 'image/jpeg');
+  assert.equal(addedFiles[1].name, 'report.pdf');
+  assert.equal(clearCalls, 1);
+
+  // 4. 纯文本分享支持「填入输入框」草稿模式 + 取消清理临时文件
+  nativePendingShare = JSON.stringify({ text: '草稿确认文本', files: [], skippedCount: 0, ts: Date.now() });
+  assert.equal(sandbox.consumePendingMobileShare(), true);
+  const draftRes = await sandbox.submitPendingShareToTarget('chat-1', { mode: 'draft' });
+  assert.equal(draftRes.ok, true);
+  assert.equal(draftRes.mode, 'draft');
+  assert.equal(filledDrafts.length, 1);
+  assert.equal(filledDrafts[0].text, '草稿确认文本');
+  assert.equal(queuedMessages.length, 1, 'draft 模式不应自动发出消息');
+
+  // 5. 群聊分享图片走加密云盘 + 取消分享触发 clearPendingShareFiles
+  nativePendingShare = JSON.stringify({
+    text: '',
+    files: [{ fileRef: 'shr_img_grp', name: 'grp.png', mime: 'image/png', size: 3 }],
+    skippedCount: 0,
+    ts: Date.now()
+  });
+  nativeFileContents.shr_img_grp = Buffer.from('PNG').toString('base64');
+  assert.equal(sandbox.consumePendingMobileShare(), true);
+  const grpRes = await sandbox.submitPendingShareToTarget('chat-grp', { mode: 'send' });
+  assert.equal(grpRes.ok, true);
+  assert.equal(uploadedDriveFiles.length, 1);
+  assert.equal(uploadedDriveFiles[0].gid, 'grp-1');
+  assert.equal(uploadedDriveFiles[0].name, 'grp.png');
+
+  nativePendingShare = JSON.stringify({ text: 'cancelled', files: [], skippedCount: 0, ts: Date.now() });
+  sandbox.consumePendingMobileShare();
+  sandbox.cancelPendingShare();
+  assert.equal(sandbox.state.pendingShare, null);
+  assert.ok(clearCalls >= 3);
+});
+
 const failed = gates.filter(g => !g.ok);
 console.log(`\nandroid-system-integration: ${gates.length - failed.length}/${gates.length} passed`);
 process.exit(failed.length ? 1 : 0);

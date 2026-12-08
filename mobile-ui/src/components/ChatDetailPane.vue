@@ -1108,6 +1108,20 @@ watch(
   }
 );
 
+watch(
+  () => {
+    void uiStore.tick;
+    const fid = activeFriend.value?.id;
+    return fid ? (uiStore.drafts[draftKey(state.value.activeWsId || 'local', fid)] || '') : '';
+  },
+  (val) => {
+    if (activeFriend.value?.id && typeof val === 'string' && val && val !== draftText.value) {
+      draftText.value = val;
+      nextTick(autoGrowComposer);
+    }
+  }
+);
+
 const isNearBottom = ref(true);
 const showScrollBottom = ref(false);
 const unreadBelow = ref(0);

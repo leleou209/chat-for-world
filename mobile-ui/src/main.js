@@ -2,7 +2,7 @@ import { createApp } from 'vue';
 import './styles/theme.css';
 
 import App from './App.vue';
-import { bumpUI, closeUiModal, openUiDialog, openUiModal, resolveUiDialog, showInAppBanner, showUiToast, uiStore } from './store';
+import { bumpUI, closeUiModal, openUiDialog, openUiModal, resolveUiDialog, setComposerDraft, showInAppBanner, showUiToast, uiStore } from './store';
 
 function mountUI() {
   const host = document.getElementById('f7-app-root');
@@ -17,6 +17,7 @@ function mountUI() {
   window.__cfwF7InAppBanner = (payload) => showInAppBanner(payload);
   window.__cfwF7Lightbox = (src) => { uiStore.lightboxSrc = src || null; };
   window.__cfwF7VoiceRec = (on) => { uiStore.voiceRecording = !!on; };
+  window.__cfwSetComposerDraft = (wsId, chatId, text) => setComposerDraft(wsId, chatId, text);
   window.__cfwF7Confirm = (message, opts = {}) => openUiDialog({ kind: 'confirm', title: opts.title || '确认操作', message, confirmText: opts.confirmText || '确定', cancelText: opts.cancelText || '取消', danger: !!opts.danger });
   window.__cfwF7Prompt = (title, defaultValue = '', opts = {}) => openUiDialog({ kind: 'prompt', title: String(title || '请输入'), message: opts.message || '', defaultValue: String(defaultValue ?? ''), placeholder: opts.placeholder || '', confirmText: opts.confirmText || '确定', cancelText: opts.cancelText || '取消' });
   window.__cfwF7CancelDialog = () => {

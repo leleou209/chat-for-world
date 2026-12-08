@@ -2078,6 +2078,92 @@
           </div>
         </template>
 
+        <!-- 9b-2. Android 系统分享目标选择弹窗（T5-03） -->
+        <template v-else-if="modal.type === 'share-target'">
+          <div class="cfw-sheet-head">
+            <h3>{{ tr('发送给好友或群聊', 'Share to Chat') }}</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-share-target" :aria-label="i18nT('common.close')" @click="cancelShareTarget"><X :size="18" /></button>
+          </div>
+
+          <div v-if="pendingShareData" class="cfw-card" style="padding:10px 12px;margin-bottom:10px;background:var(--tg-surface-2, rgba(17,168,232,.07))">
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:12px;color:var(--tg-muted)">
+              <Share2 :size="14" style="color:var(--tg-accent-ink)" />
+              <span>{{ tr('来自系统分享 · 端到端加密传输', 'System Share · E2E Encrypted') }}</span>
+            </div>
+            <div v-if="pendingShareData.text" style="font-size:13px;line-height:1.45;word-break:break-word;max-height:76px;overflow-y:auto;padding:6px 8px;border-radius:8px;background:var(--tg-bg, #fff)">
+              {{ pendingShareData.text.length > 260 ? (pendingShareData.text.slice(0, 260) + '…') : pendingShareData.text }}
+            </div>
+            <div v-if="pendingShareFiles.length" style="display:flex;flex-direction:column;gap:5px;margin-top:6px">
+              <div
+                v-for="sf in pendingShareFiles"
+                :key="sf.fileRef"
+                style="display:flex;align-items:center;gap:8px;font-size:12.5px;padding:6px 8px;border-radius:8px;background:var(--tg-bg, #fff)"
+              >
+                <ImagePlus v-if="String(sf.mime || '').startsWith('image/')" :size="15" style="color:var(--tg-accent-ink);flex:none" />
+                <FileText v-else :size="15" style="color:var(--tg-accent-ink);flex:none" />
+                <span class="cfw-ellipsis" style="flex:1">{{ sf.name }}</span>
+                <small style="color:var(--tg-muted);flex:none">{{ formatBytes(sf.size) }}</small>
+              </div>
+            </div>
+            <p v-if="pendingShareData.skippedCount > 0" style="margin:6px 0 0;font-size:11.5px;color:var(--tg-warn, #d97706)">
+              {{ tr(`已自动过滤 ${pendingShareData.skippedCount} 个不支持或超出 16 MB 上限的项目`, `Skipped ${pendingShareData.skippedCount} unsupported or oversized (>16 MB) item(s)`) }}
+            </p>
+          </div>
+
+          <div v-if="batchForwardTargets.length > 5" class="cfw-field" style="margin-bottom:8px">
+            <input
+              v-model="shareTargetQuery"
+              :placeholder="tr('搜索好友或群聊…', 'Search contacts or groups…')"
+              autocomplete="off"
+            />
+          </div>
+
+          <div v-if="filteredShareTargets.length" class="cfw-inset-list" style="max-height:300px;overflow-y:auto">
+            <div
+              v-for="f in filteredShareTargets"
+              :key="f.id"
+              class="cfw-list-row"
+              role="button"
+              tabindex="0"
+              data-action="share-send-target"
+              :data-target-id="f.id"
+              @click="submitShareTarget(f.id, 'send')"
+            >
+              <div class="cfw-avatar sm" :style="((!f.group && f.space?.avatarImg) || f.whale) ? {} : { background: avatarGradient(f.id) }">
+                <img v-if="!f.group && f.space?.avatarImg" :src="f.space.avatarImg" :alt="f.name" />
+                <img v-else-if="f.whale" src="assets/mascot-whale-hero.jpg" alt="泡泡鲸" />
+                <span v-else>{{ String((isLocal ? (f.localNick || f.name) : (f.cloudNick || f.name)) || '?').slice(0, 1).toUpperCase() }}</span>
+              </div>
+              <div class="cfw-row-main">
+                <div class="cfw-row-title-wrap">
+                  <span class="cfw-row-title cfw-ellipsis">{{ isLocal ? (f.localNick || f.name) : (f.cloudNick || f.name) }}</span>
+                  <span v-if="f.group" class="cfw-pill-tag neutral">{{ tr('群', 'Group') }}</span>
+                </div>
+                <div class="cfw-row-sub">{{ f.group ? tr('加密群聊', 'Encrypted Group') : (f.online ? i18nT('common.online') : i18nT('common.offline')) }}</div>
+              </div>
+              <button
+                v-if="pendingShareData && pendingShareData.text && !pendingShareFiles.length"
+                class="cfw-btn sm"
+                type="button"
+                style="flex:none;padding:4px 9px;font-size:11.5px"
+                data-action="share-fill-target"
+                :data-target-id="f.id"
+                :disabled="shareSubmitting"
+                @click.stop="submitShareTarget(f.id, 'draft')"
+              >
+                <Pencil :size="12" /> {{ tr('填入', 'Draft') }}
+              </button>
+              <Send :size="16" style="color:var(--tg-accent-ink);flex:none" />
+            </div>
+          </div>
+          <div v-else class="cfw-empty-state" style="padding:20px 10px">
+            <p style="margin:0;font-size:13px;color:var(--tg-muted)">{{ tr('当前工作区暂无可发送的好友或群聊', 'No contacts or groups available') }}</p>
+          </div>
+          <button class="cfw-btn full" style="margin-top:10px" type="button" @click="cancelShareTarget">
+            {{ i18nT('common.cancel') }}
+          </button>
+        </template>
+
         <!-- 9c. 30 秒交互式新手引导弹窗（3 步含 Android 后台保活指引） -->
         <template v-else-if="modal.type === 'onboarding'">
           <div class="cfw-sheet-head" style="margin-bottom:8px">
@@ -2832,7 +2918,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
-  Activity, AlertTriangle, BatteryCharging, Ban, Bell, BellOff, Camera, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, Flame, Folder, FolderInput,
+  Activity, AlertTriangle, BatteryCharging, Ban, Bell, BellOff, Camera, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, FileText, Flame, Folder, FolderInput,
   FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, Info, KeyRound, MessageCircle,
   Moon, Pencil, Pin, Plus, Puzzle, QrCode, Radio, RefreshCw, Reply, ScanLine, Search, Send, Server, Settings, Share2, Shield, ShieldCheck,
   Smartphone, Sparkles, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
@@ -3239,6 +3325,23 @@ const batchForwardTargets = computed(() => {
   void uiStore.tick;
   return (state.value.friends || []).filter(f => f && !f.removedByPeer);
 });
+const shareTargetQuery = ref('');
+const shareSubmitting = ref(false);
+const pendingShareData = computed(() => {
+  void uiStore.tick;
+  if (modal.value?.type !== 'share-target') return null;
+  return modal.value?.payload?.share || state.value.pendingShare || null;
+});
+const pendingShareFiles = computed(() => Array.isArray(pendingShareData.value?.files) ? pendingShareData.value.files : []);
+const filteredShareTargets = computed(() => {
+  const q = shareTargetQuery.value.trim().toLowerCase();
+  const list = batchForwardTargets.value;
+  if (!q) return list;
+  return list.filter(f => {
+    const label = String((isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name)) || '').toLowerCase();
+    return label.includes(q);
+  });
+});
 
 const qrShareData = computed(() => {
   void uiStore.tick;
@@ -3328,6 +3431,9 @@ watch(() => modal.value, (m) => {
     loadDriveFiles();
   } else if (t === 'onboarding') {
     onboardStep.value = Math.max(1, Math.min(3, Number(m?.payload?.step) || 1));
+  } else if (t === 'share-target') {
+    shareTargetQuery.value = '';
+    shareSubmitting.value = false;
   }
 });
 
@@ -4170,6 +4276,21 @@ async function submitBatchForward(targetChatId) {
   await eng()?.batchMergeForward?.(targetChatId);
   bumpUI();
 }
+function cancelShareTarget() {
+  shareSubmitting.value = false;
+  eng()?.cancelPendingShare?.();
+  bumpUI();
+}
+async function submitShareTarget(targetChatId, mode = 'send') {
+  if (!targetChatId || shareSubmitting.value) return;
+  shareSubmitting.value = true;
+  try {
+    await eng()?.submitPendingShareToTarget?.(targetChatId, { mode });
+  } finally {
+    shareSubmitting.value = false;
+    bumpUI();
+  }
+}
 function replayOnboarding() {
   eng()?.openOnboardingModal?.(true);
   bumpUI();
@@ -4617,7 +4738,12 @@ function stopQrCamera() {
   const v = qrCamVideoRef.value;
   if (v) v.srcObject = null;
 }
-watch(() => modal.value, (m) => { if (!m) stopQrCamera(); });
+watch(() => modal.value, (m, prev) => {
+  if (!m) stopQrCamera();
+  if (prev?.type === 'share-target' && m?.type !== 'share-target' && !shareSubmitting.value && eng()?.state?.pendingShare) {
+    eng()?.cancelPendingShare?.();
+  }
+});
 onBeforeUnmount(() => stopQrCamera());
 function clearMsgs(id) { eng()?.clearChatSession(id); }
 function assignFolder(fileKey, folderId) { eng()?.assignFileFolder(fileKey, folderId); }

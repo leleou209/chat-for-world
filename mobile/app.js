@@ -3374,7 +3374,7 @@ async function startMobileNetwork({registerIfMissing=false}={}){
     }
   }
   wireMobileNetHooks();
-  try{consumePendingMobileMarkRead();consumePendingMobileQuickReply();}catch(_){}
+  try{consumePendingMobileMarkRead();consumePendingMobileQuickReply();consumePendingMobileShare();}catch(_){}
   if(!state.me.code&&!registerIfMissing){
     try{
       const id=await MobileNet.ensureIdentity();
@@ -4876,6 +4876,7 @@ function selectLaunchAccount(targetId){
   if(!targetId||targetId===activeAccountId){
     state.accountChooserOpen=false;
     notifyF7('account-chooser');
+    try{consumePendingMobileShare();}catch(_){}
     return;
   }
   switchMobileAccount(targetId);
@@ -4884,6 +4885,7 @@ function dismissAccountChooser(){
   try{sessionStorage.setItem('cfw_acct_chosen_session','1');}catch(_){}
   state.accountChooserOpen=false;
   notifyF7('account-chooser');
+  try{consumePendingMobileShare();}catch(_){}
 }
 async function createMobileAccount(){
   const label=await askMobilePrompt('新建本地独立账户','账户 '+(readAccountRegistry().accounts.length+1),{placeholder:'例如：工作号'});
@@ -4921,7 +4923,7 @@ async function setupLocalOnlyAccount(event){
     state.activeWsId='local';
     ensureMobileWorkspaces();
     wireMobileNetHooks();
-  try{consumePendingMobileMarkRead();consumePendingMobileQuickReply();}catch(_){}
+  try{consumePendingMobileMarkRead();consumePendingMobileQuickReply();consumePendingMobileShare();}catch(_){}
     persist();render();
     showToast(state.uiLang==='en'?'Local account created (no cloud server connected)':'本地账户已创建（未连接任何云端服务器）');
     setTimeout(()=>{try{openOnboardingModal(false);}catch(e){}},260);
@@ -8033,6 +8035,7 @@ window.CFWEngine={
   sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileMute,toggleMobileVoiceRecord,cancelMobileVoiceRecord,
   blockMobilePeer,unblockMobilePeer,getMobileBlockedPeers,isMobileBlockedContact,
   setMobilePrivacyScreen,getMobilePrivacyScreenPref,setMobileNotifyPrivacyMode,getMobileNotifyPrivacyMode,setMobileKeepAliveMode,getMobileKeepAliveMode,handleDeepLinkUrl,
+  consumePendingMobileShare,submitPendingShareToTarget,cancelPendingShare,
   retryChatOutbox(fp){
     if(!fp)return;
     const has=state.outbox.some(t=>t&&isMobileOutboxKind(t.kind)&&!t.paused&&t.fp===fp&&(!t.wsId||t.wsId===state.activeWsId));
@@ -8419,12 +8422,232 @@ window.__cfwNativeLifecycle=function(phase){
     try{flushAllMobileOutbox&&flushAllMobileOutbox({force:true});}catch(e){}
     consumePendingMobileMarkRead();
     consumePendingMobileQuickReply();
+    consumePendingMobileShare();
     if(window.CfwNative&&typeof window.CfwNative.consumePendingChatId==='function'){
       const pending=window.CfwNative.consumePendingChatId();
       if(pending)window.__cfwOpenChatFromNotification(pending);
     }
   }
 };
+let pendingNativeSharePayload=null;
+function normalizePendingSharePayload(raw){
+  if(!raw)return null;
+  let obj=raw;
+  if(typeof raw==='string'){
+    const trimmed=raw.trim();
+    if(!trimmed)return null;
+    try{obj=JSON.parse(trimmed);}catch(_){return null;}
+  }
+  if(!obj||typeof obj!=='object')return null;
+  const text=typeof obj.text==='string'?obj.text.trim().slice(0,16000):'';
+  const rawFiles=Array.isArray(obj.files)?obj.files:[];
+  const files=[];
+  for(const item of rawFiles){
+    if(!item||typeof item!=='object')continue;
+    const fileRef=String(item.fileRef||'').trim();
+    if(!/^[A-Za-z0-9._-]{1,64}$/.test(fileRef)||fileRef.includes('..'))continue;
+    const name=String(item.name||'shared-file.bin').trim().slice(0,120)||'shared-file.bin';
+    const mime=String(item.mime||'application/octet-stream').trim().slice(0,120)||'application/octet-stream';
+    const size=Math.max(0,Number(item.size)||0);
+    files.push({fileRef,name,mime,size});
+    if(files.length>=9)break;
+  }
+  const skippedCount=Math.max(0,Number(obj.skippedCount)||0);
+  if(!text&&!files.length&&skippedCount<=0)return null;
+  return {text,files,skippedCount,ts:Number(obj.ts)||Date.now()};
+}
+function decodeShareBase64Bytes(b64){
+  const bin=atob(String(b64||''));
+  const len=bin.length;
+  const bytes=new Uint8Array(len);
+  for(let i=0;i<len;i++)bytes[i]=bin.charCodeAt(i);
+  return bytes;
+}
+function sharedFileMetaToFile(meta,b64){
+  const bytes=decodeShareBase64Bytes(b64);
+  const name=String(meta&&meta.name||'shared-file.bin');
+  const mime=String(meta&&meta.mime||'application/octet-stream');
+  if(typeof File==='function'){
+    try{return new File([bytes],name,{type:mime});}catch(_){}
+  }
+  const blob=new Blob([bytes],{type:mime});
+  try{Object.defineProperty(blob,'name',{value:name,configurable:true});}catch(_){blob.name=name;}
+  return blob;
+}
+function sendTextToMobileChat(targetChatId,rawText){
+  const target=String(targetChatId||'').trim();
+  const cleanText=String(rawText||'').trim().slice(0,8000);
+  if(!target||!cleanText||!state.authenticated)return false;
+  if(state.activeWsId!=='local'){
+    const bl=findMobileBlacklistedEntry(API);
+    if(bl){showToast(`高危封锁禁止发消息 · ${formatBlacklistBlockMsg(bl)}`,true);return false;}
+  }
+  const f=friend(target);
+  const sessionId=f?f.id:(state.sessions[target]?target:null);
+  if(!f&&!sessionId)return false;
+  if(f&&f.pubAlert){showToast('对方公钥发生异常变更，请先核对指纹后再发送',true);return false;}
+  if(f&&f.group){
+    normalizeMobileGroup(f,state.friends);
+    const meeting=getGroupMeetingState(f);
+    if(meeting.muted||!meeting.canSend){
+      showToast(meeting.muted?mobT('group.mutedNotice'):(meeting.mode==='disbanded'?'该群聊已解散，无法发送消息':'当前休会肃静，等待主持人上线开会'),true);
+      return false;
+    }
+  }
+  const s=state.sessions[sessionId]||(state.sessions[sessionId]={messages:[]});
+  const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
+  const now=Date.now();
+  const myNick=currentMobileDisplayNick();
+  const burnSec=normalizeBurnSec(s.burnSec!==undefined&&s.burnSec!==null?s.burnSec:0);
+  const message={
+    who:'me',
+    from:myNick,
+    authorFp:state.me.fp,
+    text:cleanText,
+    replyTo:null,
+    time:nowTime(),
+    ts:now,
+    mid,
+    receipt:'blocked',
+    ...(burnSec>0?{burnSec,burnAt:null}:{})
+  };
+  s.messages=s.messages||[];
+  s.messages.push(message);
+  s.last=cleanText;
+  s.time=nowTime();
+  s.lastTs=now;
+  if(f&&f.group){
+    persist();
+    const GP=getMobileGP();
+    if(GP){
+      sendSealedGroupMessage(f,{text:cleanText,from:myNick,...(burnSec>0?{burnSec}:{})},{mid,ts:now,localMessage:message}).catch(()=>{});
+    }else{
+      const targetFps=new Set((f.memberFps||[]).filter(tfp=>tfp&&tfp!==state.me.fp));
+      if(f.ownerFp&&f.ownerFp!==state.me.fp)targetFps.add(f.ownerFp);
+      targetFps.forEach(tfp=>{
+        state.outbox.push({id:'gmsg:'+mid+':'+tfp,kind:'group-message',wsId:state.activeWsId||'local',sessionId,fp:tfp,mid,payload:{t:'gmsg',gid:f.name,from:myNick,text:cleanText,id:mid,...(burnSec>0?{burnSec}:{})},attempts:0,nextAt:0,createdAt:now});
+      });
+      targetFps.forEach(tfp=>{flushMobileOutbox(tfp,false,{force:true}).catch(()=>{});});
+    }
+  }else{
+    if(!f?.real&&burnSec>0)armBurnMessage(message);
+    persist();
+    if(f?.real&&window.MobileNet){
+      queueMobileMessage(sessionId,f.fp,message,{t:'msg',kind:'text',id:mid,text:cleanText,replyTo:null,ts:now,...(burnSec>0?{burnSec}:{})});
+      flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
+    }
+  }
+  return true;
+}
+function openPendingShareTargetModal(){
+  if(!pendingNativeSharePayload||!state.authenticated||state.accountChooserOpen)return false;
+  state.pendingShare=pendingNativeSharePayload;
+  if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Modal==='function'){
+    window.__cfwF7Modal('share-target',{share:pendingNativeSharePayload});
+    return true;
+  }
+  notifyF7('share-target');
+  return true;
+}
+function consumePendingMobileShare(){
+  if(!state.authenticated||state.accountChooserOpen)return false;
+  if(pendingNativeSharePayload){
+    return openPendingShareTargetModal();
+  }
+  const bridge=nativeMobileBridge();
+  if(!(bridge&&typeof bridge.consumePendingShare==='function'))return false;
+  let parsed=null;
+  try{
+    const raw=bridge.consumePendingShare();
+    parsed=normalizePendingSharePayload(raw);
+  }catch(_){parsed=null;}
+  if(!parsed)return false;
+  if(!parsed.text&&!parsed.files.length&&parsed.skippedCount>0){
+    showToast(state.uiLang==='en'?'Shared files are unsupported or exceed 16 MB limit':'分享的文件不受支持或超过 16 MB 大小限制',true);
+    try{typeof bridge.clearPendingShareFiles==='function'&&bridge.clearPendingShareFiles();}catch(_){}
+    return false;
+  }
+  pendingNativeSharePayload=parsed;
+  return openPendingShareTargetModal();
+}
+function cancelPendingShare(){
+  pendingNativeSharePayload=null;
+  state.pendingShare=null;
+  const bridge=nativeMobileBridge();
+  try{bridge&&typeof bridge.clearPendingShareFiles==='function'&&bridge.clearPendingShareFiles();}catch(_){}
+  closeModal();
+}
+async function submitPendingShareToTarget(targetChatId,opts={}){
+  const payload=pendingNativeSharePayload||state.pendingShare;
+  if(!payload||!targetChatId||!state.authenticated)return {ok:false,reason:'missing_payload'};
+  if(state.activeWsId!=='local'){
+    const bl=findMobileBlacklistedEntry(API);
+    if(bl){showToast(`高危封锁禁止发消息 · ${formatBlacklistBlockMsg(bl)}`,true);return {ok:false,reason:'blacklisted'};}
+  }
+  const f=friend(targetChatId);
+  if(!f){showToast('未找到目标会话',true);return {ok:false,reason:'target_not_found'};}
+  if(f.pubAlert){showToast('对方公钥发生异常变更，请先核对指纹后再发送',true);return {ok:false,reason:'pub_alert'};}
+  if(f.group){
+    normalizeMobileGroup(f,state.friends);
+    const meeting=getGroupMeetingState(f);
+    if(meeting.muted||!meeting.canSend){
+      showToast(meeting.muted?mobT('group.mutedNotice'):(meeting.mode==='disbanded'?'该群聊已解散，无法发送消息':'当前休会肃静，等待主持人上线开会'),true);
+      return {ok:false,reason:'group_locked'};
+    }
+  }
+  const mode=opts&&opts.mode==='draft'?'draft':'send';
+  pendingNativeSharePayload=null;
+  state.pendingShare=null;
+  closeModal();
+  if(window.CFWEngine&&typeof window.CFWEngine.openChatSession==='function'){
+    window.CFWEngine.openChatSession(f.id);
+  }else{
+    state.chatId=f.id;
+    setPage('chat');
+  }
+  const bridge=nativeMobileBridge();
+  const hasFiles=Array.isArray(payload.files)&&payload.files.length>0;
+  if(mode==='draft'&&payload.text&&!hasFiles){
+    const wsId=state.activeWsId||'local';
+    if(typeof window.__cfwSetComposerDraft==='function'){
+      window.__cfwSetComposerDraft(wsId,f.id,payload.text);
+    }
+    const inp=document.getElementById('messageInput');
+    if(inp){inp.value=payload.text;try{inp.focus();}catch(_){}}
+    try{bridge&&typeof bridge.clearPendingShareFiles==='function'&&bridge.clearPendingShareFiles();}catch(_){}
+    showToast(state.uiLang==='en'?'Filled into message box':'已填入输入框，确认后可发送');
+    return {ok:true,mode:'draft',chatId:f.id};
+  }
+  let sentText=false;
+  if(payload.text){
+    sentText=sendTextToMobileChat(f.id,payload.text);
+  }
+  let sentFiles=0;
+  if(hasFiles&&bridge&&typeof bridge.readSharedFileBase64==='function'){
+    for(const fileMeta of payload.files){
+      let b64='';
+      try{b64=bridge.readSharedFileBase64(fileMeta.fileRef);}catch(_){b64='';}
+      if(!b64)continue;
+      const fileObj=sharedFileMetaToFile(fileMeta,b64);
+      if(f.group&&state.activeWsId!=='local'&&hasActiveMod('cloud-drive')){
+        const res=await uploadGroupDriveFile(f.groupId||f.id,fileObj).catch(()=>null);
+        if(res&&res.ok)sentFiles++;
+      }else{
+        addLocalFile(fileObj);
+        sentFiles++;
+      }
+    }
+  }
+  try{bridge&&typeof bridge.clearPendingShareFiles==='function'&&bridge.clearPendingShareFiles();}catch(_){}
+  renderChat();notifyF7('chat');syncMobileKeepAliveStatus();
+  if(sentText||sentFiles>0){
+    showToast(state.uiLang==='en'?'Shared via E2E encryption':'已通过端到端加密发送分享内容');
+  }else if(hasFiles){
+    showToast(state.uiLang==='en'?'Failed to read shared file':'读取分享文件失败，请重试',true);
+  }
+  return {ok:sentText||sentFiles>0,mode:'send',chatId:f.id,sentText,sentFiles};
+}
+window.__cfwNativeSharePending=function(){return consumePendingMobileShare();};
 window.__cfwNativeStatusChanged=function(){notifyF7('native-status');};
 try{evaluateMobileLaunchChooser();notifyF7('account-chooser');}catch(_){}
 setTimeout(()=>{
@@ -8438,6 +8661,7 @@ setTimeout(()=>{
   }
   consumePendingMobileMarkRead();
   consumePendingMobileQuickReply();
+  consumePendingMobileShare();
   const pendingLink=consumePendingMobileDeepLink();
   if(pendingLink)handleDeepLinkUrl(pendingLink);
   if(window.CfwNative&&typeof window.CfwNative.consumePendingChatId==='function'){
