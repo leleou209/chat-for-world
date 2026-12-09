@@ -10,6 +10,8 @@
 //   6. T5-02-B 无明文日志泄露与 4000 字符截断安全门禁
 //   7. T5-02-C 移动端 __cfwNativeQuickReply 与 consumePendingMobileQuickReply 契约
 //   8. T5-02-D VM 沙箱实测原生快捷回复直发、加密入库与离线回放
+//   9. T5-03-A~D Android 系统分享菜单契约与 VM 沙箱实测
+//  10. T5-04-A~D Android 生物识别/凭据应用锁、切后台遮罩与保活不中断门禁
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -626,6 +628,159 @@ await gate('T5-03-D VM 沙箱实测系统分享直发、草稿填入、多文件
   sandbox.cancelPendingShare();
   assert.equal(sandbox.state.pendingShare, null);
   assert.ok(clearCalls >= 3);
+});
+
+/* ── T5-04-A AndroidManifest、零重型依赖与 MainActivity 原生应用锁契约 ── */
+await gate('T5-04-A AndroidManifest、零重型依赖与 MainActivity 原生应用锁契约', async () => {
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  assert.match(manifest, /android\.permission\.USE_BIOMETRIC/, 'AndroidManifest 必须声明 USE_BIOMETRIC 权限');
+
+  const gradle = read('android/app/build.gradle');
+  assert.ok(!gradle.includes('androidx.biometric'), '严禁引入外部 androidx.biometric 重型依赖');
+  assert.ok(!/dependencies\s*\{/.test(gradle), 'android/app/build.gradle 应保持零第三方依赖配置');
+
+  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  requireAll(activity, [
+    'PREF_APP_LOCK_MODE = "pref_app_lock_mode"',
+    'DEVICE_CREDENTIAL_REQUEST',
+    'BiometricPrompt',
+    'BiometricManager',
+    'KeyguardManager',
+    'createConfirmDeviceCredentialIntent',
+    'normalizeAppLockMode(',
+    'getAppLockTimeoutMs(',
+    'shouldEngageAppLock(',
+    'public String getAppLockMode()',
+    'public boolean setAppLockMode(String mode)',
+    'public boolean isAppLockAvailable()',
+    'public void lockAppNow()',
+    '\\"appLockMode\\"',
+    '\\"appLockAvailable\\"',
+    'appLockOverlay',
+    'showBackgroundShield'
+  ], 'MainActivity.java');
+});
+
+/* ── T5-04-B 应用锁超时判定、切后台防窥遮罩与保活通道不中断门禁 ── */
+await gate('T5-04-B 应用锁超时判定、切后台防窥遮罩与保活通道不中断门禁', async () => {
+  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+
+  // 超时常量（0 / 1 分钟 / 5 分钟）与单调时钟
+  requireAll(activity, [
+    'APP_LOCK_1M_MS = 60_000L',
+    'APP_LOCK_5M_MS = 300_000L',
+    'SystemClock.elapsedRealtime()',
+    'overlay.setClickable(true)',
+    'overlay.setFocusable(true)',
+    'IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS',
+    'if (appLocked) {\n            moveTaskToBack(true);\n            return;\n        }'
+  ], 'MainActivity.java');
+
+  // 校验 onResume / onPause / onStop 中保活通道不被 appLocked 阻断
+  const onResumeStart = activity.indexOf('protected void onResume()');
+  const onPauseStart = activity.indexOf('protected void onPause()');
+  const onStopStart = activity.indexOf('protected void onStop()');
+  const onStopEnd = activity.indexOf('private void cancelPendingNetworkNotify()', onStopStart);
+  assert.ok(onResumeStart !== -1 && onPauseStart > onResumeStart && onStopStart > onPauseStart && onStopEnd > onStopStart);
+
+  const onResumeSrc = activity.slice(onResumeStart, onPauseStart);
+  const onPauseSrc = activity.slice(onPauseStart, onStopStart);
+  const onStopSrc = activity.slice(onStopStart, onStopEnd);
+
+  assert.ok(onResumeSrc.includes('TRANSPORT_MANAGER.ensureConnectedOrHeartbeat(false)'), 'onResume 必须持续驱动原生 WebSocket');
+  assert.ok(!/if\s*\(\s*!appLocked[^)]*\)\s*\{[\s\S]*ensureConnectedOrHeartbeat/.test(onResumeSrc), '严禁在应用锁定时阻断原生保活重连');
+  assert.ok(onPauseSrc.includes('TRANSPORT_MANAGER.heartbeatAll()'), 'onPause 必须维持原生心跳');
+  assert.ok(onPauseSrc.includes('showBackgroundShield = true'), 'onPause 必须立即叠加切后台隐私遮罩');
+  assert.ok(onStopSrc.includes('KeepAliveService.scheduleBackgroundAlarm(this)'), 'onStop 必须保留后台保活定时唤醒');
+  const lockMethodsStart = activity.indexOf('private void setAppLockedState(');
+  const lockMethodsEnd = activity.indexOf('private static boolean isCfwDeepLink(', lockMethodsStart);
+  assert.ok(lockMethodsStart !== -1 && lockMethodsEnd > lockMethodsStart);
+  const lockMethodsSrc = activity.slice(lockMethodsStart, lockMethodsEnd);
+  assert.ok(!lockMethodsSrc.includes('KeepAliveService.stop') && !lockMethodsSrc.includes('TRANSPORT_MANAGER.closeAll'),
+    '应用锁方法块内严禁停止 KeepAliveService 或关闭原生连接');
+  assert.ok(!onPauseSrc.includes('KeepAliveService.stop') && !onStopSrc.includes('KeepAliveService.stop'),
+    'onPause/onStop 严禁停止 KeepAliveService');
+});
+
+/* ── T5-04-C 移动端应用锁设置 UI 与桥接契约 ── */
+await gate('T5-04-C 移动端应用锁设置 UI 与桥接契约', async () => {
+  const modals = read('mobile-ui/src/components/ModalsLayer.vue');
+  requireAll(modals, [
+    'supportsAppLock',
+    'appLockMode',
+    'appLockOptions',
+    'setAppLock',
+    'set-app-lock-',
+    '生物识别 / 凭据应用锁'
+  ], 'ModalsLayer.vue');
+
+  const mobileApp = read('mobile/app.js');
+  requireAll(mobileApp, [
+    'APP_LOCK_MODE_KEY',
+    'normalizeMobileAppLockMode',
+    'getMobileAppLockMode',
+    'setMobileAppLockMode',
+    'isMobileAppLockAvailable'
+  ], 'mobile/app.js');
+});
+
+/* ── T5-04-D VM 沙箱实测移动端应用锁偏好同步、边界规范化与失败回滚 ── */
+await gate('T5-04-D VM 沙箱实测应用锁偏好同步、边界规范化与原生拒绝回滚', async () => {
+  const mobileApp = read('mobile/app.js');
+  const lockStart = mobileApp.indexOf("const APP_LOCK_MODE_KEY='cfw-mobile-app-lock-mode';");
+  const lockEnd = mobileApp.indexOf('function nativeMobileBridge()', lockStart);
+  assert.ok(lockStart !== -1 && lockEnd > lockStart, '未定位到 APP_LOCK_MODE_KEY 区块');
+
+  const snippet = mobileApp.slice(lockStart, lockEnd);
+  const store = new Map();
+  let nativeLockMode = 'off';
+  let nativeLockAvailable = true;
+
+  const sandbox = {
+    localStorage: {
+      getItem: k => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v))
+    },
+    window: {
+      CfwNative: {
+        getAppLockMode: () => nativeLockMode,
+        setAppLockMode: m => {
+          if (m !== 'off' && !nativeLockAvailable) return false;
+          nativeLockMode = m;
+          return true;
+        },
+        isAppLockAvailable: () => nativeLockAvailable
+      }
+    },
+    nativeMobileBridge: () => sandbox.window.CfwNative,
+    String
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(snippet, sandbox);
+
+  assert.equal(sandbox.getMobileAppLockMode(), 'off');
+  assert.equal(sandbox.isMobileAppLockAvailable(), true);
+  assert.equal(sandbox.normalizeMobileAppLockMode('IMMEDIATE'), 'immediate');
+  assert.equal(sandbox.normalizeMobileAppLockMode('60s'), '1m');
+  assert.equal(sandbox.normalizeMobileAppLockMode('300'), '5m');
+  assert.equal(sandbox.normalizeMobileAppLockMode('unknown'), 'off');
+
+  assert.equal(sandbox.setMobileAppLockMode('1m'), true);
+  assert.equal(nativeLockMode, '1m');
+  assert.equal(sandbox.getMobileAppLockMode(), '1m');
+  assert.equal(store.get('cfw-mobile-app-lock-mode'), '1m');
+
+  assert.equal(sandbox.setMobileAppLockMode('immediate'), true);
+  assert.equal(nativeLockMode, 'immediate');
+
+  // 模拟系统未设置锁屏密码/生物识别时原生拒绝开启：必须回滚 localStorage 与当前状态
+  assert.equal(sandbox.setMobileAppLockMode('off'), true);
+  nativeLockAvailable = false;
+  assert.equal(sandbox.setMobileAppLockMode('5m'), false);
+  assert.equal(nativeLockMode, 'off');
+  assert.equal(store.get('cfw-mobile-app-lock-mode'), 'off');
+  assert.equal(sandbox.isMobileAppLockAvailable(), false);
 });
 
 const failed = gates.filter(g => !g.ok);

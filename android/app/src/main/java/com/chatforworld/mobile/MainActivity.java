@@ -3,6 +3,7 @@ package com.chatforworld.mobile;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -20,7 +21,10 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.RingtoneManager;
@@ -31,10 +35,12 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
@@ -44,6 +50,8 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsetsController;
@@ -56,7 +64,12 @@ import android.webkit.JsResult;
 import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -101,6 +114,7 @@ public final class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final int MEDIA_PERMISSION_REQUEST = 1002;
     private static final int NOTIFY_PERMISSION_REQUEST = 1003;
+    private static final int DEVICE_CREDENTIAL_REQUEST = 1004;
     private static final String APP_ASSET_HOST = "appassets.androidplatform.net";
     private static final String KEYSTORE_ALIAS = "cfw.identity.v1";
     private static final String VAULT_KEYSTORE_ALIAS = "cfw.vault.v1";
@@ -110,6 +124,13 @@ public final class MainActivity extends Activity {
     private static final String PREF_BOOT_AUTOSTART = "boot_autostart_enabled";
     private static final String PREF_PRIVACY_SCREEN = "privacy_screen";
     private static final String PREF_NOTIF_LOCKSCREEN_PRIVATE = "pref_notif_lockscreen_private";
+    private static final String PREF_APP_LOCK_MODE = "pref_app_lock_mode";
+    private static final String APP_LOCK_OFF = "off";
+    private static final String APP_LOCK_IMMEDIATE = "immediate";
+    private static final String APP_LOCK_1M = "1m";
+    private static final String APP_LOCK_5M = "5m";
+    private static final long APP_LOCK_1M_MS = 60_000L;
+    private static final long APP_LOCK_5M_MS = 300_000L;
     private static final String PREF_PENDING_MARK_READ_IDS = "pending_mark_read_ids";
     private static final String PREF_PENDING_QUICK_REPLIES = "pending_quick_replies_encrypted";
     private static final String QUICK_REPLY_KEYSTORE_ALIAS = "cfw.quickreply.v1";
@@ -133,7 +154,18 @@ public final class MainActivity extends Activity {
     private static final NativeTransportManager TRANSPORT_MANAGER = new NativeTransportManager();
     private static volatile WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
     private static volatile boolean currentlyInForeground = false;
+    private static volatile boolean appLockSessionUnlocked = false;
+    private static volatile long appLockLastBackgroundRealtimeMs = 0L;
 
+    private FrameLayout rootLayout;
+    private View appLockOverlay;
+    private TextView appLockStatusText;
+    private Button appLockUnlockBtn;
+    private volatile boolean appLocked = false;
+    private volatile boolean appLockAuthInFlight = false;
+    private volatile boolean appLockAuthUserCanceled = false;
+    private volatile boolean suppressBgLockForSystemPicker = false;
+    private CancellationSignal biometricCancelSignal = null;
     private WebView webView;
     private volatile boolean webViewRenderDead = false;
     private ValueCallback<Uri[]> filePathCallback;
@@ -184,8 +216,8 @@ public final class MainActivity extends Activity {
         getWindow().setFlags(
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
-        applyPrivacyScreenFlag(getSharedPreferences(APP_PREFS, MODE_PRIVATE)
-                .getBoolean(PREF_PRIVACY_SCREEN, false));
+        initRootContainer();
+        applyWindowSecurityFlags();
 
         ensureNotificationChannels();
         activeInstance = new WeakReference<>(this);
@@ -193,11 +225,88 @@ public final class MainActivity extends Activity {
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         registerNetworkCallback();
         initWebView(true);
+        if (shouldEngageAppLock(getAppLockModePref(this), appLockLastBackgroundRealtimeMs, SystemClock.elapsedRealtime(), appLockSessionUnlocked)) {
+            setAppLockedState(true, true);
+        }
+    }
+
+    private void initRootContainer() {
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(0xFF0F172A);
+        appLockOverlay = buildAppLockOverlay();
+        rootLayout.addView(appLockOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(rootLayout);
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+
+    private View buildAppLockOverlay() {
+        LinearLayout overlay = new LinearLayout(this);
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setBackgroundColor(0xFF0F172A);
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        overlay.setVisibility(View.GONE);
+        int pad = dp(32);
+        overlay.setPadding(pad, pad, pad, pad);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.app_icon);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        iconLp.bottomMargin = dp(18);
+        overlay.addView(icon, iconLp);
+
+        TextView title = new TextView(this);
+        title.setText("Chat for World 已锁定");
+        title.setTextColor(0xFFF8FAFC);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = dp(8);
+        overlay.addView(title, titleLp);
+
+        appLockStatusText = new TextView(this);
+        appLockStatusText.setText("请验证指纹、面容或设备锁屏密码以继续");
+        appLockStatusText.setTextColor(0xFF94A3B8);
+        appLockStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        appLockStatusText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusLp.bottomMargin = dp(24);
+        overlay.addView(appLockStatusText, statusLp);
+
+        appLockUnlockBtn = new Button(this);
+        appLockUnlockBtn.setText("验证解锁");
+        appLockUnlockBtn.setTextColor(0xFFFFFFFF);
+        appLockUnlockBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        appLockUnlockBtn.setAllCaps(false);
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(0xFF11A8E8);
+        btnBg.setCornerRadius(dp(24));
+        appLockUnlockBtn.setBackground(btnBg);
+        appLockUnlockBtn.setPadding(dp(28), dp(12), dp(28), dp(12));
+        appLockUnlockBtn.setOnClickListener(v -> promptAppLockAuth(true));
+        overlay.addView(appLockUnlockBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        return overlay;
     }
 
     private void initWebView(boolean clearHttpCache) {
         if (webView != null) {
-            try { webView.destroy(); } catch (Exception ignored) {}
+            try {
+                if (rootLayout != null) rootLayout.removeView(webView);
+                webView.destroy();
+            } catch (Exception ignored) {}
             webView = null;
         }
         webViewRenderDead = false;
@@ -354,9 +463,11 @@ public final class MainActivity extends Activity {
                 }
 
                 try {
+                    suppressBgLockForSystemPicker = true;
                     startActivityForResult(primary, FILE_CHOOSER_REQUEST);
                     return true;
                 } catch (Exception primaryErr) {
+                    suppressBgLockForSystemPicker = false;
                     Log.w("CfwNative", "primary file chooser failed: " + primaryErr.getMessage());
                 }
 
@@ -368,9 +479,11 @@ public final class MainActivity extends Activity {
                         fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                     }
                     fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    suppressBgLockForSystemPicker = true;
                     startActivityForResult(fallback, FILE_CHOOSER_REQUEST);
                     return true;
                 } catch (Exception fallbackErr) {
+                    suppressBgLockForSystemPicker = false;
                     Log.w("CfwNative", "fallback file chooser failed: " + fallbackErr.getMessage());
                 }
 
@@ -383,9 +496,11 @@ public final class MainActivity extends Activity {
                             universal.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                         }
                         universal.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        suppressBgLockForSystemPicker = true;
                         startActivityForResult(universal, FILE_CHOOSER_REQUEST);
                         return true;
                     } catch (Exception universalErr) {
+                        suppressBgLockForSystemPicker = false;
                         Log.w("CfwNative", "universal file chooser failed: " + universalErr.getMessage());
                     }
                 }
@@ -449,7 +564,16 @@ public final class MainActivity extends Activity {
             try { webView.clearCache(true); } catch (Exception ignored) {}
         }
         webView.loadUrl("https://" + APP_ASSET_HOST + "/assets/index.html");
-        setContentView(webView);
+        if (rootLayout == null) {
+            initRootContainer();
+        }
+        rootLayout.addView(webView, 0, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        if (appLockOverlay != null) {
+            appLockOverlay.bringToFront();
+        }
+        applyAppLockOverlayVisibility();
     }
 
     /**
@@ -964,7 +1088,7 @@ public final class MainActivity extends Activity {
         public boolean setPrivacyScreen(boolean enabled) {
             context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .edit().putBoolean(PREF_PRIVACY_SCREEN, enabled).apply();
-            activity.runOnUiThread(() -> activity.applyPrivacyScreenFlag(enabled));
+            activity.runOnUiThread(activity::applyWindowSecurityFlags);
             return enabled;
         }
 
@@ -972,6 +1096,44 @@ public final class MainActivity extends Activity {
         public boolean isPrivacyScreenEnabled() {
             return context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .getBoolean(PREF_PRIVACY_SCREEN, false);
+        }
+
+        @JavascriptInterface
+        public String getAppLockMode() {
+            return getAppLockModePref(context);
+        }
+
+        @JavascriptInterface
+        public boolean isAppLockAvailable() {
+            return activity.canAuthenticateAppLock();
+        }
+
+        @JavascriptInterface
+        public boolean setAppLockMode(String mode) {
+            String normalized = normalizeAppLockMode(mode);
+            if (!APP_LOCK_OFF.equals(normalized) && !activity.canAuthenticateAppLock()) {
+                return false;
+            }
+            context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(PREF_APP_LOCK_MODE, normalized).commit();
+            if (APP_LOCK_OFF.equals(normalized)) {
+                appLockSessionUnlocked = true;
+                appLockLastBackgroundRealtimeMs = 0L;
+                activity.runOnUiThread(() -> activity.setAppLockedState(false, false));
+            } else {
+                appLockSessionUnlocked = true;
+                appLockLastBackgroundRealtimeMs = 0L;
+                activity.runOnUiThread(activity::applyWindowSecurityFlags);
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void lockAppNow() {
+            if (APP_LOCK_OFF.equals(getAppLockModePref(context))) return;
+            appLockSessionUnlocked = false;
+            appLockLastBackgroundRealtimeMs = 0L;
+            activity.runOnUiThread(() -> activity.setAppLockedState(true, true));
         }
 
         @JavascriptInterface
@@ -1026,6 +1188,8 @@ public final class MainActivity extends Activity {
             boolean privacyScreen = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .getBoolean(PREF_PRIVACY_SCREEN, false);
             boolean notifyLockscreenPrivate = isNotifyPrivacyModeEnabled(context);
+            String appLockMode = getAppLockModePref(context);
+            boolean appLockAvailable = activity.canAuthenticateAppLock();
             String keepAliveMode = KeepAliveService.getKeepAliveMode(context);
             return "{\"notifGranted\":" + notifGranted
                     + ",\"batteryIgnored\":" + batteryIgnored
@@ -1034,6 +1198,8 @@ public final class MainActivity extends Activity {
                     + ",\"keepAliveMode\":\"" + keepAliveMode + "\""
                     + ",\"privacyScreen\":" + privacyScreen
                     + ",\"notifyLockscreenPrivate\":" + notifyLockscreenPrivate
+                    + ",\"appLockMode\":\"" + appLockMode + "\""
+                    + ",\"appLockAvailable\":" + appLockAvailable
                     + ",\"bootAutoStart\":" + bootAutoPref
                     + ",\"sdkInt\":" + Build.VERSION.SDK_INT
                     + ",\"manufacturer\":\"" + mfg + "\"}";
@@ -1092,6 +1258,7 @@ public final class MainActivity extends Activity {
             activity.runOnUiThread(() -> {
                 if (Build.VERSION.SDK_INT >= 33) {
                     if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        activity.suppressBgLockForSystemPicker = true;
                         if (activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
                             activity.requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, NOTIFY_PERMISSION_REQUEST);
                         } else {
@@ -2132,8 +2299,80 @@ public final class MainActivity extends Activity {
         }
         if (Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            suppressBgLockForSystemPicker = true;
             requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, NOTIFY_PERMISSION_REQUEST);
         }
+    }
+
+    static String normalizeAppLockMode(String raw) {
+        if (raw == null) return APP_LOCK_OFF;
+        String clean = raw.trim().toLowerCase(Locale.US);
+        if (APP_LOCK_IMMEDIATE.equals(clean) || "0".equals(clean)) return APP_LOCK_IMMEDIATE;
+        if (APP_LOCK_1M.equals(clean) || "60".equals(clean) || "60s".equals(clean)) return APP_LOCK_1M;
+        if (APP_LOCK_5M.equals(clean) || "300".equals(clean) || "300s".equals(clean)) return APP_LOCK_5M;
+        return APP_LOCK_OFF;
+    }
+
+    static long getAppLockTimeoutMs(String mode) {
+        String clean = normalizeAppLockMode(mode);
+        if (APP_LOCK_IMMEDIATE.equals(clean)) return 0L;
+        if (APP_LOCK_1M.equals(clean)) return APP_LOCK_1M_MS;
+        if (APP_LOCK_5M.equals(clean)) return APP_LOCK_5M_MS;
+        return -1L;
+    }
+
+    static boolean shouldEngageAppLock(String rawMode, long lastBackgroundRealtimeMs, long nowRealtimeMs, boolean sessionUnlocked) {
+        String mode = normalizeAppLockMode(rawMode);
+        if (APP_LOCK_OFF.equals(mode)) return false;
+        if (!sessionUnlocked) return true;
+        if (APP_LOCK_IMMEDIATE.equals(mode)) return lastBackgroundRealtimeMs > 0L;
+        long timeoutMs = getAppLockTimeoutMs(mode);
+        if (timeoutMs < 0L) return false;
+        if (lastBackgroundRealtimeMs <= 0L) return true;
+        long elapsed = nowRealtimeMs - lastBackgroundRealtimeMs;
+        return elapsed < 0L || elapsed >= timeoutMs;
+    }
+
+    static String getAppLockModePref(Context ctx) {
+        if (ctx == null) return APP_LOCK_OFF;
+        try {
+            String raw = ctx.getApplicationContext()
+                    .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                    .getString(PREF_APP_LOCK_MODE, APP_LOCK_OFF);
+            return normalizeAppLockMode(raw);
+        } catch (Exception ignored) {
+            return APP_LOCK_OFF;
+        }
+    }
+
+    private boolean canAuthenticateAppLock() {
+        try {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isDeviceSecure()) {
+                return true;
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                BiometricManager bm = (BiometricManager) getSystemService(Context.BIOMETRIC_SERVICE);
+                if (bm != null) {
+                    int res = bm.canAuthenticate(
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+                    return res == BiometricManager.BIOMETRIC_SUCCESS;
+                }
+            } else if (Build.VERSION.SDK_INT == 29) {
+                BiometricManager bm = (BiometricManager) getSystemService(Context.BIOMETRIC_SERVICE);
+                if (bm != null) {
+                    return bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private void applyWindowSecurityFlags() {
+        boolean prefSecure = getSharedPreferences(APP_PREFS, MODE_PRIVATE)
+                .getBoolean(PREF_PRIVACY_SCREEN, false);
+        applyPrivacyScreenFlag(prefSecure || appLocked);
     }
 
     private void applyPrivacyScreenFlag(boolean enabled) {
@@ -2148,6 +2387,179 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private void applyAppLockOverlayVisibility() {
+        boolean showShield = appLocked || showBackgroundShield;
+        if (appLockOverlay != null) {
+            appLockOverlay.setVisibility(showShield ? View.VISIBLE : View.GONE);
+            if (showShield) {
+                appLockOverlay.bringToFront();
+            }
+        }
+        if (appLockUnlockBtn != null) {
+            appLockUnlockBtn.setVisibility(appLocked ? View.VISIBLE : View.GONE);
+        }
+        if (webView != null) {
+            webView.setVisibility(showShield ? View.INVISIBLE : View.VISIBLE);
+            webView.setImportantForAccessibility(showShield
+                    ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
+        applyWindowSecurityFlags();
+    }
+
+    private volatile boolean showBackgroundShield = false;
+
+    private void setAppLockedState(boolean locked, boolean triggerAuthPrompt) {
+        appLocked = locked;
+        if (!locked) {
+            showBackgroundShield = false;
+            appLockAuthInFlight = false;
+            appLockAuthUserCanceled = false;
+        } else if (appLockStatusText != null) {
+            appLockStatusText.setText("请验证指纹、面容或设备锁屏密码以继续");
+        }
+        applyAppLockOverlayVisibility();
+        if (locked && triggerAuthPrompt && currentlyInForeground) {
+            promptAppLockAuth(false);
+        }
+    }
+
+    private void onAppLockAuthenticated() {
+        appLockAuthInFlight = false;
+        appLockAuthUserCanceled = false;
+        appLockSessionUnlocked = true;
+        appLockLastBackgroundRealtimeMs = 0L;
+        if (biometricCancelSignal != null) {
+            biometricCancelSignal = null;
+        }
+        setAppLockedState(false, false);
+        if (pendingDeepLinkUrl != null) dispatchPendingDeepLink();
+        if (pendingSharePayloadJson != null) dispatchPendingShare();
+        if (pendingOpenChatId != null && webView != null && !webViewRenderDead) {
+            final String clean = pendingOpenChatId;
+            final String escaped = clean.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "");
+            webView.postDelayed(() -> {
+                if (webView != null && !appLocked) {
+                    webView.evaluateJavascript(
+                            "window.__cfwOpenChatFromNotification && window.__cfwOpenChatFromNotification('" + escaped + "')",
+                            null);
+                }
+            }, 120);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean launchDeviceCredentialFallback() {
+        try {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            if (km == null || !km.isDeviceSecure()) return false;
+            Intent intent = km.createConfirmDeviceCredentialIntent(
+                    "解锁 Chat for World",
+                    "请输入设备锁屏密码、图案或 PIN 以继续");
+            if (intent == null) return false;
+            appLockAuthInFlight = true;
+            startActivityForResult(intent, DEVICE_CREDENTIAL_REQUEST);
+            return true;
+        } catch (Exception ignored) {
+            appLockAuthInFlight = false;
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void promptAppLockAuth(boolean userInitiated) {
+        if (!appLocked || isFinishing() || isDestroyed()) return;
+        if (appLockAuthInFlight) return;
+        if (!canAuthenticateAppLock()) {
+            onAppLockAuthenticated();
+            return;
+        }
+        if (!userInitiated && appLockAuthUserCanceled) return;
+
+        appLockAuthUserCanceled = false;
+        if (appLockStatusText != null) {
+            appLockStatusText.setText("请验证指纹、面容或设备锁屏密码以继续");
+        }
+
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    BiometricManager bm = (BiometricManager) getSystemService(Context.BIOMETRIC_SERVICE);
+                    int canAuth = bm == null ? BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+                            : bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+                    if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+                        if (launchDeviceCredentialFallback()) return;
+                    }
+                }
+                BiometricPrompt.Builder builder = new BiometricPrompt.Builder(this)
+                        .setTitle("解锁 Chat for World")
+                        .setSubtitle("验证生物识别或设备锁屏凭据");
+                if (Build.VERSION.SDK_INT >= 30) {
+                    builder.setAllowedAuthenticators(
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+                } else if (Build.VERSION.SDK_INT == 29) {
+                    builder.setDeviceCredentialAllowed(true);
+                } else {
+                    builder.setNegativeButton("使用锁屏密码", getMainExecutor(), (dialog, which) -> {
+                        appLockAuthInFlight = false;
+                        biometricCancelSignal = null;
+                        if (!launchDeviceCredentialFallback()) {
+                            appLockAuthUserCanceled = true;
+                        }
+                    });
+                }
+                CancellationSignal signal = new CancellationSignal();
+                biometricCancelSignal = signal;
+                appLockAuthInFlight = true;
+                builder.build().authenticate(signal, getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        runOnUiThread(() -> onAppLockAuthenticated());
+                    }
+
+                    @Override
+                    public void onAuthenticationFailed() {
+                        runOnUiThread(() -> {
+                            if (appLockStatusText != null) {
+                                appLockStatusText.setText("验证未通过，请重试");
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int errorCode, CharSequence errString) {
+                        runOnUiThread(() -> {
+                            appLockAuthInFlight = false;
+                            biometricCancelSignal = null;
+                            if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS
+                                    || errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT
+                                    || errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE) {
+                                if (launchDeviceCredentialFallback()) return;
+                            }
+                            if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
+                                    || errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                                appLockAuthUserCanceled = true;
+                            }
+                            if (appLockStatusText != null) {
+                                String msg = (errString != null && errString.length() > 0)
+                                        ? String.valueOf(errString)
+                                        : "已取消验证，点击下方按钮重试解锁";
+                                appLockStatusText.setText(msg);
+                            }
+                        });
+                    }
+                });
+                return;
+            } catch (Exception ignored) {
+                appLockAuthInFlight = false;
+                biometricCancelSignal = null;
+            }
+        }
+        launchDeviceCredentialFallback();
+    }
+
     private static boolean isCfwDeepLink(String raw) {
         return raw != null
                 && raw.length() <= MAX_DEEP_LINK_LENGTH
@@ -2156,7 +2568,7 @@ public final class MainActivity extends Activity {
 
     private void dispatchPendingDeepLink() {
         final String url = pendingDeepLinkUrl;
-        if (url == null || url.isEmpty() || webView == null || isFinishing() || isDestroyed()) return;
+        if (appLocked || url == null || url.isEmpty() || webView == null || isFinishing() || isDestroyed()) return;
         // JSONObject.quote 保证 URL 作为 JSON/JS 字符串字面量安全转义，杜绝脚本注入
         final String script = "window.dispatchEvent(new CustomEvent('cfw-deep-link',{detail:{url:"
                 + JSONObject.quote(url) + "}}))";
@@ -2418,7 +2830,7 @@ public final class MainActivity extends Activity {
     }
 
     private void dispatchPendingShare() {
-        if (pendingSharePayloadJson == null || webView == null || webViewRenderDead || isFinishing() || isDestroyed()) {
+        if (appLocked || pendingSharePayloadJson == null || webView == null || webViewRenderDead || isFinishing() || isDestroyed()) {
             return;
         }
         webView.postDelayed(() -> {
@@ -2443,7 +2855,7 @@ public final class MainActivity extends Activity {
         if (chatId == null || chatId.trim().isEmpty()) return;
         final String clean = chatId.trim();
         pendingOpenChatId = clean;
-        if (dispatchToWeb && webView != null) {
+        if (!appLocked && dispatchToWeb && webView != null) {
             final String escaped = clean.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "");
             webView.postDelayed(() -> {
                 if (webView != null) {
@@ -2487,6 +2899,7 @@ public final class MainActivity extends Activity {
         }
         pendingWebPermission = request;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            suppressBgLockForSystemPicker = true;
             requestPermissions(needed.toArray(new String[0]), MEDIA_PERMISSION_REQUEST);
         }
     }
@@ -2534,13 +2947,35 @@ public final class MainActivity extends Activity {
         KeepAliveService.cancelBackgroundAlarm(this);
         KeepAliveService.cancelPendingBgMessageNotification(this);
         activeInstance = new WeakReference<>(this);
+        // 立刻驱动原生 Java WebSocket 探活/重连，无需等待 WebView 或应用锁逻辑（应用锁仅锁 UI，绝不中断保活通道）
+        TRANSPORT_MANAGER.ensureConnectedOrHeartbeat(false);
         // 若后台期间 WebView 渲染进程曾被厂商墓碑杀掉，回到前台瞬间自动重建 WebView 并无缝接管原生存活通道！
         if (webViewRenderDead || webView == null) {
             Log.i("CfwNative", "onResume rebuilding dead WebView cleanly");
             initWebView(false);
         }
-        // 立刻驱动原生 Java WebSocket 探活/重连，无需等待 WebView 180ms 延迟
-        TRANSPORT_MANAGER.ensureConnectedOrHeartbeat(false);
+        boolean fromSystemPicker = suppressBgLockForSystemPicker;
+        suppressBgLockForSystemPicker = false;
+        String lockMode = getAppLockModePref(this);
+        if (APP_LOCK_OFF.equals(lockMode)) {
+            appLockSessionUnlocked = true;
+            appLockLastBackgroundRealtimeMs = 0L;
+            if (appLocked || showBackgroundShield) {
+                setAppLockedState(false, false);
+            }
+        } else if (!fromSystemPicker && !appLockAuthInFlight
+                && shouldEngageAppLock(lockMode, appLockLastBackgroundRealtimeMs, SystemClock.elapsedRealtime(), appLockSessionUnlocked)) {
+            setAppLockedState(true, true);
+        } else if (appLocked) {
+            applyAppLockOverlayVisibility();
+            if (!appLockAuthInFlight && !appLockAuthUserCanceled) {
+                promptAppLockAuth(false);
+            }
+        } else {
+            showBackgroundShield = false;
+            appLockLastBackgroundRealtimeMs = 0L;
+            applyAppLockOverlayVisibility();
+        }
         if (webView != null) {
             webView.resumeTimers();
             webView.postDelayed(() -> {
@@ -2560,6 +2995,15 @@ public final class MainActivity extends Activity {
         currentlyInForeground = false;
         // 切入后台瞬间先顶满一次原生心跳，防止息屏/退后台窗口期被服务端提前判超时
         TRANSPORT_MANAGER.heartbeatAll();
+        if (!APP_LOCK_OFF.equals(getAppLockModePref(this))
+                && !appLockAuthInFlight
+                && !suppressBgLockForSystemPicker) {
+            if (appLockLastBackgroundRealtimeMs <= 0L) {
+                appLockLastBackgroundRealtimeMs = SystemClock.elapsedRealtime();
+            }
+            showBackgroundShield = true;
+            applyAppLockOverlayVisibility();
+        }
         if (webView != null) {
             webView.evaluateJavascript(
                     "window.__cfwNativeLifecycle && window.__cfwNativeLifecycle('background')", null);
@@ -2570,6 +3014,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         currentlyInForeground = false;
+        if (biometricCancelSignal != null) {
+            try { biometricCancelSignal.cancel(); } catch (Exception ignored) {}
+            biometricCancelSignal = null;
+            appLockAuthInFlight = false;
+        }
         super.onStop();
         // 后台保活运行中时保持 WebView JS 定时器活跃，并由系统 AlarmManager 排程后台定时唤醒兜底（对抗厂商 fast_freezer 冻结）
         if (KeepAliveService.isRunning()) {
@@ -2736,6 +3185,18 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == DEVICE_CREDENTIAL_REQUEST) {
+            appLockAuthInFlight = false;
+            if (resultCode == RESULT_OK) {
+                onAppLockAuthenticated();
+            } else {
+                appLockAuthUserCanceled = true;
+                if (appLockStatusText != null) {
+                    appLockStatusText.setText("已取消验证，点击下方按钮重试解锁");
+                }
+            }
+            return;
+        }
         if (requestCode != FILE_CHOOSER_REQUEST || filePathCallback == null) {
             return;
         }
@@ -2774,6 +3235,10 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (appLocked) {
+            moveTaskToBack(true);
+            return;
+        }
         if (webView == null) {
             super.onBackPressed();
             return;

@@ -372,6 +372,28 @@
                     ></button>
                   </div>
 
+                  <div v-if="supportsAppLock" class="cfw-setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+                    <div style="display:flex;align-items:center;gap:11px">
+                      <Lock :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                      <div class="cfw-row-main">
+                        <div class="cfw-row-title" style="font-size:14px">{{ tr('生物识别 / 凭据应用锁', 'Biometric & Device App Lock') }}</div>
+                        <div class="cfw-row-sub" style="font-size:12px">{{ tr('切后台自动叠加防窥遮罩，超时返回需指纹、面容或系统锁屏密码解锁（不中断保活通道）。', 'Hides screen on background and requires biometric/device PIN after timeout without interrupting keepalive.') }}</div>
+                      </div>
+                    </div>
+                    <div class="cfw-segmented" style="margin-bottom:0" role="radiogroup" :aria-label="tr('应用锁', 'App Lock')">
+                      <button
+                        v-for="opt in appLockOptions"
+                        :key="opt.key"
+                        class="cfw-seg-btn"
+                        :class="{ active: appLockMode === opt.key }"
+                        type="button"
+                        style="font-size:12px;padding:6px 4px"
+                        :data-action="'set-app-lock-' + opt.key"
+                        @click="setAppLock(opt.key)"
+                      >{{ opt.label }}</button>
+                    </div>
+                  </div>
+
                   <div v-if="supportsKeepAliveMode" class="cfw-setting-row">
                     <Radio :size="17" style="color:var(--tg-accent-ink);flex:none" />
                     <div class="cfw-row-main">
@@ -2919,7 +2941,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
   Activity, AlertTriangle, BatteryCharging, Ban, Bell, BellOff, Camera, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, FileText, Flame, Folder, FolderInput,
-  FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, Info, KeyRound, MessageCircle,
+  FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, Info, KeyRound, Lock, MessageCircle,
   Moon, Pencil, Pin, Plus, Puzzle, QrCode, Radio, RefreshCw, Reply, ScanLine, Search, Send, Server, Settings, Share2, Shield, ShieldCheck,
   Smartphone, Sparkles, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
 } from 'lucide-vue-next';
@@ -3304,6 +3326,7 @@ let qrCamRafId = null;
 const privacyScreenOn = ref(!!(typeof eng()?.getMobilePrivacyScreenPref === 'function' && eng().getMobilePrivacyScreenPref()));
 const notifyPrivacyModeOn = ref(typeof eng()?.getMobileNotifyPrivacyMode === 'function' ? !!eng().getMobileNotifyPrivacyMode() : true);
 const keepAliveMode = ref(eng()?.getMobileKeepAliveMode?.() || 'balanced');
+const appLockMode = ref(eng()?.getMobileAppLockMode?.() || 'off');
 const friendVcDraft = ref('');
 const prefillFriendBusy = ref(false);
 const msgEditingMode = ref(false);
@@ -3315,6 +3338,16 @@ const nativeBridge = computed(() => window.CfwNative || window.CFWNative || null
 const supportsPrivacyScreen = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setPrivacyScreen === 'function'));
 const supportsNotifyPrivacyMode = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setNotifyPrivacyMode === 'function'));
 const supportsKeepAliveMode = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setKeepAliveMode === 'function'));
+const supportsAppLock = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setAppLockMode === 'function'));
+const appLockOptions = computed(() => {
+  void uiStore.tick;
+  return [
+    { key: 'off', label: tr('关闭', 'Off') },
+    { key: 'immediate', label: tr('立即', 'Immediate') },
+    { key: '1m', label: tr('1 分钟', '1 min') },
+    { key: '5m', label: tr('5 分钟', '5 min') }
+  ];
+});
 const blockedPeers = computed(() => { void uiStore.tick; return eng()?.getMobileBlockedPeers?.() || []; });
 
 const batchSelectedCount = computed(() => {
@@ -4677,6 +4710,17 @@ function setKaMode(mode) {
     return;
   }
   keepAliveMode.value = next;
+  bumpUI();
+}
+function setAppLock(mode) {
+  const ok = eng()?.setMobileAppLockMode?.(mode);
+  if (ok === false) {
+    appLockMode.value = eng()?.getMobileAppLockMode?.() || 'off';
+    eng()?.showToast?.(tr('请先在系统设置中配置指纹、面容或锁屏密码', 'Please set a device screen lock or biometric in system settings first'), true);
+    bumpUI();
+    return;
+  }
+  appLockMode.value = eng()?.getMobileAppLockMode?.() || mode || 'off';
   bumpUI();
 }
 async function startQrCamera() {

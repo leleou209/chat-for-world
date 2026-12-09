@@ -278,6 +278,48 @@ function setMobileKeepAliveMode(mode){
   try{localStorage.setItem(KEEPALIVE_MODE_KEY,next);}catch(e){}
   return true;
 }
+const APP_LOCK_MODE_KEY='cfw-mobile-app-lock-mode';
+function normalizeMobileAppLockMode(mode){
+  const v=String(mode||'').trim().toLowerCase();
+  if(v==='immediate'||v==='0')return 'immediate';
+  if(v==='1m'||v==='60'||v==='60s')return '1m';
+  if(v==='5m'||v==='300'||v==='300s')return '5m';
+  return 'off';
+}
+function getMobileAppLockMode(){
+  const bridge=nativeMobileBridge();
+  if(bridge&&typeof bridge.getAppLockMode==='function'){
+    try{
+      const actual=normalizeMobileAppLockMode(bridge.getAppLockMode());
+      try{localStorage.setItem(APP_LOCK_MODE_KEY,actual);}catch(e){}
+      return actual;
+    }catch(e){}
+  }
+  try{return normalizeMobileAppLockMode(localStorage.getItem(APP_LOCK_MODE_KEY));}catch(e){return 'off';}
+}
+function setMobileAppLockMode(mode){
+  const next=normalizeMobileAppLockMode(mode);
+  const bridge=nativeMobileBridge();
+  if(bridge&&typeof bridge.setAppLockMode==='function'){
+    let ok=false;
+    try{ok=!!bridge.setAppLockMode(next);}catch(e){ok=false;}
+    if(!ok){
+      let actual='off';
+      try{if(typeof bridge.getAppLockMode==='function')actual=normalizeMobileAppLockMode(bridge.getAppLockMode());}catch(e){}
+      try{localStorage.setItem(APP_LOCK_MODE_KEY,actual);}catch(e){}
+      return false;
+    }
+  }
+  try{localStorage.setItem(APP_LOCK_MODE_KEY,next);}catch(e){}
+  return true;
+}
+function isMobileAppLockAvailable(){
+  const bridge=nativeMobileBridge();
+  if(bridge&&typeof bridge.isAppLockAvailable==='function'){
+    try{return !!bridge.isAppLockAvailable();}catch(e){return false;}
+  }
+  return false;
+}
 function nativeMobileBridge(){return window.CfwNative||window.CFWNative||null;}
 let _lastMsgChimeAt=0;
 let _msgAudioCtx=null;
@@ -8034,7 +8076,7 @@ window.CFWEngine={
   saveBootstrap,cancelBootstrap,saveSpace,publishSpacePost,deleteSpacePost,
   sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileMute,toggleMobileVoiceRecord,cancelMobileVoiceRecord,
   blockMobilePeer,unblockMobilePeer,getMobileBlockedPeers,isMobileBlockedContact,
-  setMobilePrivacyScreen,getMobilePrivacyScreenPref,setMobileNotifyPrivacyMode,getMobileNotifyPrivacyMode,setMobileKeepAliveMode,getMobileKeepAliveMode,handleDeepLinkUrl,
+  setMobilePrivacyScreen,getMobilePrivacyScreenPref,setMobileNotifyPrivacyMode,getMobileNotifyPrivacyMode,setMobileKeepAliveMode,getMobileKeepAliveMode,setMobileAppLockMode,getMobileAppLockMode,isMobileAppLockAvailable,handleDeepLinkUrl,
   consumePendingMobileShare,submitPendingShareToTarget,cancelPendingShare,
   retryChatOutbox(fp){
     if(!fp)return;
