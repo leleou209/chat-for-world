@@ -14,17 +14,17 @@
   return Object.freeze({
     gen: 0,
     feature: 4,
-    patch: 2,
+    patch: 3,
     internal: 0,
     // External public version (3 digits: G.FP, omits internal 4th digit)
-    version: "0.42",
-    external: "0.42",
+    version: "0.43",
+    external: "0.43",
     // Internal diagnostic version (4 digits: G.FPI, internal use only)
-    internalVersion: "0.420",
+    internalVersion: "0.430",
     // Strict SemVer mapping for npm / electron-builder
-    semver: "0.4.2",
+    semver: "0.4.3",
     // Monotonic Android versionCode (gen*10000 + feature*1000 + patch*100 + internal)
-    versionCode: 4200,
+    versionCode: 4300,
     protocol: 2,
     minClientVersion: "0.10",
     channel: "stable",

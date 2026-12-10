@@ -1,6 +1,6 @@
 {
   "name": "chat-for-world-server",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "type": "module",
   "description": "Chat for World · Cloudflare Workers + Durable Objects（注册表/信令/中继）",
   "private": true,
