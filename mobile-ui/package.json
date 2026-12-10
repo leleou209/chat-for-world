@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "framework7": "^8.3.4",
-    "framework7-vue": "^8.3.4",
+    "framework7-vue": "^9.4.0",
     "lucide-vue-next": "^0.468.0",
     "vue": "^3.5.13"
   },
