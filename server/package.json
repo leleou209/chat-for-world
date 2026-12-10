@@ -17,6 +17,6 @@
     "deploy:production": "wrangler deploy --config wrangler.toml --env production"
   },
   "devDependencies": {
-    "wrangler": "^3.99.0"
+    "wrangler": "^4.171.0"
   }
 }
