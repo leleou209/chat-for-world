@@ -12,6 +12,7 @@
 //   8. T5-02-D VM 沙箱实测原生快捷回复直发、加密入库与离线回放
 //   9. T5-03-A~D Android 系统分享菜单契约与 VM 沙箱实测
 //  10. T5-04-A~D Android 生物识别/凭据应用锁、切后台遮罩与保活不中断门禁
+//  11. T5-05-A~D Android 桌面未读角标同步、WindowInsets Type.ime() 高度动画衔接与 VM 沙箱实测
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -781,6 +782,191 @@ await gate('T5-04-D VM 沙箱实测应用锁偏好同步、边界规范化与原
   assert.equal(nativeLockMode, 'off');
   assert.equal(store.get('cfw-mobile-app-lock-mode'), 'off');
   assert.equal(sandbox.isMobileAppLockAvailable(), false);
+});
+
+/* ── T5-05-A Android 桌面未读角标同步与通知分组汇总契约 ── */
+await gate('T5-05-A Android 桌面未读角标同步与通知分组汇总契约', async () => {
+  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  requireAll(activity, [
+    'CHANNEL_BADGE = "cfw_badge_v1"',
+    'MSG_NOTIFY_GROUP = "cfw_msg_group"',
+    'PREF_UNREAD_BADGE_COUNT = "pref_unread_badge_count"',
+    'MSG_SUMMARY_NOTIFY_ID = 2998',
+    'public boolean setUnreadBadgeCount(int count)',
+    'public int getUnreadBadgeCount()',
+    'syncUnreadBadgeCount(',
+    'syncUnreadBadgeNotifications(',
+    'badgeCh.setShowBadge(true)',
+    'setGroupSummary(true)',
+    'Notification.GROUP_ALERT_CHILDREN',
+    '.setNumber(effectiveBadge)',
+    '\\"unreadBadgeCount\\"'
+  ], 'MainActivity.java');
+
+  const keepAlive = read('android/app/src/main/java/com/chatforworld/mobile/KeepAliveService.java');
+  requireAll(keepAlive, [
+    'public static void setUnreadCount(Context context, int count)',
+    'builder.setNumber(currentUnreadCount)'
+  ], 'KeepAliveService.java');
+});
+
+/* ── T5-05-B Android WindowInsets (Type.ime) 监听与动画帧同步契约 ── */
+await gate('T5-05-B Android WindowInsets (Type.ime) 监听与动画帧同步契约', async () => {
+  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  requireAll(activity, [
+    'installImeInsetsObserver()',
+    'dispatchImeInsetsFromDecor(',
+    'WindowInsets.Type.ime()',
+    'WindowInsets.Type.navigationBars()',
+    'WindowInsetsAnimation.Callback',
+    'DISPATCH_MODE_CONTINUE_ON_SUBTREE',
+    'window.__cfwNativeImeInsets',
+    '--cfw-ime-height',
+    '--cfw-ime-offset',
+    'cfw-ime-open',
+    'cfw-ime-animating'
+  ], 'MainActivity.java');
+});
+
+/* ── T5-05-C 移动端角标同步、--cfw-ime-height CSS 与表情/键盘平滑衔接契约 ── */
+await gate('T5-05-C 移动端角标同步与软键盘高度平滑衔接契约', async () => {
+  const mobileApp = read('mobile/app.js');
+  requireAll(mobileApp, [
+    'function syncMobileUnreadBadge(',
+    'bridge.setUnreadBadgeCount(',
+    'window.__cfwNativeImeInsets=function(',
+    '--cfw-ime-height',
+    '--cfw-ime-offset',
+    '--cfw-ime-last-height',
+    'cfw-ime-open',
+    'cfw-ime-animating',
+    "new CustomEvent('cfw:ime'"
+  ], 'mobile/app.js');
+
+  const themeCss = read('mobile-ui/src/styles/theme.css');
+  requireAll(themeCss, [
+    '--cfw-ime-height: 0px;',
+    '--cfw-ime-offset: 0px;',
+    'html.cfw-ime-open .cfw-composer',
+    'html.cfw-ime-animating .cfw-composer',
+    'var(--cfw-ime-offset, 0px)',
+    'var(--cfw-ime-height, 0px)',
+    'var(--cfw-ime-last-height, 286px)'
+  ], 'mobile-ui/src/styles/theme.css');
+
+  const chatPane = read('mobile-ui/src/components/ChatDetailPane.vue');
+  requireAll(chatPane, [
+    'onComposerTap',
+    'onComposerFocus',
+    'onImeInsetsChange',
+    'armStickBottomForLayout',
+    "window.addEventListener('cfw:ime', onImeInsetsChange)"
+  ], 'ChatDetailPane.vue');
+});
+
+/* ── T5-05-D VM 沙箱实测未读角标去重同步与 IME CSS 变量状态机 ── */
+await gate('T5-05-D VM 沙箱实测未读角标去重同步与 IME CSS 变量状态机', async () => {
+  const mobileApp = read('mobile/app.js');
+
+  const badgeStart = mobileApp.indexOf('function totalMobileUnreadCount(){');
+  const badgeEnd = mobileApp.indexOf('function getMobileBootstrappedAccounts(){', badgeStart);
+  assert.ok(badgeStart !== -1 && badgeEnd > badgeStart, '未定位到 totalMobileUnreadCount / syncMobileUnreadBadge 区块');
+
+  const imeStart = mobileApp.indexOf('let _lastImeInsetsState={height:0,offset:0,visible:false,animating:false};');
+  const imeEnd = mobileApp.indexOf('(function initMobileVisualViewportImeFallback()', imeStart);
+  assert.ok(imeStart !== -1 && imeEnd > imeStart, '未定位到 __cfwNativeImeInsets 区块');
+
+  const snippet = [
+    mobileApp.slice(badgeStart, badgeEnd),
+    mobileApp.slice(imeStart, imeEnd)
+  ].join('\n');
+
+  const badgeCalls = [];
+  const cssVars = new Map();
+  const classSet = new Set();
+  const dispatchedEvents = [];
+  const workspaces = {
+    local: { id: 'local', sessions: { c1: { unread: 2 }, c2: { unread: 1 } } },
+    'cloud:relay.example.com': { id: 'cloud:relay.example.com', sessions: { c3: { unread: 4 } } }
+  };
+
+  function CustomEventPolyfill(type, init) {
+    this.type = type;
+    this.detail = init && init.detail ? init.detail : null;
+  }
+
+  const sandbox = {
+    state: { authenticated: true, sessions: workspaces.local.sessions },
+    ensureMobileWorkspaces: () => workspaces,
+    window: {
+      CfwNative: {
+        setUnreadBadgeCount: n => { badgeCalls.push(n); return true; }
+      },
+      dispatchEvent: ev => dispatchedEvents.push(ev)
+    },
+    nativeMobileBridge: () => sandbox.window.CfwNative,
+    document: {
+      documentElement: {
+        style: {
+          setProperty: (k, v) => cssVars.set(k, v)
+        },
+        classList: {
+          toggle: (cls, force) => {
+            if (force) classSet.add(cls);
+            else classSet.delete(cls);
+          }
+        }
+      }
+    },
+    CustomEvent: CustomEventPolyfill,
+    Object,
+    Number,
+    Math
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(snippet, sandbox);
+
+  // 1. 跨工作区未读总数聚合与去重同步
+  assert.equal(sandbox.syncMobileUnreadBadge(), 7);
+  assert.deepEqual(Array.from(badgeCalls), [7]);
+  assert.equal(sandbox.syncMobileUnreadBadge(), 7, '相同未读数不应重复跨 JNI 调用');
+  assert.deepEqual(Array.from(badgeCalls), [7]);
+
+  workspaces.local.sessions.c1.unread = 0;
+  assert.equal(sandbox.syncMobileUnreadBadge(), 5);
+  assert.deepEqual(Array.from(badgeCalls), [7, 5]);
+
+  sandbox.state.authenticated = false;
+  assert.equal(sandbox.syncMobileUnreadBadge(), 0, '退出登录必须立即清零桌面角标');
+  assert.deepEqual(Array.from(badgeCalls), [7, 5, 0]);
+
+  // 2. IME WindowInsets CSS 变量同步与边界裁剪
+  sandbox.window.__cfwNativeImeInsets(296, 12, true, true);
+  assert.equal(cssVars.get('--cfw-ime-height'), '296px');
+  assert.equal(cssVars.get('--cfw-ime-offset'), '12px');
+  assert.equal(cssVars.get('--cfw-ime-last-height'), '296px');
+  assert.equal(classSet.has('cfw-ime-open'), true);
+  assert.equal(classSet.has('cfw-ime-animating'), true);
+  assert.equal(dispatchedEvents.length, 1);
+  assert.equal(dispatchedEvents[0].type, 'cfw:ime');
+  assert.equal(dispatchedEvents[0].detail.height, 296);
+
+  // 3. 键盘收起保留 --cfw-ime-last-height 供表情面板等高衔接
+  sandbox.window.__cfwNativeImeInsets(0, 0, false, false);
+  assert.equal(cssVars.get('--cfw-ime-height'), '0px');
+  assert.equal(cssVars.get('--cfw-ime-offset'), '0px');
+  assert.equal(cssVars.get('--cfw-ime-last-height'), '296px');
+  assert.equal(classSet.has('cfw-ime-open'), false);
+  assert.equal(classSet.has('cfw-ime-animating'), false);
+
+  // 4. 负值与超大异常值裁剪保护
+  sandbox.window.__cfwNativeImeInsets(-40, 9999, false, false);
+  assert.equal(cssVars.get('--cfw-ime-height'), '0px');
+  assert.equal(cssVars.get('--cfw-ime-offset'), '1200px');
+  sandbox.window.__cfwNativeImeInsets(5000, 0, true, false);
+  assert.equal(cssVars.get('--cfw-ime-height'), '1200px');
+  assert.equal(cssVars.get('--cfw-ime-last-height'), '420px');
 });
 
 const failed = gates.filter(g => !g.ok);

@@ -563,7 +563,8 @@
           :placeholder="composerPlaceholder"
           @input="onMsgInput"
           @keydown="onComposerKeydown"
-          @click="dismissStickers"
+          @click="onComposerTap"
+          @focus="onComposerFocus"
         ></textarea>
         <button
           v-show="!uiStore.voiceRecording"
@@ -1125,8 +1126,49 @@ watch(
 const isNearBottom = ref(true);
 const showScrollBottom = ref(false);
 const unreadBelow = ref(0);
+const imeHeightPx = ref(0);
 const newMsgKeys = ref(new Set());
 const newMsgTimers = new Map();
+let imeSwitchTimer = null;
+let stickBottomForLayout = false;
+let stickBottomTimer = null;
+
+function clearImeSwitchTimer() {
+  if (imeSwitchTimer) { clearTimeout(imeSwitchTimer); imeSwitchTimer = null; }
+}
+function armStickBottomForLayout(ms = 360) {
+  if (!isNearBottom.value) return;
+  stickBottomForLayout = true;
+  if (stickBottomTimer) clearTimeout(stickBottomTimer);
+  stickBottomTimer = setTimeout(() => {
+    stickBottomTimer = null;
+    stickBottomForLayout = false;
+  }, ms);
+}
+function onImeInsetsChange(ev) {
+  const detail = ev?.detail || {};
+  const h = Math.max(0, Number(detail.height) || 0);
+  const visible = !!detail.visible || h > 0;
+  const animating = !!detail.animating;
+  imeHeightPx.value = h;
+  const e = eng();
+  if (visible && imeSwitchTimer && e?.state?.stickerOpen) {
+    clearImeSwitchTimer();
+    e.state.stickerOpen = false;
+    bumpUI();
+  }
+  if (isNearBottom.value || stickBottomForLayout) {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => scrollToBottom(false));
+    } else {
+      scrollToBottom(false);
+    }
+  }
+  if (!animating && stickBottomForLayout) {
+    if (stickBottomTimer) { clearTimeout(stickBottomTimer); stickBottomTimer = null; }
+    stickBottomForLayout = false;
+  }
+}
 
 function markNewMessageKey(key) {
   if (!key) return;
@@ -1145,6 +1187,7 @@ function markNewMessageKey(key) {
 function onMsgScroll() {
   const el = msgListEl.value;
   if (!el) return;
+  if (stickBottomForLayout) return;
   const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
   isNearBottom.value = dist < 96;
   showScrollBottom.value = dist > 160;
@@ -1223,16 +1266,23 @@ let msgResizeObserver = null;
 onMounted(() => {
   if (typeof ResizeObserver === 'function' && msgListEl.value) {
     msgResizeObserver = new ResizeObserver(() => {
-      if (isNearBottom.value && msgListEl.value) {
+      if ((isNearBottom.value || stickBottomForLayout) && msgListEl.value) {
         msgListEl.value.scrollTop = msgListEl.value.scrollHeight;
       }
     });
     msgResizeObserver.observe(msgListEl.value);
   }
+  window.addEventListener('cfw:ime', onImeInsetsChange);
   nextTick(() => scrollToBottom(false));
 });
 onBeforeUnmount(() => {
   if (lastChatId) saveDraft(lastWsId, lastChatId, draftText.value);
+  window.removeEventListener('cfw:ime', onImeInsetsChange);
+  clearImeSwitchTimer();
+  if (stickBottomTimer) {
+    clearTimeout(stickBottomTimer);
+    stickBottomTimer = null;
+  }
   if (msgResizeObserver) {
     msgResizeObserver.disconnect();
     msgResizeObserver = null;
@@ -1317,11 +1367,39 @@ function onBubbleClick(ev, item) {
   eng()?.openMobileMsgSheet(item.idx);
 }
 function dismissStickers() {
+  clearImeSwitchTimer();
   const e = eng();
   if (e && e.state.stickerOpen) {
+    armStickBottomForLayout(260);
     e.state.stickerOpen = false;
     bumpUI();
   }
+}
+function onComposerTap() {
+  const e = eng();
+  if (!e || !e.state.stickerOpen) return;
+  const hasNativeIme = !!(typeof window !== 'undefined' && window.CfwNative && typeof window.CfwNative.setUnreadBadgeCount === 'function');
+  if (!hasNativeIme) {
+    dismissStickers();
+    return;
+  }
+  armStickBottomForLayout(360);
+  clearImeSwitchTimer();
+  imeSwitchTimer = setTimeout(() => {
+    imeSwitchTimer = null;
+    const cur = eng();
+    if (cur && cur.state.stickerOpen) {
+      cur.state.stickerOpen = false;
+      bumpUI();
+    }
+  }, 260);
+}
+function onComposerFocus() {
+  if (isNearBottom.value) {
+    armStickBottomForLayout(360);
+    nextTick(() => scrollToBottom(false));
+  }
+  onComposerTap();
 }
 function onMsgListClick(ev) {
   if (!state.value.stickerOpen) return;
@@ -1345,7 +1423,21 @@ function onFileClick(item) {
 }
 function clearReply() { window.__mobileReplyTo = null; bumpUI(); }
 function pickFile() { document.getElementById('mobileFileInput')?.click(); }
-function toggleStickers() { eng().state.stickerOpen = !eng().state.stickerOpen; bumpUI(); }
+function toggleStickers() {
+  clearImeSwitchTimer();
+  const e = eng();
+  if (!e) return;
+  armStickBottomForLayout(360);
+  const opening = !e.state.stickerOpen;
+  e.state.stickerOpen = opening;
+  bumpUI();
+  if (opening && (imeHeightPx.value > 0 || document.activeElement === composerInputRef.value)) {
+    try { composerInputRef.value?.blur?.(); } catch {}
+  }
+  nextTick(() => {
+    if (isNearBottom.value || stickBottomForLayout) scrollToBottom(false);
+  });
+}
 function setStickerTab(tab) { eng().state.stickerTab = tab; bumpUI(); }
 function toggleVoice() { eng()?.toggleMobileVoiceRecord(); }
 function cancelVoice() { eng()?.cancelMobileVoiceRecord?.(); }

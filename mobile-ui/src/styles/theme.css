@@ -39,6 +39,8 @@
   --tg-date-pill: rgba(30, 56, 82, 0.26);
   --tg-seg-track: rgba(118, 118, 128, 0.12);
   --tg-seg-active: #ffffff;
+  --cfw-ime-height: 0px;
+  --cfw-ime-offset: 0px;
 }
 
 .dark,
@@ -1107,8 +1109,15 @@ body[data-theme="graphite"] .cfw-pill-tag.removed {
   display: flex;
   align-items: flex-end;
   gap: 7px;
-  padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  padding: 6px 10px calc(8px + env(safe-area-inset-bottom) + var(--cfw-ime-offset, 0px));
   background: transparent;
+  transition: padding-bottom 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+html.cfw-ime-open .cfw-composer {
+  padding-bottom: calc(8px + var(--cfw-ime-offset, 0px));
+}
+html.cfw-ime-animating .cfw-composer {
+  transition: none;
 }
 .cfw-composer.drawer-open { padding-bottom: 6px; }
 .cfw-composer-pill {
@@ -1203,17 +1212,25 @@ body[data-theme="graphite"] .cfw-pill-tag.removed {
 }
 .cfw-send-orb.recording { background: #ef4444; color: #fff; animation: cfw-pulse 1.2s infinite; }
 
-/* 无框 5 列 Telegram 贴纸面板 */
+/* 无框 5 列 Telegram 贴纸面板（平滑衔接软键盘高度，消除切换跳动） */
 .cfw-sticker-drawer {
   position: relative;
   z-index: 8;
   flex: none;
-  height: min(36dvh, 286px);
+  height: max(0px, calc(clamp(220px, var(--cfw-ime-last-height, 286px), 360px) - var(--cfw-ime-height, 0px)));
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background: var(--tg-surface);
   border-top: 0.5px solid var(--tg-sep);
   padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  transition: height 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+html.cfw-ime-open .cfw-sticker-drawer {
+  padding-bottom: 8px;
+}
+html.cfw-ime-animating .cfw-sticker-drawer {
+  transition: none;
 }
 .cfw-sticker-tabs {
   flex: none;

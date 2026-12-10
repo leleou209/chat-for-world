@@ -87,7 +87,7 @@ function getMobileTheme(){
   try{raw=localStorage.getItem(THEME_KEY)||'paper';}catch(e){}
   return Object.prototype.hasOwnProperty.call(MOBILE_THEMES,raw)?raw:'paper';
 }
-function notifyF7(reason){if(typeof window.__cfwF7Sync==='function')window.__cfwF7Sync(reason||'sync');}
+function notifyF7(reason){try{syncMobileUnreadBadge();}catch(_){}if(typeof window.__cfwF7Sync==='function')window.__cfwF7Sync(reason||'sync');}
 function applyMobileTheme(theme,{silent=false}={}){
   const next=Object.prototype.hasOwnProperty.call(MOBILE_THEMES,theme)?theme:'paper';
   const cfg=MOBILE_THEMES[next];
@@ -373,6 +373,22 @@ function totalMobileUnreadCount(){
     return Object.values(state.sessions||{}).reduce((sum,s)=>sum+(Number(s&&s.unread)||0),0);
   }
 }
+let _lastSyncedBadgeCount=-1;
+function syncMobileUnreadBadge(force=false){
+  try{
+    if(!state)return 0;
+    const unread=state.authenticated?Math.max(0,totalMobileUnreadCount()|0):0;
+    if(!force&&unread===_lastSyncedBadgeCount)return unread;
+    _lastSyncedBadgeCount=unread;
+    const bridge=nativeMobileBridge();
+    if(bridge&&typeof bridge.setUnreadBadgeCount==='function'){
+      try{bridge.setUnreadBadgeCount(unread);}catch(e){}
+    }
+    return unread;
+  }catch(e){
+    return 0;
+  }
+}
 function getMobileBootstrappedAccounts(){
   try{
     const wss=ensureMobileWorkspaces();
@@ -392,6 +408,7 @@ function getMobileBootstrappedAccounts(){
   }
 }
 function syncMobileKeepAliveStatus(){
+  syncMobileUnreadBadge();
   if(!window.CfwNative)return;
   const prefs=getMobileNotifyPrefs();
   if(!state.authenticated||!prefs.keepAliveEnabled){
@@ -444,6 +461,7 @@ function triggerMobileIncomingAlert({chatId,title,preview,kind='msg',wsId=null})
     return;
   }
   const unread=Math.max(1,totalMobileUnreadCount());
+  syncMobileUnreadBadge();
   if(inBg){
     if(window.CfwNative){
       if(typeof window.CfwNative.notifyChat==='function'){
@@ -2397,6 +2415,7 @@ function updateUnreadBadges(){
   }else if(badge){badge.remove();}
 }
 function render(){
+  syncMobileUnreadBadge();
   if(window.__CFW_F7_ACTIVE__){notifyF7('render');return;}
   const nav=document.querySelector('.bottom-nav');
   if(!state.authenticated){document.body.classList.remove('in-chat');renderWelcome();nav?.classList.add('hidden');updateHeader();updateUnreadBadges();return}
@@ -8691,6 +8710,49 @@ async function submitPendingShareToTarget(targetChatId,opts={}){
 }
 window.__cfwNativeSharePending=function(){return consumePendingMobileShare();};
 window.__cfwNativeStatusChanged=function(){notifyF7('native-status');};
+let _lastImeInsetsState={height:0,offset:0,visible:false,animating:false};
+window.__cfwNativeImeInsets=function(heightPx,offsetPx,visible,animating){
+  const h=Math.max(0,Math.min(1200,Math.round(Number(heightPx)||0)));
+  const off=Math.max(0,Math.min(1200,Math.round(Number(offsetPx)||0)));
+  const vis=!!visible||h>0;
+  const anim=!!animating;
+  _lastImeInsetsState={height:h,offset:off,visible:vis,animating:anim};
+  try{
+    const root=typeof document!=='undefined'?document.documentElement:null;
+    if(root&&root.style){
+      root.style.setProperty('--cfw-ime-height',h+'px');
+      root.style.setProperty('--cfw-ime-offset',off+'px');
+      if(h>=120){
+        const clamped=Math.max(220,Math.min(420,h));
+        root.style.setProperty('--cfw-ime-last-height',clamped+'px');
+      }
+      if(root.classList&&typeof root.classList.toggle==='function'){
+        root.classList.toggle('cfw-ime-open',vis);
+        root.classList.toggle('cfw-ime-animating',anim);
+      }
+    }
+    if(typeof window.dispatchEvent==='function'&&typeof CustomEvent==='function'){
+      window.dispatchEvent(new CustomEvent('cfw:ime',{detail:{height:h,offset:off,visible:vis,animating:anim}}));
+    }
+  }catch(_){}
+  return _lastImeInsetsState;
+};
+(function initMobileVisualViewportImeFallback(){
+  try{
+    if(typeof window==='undefined'||!window.visualViewport)return;
+    if(window.CfwNative&&typeof window.CfwNative.setUnreadBadgeCount==='function')return;
+    let baseHeight=window.innerHeight||window.visualViewport.height||0;
+    const onResize=()=>{
+      const vv=window.visualViewport;
+      if(!vv)return;
+      if(window.innerHeight>baseHeight)baseHeight=window.innerHeight;
+      const diff=Math.max(0,Math.round((window.innerHeight||baseHeight)-vv.height-(vv.offsetTop||0)));
+      const imeH=diff>=110?diff:0;
+      window.__cfwNativeImeInsets(imeH,0,imeH>0,false);
+    };
+    window.visualViewport.addEventListener('resize',onResize,{passive:true});
+  }catch(_){}
+})();
 try{evaluateMobileLaunchChooser();notifyF7('account-chooser');}catch(_){}
 setTimeout(()=>{
   syncMobileKeepAliveStatus();

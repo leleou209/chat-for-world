@@ -56,6 +56,7 @@ public final class KeepAliveService extends Service {
     private static volatile String pendingTitle = null;
     private static volatile String pendingSubtitle = null;
     private static volatile long lastBgMsgNotifyAtMs = 0L;
+    private static volatile int currentUnreadCount = 0;
 
     private Handler handler;
     private PowerManager.WakeLock tickWakeLock;
@@ -90,6 +91,20 @@ public final class KeepAliveService extends Service {
 
     public static boolean isRunning() {
         return running;
+    }
+
+    public static void setUnreadCount(Context context, int count) {
+        int safe = Math.max(0, Math.min(count, 99999));
+        if (currentUnreadCount == safe) return;
+        currentUnreadCount = safe;
+        if (!running || context == null) return;
+        KeepAliveService inst = runningInstance;
+        if (inst != null && inst.handler != null) {
+            inst.handler.post(() -> {
+                inst.lastPostedSubtitle = "";
+                inst.refreshTruthfulNotification(MainActivity.getTransportManager().getStatusSnapshot());
+            });
+        }
     }
 
     public static String normalizeKeepAliveMode(String mode) {
@@ -477,6 +492,9 @@ public final class KeepAliveService extends Service {
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setContentIntent(pi);
+        if (currentUnreadCount > 0) {
+            builder.setNumber(currentUnreadCount);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         }

@@ -54,6 +54,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -145,12 +147,17 @@ public final class MainActivity extends Activity {
     private static final String CHANNEL_CALL_LEGACY = "cfw_call_v1";
     private static final String CHANNEL_MSG = "cfw_msg_v2";
     private static final String CHANNEL_CALL = "cfw_call_v2";
+    private static final String CHANNEL_BADGE = "cfw_badge_v1";
+    private static final String MSG_NOTIFY_GROUP = "cfw_msg_group";
+    private static final String PREF_UNREAD_BADGE_COUNT = "pref_unread_badge_count";
     private static final String EXTRA_OPEN_CHAT_ID = "cfw_open_chat_id";
+    private static final int MSG_SUMMARY_NOTIFY_ID = 2998;
     private static final int CALL_NOTIFY_ID = 2999;
     private static final long MAX_UPDATE_APK_BYTES = 256L * 1024L * 1024L;
     private static final AtomicInteger NOTIFY_ID = new AtomicInteger(2000);
     private static final AtomicBoolean UPDATE_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
     private static final Set<Integer> ACTIVE_MSG_NOTIFY_IDS = Collections.synchronizedSet(new HashSet<>());
+    private static volatile int currentUnreadBadgeCount = 0;
     private static final NativeTransportManager TRANSPORT_MANAGER = new NativeTransportManager();
     private static volatile WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
     private static volatile boolean currentlyInForeground = false;
@@ -181,6 +188,11 @@ public final class MainActivity extends Activity {
     private volatile String pendingDeepLinkUrl = null;
     private final Object pendingShareLock = new Object();
     private volatile String pendingSharePayloadJson = null;
+    private volatile WindowInsets latestDecorInsets = null;
+    private volatile int lastDispatchedImeHeightPx = -1;
+    private volatile int lastDispatchedImeOffsetPx = -1;
+    private volatile boolean lastDispatchedImeVisible = false;
+    private volatile boolean lastDispatchedImeAnimating = false;
     private PowerManager.WakeLock rxWakeLock;
 
     public static boolean isCurrentlyInForeground() {
@@ -217,8 +229,12 @@ public final class MainActivity extends Activity {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         initRootContainer();
+        installImeInsetsObserver();
         applyWindowSecurityFlags();
 
+        currentUnreadBadgeCount = Math.max(0, getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                .getInt(PREF_UNREAD_BADGE_COUNT, 0));
+        KeepAliveService.setUnreadCount(this, currentUnreadBadgeCount);
         ensureNotificationChannels();
         activeInstance = new WeakReference<>(this);
         handleLaunchIntent(getIntent(), false);
@@ -238,6 +254,143 @@ public final class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(rootLayout);
+    }
+
+    private void installImeInsetsObserver() {
+        Window win = getWindow();
+        final View decor = win != null ? win.getDecorView() : null;
+        if (decor == null) return;
+        decor.setOnApplyWindowInsetsListener((v, insets) -> {
+            latestDecorInsets = insets;
+            dispatchImeInsetsFromDecor(insets, false);
+            return v.onApplyWindowInsets(insets);
+        });
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            decor.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
+                    WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                @Override
+                public WindowInsetsAnimation.Bounds onStart(
+                        WindowInsetsAnimation animation,
+                        WindowInsetsAnimation.Bounds bounds) {
+                    if (animation != null && (animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                        WindowInsets cur = decor.getRootWindowInsets();
+                        if (cur != null) {
+                            latestDecorInsets = cur;
+                            dispatchImeInsetsFromDecor(cur, true);
+                        }
+                    }
+                    return super.onStart(animation, bounds);
+                }
+
+                @Override
+                public WindowInsets onProgress(
+                        WindowInsets insets,
+                        List<WindowInsetsAnimation> runningAnimations) {
+                    latestDecorInsets = insets;
+                    boolean imeAnim = false;
+                    if (runningAnimations != null) {
+                        for (WindowInsetsAnimation anim : runningAnimations) {
+                            if (anim != null && (anim.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                                imeAnim = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (imeAnim) {
+                        dispatchImeInsetsFromDecor(insets, true);
+                    }
+                    return insets;
+                }
+
+                @Override
+                public void onEnd(WindowInsetsAnimation animation) {
+                    super.onEnd(animation);
+                    if (animation != null && (animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                        WindowInsets cur = decor.getRootWindowInsets();
+                        if (cur != null) {
+                            latestDecorInsets = cur;
+                            dispatchImeInsetsFromDecor(cur, false);
+                        }
+                    }
+                }
+            });
+        }
+        if (rootLayout != null) {
+            rootLayout.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if ((bottom - top) != (oldBottom - oldTop) && latestDecorInsets != null) {
+                    v.post(() -> {
+                        if (latestDecorInsets != null) {
+                            dispatchImeInsetsFromDecor(latestDecorInsets, lastDispatchedImeAnimating);
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    private void dispatchImeInsetsFromDecor(WindowInsets insets, boolean animating) {
+        if (insets == null || isFinishing() || isDestroyed()) return;
+        Window win = getWindow();
+        View decor = win != null ? win.getDecorView() : null;
+        if (decor == null) return;
+        int imeBottomPx;
+        int navBottomPx;
+        int sysTopPx;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            imeBottomPx = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            navBottomPx = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            sysTopPx = insets.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout()).top;
+        } else {
+            int sysBottom = insets.getSystemWindowInsetBottom();
+            int stableBottom = insets.getStableInsetBottom();
+            navBottomPx = stableBottom;
+            sysTopPx = insets.getSystemWindowInsetTop();
+            int diff = Math.max(0, sysBottom - stableBottom);
+            imeBottomPx = diff > dp(80) ? sysBottom : 0;
+        }
+        int effectiveImePx = Math.max(0, imeBottomPx - navBottomPx);
+        int decorH = decor.getHeight();
+        int rootH = rootLayout != null ? rootLayout.getHeight() : 0;
+        int consumedByResizePx = (decorH > 0 && rootH > 0)
+                ? Math.max(0, (decorH - sysTopPx - navBottomPx) - rootH)
+                : 0;
+        int residualImePx = Math.max(0, effectiveImePx - consumedByResizePx);
+
+        float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+        int imeHeightCss = Math.max(0, Math.round(effectiveImePx / density));
+        int imeOffsetCss = Math.max(0, Math.round(residualImePx / density));
+        boolean imeVisible = imeHeightCss > 0;
+
+        if (imeHeightCss == lastDispatchedImeHeightPx
+                && imeOffsetCss == lastDispatchedImeOffsetPx
+                && imeVisible == lastDispatchedImeVisible
+                && animating == lastDispatchedImeAnimating) {
+            return;
+        }
+        lastDispatchedImeHeightPx = imeHeightCss;
+        lastDispatchedImeOffsetPx = imeOffsetCss;
+        lastDispatchedImeVisible = imeVisible;
+        lastDispatchedImeAnimating = animating;
+
+        final WebView wv = this.webView;
+        if (wv == null || webViewRenderDead) return;
+        final String script = "if(window.__cfwNativeImeInsets){window.__cfwNativeImeInsets("
+                + imeHeightCss + "," + imeOffsetCss + "," + (imeVisible ? "true" : "false")
+                + "," + (animating ? "true" : "false") + ");}"
+                + "else{var r=document.documentElement;if(r){"
+                + "r.style.setProperty('--cfw-ime-height','" + imeHeightCss + "px');"
+                + "r.style.setProperty('--cfw-ime-offset','" + imeOffsetCss + "px');"
+                + "r.classList.toggle('cfw-ime-open'," + (imeVisible ? "true" : "false") + ");"
+                + "r.classList.toggle('cfw-ime-animating'," + (animating ? "true" : "false") + ");"
+                + "}}";
+        wv.post(() -> {
+            WebView activeWv = this.webView;
+            if (activeWv != null && !webViewRenderDead && !isFinishing() && !isDestroyed()) {
+                try {
+                    activeWv.evaluateJavascript(script, null);
+                } catch (Exception ignored) {}
+            }
+        });
     }
 
     private int dp(int value) {
@@ -344,6 +497,10 @@ public final class MainActivity extends Activity {
                 // 冷启动：页面 JS 就绪后再派发一次缓存的 cfw:// Deep Link 与系统分享（consume 接口仍是原子兜底）
                 if (pendingDeepLinkUrl != null) dispatchPendingDeepLink();
                 if (pendingSharePayloadJson != null) dispatchPendingShare();
+                if (latestDecorInsets != null) {
+                    lastDispatchedImeHeightPx = -1;
+                    dispatchImeInsetsFromDecor(latestDecorInsets, false);
+                }
             }
 
             @Override
@@ -865,8 +1022,12 @@ public final class MainActivity extends Activity {
                         .setOnlyAlertOnce(false)
                         .setCategory(isCall ? Notification.CATEGORY_CALL : Notification.CATEGORY_MESSAGE)
                         .setContentIntent(pi);
-                if (unreadCount > 0) {
-                    builder.setNumber(unreadCount);
+                int effectiveBadge = Math.max(unreadCount, currentUnreadBadgeCount);
+                if (effectiveBadge > 0) {
+                    builder.setNumber(effectiveBadge);
+                }
+                if (!isCall) {
+                    builder.setGroup(MSG_NOTIFY_GROUP);
                 }
                 if (safeBody.length() > 28) {
                     builder.setStyle(new Notification.BigTextStyle().bigText(safeBody));
@@ -898,8 +1059,8 @@ public final class MainActivity extends Activity {
                                 .setAutoCancel(true)
                                 .setCategory(Notification.CATEGORY_MESSAGE)
                                 .setVisibility(Notification.VISIBILITY_PUBLIC);
-                        if (unreadCount > 0) {
-                            pubBuilder.setNumber(unreadCount);
+                        if (effectiveBadge > 0) {
+                            pubBuilder.setNumber(effectiveBadge);
                         }
                         builder.setPublicVersion(pubBuilder.build());
                     } else {
@@ -947,6 +1108,9 @@ public final class MainActivity extends Activity {
                     builder.addAction(replyAction);
                 }
                 nm.notify(notifyId, builder.build());
+                if (!isCall && effectiveBadge > 0) {
+                    syncUnreadBadgeNotifications(context, effectiveBadge, true);
+                }
                 return true;
             } catch (Exception error) {
                 Log.w("CfwNative", "notifyChat failed: " + error.getMessage());
@@ -970,6 +1134,9 @@ public final class MainActivity extends Activity {
                 int id = chatNotifyId(chatId.trim());
                 nm.cancel(id);
                 ACTIVE_MSG_NOTIFY_IDS.remove(id);
+                if (ACTIVE_MSG_NOTIFY_IDS.isEmpty() && currentUnreadBadgeCount <= 0) {
+                    nm.cancel(MSG_SUMMARY_NOTIFY_ID);
+                }
             } catch (Exception ignored) {}
         }
 
@@ -984,7 +1151,21 @@ public final class MainActivity extends Activity {
                     }
                     ACTIVE_MSG_NOTIFY_IDS.clear();
                 }
+                if (currentUnreadBadgeCount <= 0) {
+                    nm.cancel(MSG_SUMMARY_NOTIFY_ID);
+                }
             } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public boolean setUnreadBadgeCount(int count) {
+            syncUnreadBadgeCount(context, count);
+            return true;
+        }
+
+        @JavascriptInterface
+        public int getUnreadBadgeCount() {
+            return currentUnreadBadgeCount;
         }
 
         @JavascriptInterface
@@ -1198,6 +1379,7 @@ public final class MainActivity extends Activity {
                     + ",\"keepAliveMode\":\"" + keepAliveMode + "\""
                     + ",\"privacyScreen\":" + privacyScreen
                     + ",\"notifyLockscreenPrivate\":" + notifyLockscreenPrivate
+                    + ",\"unreadBadgeCount\":" + currentUnreadBadgeCount
                     + ",\"appLockMode\":\"" + appLockMode + "\""
                     + ",\"appLockAvailable\":" + appLockAvailable
                     + ",\"bootAutoStart\":" + bootAutoPref
@@ -1992,6 +2174,103 @@ public final class MainActivity extends Activity {
                 .getBoolean(PREF_NOTIF_LOCKSCREEN_PRIVATE, true);
     }
 
+    static synchronized void syncUnreadBadgeCount(Context ctx, int count) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        int safe = Math.max(0, Math.min(count, 99999));
+        currentUnreadBadgeCount = safe;
+        app.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(PREF_UNREAD_BADGE_COUNT, safe).apply();
+        KeepAliveService.setUnreadCount(app, safe);
+        syncUnreadBadgeNotifications(app, safe, false);
+    }
+
+    static synchronized void syncUnreadBadgeNotifications(Context ctx, int count, boolean fromNotifyChat) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        if (Build.VERSION.SDK_INT >= 33 &&
+                app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        int safe = Math.max(0, Math.min(count, 99999));
+        try {
+            if (safe <= 0) {
+                nm.cancel(MSG_SUMMARY_NOTIFY_ID);
+                KeepAliveService.cancelPendingBgMessageNotification(app);
+                synchronized (ACTIVE_MSG_NOTIFY_IDS) {
+                    for (Integer id : ACTIVE_MSG_NOTIFY_IDS) {
+                        if (id != null) nm.cancel(id);
+                    }
+                    ACTIVE_MSG_NOTIFY_IDS.clear();
+                }
+                return;
+            }
+            Intent launch = new Intent(app, MainActivity.class);
+            launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                    | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent pi = PendingIntent.getActivity(app, MSG_SUMMARY_NOTIFY_ID, launch, piFlags);
+
+            boolean hasActiveMsgs;
+            synchronized (ACTIVE_MSG_NOTIFY_IDS) {
+                hasActiveMsgs = !ACTIVE_MSG_NOTIFY_IDS.isEmpty();
+            }
+            if (hasActiveMsgs) {
+                Notification.Builder summary = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? new Notification.Builder(app, CHANNEL_MSG)
+                        : new Notification.Builder(app);
+                summary.setSmallIcon(R.drawable.ic_stat_cfw)
+                        .setColor(0xFF11A8E8)
+                        .setContentTitle("Chat for World")
+                        .setContentText("有 " + safe + " 条未读加密消息")
+                        .setNumber(safe)
+                        .setGroup(MSG_NOTIFY_GROUP)
+                        .setGroupSummary(true)
+                        .setOnlyAlertOnce(true)
+                        .setAutoCancel(true)
+                        .setCategory(Notification.CATEGORY_MESSAGE)
+                        .setVisibility(Notification.VISIBILITY_PRIVATE)
+                        .setContentIntent(pi);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    summary.setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN);
+                }
+                Notification.Builder pub = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? new Notification.Builder(app, CHANNEL_MSG)
+                        : new Notification.Builder(app);
+                pub.setSmallIcon(R.drawable.ic_stat_cfw)
+                        .setColor(0xFF11A8E8)
+                        .setContentTitle("Chat for World")
+                        .setContentText("收到 " + safe + " 条新加密消息")
+                        .setNumber(safe)
+                        .setAutoCancel(true)
+                        .setCategory(Notification.CATEGORY_MESSAGE)
+                        .setVisibility(Notification.VISIBILITY_PUBLIC);
+                summary.setPublicVersion(pub.build());
+                nm.notify(MSG_SUMMARY_NOTIFY_ID, summary.build());
+            } else if (!fromNotifyChat) {
+                Notification.Builder badgeNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? new Notification.Builder(app, CHANNEL_BADGE)
+                        : new Notification.Builder(app);
+                badgeNotif.setSmallIcon(R.drawable.ic_stat_cfw)
+                        .setColor(0xFF11A8E8)
+                        .setContentTitle("Chat for World")
+                        .setContentText("有 " + safe + " 条未读加密消息")
+                        .setNumber(safe)
+                        .setOnlyAlertOnce(true)
+                        .setAutoCancel(true)
+                        .setCategory(Notification.CATEGORY_MESSAGE)
+                        .setVisibility(Notification.VISIBILITY_SECRET)
+                        .setContentIntent(pi);
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    badgeNotif.setPriority(Notification.PRIORITY_MIN);
+                }
+                nm.notify(MSG_SUMMARY_NOTIFY_ID, badgeNotif.build());
+            }
+        } catch (Exception ignored) {}
+    }
+
     static int chatNotifyId(String chatId) {
         int h = chatId.hashCode();
         if (h == Integer.MIN_VALUE) h = 0;
@@ -2295,6 +2574,19 @@ public final class MainActivity extends Activity {
 
                 nm.createNotificationChannel(msgCh);
                 nm.createNotificationChannel(callCh);
+
+                NotificationChannel badgeCh = new NotificationChannel(
+                        CHANNEL_BADGE,
+                        "未读角标同步",
+                        NotificationManager.IMPORTANCE_MIN
+                );
+                badgeCh.setDescription("静默同步桌面应用图标未读消息角标数量");
+                badgeCh.setShowBadge(true);
+                badgeCh.enableLights(false);
+                badgeCh.enableVibration(false);
+                badgeCh.setSound(null, null);
+                badgeCh.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+                nm.createNotificationChannel(badgeCh);
             }
         }
         if (Build.VERSION.SDK_INT >= 33 &&
