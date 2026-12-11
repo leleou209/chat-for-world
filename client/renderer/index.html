@@ -175,6 +175,13 @@
 
   <main id="chat" class="anchor">
     <span class="dev-tag">L2 · 传输状态 · L3 · 消息协议</span>
+    <div id="chatDropOverlay" class="chat-drop-overlay hidden" aria-hidden="true">
+      <div class="chat-drop-box">
+        <div class="chat-drop-icon"><svg class="ic"><use href="#i-upload"/></svg></div>
+        <div class="chat-drop-title" id="chatDropTitle" data-i18n="desktop.dropHint">松开鼠标即可预览并发送文件（支持多文件与图片）</div>
+        <div class="chat-drop-sub" id="chatDropTarget"></div>
+      </div>
+    </div>
     <div id="chatEmpty" class="empty-chat">
       <div class="empty-art-stage">
         <span class="empty-ripple r1" aria-hidden="true"></span>
@@ -246,8 +253,8 @@
       </div>
       <div class="composer anchor">
         <div class="composer-pill">
-          <label class="at-btn" title="发送图片" data-i18n-title="chat.sendImage"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" hidden onchange="attachImg(this)"></label>
-          <label class="at-btn" title="发送文件" data-i18n-title="chat.sendFile"><svg class="ic"><use href="#i-clip"/></svg><input type="file" hidden onchange="attachFile(this)"></label>
+          <label class="at-btn" title="发送图片" data-i18n-title="chat.sendImage"><svg class="ic"><use href="#i-img"/></svg><input type="file" accept="image/*" multiple hidden onchange="attachImg(this)"></label>
+          <label class="at-btn" title="发送文件" data-i18n-title="chat.sendFile"><svg class="ic"><use href="#i-clip"/></svg><input type="file" multiple hidden onchange="attachFile(this)"></label>
           <label class="at-btn hidden" id="btnBurnMedia" title="发送阅后即焚加密媒体 (AES-256-GCM)" data-i18n-title="mod.burnMedia"><span class="burn-ic-emoji" aria-hidden="true">🔥</span><input type="file" accept="audio/*,video/*" hidden onchange="attachBurnMedia(this)"></label>
           <textarea id="msgInput" rows="1" placeholder="输入消息，支持 Markdown 与代码块…" data-i18n-placeholder="chat.placeholder" oninput="onDesktopMsgInput()" onkeydown="onDesktopMsgKeydown(event)"></textarea>
           <div id="voiceRecBar" class="voice-rec-bar hidden" aria-live="polite">
@@ -648,6 +655,26 @@
             <button class="zoom-btn" data-z="100" onclick="setZoom(100)">100%</button>
             <button class="zoom-btn" data-z="110" onclick="setZoom(110)">110%</button>
             <button class="zoom-btn" data-z="125" onclick="setZoom(125)">125%</button>
+          </div>
+
+          <div id="deskStartupSettingsBlock" class="hidden">
+            <label style="margin-top:14px" data-i18n="desktop.startupSection">系统启动与托盘</label>
+            <div class="privacy-controls">
+              <div class="privacy-toggle-row">
+                <div class="privacy-toggle-meta">
+                  <b data-i18n="desktop.autoLaunch">开机自动启动</b>
+                  <small data-i18n="desktop.autoLaunchDesc">登录系统后自动运行 Chat for World，保持端到端加密通道在线。</small>
+                </div>
+                <button type="button" class="switch" id="autoLaunchToggle" role="switch" aria-checked="false" onclick="toggleDesktopAutoLaunch()"><span class="switch-knob"></span></button>
+              </div>
+              <div class="privacy-toggle-row">
+                <div class="privacy-toggle-meta">
+                  <b data-i18n="desktop.startMinimized">启动时最小化到托盘</b>
+                  <small data-i18n="desktop.startMinimizedDesc">启动时不弹出主窗口，静默驻留系统托盘（需已完成本机建号）。</small>
+                </div>
+                <button type="button" class="switch" id="startMinimizedToggle" role="switch" aria-checked="false" onclick="toggleDesktopStartMinimized()"><span class="switch-knob"></span></button>
+              </div>
+            </div>
           </div>
 
           <label style="margin-top:14px" data-i18n="onboard.title">30 秒快速上手</label>
@@ -1067,6 +1094,27 @@
         <button class="btn-mini" type="button" id="onboardPrevBtn" onclick="onboardStep(-1)" data-i18n="onboard.prev">上一步</button>
         <button class="btn-primary" type="button" id="onboardNextBtn" onclick="onboardStep(1)" data-i18n="onboard.next">下一步</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- 拖放多文件与 Ctrl+V 剪贴板贴图预览确认弹窗 -->
+<div class="modal hidden" id="m-media-preview">
+  <div class="dialog anchor media-preview-dialog" style="width:480px">
+    <button class="close" onclick="closeModal('m-media-preview')"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-img"/></svg><span id="mediaPreviewTitle">发送文件预览</span><span id="mediaPreviewCount" class="media-preview-count"></span></h3>
+    <div class="sub" id="mediaPreviewPeerSub"></div>
+    <div id="mediaPreviewList" class="media-preview-list"></div>
+    <div class="field" style="margin-top:10px;margin-bottom:4px">
+      <input id="mediaPreviewCaption" placeholder="可选：输入附言说明（留空则仅发送文件）…" data-i18n-placeholder="desktop.previewCaptionPlaceholder" onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();confirmMediaPreviewSend();}">
+    </div>
+    <div class="dialog-actions" style="margin-top:12px">
+      <label class="btn-mini" style="cursor:pointer" id="mediaPreviewAddBtn">
+        <svg class="ic"><use href="#i-plus"/></svg><span data-i18n="desktop.previewAddMore">继续添加文件</span>
+        <input type="file" multiple hidden onchange="appendFilesToMediaPreview(this)">
+      </label>
+      <button class="btn-ghost" type="button" onclick="closeModal('m-media-preview')" data-i18n="common.cancel">取消</button>
+      <button class="btn-primary" id="mediaPreviewSendBtn" type="button" style="flex:1" onclick="confirmMediaPreviewSend()" data-i18n="desktop.previewSendBtn">确认发送</button>
     </div>
   </div>
 </div>

@@ -599,6 +599,7 @@ function closeModal(id){
   const el=$(id);if(el)el.classList.add('hidden');
   const idx=__desktopModalStack.indexOf(id);
   if(idx>=0)__desktopModalStack.splice(idx,1);
+  if(id==='m-media-preview'&&typeof clearMediaPreviewState==='function')clearMediaPreviewState();
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function safeMediaUrl(raw){
@@ -1573,6 +1574,7 @@ function enterApp(){
     }
     if (typeof window.cfw.desktop.setUnreadBadge === 'function') window.cfw.desktop.setUnreadBadge(aggregateDesktopUnread());
     if (typeof window.cfw.desktop.onLockScreen === 'function') window.cfw.desktop.onLockScreen(() => lockDesktopNow());
+    if (typeof window.cfw.desktop.getSystemPrefs === 'function') syncDesktopSystemPrefsUI();
     if (typeof window.cfw.desktop.consumePendingDeepLink === 'function') {
       window.cfw.desktop.consumePendingDeepLink().then(u => dispatchDesktopDeepLink(u)).catch(() => {});
     }
@@ -2389,6 +2391,59 @@ function pushDesktopUnreadBadge() {
 function applyDesktopContentProtectionUI(enabled) {
   const btn = $('contentProtectToggle');
   if (btn) btn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+}
+function applyDesktopSystemPrefsUI(prefs) {
+  const block = $('deskStartupSettingsBlock');
+  const hasApi = !!(window.cfw && window.cfw.desktop && typeof window.cfw.desktop.getSystemPrefs === 'function');
+  if (block) block.classList.toggle('hidden', !hasApi);
+  const autoBtn = $('autoLaunchToggle');
+  const minBtn = $('startMinimizedToggle');
+  if (autoBtn) autoBtn.setAttribute('aria-checked', prefs && prefs.autoLaunch ? 'true' : 'false');
+  if (minBtn) minBtn.setAttribute('aria-checked', prefs && prefs.startMinimized ? 'true' : 'false');
+}
+let _deskSystemPrefs = { autoLaunch: false, startMinimized: false };
+async function syncDesktopSystemPrefsUI() {
+  const desktopApi = window.cfw && window.cfw.desktop;
+  if (!desktopApi || typeof desktopApi.getSystemPrefs !== 'function') {
+    applyDesktopSystemPrefsUI(_deskSystemPrefs);
+    return _deskSystemPrefs;
+  }
+  try {
+    const prefs = await desktopApi.getSystemPrefs();
+    _deskSystemPrefs = {
+      autoLaunch: Boolean(prefs && prefs.autoLaunch),
+      startMinimized: Boolean(prefs && prefs.startMinimized)
+    };
+  } catch (_) {}
+  applyDesktopSystemPrefsUI(_deskSystemPrefs);
+  return _deskSystemPrefs;
+}
+async function updateDesktopSystemPref(patch, toastMsg) {
+  const desktopApi = window.cfw && window.cfw.desktop;
+  if (!desktopApi || typeof desktopApi.setSystemPrefs !== 'function') {
+    toast('当前运行环境不支持桌面系统启动设置', 'err');
+    return;
+  }
+  const nextPatch = Object.assign({}, _deskSystemPrefs, patch || {});
+  try {
+    const saved = await desktopApi.setSystemPrefs(nextPatch);
+    _deskSystemPrefs = {
+      autoLaunch: Boolean(saved && saved.autoLaunch),
+      startMinimized: Boolean(saved && saved.startMinimized)
+    };
+    applyDesktopSystemPrefsUI(_deskSystemPrefs);
+    if (toastMsg) toast(toastMsg, 'ok');
+  } catch (err) {
+    toast('保存桌面系统设置失败：' + (err && err.message || err), 'err');
+  }
+}
+function toggleDesktopAutoLaunch() {
+  const next = !_deskSystemPrefs.autoLaunch;
+  updateDesktopSystemPref({ autoLaunch: next }, next ? '已开启开机自动启动' : '已关闭开机自动启动');
+}
+function toggleDesktopStartMinimized() {
+  const next = !_deskSystemPrefs.startMinimized;
+  updateDesktopSystemPref({ startMinimized: next }, next ? '已开启启动时最小化到托盘' : '已关闭启动时最小化到托盘');
 }
 function toggleDesktopContentProtection() {
   let next = false;
@@ -3313,6 +3368,9 @@ function renderMessages({scrollMode='preserve'}={}){
 let MIDSEQ=0;
 function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),ts:(extra&&extra.ts)||Date.now(),read:who==='them'&&current===key};if(who==='me'){m.mid=(me&&me.fp?me.fp.replace(/[^0-9A-Fa-f]/g,''):'L')+':'+(++MIDSEQ);m.receipt='blocked'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
   if(current===key)renderMessages({scrollMode:who==='me'?'bottom':'incoming'});else s.unread++;
+  if(who==='them'&&window.cfw&&window.cfw.desktop&&typeof window.cfw.desktop.flashFrame==='function'&&typeof document!=='undefined'&&!document.hasFocus()){
+    try{window.cfw.desktop.flashFrame(true);}catch(_){}
+  }
   renderSessions();return m}
 function newAttachmentId(){
   const bytes=crypto.getRandomValues(new Uint8Array(12));
@@ -4054,51 +4112,288 @@ function botReply(n,kind){ // 演示对方：已读 → 打字中 → 回复
     },1100);
   },500);
 }
-function attachImg(inp){
-  const f=inp.files&&inp.files[0];if(!f||!current)return;
-  const targetSession=current,rf=friend(targetSession);
-  let transferMeta=null;
-  const rd=new FileReader();
-  rd.onload=async e=>{
-    if(rf&&rf.real&&window.NET){ // B14：真实好友加密分块发送；图片/视频只发缩略图，对方点击后按需拉取
-      try{
-        const dataUrl=e.target.result,thumbnail=await createAttachmentThumbnail(dataUrl),cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'img',name:f.name||'图片',mime:f.type||'image/*',size:f.size,thumbnail}),meta=Object.assign(attachmentTransferMeta(dataUrl,cached),{transferState:'ready'});transferMeta=meta;
-        const m=pushMsg(targetSession,'me','[图片]',null,{img:dataUrl,attachment:meta});
-        outboxMessage(friendId(rf),rf.fp,m,{t:'msg',kind:'img',id:m.mid,attachment:meta,text:'',ts:Date.now()});
-        flushOutbox(rf.fp,true,{force:true}).catch(()=>{});
-      }catch(err){markAttachmentFailed(targetSession,transferMeta&&transferMeta.fileId);toast('发送图片失败：'+err.message,'err')}
-    }else{botReply(targetSession,'img')}
-  };
-  rd.readAsDataURL(f);inp.value='';
-}
 function fmtSize(b){return b>1048576?(b/1048576).toFixed(1)+' MB':(b/1024).toFixed(0)+' KB'}
-function attachFile(inp){
-  const f=inp.files&&inp.files[0];if(!f||!current)return;
-  const targetSession=current,rf=friend(targetSession);
+function readFileAsDataUrl(file){
+  return new Promise((resolve,reject)=>{
+    const rd=new FileReader();
+    rd.onload=e=>resolve(e.target&&e.target.result);
+    rd.onerror=()=>reject(rd.error||new Error('读取文件失败'));
+    rd.readAsDataURL(file);
+  });
+}
+function isDesktopImageFile(file){
+  if(!file)return false;
+  const mime=String(file.type||'').toLowerCase();
+  if(mime.startsWith('image/'))return true;
+  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(String(file.name||''));
+}
+async function sendDesktopImageFile(f,targetSession){
+  if(!f||!targetSession)return false;
+  const rf=friend(targetSession);
+  if(!(rf&&rf.real&&window.NET)){botReply(targetSession,'img');return true;}
   let transferMeta=null;
-  const rd=new FileReader();
-  rd.onload=async e=>{
-    if(rf&&rf.real&&window.NET){ // B14：文件=元数据+dataURL 分块；视频只发缩略图，对方点击后按需拉取
-      try{
-        const dataUrl=e.target.result;
-        if(/^video\//i.test(String(f.type||''))){
-          const thumbnail=await createVideoThumbnail(dataUrl),cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'video',name:f.name,mime:f.type||'video/mp4',size:f.size,thumbnail}),meta=Object.assign(attachmentTransferMeta(dataUrl,cached),{transferState:'ready'});transferMeta=meta;
-          const file={name:f.name,size:fmtSize(f.size)};
-          const m=pushMsg(targetSession,'me','[视频]',null,{file,fileData:dataUrl,attachment:meta});
-          outboxMessage(friendId(rf),rf.fp,m,{t:'msg',kind:'video',id:m.mid,file,attachment:meta,text:'',ts:Date.now()});
-          flushOutbox(rf.fp,true,{force:true}).catch(()=>{});
-          toast('视频已发送，对方点击后开始传输');
-        }else{
-          const cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'file',name:f.name,mime:f.type||'application/octet-stream',size:f.size}),meta=attachmentTransferMeta(dataUrl,cached);transferMeta=meta;
-          const file={name:f.name,size:fmtSize(f.size)};
-          const m=pushMsg(targetSession,'me','',null,{file,fileData:dataUrl,attachment:meta});
-          queueAttachment(targetSession,rf.fp,m,{t:'msg',kind:'file',id:m.mid,file,attachment:meta,text:'',ts:Date.now()});
-          flushOutbox(rf.fp,true,{force:true}).catch(()=>{});
+  try{
+    const dataUrl=await readFileAsDataUrl(f);
+    const thumbnail=await createAttachmentThumbnail(dataUrl);
+    const cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'img',name:f.name||'图片',mime:f.type||'image/*',size:f.size,thumbnail});
+    const meta=Object.assign(attachmentTransferMeta(dataUrl,cached),{transferState:'ready'});
+    transferMeta=meta;
+    const m=pushMsg(targetSession,'me','[图片]',null,{img:dataUrl,attachment:meta});
+    outboxMessage(friendId(rf),rf.fp,m,{t:'msg',kind:'img',id:m.mid,attachment:meta,text:'',ts:Date.now()});
+    flushOutbox(rf.fp,true,{force:true}).catch(()=>{});
+    return true;
+  }catch(err){
+    markAttachmentFailed(targetSession,transferMeta&&transferMeta.fileId);
+    toast('发送图片失败：'+(err&&err.message||err),'err');
+    return false;
+  }
+}
+async function sendDesktopAttachmentFile(f,targetSession){
+  if(!f||!targetSession)return false;
+  const rf=friend(targetSession);
+  if(!(rf&&rf.real&&window.NET)){botReply(targetSession,'file');return true;}
+  let transferMeta=null;
+  try{
+    const dataUrl=await readFileAsDataUrl(f);
+    if(/^video\//i.test(String(f.type||''))){
+      const thumbnail=await createVideoThumbnail(dataUrl);
+      const cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'video',name:f.name,mime:f.type||'video/mp4',size:f.size,thumbnail});
+      const meta=Object.assign(attachmentTransferMeta(dataUrl,cached),{transferState:'ready'});
+      transferMeta=meta;
+      const file={name:f.name,size:fmtSize(f.size)};
+      const m=pushMsg(targetSession,'me','[视频]',null,{file,fileData:dataUrl,attachment:meta});
+      outboxMessage(friendId(rf),rf.fp,m,{t:'msg',kind:'video',id:m.mid,file,attachment:meta,text:'',ts:Date.now()});
+      flushOutbox(rf.fp,true,{force:true}).catch(()=>{});
+      toast('视频已发送，对方点击后开始传输');
+      return true;
+    }
+    const cached=await cacheAttachmentLocally(dataUrl,{fileId:newAttachmentId(),kind:'file',name:f.name,mime:f.type||'application/octet-stream',size:f.size});
+    const meta=attachmentTransferMeta(dataUrl,cached);
+    transferMeta=meta;
+    const file={name:f.name,size:fmtSize(f.size)};
+    const m=pushMsg(targetSession,'me','',null,{file,fileData:dataUrl,attachment:meta});
+    queueAttachment(targetSession,rf.fp,m,{t:'msg',kind:'file',id:m.mid,file,attachment:meta,text:'',ts:Date.now()});
+    flushOutbox(rf.fp,true,{force:true}).catch(()=>{});
+    return true;
+  }catch(err){
+    markAttachmentFailed(targetSession,transferMeta&&transferMeta.fileId);
+    toast('发送文件失败：'+(err&&err.message||err),'err');
+    return false;
+  }
+}
+function attachImg(inp){
+  const files=Array.from((inp&&inp.files)||[]);
+  if(inp)inp.value='';
+  if(!files.length||!current)return;
+  if(files.length===1){sendDesktopImageFile(files[0],current);return;}
+  openMediaPreviewModal(files,{source:'picker'});
+}
+function attachFile(inp){
+  const files=Array.from((inp&&inp.files)||[]);
+  if(inp)inp.value='';
+  if(!files.length||!current)return;
+  if(files.length===1){
+    const f=files[0];
+    if(isDesktopImageFile(f))sendDesktopImageFile(f,current);
+    else sendDesktopAttachmentFile(f,current);
+    return;
+  }
+  openMediaPreviewModal(files,{source:'picker'});
+}
+
+/* ── T5-06：拖放多文件 & Ctrl+V 剪贴板贴图预览确认 ─────────────── */
+const MAX_PREVIEW_BATCH_FILES=20;
+let _mediaPreviewState={targetSession:null,source:'drop',items:[],sending:false};
+function clearMediaPreviewState(){
+  (_mediaPreviewState.items||[]).forEach(it=>{
+    if(it&&it.previewUrl){try{URL.revokeObjectURL(it.previewUrl);}catch(_){}}
+  });
+  _mediaPreviewState={targetSession:null,source:'drop',items:[],sending:false};
+  const cap=$('mediaPreviewCaption');if(cap)cap.value='';
+  const btn=$('mediaPreviewSendBtn');if(btn)btn.disabled=false;
+}
+function normalizePreviewFileName(file,idx,source){
+  const raw=String((file&&file.name)||'').trim();
+  if(raw&&raw!=='image.png')return raw;
+  const ext=(String((file&&file.type)||'').split('/')[1]||'png').replace(/[^a-z0-9]/gi,'')||'png';
+  if(source==='paste')return '剪贴板截图_'+(idx+1)+'.'+ext;
+  return raw||('未命名文件_'+(idx+1));
+}
+function addFilesToPreviewList(fileList,source){
+  const incoming=Array.from(fileList||[]).filter(Boolean);
+  if(!incoming.length)return 0;
+  let added=0;
+  for(let i=0;i<incoming.length;i++){
+    if(_mediaPreviewState.items.length>=MAX_PREVIEW_BATCH_FILES){
+      toast('单次最多支持预览发送 '+MAX_PREVIEW_BATCH_FILES+' 个文件','err');
+      break;
+    }
+    const f=incoming[i];
+    const isImg=isDesktopImageFile(f);
+    let previewUrl='';
+    if(isImg){try{previewUrl=URL.createObjectURL(f);}catch(_){}}
+    _mediaPreviewState.items.push({
+      id:'mp:'+Date.now().toString(36)+':'+Math.random().toString(36).slice(2,8),
+      file:f,
+      name:normalizePreviewFileName(f,_mediaPreviewState.items.length,source),
+      size:Number(f.size)||0,
+      isImg,
+      isVideo:/^video\//i.test(String(f.type||'')),
+      previewUrl
+    });
+    added++;
+  }
+  return added;
+}
+function renderMediaPreviewModal(){
+  const listEl=$('mediaPreviewList'),titleEl=$('mediaPreviewTitle'),countEl=$('mediaPreviewCount'),subEl=$('mediaPreviewPeerSub'),sendBtn=$('mediaPreviewSendBtn');
+  if(!listEl)return;
+  const items=_mediaPreviewState.items||[];
+  const peer=friend(_mediaPreviewState.targetSession);
+  const peerTitle=(peer&&(peer.cloudNick||peer.name))||_mediaPreviewState.targetSession||'当前会话';
+  const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
+  if(titleEl){
+    const isSinglePaste=_mediaPreviewState.source==='paste'&&items.length===1&&items[0].isImg;
+    titleEl.textContent=isSinglePaste
+      ?(isEn?'Send Clipboard Image':'发送剪贴板截图')
+      :(isEn?'Preview Files to Send':'发送文件预览');
+  }
+  if(countEl)countEl.textContent=items.length?(items.length+(isEn?' files':' 个文件')):'';
+  if(subEl)subEl.textContent=(isEn?'Send encrypted to: ':'即将加密发送给：')+peerTitle;
+  if(sendBtn){
+    sendBtn.disabled=!items.length||_mediaPreviewState.sending;
+    sendBtn.textContent=(isEn?'Confirm & Send':'确认发送')+(items.length>1?(' ('+items.length+')'):'');
+  }
+  if(!items.length){
+    listEl.innerHTML='<div class="hint mut" style="text-align:center;padding:18px 0">待发送列表为空</div>';
+    return;
+  }
+  if(items.length===1&&items[0].isImg&&items[0].previewUrl){
+    const it=items[0];
+    listEl.innerHTML=`<div class="media-preview-hero">
+      <img src="${esc(it.previewUrl)}" alt="${esc(it.name)}">
+      <div class="media-preview-hero-meta"><b>${esc(it.name)}</b><span>${esc(fmtSize(it.size))}</span></div>
+    </div>`;
+    return;
+  }
+  listEl.innerHTML=items.map(it=>{
+    const kindLabel=it.isImg?(isEn?'Image':'图片'):(it.isVideo?(isEn?'Video':'视频'):(isEn?'File':'文件'));
+    const thumb=it.isImg&&it.previewUrl
+      ?`<img class="media-preview-thumb" src="${esc(it.previewUrl)}" alt="${esc(it.name)}">`
+      :`<div class="media-preview-file-ic"><svg class="ic"><use href="#${it.isVideo?'i-video':'i-clip'}"/></svg></div>`;
+    return `<div class="media-preview-item" data-preview-id="${esc(it.id)}">
+      ${thumb}
+      <div class="media-preview-info">
+        <div class="media-preview-name" title="${esc(it.name)}">${esc(it.name)}</div>
+        <div class="media-preview-meta"><span class="media-preview-kind">${esc(kindLabel)}</span><span>${esc(fmtSize(it.size))}</span></div>
+      </div>
+      <button type="button" class="media-preview-rm" title="移除" onclick="removeMediaPreviewItem('${esc(it.id)}')"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>`;
+  }).join('');
+}
+function openMediaPreviewModal(files,{source='drop'}={}){
+  if(!me||!current){toast('请先选择一个聊天会话再发送文件','err');return;}
+  if(deskLocked)return;
+  const modal=$('m-media-preview');
+  const alreadyOpen=modal&&!modal.classList.contains('hidden');
+  if(!alreadyOpen||_mediaPreviewState.targetSession!==current){
+    clearMediaPreviewState();
+    _mediaPreviewState={targetSession:current,source,items:[],sending:false};
+  }
+  const added=addFilesToPreviewList(files,source);
+  if(!added){
+    if(!alreadyOpen)clearMediaPreviewState();
+    return;
+  }
+  renderMediaPreviewModal();
+  if(!alreadyOpen)openModal('m-media-preview');
+  setTimeout(()=>{
+    const cap=$('mediaPreviewCaption');
+    const btn=$('mediaPreviewSendBtn');
+    if(source==='paste'&&btn)btn.focus();
+    else if(cap)cap.focus();
+  },30);
+}
+function appendFilesToMediaPreview(inp){
+  const files=Array.from((inp&&inp.files)||[]);
+  if(inp)inp.value='';
+  if(!files.length)return;
+  addFilesToPreviewList(files,'picker');
+  renderMediaPreviewModal();
+}
+function removeMediaPreviewItem(id){
+  const idx=(_mediaPreviewState.items||[]).findIndex(x=>x&&x.id===id);
+  if(idx<0)return;
+  const [removed]=_mediaPreviewState.items.splice(idx,1);
+  if(removed&&removed.previewUrl){try{URL.revokeObjectURL(removed.previewUrl);}catch(_){}}
+  if(!_mediaPreviewState.items.length){closeModal('m-media-preview');return;}
+  renderMediaPreviewModal();
+}
+async function confirmMediaPreviewSend(){
+  if(_mediaPreviewState.sending)return;
+  const targetSession=_mediaPreviewState.targetSession||current;
+  const items=(_mediaPreviewState.items||[]).slice();
+  if(!targetSession||!items.length){closeModal('m-media-preview');return;}
+  const caption=($('mediaPreviewCaption')&&$('mediaPreviewCaption').value||'').trim();
+  _mediaPreviewState.sending=true;
+  const btn=$('mediaPreviewSendBtn');if(btn)btn.disabled=true;
+  closeModal('m-media-preview');
+  for(const it of items){
+    if(it.isImg)await sendDesktopImageFile(it.file,targetSession);
+    else await sendDesktopAttachmentFile(it.file,targetSession);
+  }
+  if(caption&&current===targetSession){
+    const inp=$('msgInput');
+    if(inp){
+      const prev=inp.value;
+      inp.value=caption;
+      try{send();}finally{
+        if(prev){
+          inp.value=prev;
+          if(sessions[current])sessions[current].draft=prev;
+          resizeDesktopMsgInput();
         }
-      }catch(err){markAttachmentFailed(targetSession,transferMeta&&transferMeta.fileId);toast('发送文件失败：'+err.message,'err')}
-    }else{botReply(targetSession,'file')}
+      }
+    }
+  }
+}
+function extractClipboardMediaFiles(clipboardData){
+  const out=[],seen=new Set();
+  const pushUnique=file=>{
+    if(!file)return;
+    const key=[file.name||'',file.size||0,file.type||''].join('|');
+    if(seen.has(key)&&file.name)return;
+    seen.add(key);
+    out.push(file);
   };
-  rd.readAsDataURL(f);inp.value='';
+  const items=(clipboardData&&clipboardData.items)||[];
+  for(const it of items){
+    if(it&&it.kind==='file'){
+      const f=it.getAsFile();
+      if(f)pushUnique(f);
+    }
+  }
+  if(!out.length){
+    const files=(clipboardData&&clipboardData.files)||[];
+    for(const f of files)pushUnique(f);
+  }
+  return out;
+}
+function extractDroppedMediaFiles(dataTransfer){
+  const files=[],items=(dataTransfer&&dataTransfer.items)||[];
+  let skippedDir=false;
+  if(items.length){
+    for(const it of items){
+      if(!it||it.kind!=='file')continue;
+      const entry=typeof it.webkitGetAsEntry==='function'?it.webkitGetAsEntry():null;
+      if(entry&&entry.isDirectory){skippedDir=true;continue;}
+      const f=it.getAsFile();
+      if(f)files.push(f);
+    }
+  }else{
+    for(const f of ((dataTransfer&&dataTransfer.files)||[]))if(f)files.push(f);
+  }
+  return {files,skippedDir};
 }
 
 /* ================= 搜索与加好友（凭验证码） ================= */
@@ -4722,6 +5017,7 @@ function openSettings(){
   if(!me)return;
   closeChromeAcctMenu();
   renderIdentity();renderServers();renderLook();
+  syncDesktopSystemPrefsUI();
   renderCloudWorkspaceSettings();
   if(typeof renderAboutVersionCard==='function')renderAboutVersionCard();
   openModal('m-settings');
@@ -4821,6 +5117,7 @@ async function revokeDevice(id){
 function setTab(t){
   document.querySelectorAll('.set-tab').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
   document.querySelectorAll('.set-pane').forEach(el=>el.classList.toggle('hidden',el.id!=='sp-'+t));
+  if(t==='look')syncDesktopSystemPrefsUI();
   if(t==='id'){renderCloudWorkspaceSettings();refreshDevices();}
   if(t==='privacy'){renderDesktopBlocklist();applyDesktopContentProtectionUI(false);try{applyDesktopContentProtectionUI(localStorage.getItem('cfw-content-protection')==='1');}catch(_){}}
   if(t==='srv')renderServers();
@@ -7369,28 +7666,58 @@ window.addEventListener('DOMContentLoaded',()=>{
       }
     });
   }
+  const handleChatPaste=ev=>{
+    if(!me||!current||deskLocked||currentPage!=='chat')return;
+    const files=extractClipboardMediaFiles(ev.clipboardData);
+    if(!files.length)return;
+    ev.preventDefault();
+    openMediaPreviewModal(files,{source:'paste'});
+  };
   const inp=$('msgInput');
-  if(inp){
-    inp.addEventListener('paste',ev=>{
-      const items=(ev.clipboardData&&ev.clipboardData.items)||[];
-      for(const it of items){
-        if(it.type&&it.type.startsWith('image/')){
-          const file=it.getAsFile();
-          if(file&&current){
-            ev.preventDefault();
-            attachImg({files:[file]});
-            return;
-          }
-        }
-      }
-      const files=(ev.clipboardData&&ev.clipboardData.files)||[];
-      for(const file of files){
-        if(file&&file.type&&file.type.startsWith('image/')&&current){
-          ev.preventDefault();
-          attachImg({files:[file]});
-          return;
-        }
-      }
+  if(inp)inp.addEventListener('paste',handleChatPaste);
+  document.addEventListener('paste',ev=>{
+    if(ev.defaultPrevented)return;
+    const activeModal=document.querySelector('.modal:not(.hidden)');
+    if(activeModal&&activeModal.id!=='m-media-preview')return;
+    const tag=String(ev.target&&ev.target.tagName||'').toUpperCase();
+    if((tag==='INPUT'||tag==='TEXTAREA')&&ev.target!==inp&&ev.target.id!=='mediaPreviewCaption')return;
+    handleChatPaste(ev);
+  });
+  // 全局阻止 Electron 默认拖拽文件跳转，并在聊天区提供多文件拖拽预览发送
+  const hasDraggedFiles=dt=>Boolean(dt&&dt.types&&Array.from(dt.types).includes('Files'));
+  document.addEventListener('dragover',ev=>{if(hasDraggedFiles(ev.dataTransfer))ev.preventDefault();});
+  document.addEventListener('drop',ev=>{if(hasDraggedFiles(ev.dataTransfer))ev.preventDefault();});
+  const chatEl=$('chat'),dropOverlay=$('chatDropOverlay'),dropTargetEl=$('chatDropTarget');
+  if(chatEl&&dropOverlay){
+    let dragDepth=0;
+    const hideDropOverlay=()=>{dragDepth=0;dropOverlay.classList.add('hidden');};
+    chatEl.addEventListener('dragenter',ev=>{
+      if(!me||!current||deskLocked||!hasDraggedFiles(ev.dataTransfer))return;
+      ev.preventDefault();
+      dragDepth++;
+      const pf=friend(current);
+      if(dropTargetEl)dropTargetEl.textContent='发送给：'+((pf&&(pf.cloudNick||pf.name))||current);
+      dropOverlay.classList.remove('hidden');
+    });
+    chatEl.addEventListener('dragover',ev=>{
+      if(!hasDraggedFiles(ev.dataTransfer))return;
+      ev.preventDefault();
+      if(ev.dataTransfer)ev.dataTransfer.dropEffect=(me&&current&&!deskLocked)?'copy':'none';
+    });
+    chatEl.addEventListener('dragleave',()=>{
+      if(dragDepth>0)dragDepth--;
+      if(dragDepth<=0)hideDropOverlay();
+    });
+    chatEl.addEventListener('drop',ev=>{
+      if(!hasDraggedFiles(ev.dataTransfer))return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideDropOverlay();
+      if(!me||!current||deskLocked){toast('请先选择一个聊天会话再拖拽发送文件','err');return;}
+      const {files,skippedDir}=extractDroppedMediaFiles(ev.dataTransfer);
+      if(skippedDir&&!files.length){toast('暂不支持直接拖拽文件夹，请拖拽文件','err');return;}
+      if(skippedDir)toast('已自动忽略文件夹，仅载入拖拽的文件','ok');
+      if(files.length)openMediaPreviewModal(files,{source:'drop'});
     });
   }
   // 启动后异步探测当前服务器 /health 能力与延迟（用于前端可见的服务器能力与信任徽章）

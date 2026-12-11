@@ -54,9 +54,12 @@ contextBridge.exposeInMainWorld('cfw', {
       return () => ipcRenderer.removeListener('cfw:deep-link', handler);
     },
     consumePendingDeepLink: () => ipcRenderer.invoke('cfw:consume-pending-deep-link'),
-    // 物理隐私保护（防截屏/录屏）与未读角标
+    // 物理隐私保护（防截屏/录屏）、未读角标与任务栏闪烁
     setContentProtection: (enabled) => ipcRenderer.send('cfw:set-content-protection', !!enabled),
     setUnreadBadge: (count) => ipcRenderer.send('cfw:set-unread-badge', Number(count) || 0),
+    flashFrame: (enabled) => ipcRenderer.send('cfw:flash-frame', !!enabled),
+    getSystemPrefs: () => ipcRenderer.invoke('desktop:get-system-prefs'),
+    setSystemPrefs: (patch) => ipcRenderer.invoke('desktop:set-system-prefs', patch),
     // 主进程全局快捷键触发的快速锁屏
     onLockScreen: (cb) => {
       if (typeof cb !== 'function') return () => {};

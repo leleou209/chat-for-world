@@ -35,6 +35,72 @@ let isQuitting = false;
 // 深链暂存：窗口未就绪时先存这里，did-finish-load 后推送给渲染层（绝不丢链）。
 let pendingDeepLinkUrl = null;
 let keepAliveBlockerId = null;
+let lastUnreadCount = 0;
+let trayBaseIcon = null;
+let trayFlashTimer = null;
+let trayFlashPhase = false;
+
+function desktopPrefsPath() {
+  return path.join(app.getPath('userData'), 'desktop-prefs.json');
+}
+
+function readDesktopPrefs() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(desktopPrefsPath(), 'utf8'));
+    return {
+      autoLaunch: Boolean(raw && raw.autoLaunch),
+      startMinimized: Boolean(raw && raw.startMinimized)
+    };
+  } catch (_) {
+    return { autoLaunch: false, startMinimized: false };
+  }
+}
+
+function writeDesktopPrefs(patch = {}) {
+  const cur = readDesktopPrefs();
+  const next = {
+    autoLaunch: patch.autoLaunch !== undefined ? Boolean(patch.autoLaunch) : cur.autoLaunch,
+    startMinimized: patch.startMinimized !== undefined ? Boolean(patch.startMinimized) : cur.startMinimized
+  };
+  const target = desktopPrefsPath();
+  const tmp = target + '.tmp';
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(next, null, 2), 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, target);
+  return next;
+}
+
+function loginItemLaunchConfig(prefs) {
+  const execPath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const args = [];
+  if (process.defaultApp) args.push(path.resolve(__dirname));
+  if (activeProfileId !== profiles.DEFAULT_ID) args.push('--cfw-profile=' + activeProfileId);
+  if (prefs && prefs.startMinimized) args.push('--background');
+  return { execPath, args };
+}
+
+function applyLoginItemSettings(prefs) {
+  const { execPath, args } = loginItemLaunchConfig(prefs);
+  try {
+    if (typeof app.setLoginItemSettings === 'function') {
+      app.setLoginItemSettings({
+        openAtLogin: Boolean(prefs && prefs.autoLaunch),
+        path: execPath,
+        args
+      });
+      return true;
+    }
+  } catch (e) {
+    console.warn('[main] setLoginItemSettings failed:', e && e.message || e);
+  }
+  return false;
+}
 
 if (!hasSingleInstanceLock) {
   app.quit();
@@ -45,13 +111,15 @@ pendingDeepLinkUrl = extractDeepLink(process.argv);
 function createWindow() {
   const saved = appstore.loadPublic();
   const hasProfile = !!(saved && saved.data && saved.data.me && (saved.data.me.fp || saved.data.me.nick || saved.data.me.code));
+  const sysPrefs = readDesktopPrefs();
+  const shouldStartHidden = !explicitProfileLaunch && (backgroundMode || sysPrefs.startMinimized) && hasProfile;
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#F7F8F5',
-    show: !(backgroundMode && hasProfile),
+    show: !shouldStartHidden,
     frame: false,
     autoHideMenuBar: true,
     title: 'Chat for World',
@@ -72,7 +140,15 @@ function createWindow() {
       try { win.webContents.send('cfw:deep-link', url); } catch (_) { pendingDeepLinkUrl = url; }
     }
   });
-  win.on('show', () => notifyRendererResume('window-show'));
+  win.on('focus', () => {
+    stopTrayFlash();
+    clearWindowFlashFrame(win);
+  });
+  win.on('show', () => {
+    notifyRendererResume('window-show');
+    stopTrayFlash();
+    clearWindowFlashFrame(win);
+  });
   win.on('restore', () => notifyRendererResume('window-restore'));
   win.on('close', (event) => {
     // QQ/Codex 风格：关闭窗口只隐藏，托盘菜单中的“退出并下线”才真正退出进程。
@@ -161,7 +237,46 @@ function deliverDeepLink(url) {
   pendingDeepLinkUrl = url;
 }
 
-/* ── 托盘提示 & Windows 任务栏未读角标 ─────────────────────── */
+/* ── 托盘提示、未读闪烁 & Windows 任务栏未读角标 ─────────────── */
+function clearWindowFlashFrame(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (typeof win.flashFrame === 'function') win.flashFrame(false);
+  } catch (_) {}
+}
+
+function stopTrayFlash() {
+  if (trayFlashTimer) {
+    clearInterval(trayFlashTimer);
+    trayFlashTimer = null;
+  }
+  trayFlashPhase = false;
+  if (tray && trayBaseIcon && !trayBaseIcon.isEmpty()) {
+    try { tray.setImage(trayBaseIcon); } catch (_) {}
+  }
+}
+
+function startTrayFlash(count) {
+  if (!tray) return;
+  const badgeImg = buildUnreadBadgeImage(count);
+  if (!badgeImg || badgeImg.isEmpty() || !trayBaseIcon || trayBaseIcon.isEmpty()) return;
+  if (trayFlashTimer) {
+    clearInterval(trayFlashTimer);
+    trayFlashTimer = null;
+  }
+  trayFlashPhase = true;
+  try { tray.setImage(badgeImg); } catch (_) {}
+  trayFlashTimer = setInterval(() => {
+    if (!tray) { stopTrayFlash(); return; }
+    trayFlashPhase = !trayFlashPhase;
+    try {
+      tray.setImage(trayFlashPhase ? badgeImg : trayBaseIcon);
+    } catch (_) {
+      stopTrayFlash();
+    }
+  }, 850);
+}
+
 function buildUnreadBadgeImage(count) {
   const n = Math.max(1, Math.min(999, Number(count) || 0));
   const label = n > 99 ? '99+' : String(n);
@@ -174,25 +289,44 @@ function buildUnreadBadgeImage(count) {
 }
 
 function setUnreadBadge(count) {
-  const n = Math.max(0, Number(count) || 0);
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  const prev = lastUnreadCount;
+  lastUnreadCount = n;
   try {
     if (tray) tray.setToolTip(n > 0 ? ('Chat for World · ' + n + ' 条未读') : 'Chat for World');
   } catch (_) {}
-  if (process.platform !== 'win32') return;
-  if (!mainWindow || mainWindow.isDestroyed()) return;
   try {
-    if (n > 0) {
-      mainWindow.setOverlayIcon(buildUnreadBadgeImage(n), n > 99 ? '99+ 条未读' : (n + ' 条未读'));
-    } else {
-      mainWindow.setOverlayIcon(null, '');
-    }
+    if (typeof app.setBadgeCount === 'function') app.setBadgeCount(n);
   } catch (_) {}
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  if (process.platform === 'win32' && win) {
+    try {
+      if (n > 0) {
+        win.setOverlayIcon(buildUnreadBadgeImage(n), n > 99 ? '99+ 条未读' : (n + ' 条未读'));
+      } else {
+        win.setOverlayIcon(null, '');
+      }
+    } catch (_) {}
+  }
+  const unfocused = !win || !win.isFocused() || !win.isVisible();
+  if (n > 0 && unfocused) {
+    startTrayFlash(n);
+    if (n > prev && win) {
+      try {
+        if (typeof win.flashFrame === 'function') win.flashFrame(true);
+      } catch (_) {}
+    }
+  } else {
+    stopTrayFlash();
+    if (n === 0 && win) clearWindowFlashFrame(win);
+  }
 }
 
 function createTray() {
   if (tray) return;
   const iconPath = path.join(__dirname, 'build', 'icon-v2.ico');
   const icon = nativeImage.createFromPath(iconPath);
+  trayBaseIcon = icon;
   tray = new Tray(icon);
   tray.setToolTip('Chat for World');
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -374,8 +508,49 @@ app.whenReady().then(() => {
       if (typeof win.setContentProtection === 'function') win.setContentProtection(Boolean(enabled));
     } catch (_) {}
   });
-  // 托盘提示 + Windows 任务栏未读角标
+  // 托盘提示 + Windows 任务栏未读角标 & 闪烁
   ipcMain.on('cfw:set-unread-badge', (event, count) => setUnreadBadge(count));
+  ipcMain.on('cfw:flash-frame', (event, enabled) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    if (enabled) {
+      if (!win.isFocused() || !win.isVisible()) {
+        try { if (typeof win.flashFrame === 'function') win.flashFrame(true); } catch (_) {}
+      }
+    } else {
+      clearWindowFlashFrame(win);
+    }
+  });
+  ipcMain.handle('desktop:get-system-prefs', () => {
+    const prefs = readDesktopPrefs();
+    let osOpenAtLogin = prefs.autoLaunch;
+    try {
+      if (typeof app.getLoginItemSettings === 'function') {
+        const { execPath, args } = loginItemLaunchConfig(prefs);
+        const st = app.getLoginItemSettings({ path: execPath, args });
+        if (st && typeof st.openAtLogin === 'boolean') osOpenAtLogin = st.openAtLogin;
+      }
+    } catch (_) {}
+    return {
+      autoLaunch: prefs.autoLaunch || osOpenAtLogin,
+      startMinimized: prefs.startMinimized,
+      supported: process.platform === 'win32' || process.platform === 'darwin'
+    };
+  });
+  ipcMain.handle('desktop:set-system-prefs', (_event, patch) => {
+    const safePatch = (patch && typeof patch === 'object') ? patch : {};
+    const next = writeDesktopPrefs({
+      autoLaunch: safePatch.autoLaunch,
+      startMinimized: safePatch.startMinimized
+    });
+    const loginItemApplied = applyLoginItemSettings(next);
+    return {
+      ok: true,
+      autoLaunch: next.autoLaunch,
+      startMinimized: next.startMinimized,
+      loginItemApplied
+    };
+  });
   ipcMain.handle('cfw:consume-pending-deep-link', () => {
     const url = pendingDeepLinkUrl;
     pendingDeepLinkUrl = null;
@@ -706,6 +881,10 @@ app.whenReady().then(() => {
   } catch (e) { console.warn('[main] globalShortcut register failed:', e && e.message || e); }
   startKeepAliveBlocker();
   try {
+    const bootPrefs = readDesktopPrefs();
+    if (bootPrefs.autoLaunch) applyLoginItemSettings(bootPrefs);
+  } catch (_) {}
+  try {
     if (powerMonitor && typeof powerMonitor.on === 'function') {
       powerMonitor.on('resume', () => notifyRendererResume('power-resume'));
       powerMonitor.on('unlock-screen', () => notifyRendererResume('screen-unlock'));
@@ -719,6 +898,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  stopTrayFlash();
   try { if (globalShortcut && typeof globalShortcut.unregisterAll === 'function') globalShortcut.unregisterAll(); } catch (_) {}
   stopKeepAliveBlocker();
   if (tray) {

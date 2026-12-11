@@ -221,7 +221,20 @@
       'update.sourceMirror': '来源：{src}',
       'update.minVersionBanner': '当前服务器要求客户端版本 ≥ v{min}（当前 v{cur}），建议尽快升级',
       'update.checkFailed': '检查更新失败：{reason}',
-      'update.installPermHint': '请先在系统设置中允许安装未知来源应用，再点安装。'
+      'update.installPermHint': '请先在系统设置中允许安装未知来源应用，再点安装。',
+
+      // Desktop System Integration (T5-06)
+      'desktop.startupSection': '系统启动与托盘',
+      'desktop.autoLaunch': '开机自动启动',
+      'desktop.autoLaunchDesc': '登录系统后自动运行 Chat for World，保持端到端加密通道在线。',
+      'desktop.startMinimized': '启动时最小化到托盘',
+      'desktop.startMinimizedDesc': '启动时不弹出主窗口，静默驻留系统托盘（需已完成本机建号）。',
+      'desktop.dropHint': '松开鼠标即可预览并发送文件（支持多文件与图片）',
+      'desktop.previewPasteTitle': '发送剪贴板截图',
+      'desktop.previewFilesTitle': '发送文件预览',
+      'desktop.previewCaptionPlaceholder': '可选：输入附言说明（留空则仅发送文件）…',
+      'desktop.previewSendBtn': '确认发送',
+      'desktop.previewAddMore': '继续添加文件'
     }),
 
     'en': Object.freeze({
@@ -433,7 +446,20 @@
       'update.sourceMirror': 'Source: {src}',
       'update.minVersionBanner': 'This server requires client ≥ v{min} (current v{cur}). Please upgrade soon.',
       'update.checkFailed': 'Update check failed: {reason}',
-      'update.installPermHint': 'Please grant "Install unknown apps" permission in system settings, then tap Install again.'
+      'update.installPermHint': 'Please grant "Install unknown apps" permission in system settings, then tap Install again.',
+
+      // Desktop System Integration (T5-06)
+      'desktop.startupSection': 'System Startup & Tray',
+      'desktop.autoLaunch': 'Launch at System Startup',
+      'desktop.autoLaunchDesc': 'Automatically start Chat for World when you log in to keep your E2EE channel online.',
+      'desktop.startMinimized': 'Start Minimized to Tray',
+      'desktop.startMinimizedDesc': 'Start silently in the system tray without showing the main window (after local setup).',
+      'desktop.dropHint': 'Drop files here to preview and send (multiple files & images supported)',
+      'desktop.previewPasteTitle': 'Send Clipboard Image',
+      'desktop.previewFilesTitle': 'Preview Files to Send',
+      'desktop.previewCaptionPlaceholder': 'Optional caption (leave blank to send files only)…',
+      'desktop.previewSendBtn': 'Confirm & Send',
+      'desktop.previewAddMore': 'Add More Files'
     })
   });
 
