@@ -48,7 +48,7 @@ jobs:
           ls -lh dist/mods-release
 
       - name: Upload packed mod artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: standalone-mods
           path: dist/mods-release/**
