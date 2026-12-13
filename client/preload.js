@@ -60,6 +60,13 @@ contextBridge.exposeInMainWorld('cfw', {
     flashFrame: (enabled) => ipcRenderer.send('cfw:flash-frame', !!enabled),
     getSystemPrefs: () => ipcRenderer.invoke('desktop:get-system-prefs'),
     setSystemPrefs: (patch) => ipcRenderer.invoke('desktop:set-system-prefs', patch),
+    triggerScreenshot: () => ipcRenderer.invoke('desktop:trigger-screenshot'),
+    onClipboardScreenshot: (cb) => {
+      if (typeof cb !== 'function') return () => {};
+      const handler = (_event, payload) => { try { cb(payload); } catch (_) {} };
+      ipcRenderer.on('cfw:clipboard-screenshot', handler);
+      return () => ipcRenderer.removeListener('cfw:clipboard-screenshot', handler);
+    },
     // 主进程全局快捷键触发的快速锁屏
     onLockScreen: (cb) => {
       if (typeof cb !== 'function') return () => {};

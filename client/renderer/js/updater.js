@@ -567,7 +567,7 @@
 
   /**
    * 为指定平台挑选安装包资产：
-   *  platformKey: 'android-apk' | 'win-setup' | 'win-portable' | 'linux-appimage' | 'linux-deb'
+   *  platformKey: 'android-apk' | 'win-setup' | 'win-portable' | 'linux-appimage' | 'linux-deb' | 'mac-dmg' | 'mac-zip'
    */
   function selectPlatformAsset(manifest, platformKey) {
     const assets = manifest && manifest.assets && typeof manifest.assets === 'object' ? manifest.assets : {};
@@ -575,7 +575,9 @@
       ? ['win-setup', 'win-portable']
       : platformKey === 'linux-appimage'
         ? ['linux-appimage', 'linux-deb']
-        : [platformKey];
+        : platformKey === 'mac-dmg'
+          ? ['mac-dmg', 'mac-zip']
+          : [platformKey];
 
     for (let i = 0; i < fallbacks.length; i++) {
       const key = fallbacks[i];

@@ -1,5 +1,6 @@
 // chat for world · Electron 主进程（B1 窗口骨架；B4 身份模块与 IPC）
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer, shell, powerSaveBlocker, powerMonitor, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, session, desktopCapturer, shell, powerSaveBlocker, powerMonitor, globalShortcut, clipboard } = require('electron');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -39,6 +40,11 @@ let lastUnreadCount = 0;
 let trayBaseIcon = null;
 let trayFlashTimer = null;
 let trayFlashPhase = false;
+const DEFAULT_SCREENSHOT_SHORTCUT = 'Alt+Shift+A';
+let screenshotShortcutRegistered = false;
+let screenshotWatchTimer = null;
+let screenshotWatchDeadline = 0;
+let screenshotBaselineHash = '';
 
 function desktopPrefsPath() {
   return path.join(app.getPath('userData'), 'desktop-prefs.json');
@@ -49,10 +55,11 @@ function readDesktopPrefs() {
     const raw = JSON.parse(fs.readFileSync(desktopPrefsPath(), 'utf8'));
     return {
       autoLaunch: Boolean(raw && raw.autoLaunch),
-      startMinimized: Boolean(raw && raw.startMinimized)
+      startMinimized: Boolean(raw && raw.startMinimized),
+      screenshotShortcut: Boolean(raw && raw.screenshotShortcut)
     };
   } catch (_) {
-    return { autoLaunch: false, startMinimized: false };
+    return { autoLaunch: false, startMinimized: false, screenshotShortcut: false };
   }
 }
 
@@ -60,7 +67,8 @@ function writeDesktopPrefs(patch = {}) {
   const cur = readDesktopPrefs();
   const next = {
     autoLaunch: patch.autoLaunch !== undefined ? Boolean(patch.autoLaunch) : cur.autoLaunch,
-    startMinimized: patch.startMinimized !== undefined ? Boolean(patch.startMinimized) : cur.startMinimized
+    startMinimized: patch.startMinimized !== undefined ? Boolean(patch.startMinimized) : cur.startMinimized,
+    screenshotShortcut: patch.screenshotShortcut !== undefined ? Boolean(patch.screenshotShortcut) : cur.screenshotShortcut
   };
   const target = desktopPrefsPath();
   const tmp = target + '.tmp';
@@ -74,6 +82,145 @@ function writeDesktopPrefs(patch = {}) {
   }
   fs.renameSync(tmp, target);
   return next;
+}
+
+function readClipboardImageSnapshot() {
+  try {
+    if (!clipboard || typeof clipboard.readImage !== 'function') return null;
+    const img = clipboard.readImage();
+    if (!img || (typeof img.isEmpty === 'function' && img.isEmpty())) return null;
+    const png = typeof img.toPNG === 'function' ? img.toPNG() : null;
+    if (!png || !png.length) return null;
+    const hash = crypto.createHash('sha256').update(png).digest('hex');
+    const size = typeof img.getSize === 'function' ? img.getSize() : { width: 0, height: 0 };
+    return { hash, png, width: Number(size && size.width) || 0, height: Number(size && size.height) || 0 };
+  } catch (_) {
+    return null;
+  }
+}
+
+function stopScreenshotClipboardWatch() {
+  if (screenshotWatchTimer) {
+    clearInterval(screenshotWatchTimer);
+    screenshotWatchTimer = null;
+  }
+  screenshotWatchDeadline = 0;
+  screenshotBaselineHash = '';
+}
+
+function deliverClipboardScreenshot(snap) {
+  if (!snap || !snap.png || !snap.png.length) return false;
+  stopScreenshotClipboardWatch();
+  showMainWindow();
+  const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  if (!wc || wc.isDestroyed()) return false;
+  try {
+    wc.send('cfw:clipboard-screenshot', {
+      pngBase64: snap.png.toString('base64'),
+      width: snap.width,
+      height: snap.height,
+      capturedAt: Date.now()
+    });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function checkClipboardForScreenshot() {
+  if (!screenshotWatchTimer && !screenshotWatchDeadline) return false;
+  if (Date.now() > screenshotWatchDeadline) {
+    stopScreenshotClipboardWatch();
+    return false;
+  }
+  const snap = readClipboardImageSnapshot();
+  if (snap && snap.hash && snap.hash !== screenshotBaselineHash) {
+    return deliverClipboardScreenshot(snap);
+  }
+  return false;
+}
+
+function startScreenshotClipboardWatch(baselineHash, timeoutMs = 60000) {
+  stopScreenshotClipboardWatch();
+  screenshotBaselineHash = String(baselineHash || '');
+  screenshotWatchDeadline = Date.now() + Math.max(5000, Number(timeoutMs) || 60000);
+  screenshotWatchTimer = setInterval(() => {
+    checkClipboardForScreenshot();
+  }, 400);
+}
+
+function runScreenshotCommand(cmd, args, baselineHash) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res) => { if (!settled) { settled = true; resolve(res); } };
+    try {
+      const child = spawn(cmd, args, { stdio: 'ignore', detached: false });
+      child.once('error', (err) => {
+        finish({ ok: false, error: (err && err.code === 'ENOENT') ? 'screenshot_tool_unavailable' : String((err && err.message) || err) });
+      });
+      child.once('close', (code) => {
+        const snap = readClipboardImageSnapshot();
+        if (snap && snap.hash && snap.hash !== baselineHash) {
+          const delivered = deliverClipboardScreenshot(snap);
+          finish({ ok: true, captured: true, delivered });
+          return;
+        }
+        finish({ ok: code === 0, captured: false, cancelled: code !== 0 });
+      });
+    } catch (err) {
+      finish({ ok: false, error: String((err && err.message) || err) });
+    }
+  });
+}
+
+async function triggerNativeScreenshot() {
+  const baseline = readClipboardImageSnapshot();
+  const baselineHash = baseline ? baseline.hash : '';
+  if (process.platform === 'win32') {
+    startScreenshotClipboardWatch(baselineHash, 60000);
+    try {
+      await shell.openExternal('ms-screenclip:');
+      return { ok: true, method: 'ms-screenclip', watching: true };
+    } catch (err) {
+      stopScreenshotClipboardWatch();
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  }
+  if (process.platform === 'darwin') {
+    return await runScreenshotCommand('screencapture', ['-i', '-c'], baselineHash);
+  }
+  if (process.platform === 'linux') {
+    return await runScreenshotCommand('gnome-screenshot', ['-a', '-c'], baselineHash);
+  }
+  return { ok: false, error: 'unsupported_platform' };
+}
+
+function syncScreenshotShortcut(enabled) {
+  const want = Boolean(enabled);
+  try {
+    if (!globalShortcut) {
+      screenshotShortcutRegistered = false;
+      return false;
+    }
+    if (typeof globalShortcut.unregister === 'function') {
+      try { globalShortcut.unregister(DEFAULT_SCREENSHOT_SHORTCUT); } catch (_) {}
+    }
+    if (!want) {
+      screenshotShortcutRegistered = false;
+      return true;
+    }
+    if (typeof globalShortcut.register === 'function') {
+      const ok = globalShortcut.register(DEFAULT_SCREENSHOT_SHORTCUT, () => {
+        triggerNativeScreenshot().catch(() => {});
+      });
+      screenshotShortcutRegistered = (ok !== false);
+      return screenshotShortcutRegistered;
+    }
+  } catch (e) {
+    console.warn('[main] screenshot shortcut sync failed:', e && e.message || e);
+  }
+  screenshotShortcutRegistered = false;
+  return false;
 }
 
 function loginItemLaunchConfig(prefs) {
@@ -123,7 +270,7 @@ function createWindow() {
     frame: false,
     autoHideMenuBar: true,
     title: 'Chat for World',
-    icon: path.join(__dirname, 'build', 'icon-v2.ico'),
+    icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon-v2.ico' : 'icon-v2.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -143,11 +290,13 @@ function createWindow() {
   win.on('focus', () => {
     stopTrayFlash();
     clearWindowFlashFrame(win);
+    checkClipboardForScreenshot();
   });
   win.on('show', () => {
     notifyRendererResume('window-show');
     stopTrayFlash();
     clearWindowFlashFrame(win);
+    checkClipboardForScreenshot();
   });
   win.on('restore', () => notifyRendererResume('window-restore'));
   win.on('close', (event) => {
@@ -324,7 +473,7 @@ function setUnreadBadge(count) {
 
 function createTray() {
   if (tray) return;
-  const iconPath = path.join(__dirname, 'build', 'icon-v2.ico');
+  const iconPath = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon-v2.ico' : 'icon-v2.png');
   const icon = nativeImage.createFromPath(iconPath);
   trayBaseIcon = icon;
   tray = new Tray(icon);
@@ -534,6 +683,9 @@ app.whenReady().then(() => {
     return {
       autoLaunch: prefs.autoLaunch || osOpenAtLogin,
       startMinimized: prefs.startMinimized,
+      screenshotShortcut: prefs.screenshotShortcut,
+      screenshotShortcutRegistered,
+      screenshotAccelerator: DEFAULT_SCREENSHOT_SHORTCUT,
       supported: process.platform === 'win32' || process.platform === 'darwin'
     };
   });
@@ -541,16 +693,23 @@ app.whenReady().then(() => {
     const safePatch = (patch && typeof patch === 'object') ? patch : {};
     const next = writeDesktopPrefs({
       autoLaunch: safePatch.autoLaunch,
-      startMinimized: safePatch.startMinimized
+      startMinimized: safePatch.startMinimized,
+      screenshotShortcut: safePatch.screenshotShortcut
     });
     const loginItemApplied = applyLoginItemSettings(next);
+    const shortcutApplied = syncScreenshotShortcut(next.screenshotShortcut);
     return {
       ok: true,
       autoLaunch: next.autoLaunch,
       startMinimized: next.startMinimized,
+      screenshotShortcut: next.screenshotShortcut,
+      screenshotShortcutRegistered,
+      screenshotAccelerator: DEFAULT_SCREENSHOT_SHORTCUT,
+      shortcutApplied,
       loginItemApplied
     };
   });
+  ipcMain.handle('desktop:trigger-screenshot', () => triggerNativeScreenshot());
   ipcMain.handle('cfw:consume-pending-deep-link', () => {
     const url = pendingDeepLinkUrl;
     pendingDeepLinkUrl = null;
@@ -883,6 +1042,7 @@ app.whenReady().then(() => {
   try {
     const bootPrefs = readDesktopPrefs();
     if (bootPrefs.autoLaunch) applyLoginItemSettings(bootPrefs);
+    if (bootPrefs.screenshotShortcut) syncScreenshotShortcut(true);
   } catch (_) {}
   try {
     if (powerMonitor && typeof powerMonitor.on === 'function') {
@@ -899,6 +1059,8 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   isQuitting = true;
   stopTrayFlash();
+  stopScreenshotClipboardWatch();
+  screenshotShortcutRegistered = false;
   try { if (globalShortcut && typeof globalShortcut.unregisterAll === 'function') globalShortcut.unregisterAll(); } catch (_) {}
   stopKeepAliveBlocker();
   if (tray) {

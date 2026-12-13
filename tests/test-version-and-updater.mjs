@@ -501,6 +501,37 @@ await runTest('Desktop, Mobile & Android wire version, updater & native install 
   assert.match(providerJava, /application\/vnd\.android\.package-archive/);
   assert.match(activityJava, /downloadAndInstallApk/);
   assert.match(activityJava, /sha256_mismatch/);
+
+  // macOS packaging, updater mac-dmg -> mac-zip fallback & non-blocking CI matrix (T5-07)
+  const clientPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'client', 'package.json'), 'utf8'));
+  assert.ok(clientPkg.scripts && clientPkg.scripts['dist:mac'], 'client/package.json must define dist:mac script');
+  assert.ok(clientPkg.build && clientPkg.build.mac, 'client/package.json must define build.mac');
+  const macTargets = (clientPkg.build.mac.target || []).map(t => (typeof t === 'string' ? t : t.target));
+  assert.ok(macTargets.includes('dmg') && macTargets.includes('zip'), 'build.mac must target dmg and zip');
+  assert.match(deskApp, /meta\.platform==='darwin'\?'mac-dmg'/);
+
+  const macManifest = {
+    version: '0.43',
+    assets: {
+      'mac-zip': {
+        fileName: 'chat-for-world-mac-0.4.3-universal.zip',
+        size: 80000000,
+        sha256: 'd'.repeat(64),
+        url: 'https://example.com/chat-for-world-mac-0.4.3-universal.zip'
+      }
+    }
+  };
+  const macPicked = CFWUpdater.selectPlatformAsset(macManifest, 'mac-dmg');
+  assert.equal(macPicked && macPicked.key, 'mac-zip', 'mac-dmg must fall back to mac-zip when only zip exists');
+
+  const rgSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'release-guard.mjs'), 'utf8');
+  assert.match(rgSrc, /'mac-dmg'/);
+  assert.match(rgSrc, /'mac-zip'/);
+
+  const relYml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+  assert.match(relYml, /build-desktop-macos:/);
+  assert.match(relYml, /continue-on-error:\s*true/);
+  assert.match(relYml, /needs\.build-desktop\.result == 'success'/);
 });
 
 // ── 7. 纯 JS Ed25519 验签兜底（老 Android WebView）──────────────────────

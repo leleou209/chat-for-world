@@ -1501,6 +1501,16 @@ async function cmdRelease(args) {
     ]),
     'linux-appimage': getFlagValue(args, '--linux-appimage') || pickFirstExisting([
       `client/dist/chat-for-world-linux-${v.semver}.AppImage`
+    ]),
+    'mac-dmg': getFlagValue(args, '--mac-dmg') || pickFirstExisting([
+      `client/dist/chat-for-world-mac-${v.semver}-universal.dmg`,
+      `client/dist/chat-for-world-mac-${v.semver}-arm64.dmg`,
+      `client/dist/chat-for-world-mac-${v.semver}-x64.dmg`
+    ]),
+    'mac-zip': getFlagValue(args, '--mac-zip') || pickFirstExisting([
+      `client/dist/chat-for-world-mac-${v.semver}-universal.zip`,
+      `client/dist/chat-for-world-mac-${v.semver}-arm64.zip`,
+      `client/dist/chat-for-world-mac-${v.semver}-x64.zip`
     ])
   };
 

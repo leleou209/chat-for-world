@@ -139,8 +139,12 @@ await gate('S6-04 桌面端托盘未读闪烁 / flashFrame / 开机自启与静�
         trayTooltips: [],
         trayImages: [],
         badgeCounts: [],
-        windowOpts: []
+        windowOpts: [],
+        openExternal: [],
+        sentEvents: []
       };
+      const registeredShortcuts = new Map();
+      let mockClipboardPng = null;
       const ipcHandlers = new Map();
       const ipcListeners = new Map();
       let winFocused = false;
@@ -153,8 +157,9 @@ await gate('S6-04 桌面端托盘未读闪烁 / flashFrame / 开机自启与静�
           calls.windowOpts.push(opts);
           currentWin = this;
           this.webContents = new EventEmitter();
-          this.webContents.send = () => {};
+          this.webContents.send = (ch, payload) => { calls.sentEvents.push({ ch, payload }); };
           this.webContents.getURL = () => 'file:///index.html';
+          this.webContents.isDestroyed = () => false;
           this.webContents.executeJavaScript = async () => null;
           this.webContents.setWindowOpenHandler = () => {};
         }
@@ -215,10 +220,21 @@ await gate('S6-04 桌面端托盘未读闪烁 / flashFrame / 开机自启与静�
         },
         session: { defaultSession: {} },
         desktopCapturer: { getSources: async () => [] },
-        shell: {},
+        shell: { openExternal: async (u) => { calls.openExternal.push(u); } },
+        clipboard: {
+          readImage: () => ({
+            isEmpty: () => !mockClipboardPng,
+            toPNG: () => mockClipboardPng,
+            getSize: () => ({ width: 120, height: 80 })
+          })
+        },
         powerSaveBlocker: { start: () => 1, isStarted: () => true, stop() {} },
         powerMonitor: new EventEmitter(),
-        globalShortcut: { register() {}, unregisterAll() {} },
+        globalShortcut: {
+          register(acc, cb) { registeredShortcuts.set(acc, cb); return true; },
+          unregister(acc) { registeredShortcuts.delete(acc); },
+          unregisterAll() { registeredShortcuts.clear(); }
+        },
         safeStorage: { isEncryptionAvailable: () => false }
       };
 
@@ -235,18 +251,38 @@ await gate('S6-04 桌面端托盘未读闪烁 / flashFrame / 开机自启与静�
           const initial = await ipcHandlers.get('desktop:get-system-prefs')({});
           assert.equal(initial.autoLaunch, false);
           assert.equal(initial.startMinimized, false);
+          assert.equal(initial.screenshotShortcut, false);
+          assert.equal(registeredShortcuts.has('Alt+Shift+A'), false);
 
-          const updated = await ipcHandlers.get('desktop:set-system-prefs')({}, { autoLaunch: true, startMinimized: true });
+          const updated = await ipcHandlers.get('desktop:set-system-prefs')({}, { autoLaunch: true, startMinimized: true, screenshotShortcut: true });
           assert.equal(updated.ok, true);
           assert.equal(updated.autoLaunch, true);
           assert.equal(updated.startMinimized, true);
+          assert.equal(updated.screenshotShortcut, true);
+          assert.equal(updated.screenshotShortcutRegistered, true);
+          assert.equal(registeredShortcuts.has('Alt+Shift+A'), true, '开启全局截图快捷键必须注册 Alt+Shift+A');
           assert.ok(calls.loginItems.length >= 1, '必须调用 app.setLoginItemSettings');
           const lastLogin = calls.loginItems[calls.loginItems.length - 1];
           assert.equal(lastLogin.openAtLogin, true);
           assert.ok(lastLogin.args.includes('--background'), '启用启动最小化后 loginItem args 必须含 --background');
 
           const savedPrefs = JSON.parse(fs.readFileSync(path.join(userDataDir, 'desktop-prefs.json'), 'utf8'));
-          assert.deepEqual(savedPrefs, { autoLaunch: true, startMinimized: true });
+          assert.deepEqual(savedPrefs, { autoLaunch: true, startMinimized: true, screenshotShortcut: true });
+
+          // 验证全局快捷键截图：既有旧剪贴板图不误发；截完新图返回窗口自动投递 cfw:clipboard-screenshot
+          mockClipboardPng = Buffer.from('old-clip-png');
+          if (process.platform === 'win32') {
+            const shotRes = await ipcHandlers.get('desktop:trigger-screenshot')({});
+            assert.equal(shotRes.ok, true);
+            assert.ok(calls.openExternal.includes('ms-screenclip:'), 'Windows 截图必须拉起 ms-screenclip:');
+            currentWin.focus();
+            assert.equal(calls.sentEvents.filter(e => e.ch === 'cfw:clipboard-screenshot').length, 0, '剪贴板未变化时不得误发旧图');
+            mockClipboardPng = Buffer.from('new-shot-png-bytes');
+            currentWin.focus();
+            const shots = calls.sentEvents.filter(e => e.ch === 'cfw:clipboard-screenshot');
+            assert.equal(shots.length, 1, '新截图写入剪贴板后切回窗口必须投递 cfw:clipboard-screenshot');
+            assert.equal(shots[0].payload.pngBase64, Buffer.from('new-shot-png-bytes').toString('base64'));
+          }
 
           // 写入最小公开 profile 以验证再次启动时应静默隐藏到托盘
           fs.writeFileSync(path.join(userDataDir, 'app-state.json'), JSON.stringify({
@@ -327,6 +363,7 @@ await gate('S6-05 桌面端多文件拖放 / Ctrl+V 剪贴板贴图预览确认�
     'id="deskStartupSettingsBlock"',
     'id="autoLaunchToggle"',
     'id="startMinimizedToggle"',
+    'id="screenshotShortcutToggle"',
     'accept="image/*" multiple'
   ], 'client/renderer/index.html');
 
@@ -338,16 +375,20 @@ await gate('S6-05 桌面端多文件拖放 / Ctrl+V 剪贴板贴图预览确认�
     'confirmMediaPreviewSend',
     'extractClipboardMediaFiles',
     'extractDroppedMediaFiles',
+    'handleDesktopClipboardScreenshot',
     'clearMediaPreviewState',
     'syncDesktopSystemPrefsUI',
     'toggleDesktopAutoLaunch',
-    'toggleDesktopStartMinimized'
+    'toggleDesktopStartMinimized',
+    'toggleDesktopScreenshotShortcut'
   ], 'client/renderer/js/app.js');
 
   const i18nJs = read('shared/i18n.js');
   requireAll(i18nJs, [
     'desktop.autoLaunch',
     'desktop.startMinimized',
+    'desktop.screenshotShortcut',
+    'desktop.previewScreenshotTitle',
     'desktop.dropHint',
     'desktop.previewSendBtn'
   ], 'shared/i18n.js');
@@ -411,11 +452,17 @@ await gate('S6-05 桌面端多文件拖放 / Ctrl+V 剪贴板贴图预览确认�
     },
     window: { CFWi18n: { getLang: () => 'zh-CN' } },
     CFWi18n: { getLang: () => 'zh-CN' },
+    atob: (s) => Buffer.from(String(s || ''), 'base64').toString('binary'),
+    Blob,
+    File: typeof File === 'function' ? File : class MockFile extends Blob {
+      constructor(parts, name, opts = {}) { super(parts, opts); this.name = name; }
+    },
     setTimeout: () => 0
   };
   vm.runInNewContext(blockSrc + `
     this.extractClipboardMediaFiles = extractClipboardMediaFiles;
     this.extractDroppedMediaFiles = extractDroppedMediaFiles;
+    this.handleDesktopClipboardScreenshot = handleDesktopClipboardScreenshot;
     this.openMediaPreviewModal = openMediaPreviewModal;
     this.removeMediaPreviewItem = removeMediaPreviewItem;
     this.clearMediaPreviewState = clearMediaPreviewState;
@@ -443,6 +490,18 @@ await gate('S6-05 桌面端多文件拖放 / Ctrl+V 剪贴板贴图预览确认�
   // 关闭弹窗必须释放所有 ObjectURL
   ctx.closeModal('m-media-preview');
   assert.equal(revokedUrls.length, createdUrls.length, '关闭预览窗必须 revokeObjectURL 释放内存');
+
+  // 1b) 全局快捷键截图投递载荷直接打开「发送屏幕截图」预览窗
+  const shotOk = ctx.handleDesktopClipboardScreenshot({
+    pngBase64: Buffer.from('fake-png-data').toString('base64'),
+    width: 320,
+    height: 180
+  });
+  assert.equal(shotOk, true, 'handleDesktopClipboardScreenshot 必须成功打开截图预览');
+  assert.equal(makeEl('m-media-preview').classList.contains('hidden'), false);
+  assert.equal(makeEl('mediaPreviewTitle').textContent, '发送屏幕截图');
+  ctx.closeModal('m-media-preview');
+  assert.equal(revokedUrls.length, createdUrls.length, '截图预览关闭后必须零残留 ObjectURL');
 
   // 2) 拖拽多文件 + 目录过滤 + 超限 20 个文件拦截
   const dropRes = ctx.extractDroppedMediaFiles({

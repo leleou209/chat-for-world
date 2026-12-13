@@ -12,7 +12,8 @@
   "scripts": {
     "dev": "electron .",
     "dist": "electron-builder --win nsis portable",
-    "dist:linux": "electron-builder --linux AppImage deb"
+    "dist:linux": "electron-builder --linux AppImage deb",
+    "dist:mac": "electron-builder --mac dmg zip"
   },
   "build": {
     "appId": "world.chatfor.app",
@@ -29,6 +30,20 @@
       "target": [{ "target": "zip", "arch": ["x64"] }],
       "icon": "build/icon-v2.ico",
       "signAndEditExecutable": false
+    },
+    "mac": {
+      "target": [
+        { "target": "dmg", "arch": ["universal"] },
+        { "target": "zip", "arch": ["universal"] }
+      ],
+      "category": "public.app-category.social-networking",
+      "icon": "build/icon-v2.png",
+      "artifactName": "chat-for-world-mac-${version}-${arch}.${ext}",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "artifactName": "chat-for-world-mac-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": true,

@@ -151,6 +151,8 @@ function classifyReleaseAsset(fileName) {
   if (/^chat-for-world-setup-.+\.exe$/i.test(n)) return 'win-setup';
   if (/^chat-for-world-portable-.+\.exe$/i.test(n)) return 'win-portable';
   if (/^chat[.\-_ ]for[.\-_ ]world-.+-win\.zip$/i.test(n)) return 'win-zip';
+  if (/\.dmg$/i.test(lower)) return 'mac-dmg';
+  if (/^chat[.\-_ ]for[.\-_ ]world-mac-.+\.zip$/i.test(n)) return 'mac-zip';
   if (/\.appimage$/i.test(lower)) return 'linux-appimage';
   if (/\.deb$/i.test(lower)) return 'linux-deb';
   return '';
@@ -506,7 +508,7 @@ async function cmdVerify(args) {
       await check('5. Live unauthenticated CFWUpdater.checkForUpdates() simulation', async () => {
         const simOld = { ...CFWVersion, external: '0.10', version: '0.10', internal: '0.100', semver: '0.1.0', versionCode: 1000 };
         const platforms = Object.keys(manifest && manifest.assets ? manifest.assets : { 'android-apk': 1 })
-          .filter(k => ['android-apk', 'win-setup', 'linux-appimage'].includes(k));
+          .filter(k => ['android-apk', 'win-setup', 'linux-appimage', 'mac-dmg'].includes(k));
         const okPlats = [];
         for (const p of platforms) {
           const res = await CFWUpdater.checkForUpdates({ currentVersion: simOld, platform: p });

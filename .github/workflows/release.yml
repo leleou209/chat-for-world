@@ -7,6 +7,12 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      build_macos:
+        description: "Also run optional non-blocking macOS DMG/ZIP build"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -182,6 +188,46 @@ jobs:
           retention-days: 14
 
   # ─────────────────────────────────────────────────────────────────────────
+  # 3b) macOS 安装包（预备非阻塞构建：DMG + ZIP，绝不阻断 Win/Linux/Android/Docker 5/5 门禁）
+  # ─────────────────────────────────────────────────────────────────────────
+  build-desktop-macos:
+    name: Build Desktop (macos-latest, optional)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    if: github.event_name == 'push' || inputs.build_macos == true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install client dependencies
+        run: npm install
+        working-directory: client
+
+      - name: Build macOS installers (DMG + ZIP)
+        continue-on-error: true
+        run: npx electron-builder --mac dmg zip --publish never
+        working-directory: client
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Upload macOS desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-latest
+          path: |
+            client/dist/*.dmg
+            client/dist/chat-for-world-mac-*.zip
+          if-no-files-found: warn
+          retention-days: 14
+
+  # ─────────────────────────────────────────────────────────────────────────
   # 4) 汇总产物 → 创建 Draft Release（禁止未签发 Ed25519 manifest 前直接公开）
   #    后续在离线签名机执行：`npm run release:sign-github -- --tag vX.XX --publish`
   # ─────────────────────────────────────────────────────────────────────────
@@ -189,8 +235,13 @@ jobs:
     name: Stage Draft GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [docker-publish, build-android, build-desktop]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [docker-publish, build-android, build-desktop, build-desktop-macos]
+    if: >-
+      !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.docker-publish.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      needs.build-desktop.result == 'success'
 
     steps:
       - name: Download Android APK artifact

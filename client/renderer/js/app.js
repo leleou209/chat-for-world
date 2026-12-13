@@ -2398,10 +2398,12 @@ function applyDesktopSystemPrefsUI(prefs) {
   if (block) block.classList.toggle('hidden', !hasApi);
   const autoBtn = $('autoLaunchToggle');
   const minBtn = $('startMinimizedToggle');
+  const shotBtn = $('screenshotShortcutToggle');
   if (autoBtn) autoBtn.setAttribute('aria-checked', prefs && prefs.autoLaunch ? 'true' : 'false');
   if (minBtn) minBtn.setAttribute('aria-checked', prefs && prefs.startMinimized ? 'true' : 'false');
+  if (shotBtn) shotBtn.setAttribute('aria-checked', prefs && prefs.screenshotShortcut ? 'true' : 'false');
 }
-let _deskSystemPrefs = { autoLaunch: false, startMinimized: false };
+let _deskSystemPrefs = { autoLaunch: false, startMinimized: false, screenshotShortcut: false };
 async function syncDesktopSystemPrefsUI() {
   const desktopApi = window.cfw && window.cfw.desktop;
   if (!desktopApi || typeof desktopApi.getSystemPrefs !== 'function') {
@@ -2412,7 +2414,8 @@ async function syncDesktopSystemPrefsUI() {
     const prefs = await desktopApi.getSystemPrefs();
     _deskSystemPrefs = {
       autoLaunch: Boolean(prefs && prefs.autoLaunch),
-      startMinimized: Boolean(prefs && prefs.startMinimized)
+      startMinimized: Boolean(prefs && prefs.startMinimized),
+      screenshotShortcut: Boolean(prefs && prefs.screenshotShortcut)
     };
   } catch (_) {}
   applyDesktopSystemPrefsUI(_deskSystemPrefs);
@@ -2429,9 +2432,14 @@ async function updateDesktopSystemPref(patch, toastMsg) {
     const saved = await desktopApi.setSystemPrefs(nextPatch);
     _deskSystemPrefs = {
       autoLaunch: Boolean(saved && saved.autoLaunch),
-      startMinimized: Boolean(saved && saved.startMinimized)
+      startMinimized: Boolean(saved && saved.startMinimized),
+      screenshotShortcut: Boolean(saved && saved.screenshotShortcut)
     };
     applyDesktopSystemPrefsUI(_deskSystemPrefs);
+    if (saved && Object.prototype.hasOwnProperty.call(patch || {}, 'screenshotShortcut') && patch.screenshotShortcut && saved.shortcutApplied === false) {
+      toast('全局截图快捷键（Alt+Shift+A）注册失败，可能已被其他应用占用', 'err');
+      return;
+    }
     if (toastMsg) toast(toastMsg, 'ok');
   } catch (err) {
     toast('保存桌面系统设置失败：' + (err && err.message || err), 'err');
@@ -2444,6 +2452,10 @@ function toggleDesktopAutoLaunch() {
 function toggleDesktopStartMinimized() {
   const next = !_deskSystemPrefs.startMinimized;
   updateDesktopSystemPref({ startMinimized: next }, next ? '已开启启动时最小化到托盘' : '已关闭启动时最小化到托盘');
+}
+function toggleDesktopScreenshotShortcut() {
+  const next = !_deskSystemPrefs.screenshotShortcut;
+  updateDesktopSystemPref({ screenshotShortcut: next }, next ? '已开启全局截图快捷发送（Alt+Shift+A）' : '已关闭全局截图快捷发送');
 }
 function toggleDesktopContentProtection() {
   let next = false;
@@ -4217,6 +4229,7 @@ function normalizePreviewFileName(file,idx,source){
   if(raw&&raw!=='image.png')return raw;
   const ext=(String((file&&file.type)||'').split('/')[1]||'png').replace(/[^a-z0-9]/gi,'')||'png';
   if(source==='paste')return '剪贴板截图_'+(idx+1)+'.'+ext;
+  if(source==='screenshot')return '屏幕截图_'+(idx+1)+'.'+ext;
   return raw||('未命名文件_'+(idx+1));
 }
 function addFilesToPreviewList(fileList,source){
@@ -4254,9 +4267,12 @@ function renderMediaPreviewModal(){
   const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
   if(titleEl){
     const isSinglePaste=_mediaPreviewState.source==='paste'&&items.length===1&&items[0].isImg;
-    titleEl.textContent=isSinglePaste
-      ?(isEn?'Send Clipboard Image':'发送剪贴板截图')
-      :(isEn?'Preview Files to Send':'发送文件预览');
+    const isSingleShot=_mediaPreviewState.source==='screenshot'&&items.length===1&&items[0].isImg;
+    titleEl.textContent=isSingleShot
+      ?(isEn?'Send Screenshot':'发送屏幕截图')
+      :isSinglePaste
+        ?(isEn?'Send Clipboard Image':'发送剪贴板截图')
+        :(isEn?'Preview Files to Send':'发送文件预览');
   }
   if(countEl)countEl.textContent=items.length?(items.length+(isEn?' files':' 个文件')):'';
   if(subEl)subEl.textContent=(isEn?'Send encrypted to: ':'即将加密发送给：')+peerTitle;
@@ -4310,7 +4326,7 @@ function openMediaPreviewModal(files,{source='drop'}={}){
   setTimeout(()=>{
     const cap=$('mediaPreviewCaption');
     const btn=$('mediaPreviewSendBtn');
-    if(source==='paste'&&btn)btn.focus();
+    if((source==='paste'||source==='screenshot')&&btn)btn.focus();
     else if(cap)cap.focus();
   },30);
 }
@@ -4355,6 +4371,27 @@ async function confirmMediaPreviewSend(){
         }
       }
     }
+  }
+}
+function handleDesktopClipboardScreenshot(payload){
+  if(!payload||typeof payload.pngBase64!=='string'||!payload.pngBase64)return false;
+  if(!me||deskLocked)return false;
+  if(!current){
+    toast('已捕获截图，请先选择一个聊天会话再发送','err');
+    return false;
+  }
+  try{
+    const bin=atob(payload.pngBase64);
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    const fileName='屏幕截图_'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.png';
+    const file=(typeof File==='function')
+      ?new File([bytes],fileName,{type:'image/png'})
+      :Object.assign(new Blob([bytes],{type:'image/png'}),{name:fileName});
+    openMediaPreviewModal([file],{source:'screenshot'});
+    return true;
+  }catch(_){
+    return false;
   }
 }
 function extractClipboardMediaFiles(clipboardData){
@@ -7683,6 +7720,9 @@ window.addEventListener('DOMContentLoaded',()=>{
     if((tag==='INPUT'||tag==='TEXTAREA')&&ev.target!==inp&&ev.target.id!=='mediaPreviewCaption')return;
     handleChatPaste(ev);
   });
+  if(window.cfw&&window.cfw.desktop&&typeof window.cfw.desktop.onClipboardScreenshot==='function'){
+    window.cfw.desktop.onClipboardScreenshot(handleDesktopClipboardScreenshot);
+  }
   // 全局阻止 Electron 默认拖拽文件跳转，并在聊天区提供多文件拖拽预览发送
   const hasDraggedFiles=dt=>Boolean(dt&&dt.types&&Array.from(dt.types).includes('Files'));
   document.addEventListener('dragover',ev=>{if(hasDraggedFiles(ev.dataTransfer))ev.preventDefault();});
@@ -10976,7 +11016,9 @@ async function checkDesktopUpdates(){
     return;
   }
   const meta=getDesktopVersionMeta();
-  const platform=meta.platform==='linux'?'linux-appimage':'win-setup';
+  const platform=meta.platform==='linux'
+    ?'linux-appimage'
+    :(meta.platform==='darwin'?'mac-dmg':'win-setup');
   const serverUrls=collectConnectedServerOrigins();
   const ipcFetch=(window.cfw&&window.cfw.updater&&typeof window.cfw.updater.fetchJson==='function')
     ?(url)=>window.cfw.updater.fetchJson(url)
