@@ -320,6 +320,71 @@ function isMobileAppLockAvailable(){
   }
   return false;
 }
+let _lastUnifiedPushSyncedSig='';
+function getMobileUnifiedPushStatus(){
+  const fallback={supported:false,enabled:false,distributor:'',distributors:[],endpoint:'',hasEndpoint:false,error:'',hasToken:false};
+  const bridge=nativeMobileBridge();
+  if(!(bridge&&typeof bridge.getUnifiedPushStatusJson==='function'))return fallback;
+  try{
+    const parsed=JSON.parse(bridge.getUnifiedPushStatusJson());
+    if(!parsed||typeof parsed!=='object')return fallback;
+    return {
+      supported:parsed.supported!==false,
+      enabled:!!parsed.enabled,
+      distributor:String(parsed.distributor||''),
+      distributors:Array.isArray(parsed.distributors)?parsed.distributors:[],
+      endpoint:String(parsed.endpoint||''),
+      hasEndpoint:!!(parsed.endpoint&&parsed.enabled),
+      error:String(parsed.error||''),
+      hasToken:!!parsed.hasToken
+    };
+  }catch(e){
+    return fallback;
+  }
+}
+async function syncUnifiedPushEndpointToServer(force=false){
+  const status=getMobileUnifiedPushStatus();
+  if(!status.supported)return {ok:false,skipped:'unsupported'};
+  if(!(state&&state.authenticated&&state.activeWsId!=='local'&&state.me&&state.me.code&&state.me.deviceId)){
+    return {ok:false,skipped:'not_cloud_authenticated'};
+  }
+  const targetEndpoint=(status.enabled&&status.endpoint&&/^https:\/\//i.test(status.endpoint))?status.endpoint:'';
+  if(status.enabled&&!targetEndpoint&&!force){
+    return {ok:false,skipped:'awaiting_endpoint'};
+  }
+  const sig=`${API}|${state.me.code}|${state.me.deviceId}|${targetEndpoint}`;
+  if(!force&&_lastUnifiedPushSyncedSig===sig){
+    return {ok:true,cached:true,endpoint:targetEndpoint};
+  }
+  try{
+    const response=await mobFetch(`${API}/registry/push-wake`,{
+      method:'POST',
+      headers:{'content-type':'application/json'},
+      body:JSON.stringify({code:state.me.code,deviceId:state.me.deviceId,endpoint:targetEndpoint})
+    });
+    const data=await response.json().catch(()=>null);
+    if(!response.ok||!data||data.ok===false){
+      return {ok:false,status:response.status,error:(data&&data.error)||`HTTP ${response.status}`};
+    }
+    _lastUnifiedPushSyncedSig=sig;
+    notifyF7('native-status');
+    return {ok:true,enabled:!!data.enabled};
+  }catch(err){
+    return {ok:false,error:err&&err.message?err.message:String(err)};
+  }
+}
+function setMobileUnifiedPushEnabled(enabled,distributorPkg=''){
+  const bridge=nativeMobileBridge();
+  if(!(bridge&&typeof bridge.setUnifiedPushEnabled==='function'))return false;
+  let ok=false;
+  try{ok=!!bridge.setUnifiedPushEnabled(!!enabled,String(distributorPkg||''));}catch(e){ok=false;}
+  _lastUnifiedPushSyncedSig='';
+  if(!enabled||(ok&&getMobileUnifiedPushStatus().hasEndpoint)){
+    syncUnifiedPushEndpointToServer(true).catch(()=>{});
+  }
+  notifyF7('native-status');
+  return ok;
+}
 function nativeMobileBridge(){return window.CfwNative||window.CFWNative||null;}
 let _lastMsgChimeAt=0;
 let _msgAudioCtx=null;
@@ -3385,6 +3450,7 @@ function wireMobileNetHooks(){
           Promise.resolve(window.MobilePlugins.pull('offline-mailbox')).catch(()=>{});
         }
       }catch(e){}
+      syncUnifiedPushEndpointToServer(false).catch(()=>{});
     },
     onServerState:()=>{
       wrapMobileSocketsForGroupFanout();
@@ -8095,7 +8161,7 @@ window.CFWEngine={
   saveBootstrap,cancelBootstrap,saveSpace,publishSpacePost,deleteSpacePost,
   sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileMute,toggleMobileVoiceRecord,cancelMobileVoiceRecord,
   blockMobilePeer,unblockMobilePeer,getMobileBlockedPeers,isMobileBlockedContact,
-  setMobilePrivacyScreen,getMobilePrivacyScreenPref,setMobileNotifyPrivacyMode,getMobileNotifyPrivacyMode,setMobileKeepAliveMode,getMobileKeepAliveMode,setMobileAppLockMode,getMobileAppLockMode,isMobileAppLockAvailable,handleDeepLinkUrl,
+  setMobilePrivacyScreen,getMobilePrivacyScreenPref,setMobileNotifyPrivacyMode,getMobileNotifyPrivacyMode,setMobileKeepAliveMode,getMobileKeepAliveMode,setMobileAppLockMode,getMobileAppLockMode,isMobileAppLockAvailable,getMobileUnifiedPushStatus,setMobileUnifiedPushEnabled,syncUnifiedPushEndpointToServer,handleDeepLinkUrl,
   consumePendingMobileShare,submitPendingShareToTarget,cancelPendingShare,
   retryChatOutbox(fp){
     if(!fp)return;
@@ -8710,6 +8776,24 @@ async function submitPendingShareToTarget(targetChatId,opts={}){
 }
 window.__cfwNativeSharePending=function(){return consumePendingMobileShare();};
 window.__cfwNativeStatusChanged=function(){notifyF7('native-status');};
+window.__cfwNativeUnifiedPushEndpoint=function(){
+  _lastUnifiedPushSyncedSig='';
+  syncUnifiedPushEndpointToServer(true).catch(()=>{});
+  notifyF7('native-status');
+};
+window.__cfwNativeUnifiedPushStateChanged=function(){notifyF7('native-status');};
+window.__cfwNativeUnifiedPushWake=function(){
+  try{window.MobileNet&&typeof window.MobileNet.backgroundTick==='function'&&window.MobileNet.backgroundTick();}catch(e){}
+  try{
+    if(window.MobilePlugins&&typeof window.MobilePlugins.pullOfflineMailbox==='function'){
+      Promise.resolve(window.MobilePlugins.pullOfflineMailbox()).catch(()=>{});
+    }else if(window.MobilePlugins&&typeof window.MobilePlugins.pull==='function'){
+      Promise.resolve(window.MobilePlugins.pull('offline-mailbox')).catch(()=>{});
+    }
+  }catch(e){}
+  try{typeof syncAllActiveGroupLedgers==='function'&&syncAllActiveGroupLedgers().catch(()=>{});}catch(e){}
+  try{syncMobileKeepAliveStatus();}catch(e){}
+};
 let _lastImeInsetsState={height:0,offset:0,visible:false,animating:false};
 window.__cfwNativeImeInsets=function(heightPx,offsetPx,visible,animating){
   const h=Math.max(0,Math.min(1200,Math.round(Number(heightPx)||0)));
@@ -8762,6 +8846,9 @@ setTimeout(()=>{
     if(typeof bridge.setPrivacyScreen==='function'){try{bridge.setPrivacyScreen(getMobilePrivacyScreenPref());}catch(e){}}
     if(typeof bridge.setNotifyPrivacyMode==='function'){try{bridge.setNotifyPrivacyMode(getMobileNotifyPrivacyMode());}catch(e){}}
     if(typeof bridge.setKeepAliveMode==='function'){try{bridge.setKeepAliveMode(getMobileKeepAliveMode());}catch(e){}}
+    if(typeof bridge.getUnifiedPushStatusJson==='function'&&getMobileUnifiedPushStatus().enabled){
+      syncUnifiedPushEndpointToServer(false).catch(()=>{});
+    }
   }
   consumePendingMobileMarkRead();
   consumePendingMobileQuickReply();

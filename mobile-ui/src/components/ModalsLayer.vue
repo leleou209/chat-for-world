@@ -405,6 +405,47 @@
                       <button class="cfw-seg-btn" :class="{ active: keepAliveMode === 'high' }" type="button" @click="setKaMode('high')">{{ tr('高实时', 'High') }}</button>
                     </div>
                   </div>
+
+                  <div v-if="supportsUnifiedPush" class="cfw-setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+                    <div style="display:flex;align-items:center;gap:11px">
+                      <Radio :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                      <div class="cfw-row-main">
+                        <div class="cfw-row-title" style="font-size:14px">
+                          {{ tr('UnifiedPush 零明文唤醒（可选）', 'UnifiedPush Wake (Optional)') }}
+                          <span class="cfw-status-chip" :class="unifiedPushStatus.enabled ? (unifiedPushStatus.hasEndpoint ? 'ok' : 'warn') : ''" style="margin-left:4px">
+                            {{ unifiedPushStatus.enabled
+                              ? (unifiedPushStatus.hasEndpoint ? tr('已就绪', 'Ready') : tr('等待分发器', 'Pending'))
+                              : tr('默认关闭', 'Off') }}
+                          </span>
+                        </div>
+                        <div class="cfw-row-sub" style="font-size:12px">
+                          {{ tr('默认关闭。搭配 ntfy / Sunup 等开源分发器，离线仅发送空唤醒 {"t":"wake"}，绝不外泄任何发送者或内容。', 'Off by default. With open-source distributors (ntfy/Sunup), offline wake sends only {"t":"wake"} with zero metadata.') }}
+                        </div>
+                      </div>
+                      <button
+                        class="cfw-switch"
+                        :class="{ on: !!unifiedPushStatus.enabled }"
+                        type="button"
+                        role="switch"
+                        :aria-checked="!!unifiedPushStatus.enabled"
+                        data-action="toggle-unified-push"
+                        @click="toggleUnifiedPush"
+                      ></button>
+                    </div>
+                    <div v-if="unifiedPushStatus.distributors.length > 0" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-left:28px">
+                      <span style="font-size:12px;color:var(--tg-muted)">{{ tr('开源分发器', 'Distributor') }}</span>
+                      <select
+                        v-if="unifiedPushStatus.distributors.length > 1"
+                        class="cfw-input"
+                        style="width:auto;min-width:140px;padding:4px 8px;font-size:12px"
+                        :value="unifiedPushStatus.distributor || unifiedPushStatus.distributors[0].pkg"
+                        @change="selectUnifiedPushDistributor($event.target.value)"
+                      >
+                        <option v-for="d in unifiedPushStatus.distributors" :key="d.pkg" :value="d.pkg">{{ d.label }}</option>
+                      </select>
+                      <span v-else style="font-size:12px;color:var(--tg-text)">{{ unifiedPushStatus.distributors[0].label }}</span>
+                    </div>
+                  </div>
                 </template>
 
                 <div class="cfw-setting-row">
@@ -3339,6 +3380,13 @@ const supportsPrivacyScreen = computed(() => !!(nativeBridge.value && typeof nat
 const supportsNotifyPrivacyMode = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setNotifyPrivacyMode === 'function'));
 const supportsKeepAliveMode = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setKeepAliveMode === 'function'));
 const supportsAppLock = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setAppLockMode === 'function'));
+const supportsUnifiedPush = computed(() => !!(nativeBridge.value && typeof nativeBridge.value.setUnifiedPushEnabled === 'function'));
+const unifiedPushStatus = computed(() => {
+  void uiStore.tick;
+  return eng()?.getMobileUnifiedPushStatus?.() || {
+    supported: false, enabled: false, distributor: '', distributors: [], endpoint: '', hasEndpoint: false, error: ''
+  };
+});
 const appLockOptions = computed(() => {
   void uiStore.tick;
   return [
@@ -4721,6 +4769,22 @@ function setAppLock(mode) {
     return;
   }
   appLockMode.value = eng()?.getMobileAppLockMode?.() || mode || 'off';
+  bumpUI();
+}
+function toggleUnifiedPush() {
+  const cur = !!unifiedPushStatus.value.enabled;
+  const dist = unifiedPushStatus.value.distributor || unifiedPushStatus.value.distributors?.[0]?.pkg || '';
+  const ok = eng()?.setMobileUnifiedPushEnabled?.(!cur, dist);
+  if (!cur && ok === false) {
+    eng()?.showToast?.(tr('未检测到 UnifiedPush 分发器（请先安装 ntfy 或 Sunup 等开源分发器）', 'No UnifiedPush distributor found (install ntfy or Sunup first)'), true);
+  }
+  bumpUI();
+}
+function selectUnifiedPushDistributor(pkg) {
+  if (!pkg) return;
+  if (unifiedPushStatus.value.enabled) {
+    eng()?.setMobileUnifiedPushEnabled?.(true, pkg);
+  }
   bumpUI();
 }
 async function startQrCamera() {

@@ -1519,7 +1519,8 @@ export async function handlePlugins(request, env, deps = {}) {
     recordAdminAudit,
     handleRelayIce,
     computeSystemModImpact,
-    adminOps
+    adminOps,
+    onOfflineDeposit
   } = deps;
   const url = new URL(request.url);
   const path = url.pathname;
@@ -1920,6 +1921,7 @@ export async function handlePlugins(request, env, deps = {}) {
       requireSessionAuth: opts => requireSessionAuth(request, env, opts),
       handleRelayIce: () => handleRelayIce(request, env),
       generateCfCallsTurn: ttlSec => generateCfCallsTurn(env, ttlSec),
+      onOfflineDeposit: typeof onOfflineDeposit === 'function' ? onOfflineDeposit : null,
       json
     };
     return await runModWithIsolation(env, pluginId, builtinMod.timeoutMs || 8000, () => builtinMod.handle(request, ctx));

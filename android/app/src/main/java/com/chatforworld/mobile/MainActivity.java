@@ -121,7 +121,7 @@ public final class MainActivity extends Activity {
     private static final String KEYSTORE_ALIAS = "cfw.identity.v1";
     private static final String VAULT_KEYSTORE_ALIAS = "cfw.vault.v1";
     private static final String SECRET_PREFS = "cfw-native-secrets";
-    private static final String APP_PREFS = "cfw-native-prefs";
+    static final String APP_PREFS = "cfw-native-prefs";
     private static final String PREF_KEEPALIVE_ENABLED = "keepalive_enabled";
     private static final String PREF_BOOT_AUTOSTART = "boot_autostart_enabled";
     private static final String PREF_PRIVACY_SCREEN = "privacy_screen";
@@ -1351,6 +1351,21 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getUnifiedPushStatusJson() {
+            return UnifiedPushReceiver.getStatusJson(context);
+        }
+
+        @JavascriptInterface
+        public boolean setUnifiedPushEnabled(boolean enabled, String distributorPkg) {
+            return UnifiedPushReceiver.setEnabled(context, enabled, distributorPkg);
+        }
+
+        @JavascriptInterface
+        public String getUnifiedPushEndpoint() {
+            return UnifiedPushReceiver.getEndpoint(context);
+        }
+
+        @JavascriptInterface
         public String getSystemStatusJson() {
             boolean notifGranted = Build.VERSION.SDK_INT < 33
                     || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
@@ -1372,6 +1387,7 @@ public final class MainActivity extends Activity {
             String appLockMode = getAppLockModePref(context);
             boolean appLockAvailable = activity.canAuthenticateAppLock();
             String keepAliveMode = KeepAliveService.getKeepAliveMode(context);
+            boolean unifiedPushEnabled = UnifiedPushReceiver.isEnabled(context);
             return "{\"notifGranted\":" + notifGranted
                     + ",\"batteryIgnored\":" + batteryIgnored
                     + ",\"keepAliveEnabled\":" + keepAlivePref
@@ -1382,6 +1398,7 @@ public final class MainActivity extends Activity {
                     + ",\"unreadBadgeCount\":" + currentUnreadBadgeCount
                     + ",\"appLockMode\":\"" + appLockMode + "\""
                     + ",\"appLockAvailable\":" + appLockAvailable
+                    + ",\"unifiedPushEnabled\":" + unifiedPushEnabled
                     + ",\"bootAutoStart\":" + bootAutoPref
                     + ",\"sdkInt\":" + Build.VERSION.SDK_INT
                     + ",\"manufacturer\":\"" + mfg + "\"}";
@@ -2172,6 +2189,54 @@ public final class MainActivity extends Activity {
         return ctx.getApplicationContext()
                 .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                 .getBoolean(PREF_NOTIF_LOCKSCREEN_PRIVATE, true);
+    }
+
+    static void onUnifiedPushEndpointUpdated(String endpoint) {
+        MainActivity inst = activeInstance.get();
+        if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) return;
+        WebView wv = inst.webView;
+        if (wv == null) return;
+        final String safeEndpoint = endpoint == null ? "" : endpoint;
+        final String script = "window.__cfwNativeUnifiedPushEndpoint && window.__cfwNativeUnifiedPushEndpoint("
+                + JSONObject.quote(safeEndpoint) + ")";
+        wv.post(() -> {
+            try {
+                if (!inst.webViewRenderDead && inst.webView != null && !inst.isFinishing() && !inst.isDestroyed()) {
+                    inst.webView.evaluateJavascript(script, null);
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
+    static void onUnifiedPushStateChanged() {
+        MainActivity inst = activeInstance.get();
+        if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) return;
+        WebView wv = inst.webView;
+        if (wv == null) return;
+        final String script = "window.__cfwNativeUnifiedPushStateChanged && window.__cfwNativeUnifiedPushStateChanged()";
+        wv.post(() -> {
+            try {
+                if (!inst.webViewRenderDead && inst.webView != null && !inst.isFinishing() && !inst.isDestroyed()) {
+                    inst.webView.evaluateJavascript(script, null);
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
+    static void onUnifiedPushWake() {
+        MainActivity inst = activeInstance.get();
+        if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) return;
+        WebView wv = inst.webView;
+        if (wv == null) return;
+        final String script = "window.__cfwNativeUnifiedPushWake && window.__cfwNativeUnifiedPushWake()";
+        wv.post(() -> {
+            try {
+                if (!inst.webViewRenderDead && inst.webView != null && !inst.isFinishing() && !inst.isDestroyed()) {
+                    inst.webView.resumeTimers();
+                    inst.webView.evaluateJavascript(script, null);
+                }
+            } catch (Exception ignored) {}
+        });
     }
 
     static synchronized void syncUnreadBadgeCount(Context ctx, int count) {

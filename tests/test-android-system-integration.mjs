@@ -14,10 +14,18 @@
 //  10. T5-04-A~D Android 生物识别/凭据应用锁、切后台遮罩与保活不中断门禁
 //  11. T5-05-A~D Android 桌面未读角标同步、WindowInsets Type.ime() 高度动画衔接与 VM 沙箱实测
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import worker, { dispatchUnifiedPushWake, validatePushWakeEndpoint } from '../server/src/worker.js';
+import { RegistryDO, SignalDO, RelayDO } from '../server/src/dos.js';
+import { AdminDO } from '../server/src/admin-do.js';
+import { NickIndexDO } from '../server/src/nick-index-do.js';
+import { AliasDO } from '../server/src/alias-do.js';
+import { generateEphemeralX25519, deriveSharedKeyBytes, computeAuthProof } from '../server/src/auth.js';
+import { apiFor, out, namespaceFor } from './lib/server-doubles.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -967,6 +975,407 @@ await gate('T5-05-D VM 沙箱实测未读角标去重同步与 IME CSS 变量状
   sandbox.window.__cfwNativeImeInsets(5000, 0, true, false);
   assert.equal(cssVars.get('--cfw-ime-height'), '1200px');
   assert.equal(cssVars.get('--cfw-ime-last-height'), '420px');
+});
+
+/* ── T5-08-A Android UnifiedPushReceiver, Manifest & JSBridge 契约 ── */
+await gate('T5-08-A Android UnifiedPushReceiver、Manifest 与 JSBridge 契约', async () => {
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  assert.match(manifest, /<queries>[\s\S]*?org\.unifiedpush\.android\.distributor\.REGISTER[\s\S]*?<\/queries>/, 'Manifest 必须声明 <queries> 以便 Android 11+ 发现分发器');
+  assert.match(manifest, /<receiver[\s\S]*?android:name="\.UnifiedPushReceiver"[\s\S]*?android:exported="true"/, 'Manifest 必须注册 exported="true" 的 UnifiedPushReceiver');
+  for (const act of [
+    'org.unifiedpush.android.connector.MESSAGE',
+    'org.unifiedpush.android.connector.NEW_ENDPOINT',
+    'org.unifiedpush.android.connector.REGISTRATION_FAILED',
+    'org.unifiedpush.android.connector.UNREGISTERED'
+  ]) {
+    assert.ok(manifest.includes(act), `Manifest UnifiedPushReceiver 缺少 action: ${act}`);
+  }
+
+  const receiver = read('android/app/src/main/java/com/chatforworld/mobile/UnifiedPushReceiver.java');
+  requireAll(receiver, [
+    'extends BroadcastReceiver',
+    'PREF_ENABLED = "pref_unified_push_enabled"',
+    'getBoolean(PREF_ENABLED, false)',
+    'ACTION_DISTRIBUTOR_REGISTER',
+    'ACTION_DISTRIBUTOR_UNREGISTER',
+    'isValidHttpsEndpoint',
+    'KeepAliveService.start(',
+    'MainActivity.getTransportManager().ensureConnectedOrHeartbeat(true)',
+    'MainActivity.onUnifiedPushWake()',
+    'MainActivity.onUnifiedPushEndpointUpdated('
+  ], 'UnifiedPushReceiver.java');
+
+  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  requireAll(activity, [
+    'public String getUnifiedPushStatusJson()',
+    'public boolean setUnifiedPushEnabled(boolean enabled, String distributorPkg)',
+    'public String getUnifiedPushEndpoint()',
+    'window.__cfwNativeUnifiedPushEndpoint',
+    'window.__cfwNativeUnifiedPushWake',
+    'unifiedPushEnabled'
+  ], 'MainActivity.java');
+});
+
+/* ── T5-08-B 移动端 UnifiedPush UI 与 VM 沙箱实测 ── */
+await gate('T5-08-B 移动端 UnifiedPush UI 开关与 VM 沙箱实测', async () => {
+  const modals = read('mobile-ui/src/components/ModalsLayer.vue');
+  requireAll(modals, [
+    'supportsUnifiedPush',
+    'unifiedPushStatus',
+    'toggle-unified-push',
+    'toggleUnifiedPush',
+    '默认关闭',
+    '{"t":"wake"}'
+  ], 'ModalsLayer.vue');
+
+  const mobileApp = read('mobile/app.js');
+  const startFn = mobileApp.indexOf('let _lastUnifiedPushSyncedSig=\'\';');
+  const endFn = mobileApp.indexOf('function nativeMobileBridge(){', startFn);
+  assert.ok(startFn !== -1 && endFn > startFn, '未定位到 mobile/app.js UnifiedPush 区块');
+  const hookStart = mobileApp.indexOf('window.__cfwNativeUnifiedPushEndpoint=function(');
+  const hookEnd = mobileApp.indexOf('let _lastImeInsetsState=', hookStart);
+  assert.ok(hookStart !== -1 && hookEnd > hookStart, '未定位到 mobile/app.js UnifiedPush 回调区块');
+
+  const snippet = [
+    mobileApp.slice(startFn, endFn),
+    mobileApp.slice(hookStart, hookEnd)
+  ].join('\n');
+
+  let nativeEnabled = false;
+  let nativeEndpoint = '';
+  const posted = [];
+  let bgTicks = 0;
+  let pulls = 0;
+  let keepAliveSyncs = 0;
+  const f7Events = [];
+
+  const sandbox = {
+    API: 'https://relay.example.com',
+    state: { authenticated: true, activeWsId: 'cloud:relay.example.com', me: { code: '1000001', deviceId: 'android:up-dev-01' } },
+    window: {
+      CfwNative: {
+        getUnifiedPushStatusJson: () => JSON.stringify({
+          supported: true,
+          enabled: nativeEnabled,
+          distributor: 'io.heckel.ntfy',
+          distributors: [{ pkg: 'io.heckel.ntfy', label: 'ntfy' }],
+          endpoint: nativeEndpoint,
+          hasEndpoint: !!(nativeEnabled && nativeEndpoint),
+          error: '',
+          hasToken: nativeEnabled
+        }),
+        setUnifiedPushEnabled: (enabled, pkg) => {
+          nativeEnabled = !!enabled;
+          if (!nativeEnabled) nativeEndpoint = '';
+          return true;
+        }
+      },
+      MobileNet: { backgroundTick: () => { bgTicks++; } },
+      MobilePlugins: { pullOfflineMailbox: async () => { pulls++; } }
+    },
+    nativeMobileBridge: () => sandbox.window.CfwNative,
+    notifyF7: ev => f7Events.push(ev),
+    syncAllActiveGroupLedgers: async () => {},
+    syncMobileKeepAliveStatus: () => { keepAliveSyncs++; },
+    mobFetch: async (url, opts) => {
+      posted.push({ url, body: JSON.parse(opts.body) });
+      return { ok: true, status: 200, json: async () => ({ ok: true, enabled: !!JSON.parse(opts.body).endpoint }) };
+    },
+    Promise,
+    JSON,
+    String,
+    Array,
+    Boolean,
+    Object
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(snippet, sandbox);
+
+  // 1. 默认关闭
+  assert.equal(sandbox.getMobileUnifiedPushStatus().enabled, false);
+  // 2. 开启并收到 NEW_ENDPOINT -> 自动向服务端登记
+  assert.equal(sandbox.setMobileUnifiedPushEnabled(true, 'io.heckel.ntfy'), true);
+  nativeEndpoint = 'https://ntfy.sh/up_test_token_123';
+  sandbox.window.__cfwNativeUnifiedPushEndpoint(nativeEndpoint);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].url, 'https://relay.example.com/registry/push-wake');
+  assert.deepEqual(posted[0].body, { code: '1000001', deviceId: 'android:up-dev-01', endpoint: 'https://ntfy.sh/up_test_token_123' });
+
+  // 3. 收到原生唤醒信号 -> 拉起保活与拉取离线信箱
+  sandbox.window.__cfwNativeUnifiedPushWake();
+  assert.equal(bgTicks, 1);
+  assert.equal(pulls, 1);
+  assert.equal(keepAliveSyncs, 1);
+
+  // 4. 关闭 -> 同步清空服务端 endpoint
+  assert.equal(sandbox.setMobileUnifiedPushEnabled(false, ''), true);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(posted.length, 2);
+  assert.equal(posted[1].body.endpoint, '');
+});
+
+/* ── T5-08-C 服务端 /registry/push-wake 鉴权与严格 SSRF 拦截 ── */
+await gate('T5-08-C 服务端 /registry/push-wake 鉴权、设备槽位隔离与 SSRF 拦截', async () => {
+  const SESSION_SECRET = 'up-test-session-secret-32bytes-ok';
+  const ADMIN_TOKEN = 'up-test-admin-token';
+  const api = apiFor('https://up.test');
+  const calls = [];
+  const env = {
+    ADMIN_RESET_TOKEN: ADMIN_TOKEN,
+    SESSION_SECRET,
+    CFW_ENV: 'dev',
+    CFW_PLUGINS: 'offline-mailbox'
+  };
+  env.REGISTRY = namespaceFor(RegistryDO, 'REGISTRY', calls, env);
+  env.ADMIN = namespaceFor(AdminDO, 'ADMIN', calls, env);
+  env.NICKINDEX = namespaceFor(NickIndexDO, 'NICKINDEX', calls, env);
+  env.ALIAS = namespaceFor(AliasDO, 'ALIAS', calls, env);
+  env.SIGNAL = namespaceFor(SignalDO, 'SIGNAL', calls, env);
+  env.RELAY = namespaceFor(RelayDO, 'RELAY', calls, env);
+
+  const kp = crypto.generateKeyPairSync('x25519');
+  const pubJwk = kp.publicKey.export({ format: 'jwk' });
+  const fp = 'AA:BB:CC:DD:EE:FF:00:11';
+  const devA = 'android:up-device-aaa111';
+  const devB = 'android:up-device-bbb222';
+
+  const regRes = await out(await worker.fetch(api('/registry/identity', 'POST', {
+    fp,
+    pub: { x25519: pubJwk.x },
+    deviceId: devA,
+    platform: 'android',
+    deviceLabel: 'Phone A'
+  }, { 'cf-connecting-ip': '198.51.100.11' }), env));
+  assert.equal(regRes.body.ok, true);
+  const code = regRes.body.code;
+
+  // 注册第二台设备 devB
+  await worker.fetch(api('/registry/identity', 'POST', {
+    code, fp, deviceId: devB, platform: 'android', deviceLabel: 'Phone B'
+  }, { 'cf-connecting-ip': '198.51.100.12' }), env);
+
+  // 未登录拒绝 401
+  const unauth = await out(await worker.fetch(api('/registry/push-wake', 'POST', {
+    code, deviceId: devA, endpoint: 'https://ntfy.sh/test-topic'
+  }, { 'cf-connecting-ip': '198.51.100.13' }), env));
+  assert.equal(unauth.status, 401);
+
+  // 外部探测 /registry/push-wake-targets 必须 404
+  const probeTargets = await worker.fetch(api(`/registry/push-wake-targets?code=${encodeURIComponent(code)}`, 'GET', undefined, {
+    'cf-connecting-ip': '198.51.100.14'
+  }), env);
+  assert.equal(probeTargets.status, 404);
+
+  // 签发 devA 的 session token
+  const ch = await out(await worker.fetch(api('/registry/auth/challenge', 'POST', {
+    code, deviceId: devA
+  }, { 'cf-connecting-ip': '198.51.100.15' }), env));
+  const shared = await deriveSharedKeyBytes(kp.privateKey.export({ format: 'jwk' }), ch.body.serverEphemPub);
+  const proof = await computeAuthProof(shared, {
+    challengeId: ch.body.challengeId, code, deviceId: devA, nonce: ch.body.nonce
+  });
+  const ver = await out(await worker.fetch(api('/registry/auth/verify', 'POST', {
+    code, challengeId: ch.body.challengeId, deviceId: devA, proof
+  }, { 'cf-connecting-ip': '198.51.100.16' }), env));
+  assert.equal(ver.status, 200);
+  const tokenA = ver.body.token;
+
+  // devA 不能篡改 devB 的唤醒端点
+  const crossDev = await out(await worker.fetch(api('/registry/push-wake', 'POST', {
+    code, deviceId: devB, endpoint: 'https://ntfy.sh/test-topic'
+  }, { authorization: `Bearer ${tokenA}`, 'cf-connecting-ip': '198.51.100.17' }), env));
+  assert.equal(crossDev.status, 403);
+
+  // SSRF 与非 HTTPS 拦截矩阵
+  const badUrls = [
+    'http://ntfy.sh/insecure',
+    'https://127.0.0.1/wake',
+    'https://10.0.0.1/wake',
+    'https://172.16.0.5/wake',
+    'https://192.168.1.10/wake',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://100.64.0.1/wake',
+    'https://[::1]/wake',
+    'https://[::ffff:127.0.0.1]/wake',
+    'https://[fc00::1]/wake',
+    'https://[fe80::1]/wake',
+    'https://localhost/wake',
+    'https://redis.internal/wake',
+    'https://127.0.0.1.nip.io/wake',
+    'https://user:pass@ntfy.sh/wake'
+  ];
+  for (const bad of badUrls) {
+    const check = validatePushWakeEndpoint(bad);
+    assert.equal(check.ok, false, `validatePushWakeEndpoint 必须拦截: ${bad}`);
+    const res = await out(await worker.fetch(api('/registry/push-wake', 'POST', {
+      code, deviceId: devA, endpoint: bad
+    }, { authorization: `Bearer ${tokenA}`, 'cf-connecting-ip': '198.51.100.18' }), env));
+    assert.equal(res.status, 400, `POST /registry/push-wake 必须拒绝: ${bad}`);
+  }
+
+  // 合法公网 HTTPS endpoint 登记成功，且 /registry/devices 不外泄原始 URL
+  const goodRes = await out(await worker.fetch(api('/registry/push-wake', 'POST', {
+    code, deviceId: devA, endpoint: 'https://ntfy.sh/cfw_wake_secret_abc'
+  }, { authorization: `Bearer ${tokenA}`, 'cf-connecting-ip': '198.51.100.19' }), env));
+  assert.equal(goodRes.status, 200);
+  assert.equal(goodRes.body.enabled, true);
+
+  const devs = await out(await worker.fetch(api(`/registry/devices?code=${encodeURIComponent(code)}`, 'GET', undefined, {
+    authorization: `Bearer ${tokenA}`, 'cf-connecting-ip': '198.51.100.20'
+  }), env));
+  assert.equal(devs.status, 200);
+  const devARec = devs.body.devices.find(d => d.id === devA);
+  assert.equal(devARec.pushWakeEnabled, true);
+  assert.equal(JSON.stringify(devs.body).includes('cfw_wake_secret_abc'), false, 'devices 响应绝不可泄露唤醒能力 URL');
+});
+
+/* ── T5-08-D UnifiedPush 离线零明文唤醒、15s 频控与跨端路径 ── */
+await gate('T5-08-D UnifiedPush 离线唤醒载荷零明文({"t":"wake"})、redirect:manual 与 15s 频控', async () => {
+  const SESSION_SECRET = 'up-dispatch-secret-32bytes-ok-1';
+  const ADMIN_TOKEN = 'up-dispatch-admin-token';
+  const api = apiFor('https://up-dispatch.test');
+  const calls = [];
+  const env = {
+    ADMIN_RESET_TOKEN: ADMIN_TOKEN,
+    SESSION_SECRET,
+    CFW_ENV: 'dev',
+    CFW_PLUGINS: 'offline-mailbox'
+  };
+  env.REGISTRY = namespaceFor(RegistryDO, 'REGISTRY', calls, env);
+  env.ADMIN = namespaceFor(AdminDO, 'ADMIN', calls, env);
+  env.NICKINDEX = namespaceFor(NickIndexDO, 'NICKINDEX', calls, env);
+  env.ALIAS = namespaceFor(AliasDO, 'ALIAS', calls, env);
+  env.SIGNAL = namespaceFor(SignalDO, 'SIGNAL', calls, env);
+  env.RELAY = namespaceFor(RelayDO, 'RELAY', calls, env);
+
+  const kpBob = crypto.generateKeyPairSync('x25519');
+  const fpBob = '11:22:33:44:55:66:77:88';
+  const devBob = 'android:bob-phone-001';
+  const regBob = await out(await worker.fetch(api('/registry/identity', 'POST', {
+    fp: fpBob,
+    pub: { x25519: kpBob.publicKey.export({ format: 'jwk' }).x },
+    deviceId: devBob,
+    platform: 'android'
+  }, { 'cf-connecting-ip': '198.51.100.31' }), env));
+  const bobCode = regBob.body.code;
+
+  const chBob = await out(await worker.fetch(api('/registry/auth/challenge', 'POST', {
+    code: bobCode, deviceId: devBob
+  }, { 'cf-connecting-ip': '198.51.100.32' }), env));
+  const sharedBob = await deriveSharedKeyBytes(kpBob.privateKey.export({ format: 'jwk' }), chBob.body.serverEphemPub);
+  const proofBob = await computeAuthProof(sharedBob, {
+    challengeId: chBob.body.challengeId, code: bobCode, deviceId: devBob, nonce: chBob.body.nonce
+  });
+  const verBob = await out(await worker.fetch(api('/registry/auth/verify', 'POST', {
+    code: bobCode, challengeId: chBob.body.challengeId, deviceId: devBob, proof: proofBob
+  }, { 'cf-connecting-ip': '198.51.100.33' }), env));
+  const bobToken = verBob.body.token;
+
+  const setWake = await out(await worker.fetch(api('/registry/push-wake', 'POST', {
+    code: bobCode, deviceId: devBob, endpoint: 'https://push.sunup.example/up/bob-topic-xyz'
+  }, { authorization: `Bearer ${bobToken}`, 'cf-connecting-ip': '198.51.100.34' }), env));
+  assert.equal(setWake.status, 200);
+
+  // 1. 单元测试 dispatchUnifiedPushWake：严格 {"t":"wake"}、redirect:'manual' 与 15s 频控
+  const sentReqs = [];
+  const rateMap = new Map();
+  const fakeFetch = async (url, init) => {
+    sentReqs.push({ url, init });
+    return { ok: true, status: 200 };
+  };
+
+  const t0 = 1_700_000_000_000;
+  const r1 = await dispatchUnifiedPushWake(env, { targetCode: bobCode, fetchImpl: fakeFetch, rateMap, now: t0 });
+  assert.equal(r1.sent, 1);
+  assert.equal(sentReqs.length, 1);
+  assert.equal(sentReqs[0].url, 'https://push.sunup.example/up/bob-topic-xyz');
+  assert.equal(sentReqs[0].init.method, 'POST');
+  assert.equal(sentReqs[0].init.redirect, 'manual', '必须禁用 HTTP 重定向防止 SSRF 跳转绕过');
+  assert.equal(sentReqs[0].init.body, '{"t":"wake"}', '唤醒载荷必须严格仅含 {"t":"wake"}，零明文与零元数据');
+
+  // 5 秒后再次唤醒 -> 必须被 15 秒频控拦截
+  const r2 = await dispatchUnifiedPushWake(env, { targetCode: bobCode, fetchImpl: fakeFetch, rateMap, now: t0 + 5000 });
+  assert.equal(r2.sent, 0);
+  assert.equal(r2.rateLimited, 1);
+  assert.equal(sentReqs.length, 1);
+
+  // 15 秒后 -> 允许再次唤醒
+  const r3 = await dispatchUnifiedPushWake(env, { targetCode: bobCode, fetchImpl: fakeFetch, rateMap, now: t0 + 15001 });
+  assert.equal(r3.sent, 1);
+  assert.equal(sentReqs.length, 2);
+
+  // 2. 端到端通过 worker.fetch 发送离线信令 (/signal/send) 与暂存密文 (/plugins/offline-mailbox/deposit)
+  const kpAlice = crypto.generateKeyPairSync('x25519');
+  const fpAlice = '22:33:44:55:66:77:88:99';
+  const devAlice = 'android:alice-phone-001';
+  const regAlice = await out(await worker.fetch(api('/registry/identity', 'POST', {
+    fp: fpAlice,
+    pub: { x25519: kpAlice.publicKey.export({ format: 'jwk' }).x },
+    deviceId: devAlice,
+    platform: 'android'
+  }, { 'cf-connecting-ip': '198.51.100.35' }), env));
+  const aliceCode = regAlice.body.code;
+  const chAlice = await out(await worker.fetch(api('/registry/auth/challenge', 'POST', {
+    code: aliceCode, deviceId: devAlice
+  }, { 'cf-connecting-ip': '198.51.100.36' }), env));
+  const sharedAlice = await deriveSharedKeyBytes(kpAlice.privateKey.export({ format: 'jwk' }), chAlice.body.serverEphemPub);
+  const proofAlice = await computeAuthProof(sharedAlice, {
+    challengeId: chAlice.body.challengeId, code: aliceCode, deviceId: devAlice, nonce: chAlice.body.nonce
+  });
+  const verAlice = await out(await worker.fetch(api('/registry/auth/verify', 'POST', {
+    code: aliceCode, challengeId: chAlice.body.challengeId, deviceId: devAlice, proof: proofAlice
+  }, { 'cf-connecting-ip': '198.51.100.37' }), env));
+  const aliceToken = verAlice.body.token;
+
+  const origFetch = globalThis.fetch;
+  const liveWakeCalls = [];
+  const bgPromises = [];
+  const ctx = { waitUntil: p => bgPromises.push(p) };
+  globalThis.fetch = async (url, init) => {
+    liveWakeCalls.push({ url: String(url), body: init && init.body, redirect: init && init.redirect });
+    return new Response('ok', { status: 200 });
+  };
+  try {
+    // 临时信号 typing 绝不触发唤醒
+    await worker.fetch(api('/signal/send', 'POST', {
+      to: bobCode, from: fpAlice, fromDeviceId: devAlice, data: { t: 'typing' }
+    }, { authorization: `Bearer ${aliceToken}`, 'cf-connecting-ip': '198.51.100.38' }), env, ctx);
+    await Promise.all(bgPromises.splice(0));
+    assert.equal(liveWakeCalls.length, 0, 'typing 临时信令不得触发 UnifiedPush 唤醒');
+
+    // 离线可靠加密控制帧进入 SignalDO 暂存盒 -> 触发 1 次 {"t":"wake"}
+    const sigRes = await out(await worker.fetch(api('/signal/send', 'POST', {
+      to: bobCode, from: fpAlice, fromDeviceId: devAlice, data: { t: 'ctl', env: { ct: 'SECRET_CIPHERTEXT' } }
+    }, { authorization: `Bearer ${aliceToken}`, 'cf-connecting-ip': '198.51.100.39' }), env, ctx));
+    assert.equal(sigRes.status, 200);
+    assert.equal(sigRes.body.delivered, false);
+    assert.equal(sigRes.body.stashed, true);
+    await Promise.all(bgPromises.splice(0));
+    assert.equal(liveWakeCalls.length, 1);
+    assert.equal(liveWakeCalls[0].url, 'https://push.sunup.example/up/bob-topic-xyz');
+    assert.equal(liveWakeCalls[0].body, '{"t":"wake"}');
+    assert.equal(liveWakeCalls[0].redirect, 'manual');
+
+    // 紧接着通过 offline-mailbox 投递密文 -> 受 15 秒频控保护不重复发唤醒风暴
+    const mbRes = await out(await worker.fetch(api('/plugins/offline-mailbox/deposit', 'POST', {
+      toCode: bobCode, cipher: 'ENCRYPTED_BLOB_ONLY', iv: '123456'
+    }, { authorization: `Bearer ${aliceToken}`, 'cf-connecting-ip': '198.51.100.40' }), env, ctx));
+    assert.equal(mbRes.status, 200);
+    await Promise.all(bgPromises.splice(0));
+    assert.equal(liveWakeCalls.length, 1, '15 秒窗口内不得因连发/跨通道重复推送唤醒风暴');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 清空 endpoint 后不再发送任何唤醒请求
+  await worker.fetch(api('/registry/push-wake', 'POST', {
+    code: bobCode, deviceId: devBob, endpoint: ''
+  }, { authorization: `Bearer ${bobToken}`, 'cf-connecting-ip': '198.51.100.41' }), env);
+  const rAfterClear = await dispatchUnifiedPushWake(env, {
+    targetCode: bobCode, fetchImpl: fakeFetch, rateMap: new Map(), now: t0 + 60000
+  });
+  assert.equal(rAfterClear.sent, 0);
 });
 
 const failed = gates.filter(g => !g.ok);

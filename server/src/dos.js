@@ -91,6 +91,7 @@ function registryRateRule(sub) {
     '/devices': 60,
     '/devices/rename': 30,
     '/devices/revoke': 30,
+    '/push-wake': 30,
     '/auth/challenge': 20,
     '/auth/verify': 20
   }[sub] || 0;
@@ -103,7 +104,7 @@ function registryRateRule(sub) {
 // 才能在换规则当天就发现「现网每个账号都连不上」。
 // nickKey 导出给 NickIndexDO 复用：昵称归一形必须有且只有一份定义，否则「账号侧认为同名的两个昵称」
 // 与「锁侧认为不同的两个昵称」就成了两套真值——建构 104 那类第二接缝的数据层翻版。
-export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey, ONLINE_MS, WS_PING_MS, WS_STALE_MS, DEVICE_ID_RE };
+export { clientAddress, consumeRate, rateLimited, j as jsonResponse, listAll, internalAdminGuard, requireInternalAdmin, randomCode, nickKey, ONLINE_MS, WS_PING_MS, WS_STALE_MS, DEVICE_ID_RE, validatePushWakeEndpoint };
 
 // Durable Objects 的 storage.list 默认每页只返回 1000 个键。任何需要遍历全量的路径必须显式带游标翻页，
 // 否则会在第 1000 条之后静默少处理——管理员据此得出“已清理全部”的结论是错的。
@@ -199,6 +200,146 @@ function normalizeDeviceInput(deviceId, platform, deviceLabel) {
   return { id, platform: p, label };
 }
 
+function isBlockedIpv4Octets(a, b, c, d) {
+  if (![a, b, c, d].every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale / Alibaba metadata
+  if (a === 169 && b === 254) return true; // Link-local & cloud metadata 169.254.169.254
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF protocol & TEST-NET-1
+  if (a === 192 && b === 88 && c === 99) return true; // 6to4 relay
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a >= 224) return true; // Multicast & reserved/broadcast
+  return false;
+}
+
+function parseIpv4Strict(host) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const octets = m.slice(1).map(Number);
+  if (octets.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return octets;
+}
+
+function parseIpv6Groups(rawHost) {
+  let s = String(rawHost || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!s || !s.includes(':')) return null;
+  const pct = s.indexOf('%');
+  if (pct !== -1) s = s.slice(0, pct);
+  const dbl = s.split('::');
+  if (dbl.length > 2) return null;
+  const expandSide = side => {
+    if (!side) return [];
+    const parts = side.split(':');
+    const groups = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part) return null;
+      if (part.includes('.')) {
+        if (i !== parts.length - 1) return null;
+        const v4 = parseIpv4Strict(part);
+        if (!v4) return null;
+        groups.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(part)) return null;
+        groups.push(parseInt(part, 16));
+      }
+    }
+    return groups;
+  };
+  const left = expandSide(dbl[0]);
+  if (!left) return null;
+  if (dbl.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const right = expandSide(dbl[1]);
+  if (!right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isBlockedIpv6Groups(g) {
+  if (!g || g.length !== 8) return true;
+  if (g.every(x => x === 0)) return true; // ::
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0 && g[6] === 0 && g[7] === 1) return true; // ::1
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+    return isBlockedIpv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff); // ::ffff:0:0/96
+  }
+  if (g[0] === 0x0064 && g[1] === 0xff9b && (g[2] === 0 || g[2] === 1)) {
+    return isBlockedIpv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff); // NAT64
+  }
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true; // 100::/64 discard
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // documentation
+  if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA private
+  if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
+  if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  return false;
+}
+
+const BLOCKED_HOST_SUFFIXES = [
+  'localhost', 'local', 'internal', 'localdomain', 'arpa', 'lan', 'home', 'intranet', 'corp',
+  'localtest.me', 'lvh.me'
+];
+
+function validatePushWakeEndpoint(rawEndpoint) {
+  const raw = String(rawEndpoint || '').trim();
+  if (!raw) return { ok: false, error: 'endpoint required', ssrfBlocked: false };
+  if (raw.length > 1024 || /[\s\x00-\x1f\x7f]/.test(raw)) {
+    return { ok: false, error: 'invalid endpoint URL format', ssrfBlocked: false };
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { ok: false, error: 'invalid endpoint URL', ssrfBlocked: false };
+  }
+  if (parsed.protocol.toLowerCase() !== 'https:') {
+    return { ok: false, error: 'UnifiedPush endpoint must use https://', ssrfBlocked: false };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'endpoint must not embed credentials', ssrfBlocked: true };
+  }
+  const host = String(parsed.hostname || '').trim().toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+  if (!host) return { ok: false, error: 'endpoint host required', ssrfBlocked: true };
+  if (
+    BLOCKED_HOST_SUFFIXES.some(sfx => host === sfx || host.endsWith('.' + sfx))
+    || host === 'metadata'
+    || host === 'metadata.google.internal'
+  ) {
+    return { ok: false, error: 'private or internal UnifiedPush endpoint blocked (SSRF)', ssrfBlocked: true };
+  }
+  const v4 = parseIpv4Strict(host);
+  if (v4) {
+    if (isBlockedIpv4Octets(v4[0], v4[1], v4[2], v4[3])) {
+      return { ok: false, error: 'private or reserved IPv4 UnifiedPush endpoint blocked (SSRF)', ssrfBlocked: true };
+    }
+    return { ok: true, endpoint: parsed.toString() };
+  }
+  if (host.includes(':')) {
+    const v6 = parseIpv6Groups(host);
+    if (!v6 || isBlockedIpv6Groups(v6)) {
+      return { ok: false, error: 'private or reserved IPv6 UnifiedPush endpoint blocked (SSRF)', ssrfBlocked: true };
+    }
+    return { ok: true, endpoint: parsed.toString() };
+  }
+  if (!host.includes('.') || /^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) {
+    return { ok: false, error: 'single-label or obfuscated host blocked (SSRF)', ssrfBlocked: true };
+  }
+  const wildcardIpMatch = host.match(/(?:^|\.)(\d{1,3}(?:[.-]\d{1,3}){3})\.(?:sslip|nip|xip)\.io$/);
+  if (wildcardIpMatch) {
+    const embedded = parseIpv4Strict(wildcardIpMatch[1].replace(/-/g, '.'));
+    if (!embedded || isBlockedIpv4Octets(embedded[0], embedded[1], embedded[2], embedded[3])) {
+      return { ok: false, error: 'wildcard DNS pointing to private IP blocked (SSRF)', ssrfBlocked: true };
+    }
+  }
+  return { ok: true, endpoint: parsed.toString() };
+}
+
 // 心跳宽容窗口：客户端每 45s 上报一次心跳，服务端保留 150s（>3.3x）宽容，避免后台定时器抖动误判离线
 const ONLINE_MS = 150 * 1000;
 
@@ -248,7 +389,7 @@ export class RegistryDO {
     if (guard) return guard;
     try {
       const limit = registryRateRule(sub);
-      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/resolve-peers', '/devices/rename', '/devices/revoke', '/pqc-key', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
+      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/resolve-peers', '/devices/rename', '/devices/revoke', '/pqc-key', '/push-wake', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
       const body = request.method === 'POST' && bodyRoutes.includes(sub) ? await request.json() : null;
       if (limit) {
         const keys = [`ip:${clientAddress(request)}|${sub}`];
@@ -270,6 +411,12 @@ export class RegistryDO {
       if (sub === '/devices/rename' && request.method === 'POST') return await this.renameDevice(body);
       if (sub === '/devices/revoke' && request.method === 'POST') return await this.revokeDevice(body);
       if (sub === '/pqc-key' && request.method === 'POST') return await this.setPqcKey(body);
+      if (sub === '/push-wake' && request.method === 'POST') return await this.setPushWake(body);
+      if (sub === '/push-wake-targets' && request.method === 'GET') {
+        const internal = requireInternalAdmin(request, this.env, sub, '/registry');
+        if (internal) return internal;
+        return await this.pushWakeTargets(url.searchParams.get('code'));
+      }
       if (sub === '/auth/challenge' && request.method === 'POST') return await this.authChallenge(body);
       if (sub === '/auth/verify' && request.method === 'POST') return await this.authVerify(body);
       if (sub === '/search' && request.method === 'GET') return await this.search(url);
@@ -352,13 +499,23 @@ export class RegistryDO {
       const prefix = raw && raw.platform === 'windows' ? 'win' : raw && raw.platform;
       if (!raw || typeof raw.id !== 'string' || !DEVICE_ID_RE.test(raw.id) || !DEVICE_PLATFORMS.has(raw.platform) || !raw.id.startsWith(prefix + ':')) continue;
       if (unique.has(raw.id)) continue;
-      unique.set(raw.id, {
+      const entry = {
         id: raw.id,
         platform: raw.platform,
         label: String(raw.label || (raw.platform === 'android' ? '我的手机' : '我的电脑')).slice(0, 40),
         createdAt: Number(raw.createdAt) || Date.now(),
         lastSeen: Number(raw.lastSeen) || Date.now()
-      });
+      };
+      if (raw.pushWake && typeof raw.pushWake === 'object' && typeof raw.pushWake.endpoint === 'string') {
+        const epCheck = validatePushWakeEndpoint(raw.pushWake.endpoint);
+        if (epCheck.ok) {
+          entry.pushWake = {
+            endpoint: epCheck.endpoint,
+            updatedAt: Number(raw.pushWake.updatedAt) || Date.now()
+          };
+        }
+      }
+      unique.set(raw.id, entry);
     }
     user.devices = [...unique.values()];
     return user.devices;
@@ -419,7 +576,14 @@ export class RegistryDO {
   }
 
   safeDevices(user) {
-    return this.normalizeDevices(user).map(({ id, platform, label, createdAt, lastSeen }) => ({ id, platform, label, createdAt, lastSeen }));
+    return this.normalizeDevices(user).map(({ id, platform, label, createdAt, lastSeen, pushWake }) => ({
+      id,
+      platform,
+      label,
+      createdAt,
+      lastSeen,
+      pushWakeEnabled: Boolean(pushWake && pushWake.endpoint)
+    }));
   }
   // 昵称索引是唯一真值源。历史上这些路径靠 `storage.list({prefix:'user:'})` 全表扫描兜底，
   // 而 DO 的 list 默认只回 1000 键：超过 1000 用户后重名校验会静默漏判，昵称唯一性从此失效。
@@ -958,6 +1122,63 @@ export class RegistryDO {
     u.revokedDevices[id] = now;
     await this.saveUser(u);
     return j({ ok: true, code: u.code, revoked: id, devices: this.safeDevices(u) });
+  }
+
+  async setPushWake({ code, deviceId, endpoint, _sessionDeviceId } = {}) {
+    const cleanCode = String(code || '').trim();
+    const id = String(deviceId || '').trim();
+    if (!cleanCode) return j({ ok: false, error: 'code required' }, 400);
+    if (!DEVICE_ID_RE.test(id)) return j({ ok: false, error: 'valid deviceId required' }, 400);
+    const sessionDev = String(_sessionDeviceId || '').trim();
+    if (sessionDev && sessionDev !== id) {
+      return j({ ok: false, error: 'session cannot modify another device push wake' }, 403);
+    }
+    const u = await this.userByCode(cleanCode);
+    if (!u) return j({ ok: false, error: 'unknown code' }, 404);
+    if (u.renumberedTo) {
+      return j({ ok: false, error: 'route id changed', code: u.renumberedTo, previousCode: u.code, renumbered: true }, 409);
+    }
+    if (this.isDeviceRevoked(u, id)) {
+      return j({ ok: false, error: 'device_revoked' }, 403);
+    }
+    const device = this.normalizeDevices(u).find(item => item.id === id);
+    if (!device) return j({ ok: false, error: 'device not found' }, 404);
+    const rawEndpoint = endpoint === null || endpoint === undefined ? '' : String(endpoint).trim();
+    if (!rawEndpoint) {
+      delete device.pushWake;
+      await this.saveUser(u);
+      return j({ ok: true, code: u.code, deviceId: id, enabled: false, devices: this.safeDevices(u) });
+    }
+    const check = validatePushWakeEndpoint(rawEndpoint);
+    if (!check.ok) {
+      return j({ ok: false, error: check.error, ssrfBlocked: !!check.ssrfBlocked }, 400);
+    }
+    const now = Date.now();
+    device.pushWake = { endpoint: check.endpoint, updatedAt: now };
+    await this.saveUser(u);
+    return j({ ok: true, code: u.code, deviceId: id, enabled: true, updatedAt: now, devices: this.safeDevices(u) });
+  }
+
+  async pushWakeTargets(code) {
+    const cleanCode = String(code || '').trim();
+    const u = cleanCode ? await this.userByCode(cleanCode) : null;
+    if (!u) return j({ ok: true, exists: false, code: cleanCode, targets: [] });
+    if (u.renumberedTo) {
+      return j({ ok: true, exists: true, code: u.code, renumberedTo: u.renumberedTo, targets: [] });
+    }
+    const now = Date.now();
+    const targets = [];
+    for (const dev of this.normalizeDevices(u)) {
+      if (this.isDeviceRevoked(u, dev.id, now)) continue;
+      if (dev.pushWake && dev.pushWake.endpoint) {
+        targets.push({
+          deviceId: dev.id,
+          endpoint: dev.pushWake.endpoint,
+          updatedAt: dev.pushWake.updatedAt || 0
+        });
+      }
+    }
+    return j({ ok: true, exists: true, code: u.code, targets });
   }
 
   /**

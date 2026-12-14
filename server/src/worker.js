@@ -1,5 +1,5 @@
 // chat for world · Worker 入口（B1 骨架：按首段路径路由到对应 DO）
-import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited, nickKey, ONLINE_MS, DEVICE_ID_RE } from './dos.js';
+import { RegistryDO, SignalDO, RelayDO, clientAddress, consumeRate, rateLimited, nickKey, ONLINE_MS, DEVICE_ID_RE, validatePushWakeEndpoint } from './dos.js';
 import { AdminDO } from './admin-do.js';
 import { NickIndexDO } from './nick-index-do.js';
 import { AliasDO } from './alias-do.js';
@@ -55,10 +55,15 @@ import { CONSOLE_HTML } from './console-html.js';
 import { renderLandingHtml } from './landing-html.js';
 import { SERVER_VERSION } from './version.js';
 
-export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO };
+export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO, validatePushWakeEndpoint };
 
 const edgeRateBuckets = new Map();
 const authFailureBuckets = new Map();
+const pushWakeBuckets = new Map();
+const PUSH_WAKE_COOLDOWN_MS = 15 * 1000;
+const PUSH_WAKE_MAX_BUCKETS = 10000;
+const PUSH_WAKE_PAYLOAD = '{"t":"wake"}';
+const EPHEMERAL_WAKE_TYPES = new Set(['sdp', 'sdp-a', 'ice', 'ice-batch', 'p2p-ready', 'typing']);
 
 const DEFAULT_MAX_FANOUT_TARGETS = 100;
 const HARD_MAX_FANOUT_TARGETS = 200;
@@ -1142,7 +1147,7 @@ async function routeRegistryRequest(request, env) {
       parsedBody.code = code;
       raw = JSON.stringify(parsedBody);
     }
-    if (sub === '/heartbeat' && auth && !auth.skipped && auth.session && auth.session.deviceId && !parsedBody._sessionDeviceId) {
+    if ((sub === '/heartbeat' || sub === '/push-wake') && auth && !auth.skipped && auth.session && auth.session.deviceId && !parsedBody._sessionDeviceId) {
       parsedBody._sessionDeviceId = auth.session.deviceId;
       raw = JSON.stringify(parsedBody);
     }
@@ -1804,12 +1809,111 @@ async function handleRelayIce(request, env) {
   return json({ ok: true, ttlSec, hasTurn, iceServers }, 200);
 }
 
+function isEphemeralWakeData(data) {
+  const t = typeof (data && data.t) === 'string' ? data.t : '';
+  return t.startsWith('call-') || EPHEMERAL_WAKE_TYPES.has(t);
+}
+
+export async function dispatchUnifiedPushWake(env, {
+  targetCode,
+  targetDeviceId = null,
+  sourceDeviceId = null,
+  fetchImpl = null,
+  rateMap = pushWakeBuckets,
+  now = Date.now(),
+  timeoutMs = 3000
+} = {}) {
+  const rawCode = String(targetCode || '').trim();
+  if (!env || !env.REGISTRY || !rawCode) {
+    return { ok: false, sent: 0, skipped: 'missing_env_or_code' };
+  }
+  let resolvedCode = rawCode;
+  try {
+    const resolved = await aliasTarget(env, rawCode);
+    if (resolved && resolved.expired) return { ok: false, sent: 0, skipped: 'expired_alias' };
+    if (resolved && resolved.code) resolvedCode = resolved.code;
+  } catch { /* fallback to rawCode */ }
+
+  const ask = await registryAsk(env, '/push-wake-targets?code=' + encodeURIComponent(resolvedCode), resolvedCode).catch(() => null);
+  const targets = (ask && ask.body && ask.body.ok && Array.isArray(ask.body.targets)) ? ask.body.targets : [];
+  if (!targets.length) return { ok: true, sent: 0, targets: 0 };
+
+  const wantedDevice = targetDeviceId ? String(targetDeviceId).trim() : '';
+  const senderDevice = sourceDeviceId ? String(sourceDeviceId).trim() : '';
+  const doFetch = fetchImpl || globalThis.fetch;
+  if (typeof doFetch !== 'function') return { ok: false, sent: 0, skipped: 'fetch_unavailable' };
+
+  let sent = 0;
+  let rateLimitedCount = 0;
+  let blockedCount = 0;
+  const results = [];
+
+  for (const item of targets) {
+    if (!item || !item.deviceId || !item.endpoint) continue;
+    if (wantedDevice && item.deviceId !== wantedDevice) continue;
+    if (senderDevice && item.deviceId === senderDevice) continue;
+
+    const check = validatePushWakeEndpoint(item.endpoint);
+    if (!check.ok) {
+      blockedCount++;
+      results.push({ deviceId: item.deviceId, ok: false, blocked: true, error: check.error });
+      continue;
+    }
+
+    const rateKey = `wake:${resolvedCode}|${item.deviceId}`;
+    const lastSent = Number(rateMap.get(rateKey) || 0);
+    if (lastSent > 0 && now - lastSent < PUSH_WAKE_COOLDOWN_MS) {
+      rateLimitedCount++;
+      results.push({ deviceId: item.deviceId, ok: false, rateLimited: true });
+      continue;
+    }
+
+    if (rateMap.size >= PUSH_WAKE_MAX_BUCKETS) {
+      for (const [k, ts] of rateMap) {
+        if (now - ts >= PUSH_WAKE_COOLDOWN_MS) rateMap.delete(k);
+      }
+      while (rateMap.size >= PUSH_WAKE_MAX_BUCKETS) {
+        const oldest = rateMap.keys().next().value;
+        if (oldest === undefined) break;
+        rateMap.delete(oldest);
+      }
+    }
+    rateMap.set(rateKey, now);
+
+    try {
+      const fetchOpts = {
+        method: 'POST',
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: PUSH_WAKE_PAYLOAD,
+        redirect: 'manual'
+      };
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' && timeoutMs > 0) {
+        fetchOpts.signal = AbortSignal.timeout(timeoutMs);
+      }
+      const resp = await doFetch(check.endpoint, fetchOpts);
+      sent++;
+      results.push({ deviceId: item.deviceId, ok: resp ? resp.ok !== false : true, status: resp ? resp.status : 0 });
+    } catch (err) {
+      results.push({ deviceId: item.deviceId, ok: false, error: String((err && err.message) || err) });
+    }
+  }
+  return { ok: true, sent, rateLimited: rateLimitedCount, blocked: blockedCount, results };
+}
+
+function schedulePushWake(ctx, env, opts) {
+  const p = dispatchUnifiedPushWake(env, opts).catch(() => null);
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(p);
+  }
+  return p;
+}
+
 /**
  * 核心无状态盲扇出（POST /relay/fanout & POST /signal/fanout）：
  * - 零落盘、不解析密文内容、严格 Session 鉴权与防放大限流；
  * - 并行按目标路由号解析换号别名、跨核高速路转发或投递到对应分片 DO。
  */
-async function handleFanout(kind, request, env) {
+async function handleFanout(kind, request, env, ctx = null) {
   const raw = await request.text();
   if (new TextEncoder().encode(raw).byteLength > MAX_FANOUT_BODY_BYTES) {
     return json({ ok: false, error: 'fanout payload exceeds 64KB limit' }, 413);
@@ -1930,6 +2034,7 @@ async function handleFanout(kind, request, env) {
         status: res.status,
         delivered,
         queued,
+        ephemeral: isEphemeralWakeData(targetData),
         ...(ok ? {} : { error: (body && body.error) || `HTTP ${res.status}` })
       };
     } catch (err) {
@@ -1952,6 +2057,12 @@ async function handleFanout(kind, request, env) {
     if (!r.ok) failed++;
     else if (r.delivered) delivered++;
     else if (r.queued) queued++;
+    if (r.ok && !r.delivered && !r.ephemeral && r.resolvedTo) {
+      schedulePushWake(ctx, env, {
+        targetCode: r.resolvedTo,
+        sourceDeviceId: parsed.fromDeviceId || null
+      });
+    }
   }
 
   return json({
@@ -2374,7 +2485,7 @@ async function handleMetrics(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const reqId = newReqId();
     try {
     const path = new URL(request.url).pathname;
@@ -2511,6 +2622,7 @@ export default {
       caps.capabilities.encryptedAccess = Boolean(accessSummary.encryptedGate);
       caps.capabilities.serverIdentity = Boolean(serverIdentity && serverIdentity.serverPubKey);
       caps.capabilities.hybridPqc = 'X25519+ML-KEM-768';
+      caps.capabilities.unifiedPushWake = true;
       caps.latestRelease = buildHealthLatestRelease(releaseMirror && releaseMirror.manifest);
       if (topoSummary) {
         caps.topology = topoSummary;
@@ -2599,6 +2711,10 @@ export default {
         recordAdminAudit,
         handleRelayIce,
         adminOps: createAdminOps(env),
+        onOfflineDeposit: (toCode, fromDeviceId) => schedulePushWake(ctx, env, {
+          targetCode: toCode,
+          sourceDeviceId: fromDeviceId || null
+        }),
         computeSystemModImpact: async (modId, envRef) => {
           if (modId === 'cluster-topology') return await getTopologyDisableImpact(envRef);
           if (modId === 'server-cluster') return await getServerClusterDisableImpact(envRef);
@@ -2765,11 +2881,21 @@ export default {
       });
       if (forwardedNotify) return forwardedNotify;
       const sig = env.SIGNAL.get(env.SIGNAL.idFromName(targetShard));
-      return sig.fetch(new Request('https://internal/signal/notify-add', {
+      const notifyRes = await sig.fetch(new Request('https://internal/signal/notify-add', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(notifyPayload)
       }));
+      if (notifyRes.status === 200) {
+        const notifyText = await notifyRes.text();
+        let notifyJson = null;
+        try { notifyJson = JSON.parse(notifyText); } catch { /* ignore */ }
+        if (notifyJson && notifyJson.ok !== false && notifyJson.delivered === false && notifyJson.stashed === true) {
+          schedulePushWake(ctx, env, { targetCode: target.code });
+        }
+        return new Response(notifyText, { status: notifyRes.status, headers: notifyRes.headers });
+      }
+      return notifyRes;
     }
 
     // 管理面只接受 Cloudflare Secret 里的令牌，绝不把令牌写进客户端或仓库。
@@ -3038,7 +3164,7 @@ export default {
     if (/\/(reset|prune)$/.test(path)) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
-    if (/\/admin-accounts$/.test(path)) {
+    if (/\/(admin-accounts|push-wake-targets)$/.test(path)) {
       return json({ ok: false, error: 'unknown route', routes: ['/registry', '/signal', '/relay'] }, 404);
     }
     if (/\/kick$/.test(path)) {
@@ -3066,7 +3192,7 @@ export default {
     // 核心无状态盲扇出（POST /relay/fanout & POST /signal/fanout，在通用路由器前精确拦截）
     if ((path === '/relay/fanout' || path === '/signal/fanout') && request.method === 'POST') {
       const kind = path.startsWith('/signal/') ? 'signal' : 'relay';
-      return await handleFanout(kind, request, env);
+      return await handleFanout(kind, request, env, ctx);
     }
 
     // 单连接双通道复用 WebSocket（Linux Node 专属，Cloudflare Workers 自动返回 501 触发客户端回退）
@@ -3098,7 +3224,21 @@ export default {
             targetCode: withBody.targetCode,
             payload: withBody.payload
           });
-          if (forwarded) return forwarded;
+          const upstream = forwarded || await ns.get(ns.idFromName(withBody.id)).fetch(withBody.request);
+          if (upstream.status === 200 && !isEphemeralWakeData(withBody.payload.data)) {
+            const text = await upstream.text();
+            let resJson = null;
+            try { resJson = JSON.parse(text); } catch { /* ignore */ }
+            if (resJson && resJson.ok !== false && resJson.delivered === false && (kind === 'relay' || resJson.stashed === true)) {
+              schedulePushWake(ctx, env, {
+                targetCode: withBody.targetCode,
+                targetDeviceId: withBody.payload.toDeviceId || null,
+                sourceDeviceId: withBody.payload.fromDeviceId || null
+              });
+            }
+            return new Response(text, { status: upstream.status, headers: upstream.headers });
+          }
+          return upstream;
         }
         return ns.get(ns.idFromName(withBody.id)).fetch(withBody.request);
       }

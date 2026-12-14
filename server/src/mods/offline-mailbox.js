@@ -43,7 +43,7 @@ export default {
   ],
 
   async handle(request, ctx) {
-    const { subPath, method, url, platform, config: pluginCfg, kv, requireSessionAuth, json } = ctx;
+    const { subPath, method, url, platform, config: pluginCfg, kv, requireSessionAuth, onOfflineDeposit, json } = ctx;
     const auth = await requireSessionAuth();
     if (auth.error) return auth.error;
 
@@ -81,6 +81,9 @@ export default {
       while (list.length > maxPerUser) list.shift();
       box.boxes[toCode] = list;
       await kv.put('offline-mailbox', box);
+      if (typeof onOfflineDeposit === 'function') {
+        await Promise.resolve(onOfflineDeposit(toCode, body.fromDeviceId || null)).catch(() => null);
+      }
       return json({ ok: true, seq: entry.seq, queued: list.length, expiresAt: entry.expiresAt, zeroPlaintext: true }, 200);
     }
 
