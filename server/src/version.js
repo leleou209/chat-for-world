@@ -1,11 +1,11 @@
 // AUTO-GENERATED from root version.json by `node scripts/sync-version.mjs` — DO NOT EDIT BY HAND.
 // Cloudflare Workers & Linux Node dual-base safe (zero node:* imports).
-// External API responses MUST expose `version` (0.44) only — NEVER leak the 4th internal digit publicly.
+// External API responses MUST expose `version` (0.45) only — NEVER leak the 4th internal digit publicly.
 
 export const SERVER_VERSION = Object.freeze({
-  version: "0.44",
-  external: "0.44",
-  semver: "0.4.4",
+  version: "0.45",
+  external: "0.45",
+  semver: "0.4.5",
   protocol: 2,
   minClientVersion: "0.10",
   channel: "stable",
