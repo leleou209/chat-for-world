@@ -222,6 +222,7 @@
       </div>
       <div id="connLog" class="hidden"></div>
       <div id="chatStatusBanner" class="chat-status-banner hidden" role="status" aria-live="polite"></div>
+      <div id="groupAnnouncementBar" class="grp-announce-banner hidden" role="region" aria-label="群置顶公告"></div>
       <div id="tofuComparePanel" class="tofu-compare hidden" role="region" aria-label="新旧指纹对比"></div>
       <div class="messages-stage">
         <div id="ledgerSyncPill" class="ledger-sync-pill hidden" role="status" aria-live="polite"></div>
@@ -452,8 +453,12 @@
       <label>群公告（最多 300 字）</label>
       <textarea id="gmAnnouncementInput" rows="2" maxlength="300" placeholder="填写群公告或会议约定…"></textarea>
     </div>
+    <div class="field">
+      <label>入群欢迎语（可选，最多 300 字 · 新成员入群展示）</label>
+      <textarea id="gmWelcomeInput" rows="2" maxlength="300" placeholder="例如：欢迎加入本群，请先查看群公告…"></textarea>
+    </div>
     <div class="row gm-save-row" id="gmSaveRow">
-      <button class="btn-mini acc" type="button" onclick="saveGroupManageInfo()">保存群名称与公告</button>
+      <button class="btn-mini acc" type="button" onclick="saveGroupManageInfo()">保存群资料与公告</button>
       <button class="btn-mini" type="button" onclick="triggerManualGroupSync()">立即同步账本</button>
     </div>
     <div id="gmCloudLedgerBox" class="gm-cloud-box hidden">

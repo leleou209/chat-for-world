@@ -3192,11 +3192,147 @@ body[data-theme="graphite"] .cfw-meeting-pill.mode-quiet {
 }
 .cfw-group-announce-bar {
   flex: none;
-  padding: 5px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px;
   font-size: 12px;
   color: var(--tg-muted);
   background: var(--tg-surface-soft);
   border-bottom: 0.5px solid var(--tg-sep);
+  z-index: 6;
+}
+.cfw-group-announce-bar.unread {
+  background: rgba(36, 129, 204, 0.12);
+  border-bottom-color: rgba(36, 129, 204, 0.35);
+  color: var(--tg-ink);
+}
+.cfw-group-announce-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  cursor: pointer;
+}
+.cfw-announce-new-badge {
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--tg-accent);
+  color: #ffffff;
+}
+.cfw-announce-toggle-btn {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--tg-accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  cursor: pointer;
+}
+.cfw-group-announce-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 0.5px dashed var(--tg-sep);
+}
+.cfw-group-announce-full {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--tg-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cfw-group-announce-welcome {
+  font-size: 12px;
+  color: var(--tg-ink);
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--tg-surface);
+  border: 0.5px solid var(--tg-sep);
+}
+.cfw-group-announce-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--tg-muted);
+}
+.cfw-group-announce-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cfw-announce-read-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tg-muted);
+}
+.cfw-group-announce-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.cfw-group-announce-hist-item {
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--tg-surface);
+  border: 0.5px solid var(--tg-sep);
+}
+.cfw-group-announce-hist-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--tg-muted);
+  margin-bottom: 2px;
+}
+.cfw-group-announce-hist-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--tg-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cfw-welcome-card {
+  margin: 8px auto 12px;
+  max-width: 88%;
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: var(--tg-surface-soft);
+  border: 0.5px solid var(--tg-sep);
+  text-align: center;
+}
+.cfw-welcome-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tg-ink);
+  margin-bottom: 4px;
+}
+.cfw-welcome-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--tg-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cfw-welcome-ann {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 0.5px dashed var(--tg-sep);
+  font-size: 11.5px;
+  color: var(--tg-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .cfw-ledger-sync-pill {

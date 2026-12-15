@@ -118,8 +118,39 @@
         <button class="cfw-group-mini-btn" type="button" @click="openGroupSettings">⚙️ {{ t('group.manage') }}</button>
       </div>
     </div>
-    <div v-if="activeFriend && activeFriend.group && activeFriend.announcement" class="cfw-group-announce-bar">
-      <span class="cfw-ellipsis">📢 {{ activeFriend.announcement }}</span>
+    <div v-if="activeFriend && activeFriend.group && (hasPinnedAnnouncement || announcementHistory.length)" class="cfw-group-announce-bar" :class="{ unread: isAnnouncementUnread, expanded: annExpanded }" data-testid="group-announce-banner">
+      <div class="cfw-group-announce-head" @click="annExpanded = !annExpanded">
+        <Megaphone :size="14" style="flex:none;color:var(--tg-accent-ink)" />
+        <span class="cfw-ellipsis" style="flex:1">
+          {{ hasPinnedAnnouncement ? activeFriend.announcement : (tr('历史公告：', 'Past announcement: ') + (announcementHistory[0]?.text || '')) }}
+        </span>
+        <span v-if="isAnnouncementUnread" class="cfw-announce-new-badge">{{ i18nT('group.newAnnouncementBadge') }}</span>
+        <button class="cfw-announce-toggle-btn" type="button" :aria-label="annExpanded ? i18nT('group.collapseAnnouncement') : i18nT('group.expandAnnouncement')">
+          <ChevronUp v-if="annExpanded" :size="15" />
+          <ChevronDown v-else :size="15" />
+        </button>
+      </div>
+      <div v-if="annExpanded" class="cfw-group-announce-body">
+        <div v-if="hasPinnedAnnouncement" class="cfw-group-announce-full">{{ activeFriend.announcement }}</div>
+        <div v-if="activeFriend.welcomeText" class="cfw-group-announce-welcome">🎉 {{ i18nT('group.welcomeLabel') }}：{{ activeFriend.welcomeText }}</div>
+        <div class="cfw-group-announce-meta">
+          <span>{{ announcementMetaText }}</span>
+          <div class="cfw-group-announce-acts">
+            <button v-if="isAnnouncementUnread" class="cfw-btn sm primary" type="button" data-action="ack-announcement" @click.stop="ackAnnouncement">{{ i18nT('group.ackAnnouncement') }}</button>
+            <span v-else-if="hasPinnedAnnouncement" class="cfw-announce-read-label">✓ {{ i18nT('group.acknowledged') }}</span>
+            <button v-if="announcementHistory.length" class="cfw-btn sm" type="button" @click.stop="annHistoryOpen = !annHistoryOpen">{{ i18nT('group.announcementHistory') }} ({{ announcementHistory.length }})</button>
+          </div>
+        </div>
+        <div v-if="annHistoryOpen && announcementHistory.length" class="cfw-group-announce-history">
+          <div v-for="hist in announcementHistory" :key="hist.id" class="cfw-group-announce-hist-item">
+            <div class="cfw-group-announce-hist-meta">
+              <span>{{ hist.authorNick || (hist.authorCode ? tr('路由号 ' + hist.authorCode, 'Route ' + hist.authorCode) : tr('管理员', 'Admin')) }}</span>
+              <span>{{ formatAnnTime(hist.updatedAt) }}</span>
+            </div>
+            <div class="cfw-group-announce-hist-text">{{ hist.text }}</div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 精简一键重连网络条（手机端进入会话详情后仍可见连接状态与一键重连，顺滑进退场） -->
@@ -230,6 +261,12 @@
       <template v-if="timeline.length">
         <template v-for="item in timeline" :key="item.key">
           <div v-if="item.type === 'date'" class="cfw-date-divider date-divider">{{ item.label }}</div>
+
+          <div v-else-if="item.type === 'welcome'" class="cfw-welcome-card" data-testid="group-welcome-card">
+            <div class="cfw-welcome-title">🎉 {{ tr(`欢迎加入「${item.m.groupName || '群聊'}」`, `Welcome to "${item.m.groupName || 'Group'}"`) }}</div>
+            <div v-if="item.m.welcomeText || item.m.text" class="cfw-welcome-body">{{ item.m.welcomeText || item.m.text }}</div>
+            <div v-if="item.m.announcement" class="cfw-welcome-ann">📢 {{ i18nT('group.announcement') }}：{{ item.m.announcement }}</div>
+          </div>
 
           <div
             v-else
@@ -683,7 +720,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronLeft, Clock, Cloud, Download, FileText, Flame, Forward, Mic, MoreVertical, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Trash2, Video, WifiOff, X } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronUp, Clock, Cloud, Download, FileText, Flame, Forward, Megaphone, Mic, MoreVertical, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Trash2, Video, WifiOff, X } from 'lucide-vue-next';
 import { avatarGradient, bumpUI, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const props = defineProps({
@@ -777,6 +814,54 @@ const groupMeeting = computed(() => {
 });
 
 const isGroupMuted = computed(() => !!(activeFriend.value?.group && groupMeeting.value.muted));
+
+const annExpanded = ref(false);
+const annHistoryOpen = ref(false);
+const announcementHistory = computed(() => {
+  const arr = activeFriend.value?.announcementHistory;
+  return Array.isArray(arr) ? arr : [];
+});
+const hasPinnedAnnouncement = computed(() => Boolean(activeFriend.value?.group && activeFriend.value?.announcement && activeFriend.value?.announcementPinned !== false));
+const currentAnnReadKey = computed(() => {
+  const f = activeFriend.value;
+  if (!f) return '';
+  if (f.announcementId) return String(f.announcementId);
+  if (f.announcement) return 'legacy:' + String(f.announcement);
+  return '';
+});
+const isAnnouncementUnread = computed(() => {
+  void uiStore.tick;
+  if (!hasPinnedAnnouncement.value || !currentAnnReadKey.value) return false;
+  const fid = activeFriend.value?.id;
+  const sess = fid ? state.value.sessions?.[fid] : null;
+  return !sess || sess.readAnnouncementId !== currentAnnReadKey.value;
+});
+const announcementMetaText = computed(() => {
+  const f = activeFriend.value;
+  if (!f) return i18nT('group.announcement');
+  const who = f.announcementAuthorNick || (f.announcementAuthorCode ? tr('路由号 ' + f.announcementAuthorCode, 'Route ' + f.announcementAuthorCode) : '');
+  const when = f.announcementUpdatedAt ? formatAnnTime(f.announcementUpdatedAt) : '';
+  return [who, when].filter(Boolean).join(' · ') || i18nT('group.announcement');
+});
+function formatAnnTime(ts) {
+  if (!ts || !Number.isFinite(Number(ts))) return '';
+  try {
+    return new Date(Number(ts)).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+function ackAnnouncement() {
+  const f = activeFriend.value;
+  if (!f) return;
+  eng()?.ackGroupAnnouncement?.(f.groupId || f.id);
+  annExpanded.value = false;
+  bumpUI();
+}
+watch(() => activeFriend.value?.id, () => {
+  annExpanded.value = false;
+  annHistoryOpen.value = false;
+});
 
 const meetingPillText = computed(() => {
   const m = groupMeeting.value;
@@ -953,6 +1038,10 @@ const timelineResult = computed(() => {
 
   visible.forEach((entry, posIdx) => {
     const { m, idx } = entry;
+    if (m && (m.who === 'system' || m.kind === 'group-welcome')) {
+      items.push({ type: 'welcome', key: 'w:' + (m.mid || idx), m, idx });
+      return;
+    }
     const day = m.ts ? e.formatDateDivider(m.ts) : '';
     if (day && day !== lastDay) {
       lastDay = day;

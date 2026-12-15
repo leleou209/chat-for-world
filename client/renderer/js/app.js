@@ -2973,6 +2973,7 @@ function openSession(n){
   if(typeof syncBurnTimerForCurrentSession==='function')syncBurnTimerForCurrentSession();
   $('connLog').classList.add('hidden');
   renderChatStatusBanner();
+  if(typeof renderGroupAnnouncementBar==='function')renderGroupAnnouncementBar();
   updateScrollBottomBtn();
   if(f.real&&unreadIds.length&&window.NET)sendReadReceiptReliable(f.fp,unreadIds);
   if(f.real&&!f.group)refreshPeerPresenceNow().catch(()=>{});
@@ -3073,9 +3074,11 @@ function renderBadge(){
     b.title='群聊会话：单密文多信封端到端加密';
     renderGroupMeetingBar();
     renderChatStatusBanner();
+    if(typeof renderGroupAnnouncementBar==='function')renderGroupAnnouncementBar();
     return;
   }
   renderGroupMeetingBar();
+  if(typeof renderGroupAnnouncementBar==='function')renderGroupAnnouncementBar();
   const dcOpen=!!(window.NET&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
   if(isLocal){
     if(dcOpen){
@@ -3202,6 +3205,19 @@ function renderMessages({scrollMode='preserve'}={}){
     return true;
   };
   filtered.forEach(({m,i},idx)=>{
+    if(m&&(m.who==='system'||m.kind==='group-welcome')){
+      const card=document.createElement('div');
+      card.className='msg-welcome-card';
+      if(m.mid)card.dataset.mid=m.mid;
+      const wTitle=m.groupName?`🎉 欢迎加入「${m.groupName}」`:(m.title||'🎉 入群欢迎提示');
+      const wBody=m.welcomeText||m.text||'';
+      const wAnn=m.announcement||'';
+      card.innerHTML=`<div class="msg-welcome-title">${esc(wTitle)}</div>`
+        +(wBody?`<div class="msg-welcome-body">${esc(wBody)}</div>`:'')
+        +(wAnn?`<div class="msg-welcome-ann">📢 ${esc(tDesk('group.announcement','群公告'))}：${esc(wAnn)}</div>`:'');
+      box.appendChild(card);
+      return;
+    }
     const prev=idx>0?filtered[idx-1].m:null;
     const next=idx+1<filtered.length?filtered[idx+1].m:null;
     const dayKey=desktopDayKey(m.ts);
@@ -6535,6 +6551,7 @@ function acceptGroupInvite(){
       groupId:inv.group.groupId||undefined,
       name:inv.group.name,
       announcement:inv.group.announcement||'',
+      welcomeText:inv.group.welcomeText||'',
       vc:inv.group.vc||entered,
       ownerFp,
       ownerCode:(inviterFriend&&inviterFriend.code)||'',
@@ -6542,7 +6559,7 @@ function acceptGroupInvite(){
       ownerPub:(inviterFriend&&inviterFriend.pub)||null,
       ledgerMode:inv.group.ledgerMode||'meeting'
     }):{
-      groupId:inv.group.groupId||('grp_'+Date.now()),name:inv.group.name,announcement:inv.group.announcement||'',
+      groupId:inv.group.groupId||('grp_'+Date.now()),name:inv.group.name,announcement:inv.group.announcement||'',welcomeText:inv.group.welcomeText||'',
       vc:inv.group.vc||entered,rev:1,ownerFp,admins:[],hosts:[],roster:{},ledgerMode:'meeting',ledgerToken:'',cloudSeq:0,disbanded:false
     };
     rec.rev=0; // 待群主/管理员回发权威 g-meta 快照覆盖
@@ -6556,6 +6573,7 @@ function acceptGroupInvite(){
     g.sid=friendId(g);
     friends.push(g);
     sessions[g.sid]={unread:0,lastT:Date.now(),msgs:[]};
+    if(typeof ensureDesktopGroupWelcomeCard==='function')ensureDesktopGroupWelcomeCard(g);
     renderSessions();persistState();
     const joinPayload={
       t:'g-join',
@@ -6607,6 +6625,7 @@ function sendInvite(fp,gidOrName){
       name:g.name,
       vc:g.vc,
       announcement:g.announcement||'',
+      welcomeText:g.welcomeText||'',
       ownerFp:g.ownerFp,
       ledgerMode:g.ledgerMode||'meeting',
       memberFps
@@ -8413,6 +8432,14 @@ function applyGroupStateInPlace(g,nextGroup){
     groupId:nextGroup.groupId,
     name:nextGroup.name,
     announcement:nextGroup.announcement||'',
+    announcementId:nextGroup.announcementId||'',
+    announcementAuthorCode:nextGroup.announcementAuthorCode||'',
+    announcementAuthorFp:nextGroup.announcementAuthorFp||'',
+    announcementAuthorNick:nextGroup.announcementAuthorNick||'',
+    announcementUpdatedAt:Number(nextGroup.announcementUpdatedAt)||0,
+    announcementPinned:Boolean(nextGroup.announcement)&&nextGroup.announcementPinned!==false,
+    welcomeText:nextGroup.welcomeText||'',
+    announcementHistory:Array.isArray(nextGroup.announcementHistory)?nextGroup.announcementHistory.map(e=>({...e})):[],
     vc:nextGroup.vc||g.vc,
     rev:nextGroup.rev,
     ownerFp:nextGroup.ownerFp,
@@ -8426,6 +8453,123 @@ function applyGroupStateInPlace(g,nextGroup){
     updatedAt:nextGroup.updatedAt||Date.now()
   });
   normalizeDesktopGroup(g);
+}
+window.__desktopAnnExpanded=window.__desktopAnnExpanded||{};
+window.__desktopAnnHistExpanded=window.__desktopAnnHistExpanded||{};
+function getDesktopAnnReadKey(g){
+  if(!g)return '';
+  if(g.announcementId)return String(g.announcementId);
+  if(g.announcement)return 'legacy:'+String(g.announcement);
+  return '';
+}
+function ensureDesktopGroupWelcomeCard(g){
+  if(!g||!g.groupId)return false;
+  const sid=friendId(g);
+  const s=sessions[sid]||(sessions[sid]={unread:0,lastT:Date.now(),msgs:[]});
+  s.msgs=Array.isArray(s.msgs)?s.msgs:[];
+  const cardMid='welcome:'+g.groupId;
+  const idx=s.msgs.findIndex(m=>m&&(m.mid===cardMid||m.kind==='group-welcome'));
+  const card={
+    who:'system',
+    kind:'group-welcome',
+    mid:cardMid,
+    groupName:g.name||'群聊',
+    welcomeText:g.welcomeText||'',
+    announcement:g.announcement||'',
+    ts:0,
+    read:true
+  };
+  if(idx>=0){
+    Object.assign(s.msgs[idx],card);
+    if(idx>0){
+      const [moved]=s.msgs.splice(idx,1);
+      s.msgs.unshift(moved);
+    }
+    return true;
+  }
+  s.msgs.unshift(card);
+  return true;
+}
+function toggleDesktopAnnouncementExpand(gid){
+  const key=String(gid||'');
+  if(!key)return;
+  window.__desktopAnnExpanded[key]=!window.__desktopAnnExpanded[key];
+  renderGroupAnnouncementBar();
+}
+function toggleDesktopAnnouncementHistory(gid){
+  const key=String(gid||'');
+  if(!key)return;
+  window.__desktopAnnHistExpanded[key]=!window.__desktopAnnHistExpanded[key];
+  renderGroupAnnouncementBar();
+}
+function ackDesktopGroupAnnouncement(gid){
+  const g=findGroupByGid(gid)||getCurrentGroup();
+  if(!g)return;
+  const sid=friendId(g);
+  const s=sessions[sid]||(sessions[sid]={unread:0,lastT:Date.now(),msgs:[]});
+  const key=getDesktopAnnReadKey(g);
+  if(key)s.readAnnouncementId=key;
+  window.__desktopAnnExpanded[g.groupId]=false;
+  persistState();
+  renderGroupAnnouncementBar();
+  toast(tDesk('group.acknowledged','已读'),'ok');
+}
+function renderGroupAnnouncementBar(){
+  const el=$('groupAnnouncementBar');
+  if(!el)return;
+  const f=current?friend(current):null;
+  const hist=f&&Array.isArray(f.announcementHistory)?f.announcementHistory:[];
+  const hasAnn=Boolean(f&&f.group&&f.announcement&&f.announcementPinned!==false);
+  if(!f||!f.group||(!hasAnn&&hist.length===0)){
+    el.classList.add('hidden');
+    el.innerHTML='';
+    return;
+  }
+  const gid=f.groupId||f.id||current;
+  const sid=friendId(f);
+  const s=sessions[sid];
+  const readKey=getDesktopAnnReadKey(f);
+  const isUnread=Boolean(hasAnn&&readKey&&(!s||s.readAnnouncementId!==readKey));
+  const expanded=Boolean(window.__desktopAnnExpanded[gid]);
+  const showHist=Boolean(window.__desktopAnnHistExpanded[gid]);
+  const GP=window.CFWGroupProtocol;
+  const canManage=Boolean(GP&&me&&GP.canManageGroup(f,me.fp)&&!f.disbanded);
+  const previewText=hasAnn?f.announcement:(hist[0]&&hist[0].text?`历史公告：${hist[0].text}`:'');
+  const authorLabel=f.announcementAuthorNick||(f.announcementAuthorCode?`路由号 ${f.announcementAuthorCode}`:'');
+  const timeLabel=f.announcementUpdatedAt?new Date(Number(f.announcementUpdatedAt)).toLocaleString([],{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+  const metaParts=[authorLabel,timeLabel].filter(Boolean).join(' · ');
+
+  let bodyHtml='';
+  if(expanded){
+    const histHtml=showHist&&hist.length
+      ? `<div class="grp-announce-history">${hist.map(h=>{
+          const hAuthor=h.authorNick||(h.authorCode?`路由号 ${h.authorCode}`:'管理员');
+          const hTime=h.updatedAt?new Date(Number(h.updatedAt)).toLocaleString([],{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+          return `<div class="grp-announce-hist-item"><div class="grp-announce-hist-meta"><span>${esc(hAuthor)}</span><span>${esc(hTime)}</span></div><div class="grp-announce-hist-text">${esc(h.text)}</div></div>`;
+        }).join('')}</div>`
+      : '';
+    bodyHtml=`<div class="grp-announce-body">
+      ${hasAnn?`<div class="grp-announce-full">${esc(f.announcement)}</div>`:''}
+      ${f.welcomeText?`<div class="grp-announce-welcome">🎉 ${esc(tDesk('group.welcomeLabel','入群欢迎语'))}：${esc(f.welcomeText)}</div>`:''}
+      <div class="grp-announce-meta">
+        <span>${esc(metaParts||tDesk('group.announcement','群公告'))}</span>
+        <div class="grp-announce-actions">
+          ${isUnread?`<button type="button" class="btn-mini acc" onclick="ackDesktopGroupAnnouncement('${esc(gid)}')">${esc(tDesk('group.ackAnnouncement','我知道了'))}</button>`:(hasAnn?`<span class="grp-announce-read-tag">✓ ${esc(tDesk('group.acknowledged','已读'))}</span>`:'')}
+          ${hist.length?`<button type="button" class="btn-mini" onclick="toggleDesktopAnnouncementHistory('${esc(gid)}')">${esc(tDesk('group.announcementHistory','历史公告'))} (${hist.length})</button>`:''}
+          ${canManage?`<button type="button" class="btn-mini" onclick="openGroupManageModal()">编辑</button>`:''}
+        </div>
+      </div>
+      ${histHtml}
+    </div>`;
+  }
+
+  el.className='grp-announce-banner'+(isUnread?' unread':'');
+  el.innerHTML=`<div class="grp-announce-head" onclick="toggleDesktopAnnouncementExpand('${esc(gid)}')">
+    <span class="grp-announce-icon" aria-hidden="true">📢</span>
+    <span class="grp-announce-preview">${esc(previewText)}</span>
+    ${isUnread?`<span class="grp-announce-badge">${esc(tDesk('group.newAnnouncementBadge','新公告'))}</span>`:''}
+    <button type="button" class="grp-announce-toggle">${esc(expanded?tDesk('group.collapseAnnouncement','收起'):tDesk('group.expandAnnouncement','展开'))}</button>
+  </div>${bodyHtml}`;
 }
 async function broadcastGroupMeta(g,extraFps=[]){
   const GP=window.CFWGroupProtocol;
@@ -8583,6 +8727,20 @@ async function ingestSealedGroupEnvelope(g,envelope,{isLedgerSync=false,deferCom
   const merged=GP.mergeLedgerEvents(g.ledgerEvents,[envelope]);
   g.ledgerEvents=merged.merged;
   const payload=opened.payload||{};
+  if(envelope.kind==='group-announcement'||payload.t==='group-announcement'){
+    const annRes=GP.applyGroupAnnouncement(g,payload,envelope.authorFp);
+    if(!annRes||!annRes.applied){
+      console.warn('[group] rejected unauthorized/stale announcement frame',envelope.mid,envelope.authorFp,annRes&&annRes.reason);
+      return {added:false,rejected:true};
+    }
+    applyGroupStateInPlace(g,annRes.group);
+    if(current===sid){
+      renderChatHeaderSub();
+      if(typeof renderGroupAnnouncementBar==='function')renderGroupAnnouncementBar();
+    }
+    if($('m-group-manage')&&!$('m-group-manage').classList.contains('hidden'))renderGroupManageModal();
+    return {added:false,announcementApplied:true};
+  }
   if(envelope.kind==='recall'||payload.targetMid){
     const tMid=String(payload.targetMid||'');
     const target=tMid?(s.msgs||[]).find(m=>m&&m.mid===tMid):null;
@@ -8639,7 +8797,7 @@ async function ingestSealedGroupEnvelopeBatch(g,envelopes,{isLedgerSync=true}={}
   const s=sessions[sid]||(sessions[sid]={unread:0,lastT:Date.now(),msgs:[]});
   // 仅做批内去重；已存在的 mid 仍交给 ingest 合并 ledgerEvents 后返回 added:false，保证账本收敛不丢事件
   const seen=new Set();
-  let added=0,addedUnread=0,needBurn=false,recalled=false,maxTs=0;
+  let added=0,addedUnread=0,needBurn=false,recalled=false,announcementApplied=false,maxTs=0;
   for(const env of envelopes){
     const mid=env&&env.mid;
     if(!mid||seen.has(mid))continue;
@@ -8652,9 +8810,10 @@ async function ingestSealedGroupEnvelopeBatch(g,envelopes,{isLedgerSync=true}={}
       if(msg&&msg.who!=='me'&&current!==sid)addedUnread++;
       if(r.burnAt)needBurn=true;
     }else if(r&&r.recalled){recalled=true;}
+    else if(r&&r.announcementApplied){announcementApplied=true;}
     else seen.delete(mid); // 解密失败/拒收：允许后续重试
   }
-  if(!added&&!recalled)return 0;
+  if(!added&&!recalled&&!announcementApplied)return 0;
   if(added){
     (s.msgs||[]).sort((a,b)=>(Number(a.ts||0)-Number(b.ts||0))||String(a.mid||'').localeCompare(String(b.mid||'')));
     if(maxTs)s.lastT=Math.max(Number(s.lastT||0),maxTs);
@@ -8806,8 +8965,15 @@ async function handleDesktopGroupProtocolFrame(fp,obj,ctx){
       friends.push(g);
       sessions[g.sid]=sessions[g.sid]||{unread:0,lastT:Date.now(),msgs:[]};
       normalizeDesktopGroup(g);
+      if(!applied.kickedSelf&&typeof ensureDesktopGroupWelcomeCard==='function'){
+        ensureDesktopGroupWelcomeCard(g);
+      }
     }else{
+      const prevRev=Number(g.rev||0);
       applyGroupStateInPlace(g,applied.group);
+      if(prevRev===0&&!applied.kickedSelf&&typeof ensureDesktopGroupWelcomeCard==='function'){
+        ensureDesktopGroupWelcomeCard(g);
+      }
     }
     syncDesktopWorkspacePeers();
     if(applied.becameHost){
@@ -8825,6 +8991,8 @@ async function handleDesktopGroupProtocolFrame(fp,obj,ctx){
       $('peerName').textContent=g.name;
       renderChatHeaderSub();
       renderBadge();
+      if(typeof renderGroupAnnouncementBar==='function')renderGroupAnnouncementBar();
+      renderMessages();
     }
     if($('m-group-manage')&&!$('m-group-manage').classList.contains('hidden'))renderGroupManageModal();
     persistState();
@@ -9000,9 +9168,10 @@ function renderGroupManageModal(){
   }
   if($('gmVcText'))$('gmVcText').textContent=g.vc||'—';
   if($('gmGidText'))$('gmGidText').textContent=g.groupId||'—';
-  const nameInp=$('gmNameInput'),annInp=$('gmAnnouncementInput');
+  const nameInp=$('gmNameInput'),annInp=$('gmAnnouncementInput'),welInp=$('gmWelcomeInput');
   if(nameInp){nameInp.value=g.name||'';nameInp.disabled=!canManage;}
   if(annInp){annInp.value=g.announcement||'';annInp.disabled=!canManage;}
+  if(welInp){welInp.value=g.welcomeText||'';welInp.disabled=!canManage;}
   const saveRow=$('gmSaveRow');
   if(saveRow)saveRow.classList.toggle('hidden',!canManage&&g.disbanded);
 
@@ -9158,12 +9327,47 @@ async function saveGroupManageInfo(){
   if(!g||!GP)return;
   const name=($('gmNameInput')?.value||'').trim();
   const announcement=($('gmAnnouncementInput')?.value||'').trim();
-  const res=GP.updateGroupMetaInfo(g,me.fp,{name,announcement});
-  if(!res.ok){toast('保存失败：'+(res.error==='invalid_group_name'?'群名称需 1–32 字':res.error),'err');return;}
-  if(!res.changed){toast('群名称与公告未变化');return;}
-  applyGroupStateInPlace(g,res.group);
+  const welcomeText=($('gmWelcomeInput')?.value||'').trim();
+  const prevAnn=String(g.announcement||'');
+  const prevWelcome=String(g.welcomeText||'');
+  const annOrWelcomeChanged=(announcement!==prevAnn)||(welcomeText!==prevWelcome);
+  let changed=false;
+  let annEvent=null;
+  if(name!==String(g.name||'')){
+    const nameRes=GP.updateGroupMetaInfo(g,me.fp,{name});
+    if(!nameRes.ok){toast('保存失败：'+(nameRes.error==='invalid_group_name'?'群名称需 1–32 字':nameRes.error),'err');return;}
+    applyGroupStateInPlace(g,nameRes.group);
+    changed=true;
+  }
+  if(annOrWelcomeChanged&&typeof GP.createGroupAnnouncementEvent==='function'){
+    const annRes=GP.createGroupAnnouncementEvent(g,me.fp,{
+      text:announcement,
+      welcomeText,
+      pinned:Boolean(announcement),
+      authorCode:me.code||'',
+      authorNick:currentDisplayNick()
+    });
+    if(!annRes.ok){toast('保存失败：'+annRes.error,'err');return;}
+    applyGroupStateInPlace(g,annRes.group);
+    annEvent=annRes.event;
+    changed=true;
+  }else if(annOrWelcomeChanged){
+    const res=GP.updateGroupMetaInfo(g,me.fp,{announcement,welcomeText});
+    if(!res.ok){toast('保存失败：'+res.error,'err');return;}
+    if(res.changed){applyGroupStateInPlace(g,res.group);changed=true;}
+  }
+  if(!changed){toast('群名称与公告未变化');return;}
+  const sid=friendId(g);
+  const s=sessions[sid]||(sessions[sid]={unread:0,lastT:Date.now(),msgs:[]});
+  const readKey=getDesktopAnnReadKey(g);
+  if(readKey)s.readAnnouncementId=readKey;
   $('peerName').textContent=g.name;
-  renderChatHeaderSub();renderBadge();renderSessions();renderGroupManageModal();persistState();
+  renderChatHeaderSub();renderBadge();renderSessions();renderGroupManageModal();
+  if(typeof renderGroupAnnouncementBar==='function')renderGroupAnnouncementBar();
+  persistState();
+  if(annEvent&&typeof sendGroupSealedEvent==='function'){
+    await sendGroupSealedEvent(g,{plaintextObj:annEvent,kind:'group-announcement',mid:annEvent.id,ts:annEvent.updatedAt}).catch(()=>{});
+  }
   await broadcastGroupMeta(g);
   toast('已保存并同步群资料','ok');
 }

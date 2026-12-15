@@ -5554,11 +5554,12 @@ function createMobileGroup(rawName,memberIds,opts={}){
       ownerNick:myNick,
       ownerPub:state.me.pub||null,
       announcement,
+      welcomeText:String(opts&&opts.welcomeText||'').trim().slice(0,300),
       ledgerMode:useCloudLedger?'cloud':'meeting'
     });
   }else{
     const gid='grp_'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
-    rec={groupId:gid,name,announcement,vc:String(Math.floor(100000+Math.random()*900000)),rev:1,ownerFp:state.me.fp,admins:[],hosts:[],roster:{[state.me.fp]:{fp:state.me.fp,code:state.me.code||'',nick:myNick,pub:state.me.pub||null,joinedAt:Date.now()}},ledgerMode:'meeting',ledgerToken:'',cloudSeq:0,disbanded:false,updatedAt:Date.now()};
+    rec={groupId:gid,name,announcement,welcomeText:String(opts&&opts.welcomeText||'').trim().slice(0,300),vc:String(Math.floor(100000+Math.random()*900000)),rev:1,ownerFp:state.me.fp,admins:[],hosts:[],roster:{[state.me.fp]:{fp:state.me.fp,code:state.me.code||'',nick:myNick,pub:state.me.pub||null,joinedAt:Date.now()}},ledgerMode:'meeting',ledgerToken:'',cloudSeq:0,disbanded:false,updatedAt:Date.now()};
   }
   const gid=rec.groupId;
   const pendingInviteFps=selected.map(x=>x.fp);
@@ -5609,6 +5610,7 @@ function createMobileGroup(rawName,memberIds,opts={}){
         name:g.name,
         vc:g.vc,
         announcement:g.announcement||'',
+        welcomeText:g.welcomeText||'',
         ownerFp:g.ownerFp,
         ledgerMode:g.ledgerMode,
         memberFps:[state.me.fp]
@@ -5631,6 +5633,56 @@ function advanceMobilePendingGroupInvite(handledInv=null){
     state.pendingGroupInvites.shift();
   }
   state.pendingGroupInvite=state.pendingGroupInvites[0]||null;
+}
+function getMobileAnnReadKey(g){
+  if(!g)return '';
+  if(g.announcementId)return String(g.announcementId);
+  if(g.announcement)return 'legacy:'+String(g.announcement);
+  return '';
+}
+function ensureMobileGroupWelcomeCard(g,wsSessions=null){
+  if(!g||!g.group)return false;
+  const gid=g.groupId||g.id;
+  if(!gid)return false;
+  const sessMap=wsSessions||state.sessions;
+  const gs=sessMap[gid]||(sessMap[gid]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+  gs.messages=Array.isArray(gs.messages)?gs.messages:[];
+  const cardMid='welcome:'+gid;
+  const idx=gs.messages.findIndex(m=>m&&(m.mid===cardMid||m.kind==='group-welcome'));
+  const card={
+    who:'system',
+    kind:'group-welcome',
+    mid:cardMid,
+    groupName:g.name||'群聊',
+    welcomeText:g.welcomeText||'',
+    announcement:g.announcement||'',
+    time:'',
+    ts:0,
+    read:true
+  };
+  if(idx>=0){
+    Object.assign(gs.messages[idx],card);
+    if(idx>0){
+      const [moved]=gs.messages.splice(idx,1);
+      gs.messages.unshift(moved);
+    }
+    return true;
+  }
+  gs.messages.unshift(card);
+  return true;
+}
+function ackGroupAnnouncement(gid){
+  const g=findMobileGroup(state.friends,gid||state.chatId);
+  if(!g)return false;
+  const key=getMobileAnnReadKey(g);
+  const sid=g.id||g.groupId;
+  const gs=state.sessions[sid]||(state.sessions[sid]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+  if(key)gs.readAnnouncementId=key;
+  persist();
+  renderChat();
+  notifyF7('group-announcement');
+  showToast(mobT('group.acknowledged'));
+  return true;
 }
 function acceptMobileGroupInvite(enteredCode){
   const inv=state.pendingGroupInvite||(Array.isArray(state.pendingGroupInvites)?state.pendingGroupInvites[0]:null);
@@ -5662,6 +5714,7 @@ function acceptMobileGroupInvite(enteredCode){
       groupId:gid,
       name:gname,
       announcement:String(inv.group.announcement||''),
+      welcomeText:String(inv.group.welcomeText||''),
       vc:inv.group.vc,
       rev:0,
       ownerFp:inv.group.ownerFp||inv.fromFp||'',
@@ -5685,6 +5738,7 @@ function acceptMobileGroupInvite(enteredCode){
     normalizeMobileGroup(g,wsFriends);
     wsFriends.unshift(g);
     wsSessions[gid]={unread:0,last:'已加入群聊，等待同步成员名册',time:nowTime(),lastTs:Date.now(),messages:[]};
+    ensureMobileGroupWelcomeCard(g,wsSessions);
   }
   if(inv.fromFp){
     sendMobileControlReliable(inv.fromFp,{
@@ -5734,7 +5788,7 @@ async function decryptAndInsertGroupEvents(g,targetWs,events,{isSync=false}={}){
   const id=await MobileNet.ensureIdentity();
   const isActiveWs=targetWs.id===state.activeWsId;
   const viewingGrp=isActiveWs&&state.page==='chat'&&state.chatId===g.id&&!isMobileInBackground();
-  let inserted=0,recalled=0,edited=0,latestMsg=null;
+  let inserted=0,recalled=0,edited=0,announcementApplied=0,latestMsg=null;
   const existingMids=new Set(gs.messages.map(m=>m&&m.mid).filter(Boolean));
 
   for(const env of events){
@@ -5760,6 +5814,16 @@ async function decryptAndInsertGroupEvents(g,targetWs,events,{isSync=false}={}){
     const opened=await GP.openGroupPayload({envelope:env,myFp:state.me.fp,myPrivJwk:id.privateJwk,authorPub}).catch(()=>({ok:false}));
     if(!opened||!opened.ok||!opened.payload)continue;
     const p=opened.payload;
+    if((env.kind==='group-announcement'||(p&&p.t==='group-announcement'))&&typeof GP.applyGroupAnnouncement==='function'){
+      const annRes=GP.applyGroupAnnouncement(g,p,env.authorFp);
+      if(annRes&&annRes.applied){
+        Object.assign(g,annRes.group);
+        syncGroupRosterToLegacyFields(g);
+        announcementApplied++;
+        notifyF7('group-announcement');
+      }
+      continue;
+    }
     if(p&&p.t==='recall'&&p.targetMid){
       const targetMsg=gs.messages.find(m=>m&&m.mid===p.targetMid);
       if(targetMsg&&!targetMsg.recall&&(env.authorFp===targetMsg.authorFp||GP.canManageGroup(g,env.authorFp))){
@@ -5834,7 +5898,7 @@ async function decryptAndInsertGroupEvents(g,targetWs,events,{isSync=false}={}){
       triggerMobileIncomingAlert({chatId:g.id,title:g.name||'群聊消息',preview:`${latestMsg.from}: ${latestMsg.text}`,kind:'msg',wsId:targetWs.id});
     }
   }
-  return {inserted,recalled,edited};
+  return {inserted,recalled,edited,announcementApplied};
 }
 
 async function triggerGroupHostSyncWithPeer(g,peerFp,{force=false}={}){
@@ -5954,6 +6018,7 @@ async function handleMobileGroupIncoming(fp,object,meta=null){
           name:gname,
           vc:String(object.group.vc||''),
           announcement:String(object.group.announcement||''),
+          welcomeText:String(object.group.welcomeText||''),
           ownerFp:String(object.group.ownerFp||fp),
           ledgerMode:object.group.ledgerMode==='cloud'?'cloud':'meeting',
           memberFps:Array.isArray(object.group.memberFps)?object.group.memberFps:[]
@@ -6028,9 +6093,12 @@ async function handleMobileGroupIncoming(fp,object,meta=null){
       };
       wsFriends.unshift(g);
       wsSessions[g.id]=wsSessions[g.id]||{unread:0,last:'已同步群聊信息',time:nowTime(),lastTs:Date.now(),messages:[]};
+      if(!res.kickedSelf)ensureMobileGroupWelcomeCard(g,wsSessions);
     }else{
+      const prevRev=Number(g.rev||0);
       Object.assign(g,res.group);
       g.mode=g.ledgerMode==='cloud'?'云端账本常驻 · 端到端加密':'主持人同步模式 · 端到端加密';
+      if(prevRev===0&&!res.kickedSelf)ensureMobileGroupWelcomeCard(g,wsSessions);
     }
     syncGroupRosterToLegacyFields(g);
     syncMobileWorkspacePeers();
@@ -6057,7 +6125,7 @@ async function handleMobileGroupIncoming(fp,object,meta=null){
     const merged=GP.mergeLedgerEvents(g.ledgerEvents||[],[env],GP.MAX_LEDGER_EVENTS);
     g.ledgerEvents=merged.merged;
     const dec=await decryptAndInsertGroupEvents(g,targetWs,[env],{isSync:false});
-    if(dec.inserted>0||dec.recalled>0||dec.edited>0){
+    if(dec.inserted>0||dec.recalled>0||dec.edited>0||dec.announcementApplied>0){
       persist();render();
     }
     return;
@@ -6124,7 +6192,7 @@ async function handleMobileGroupIncoming(fp,object,meta=null){
     const merged=GP.mergeLedgerEvents(g.ledgerEvents||[],object.events,GP.MAX_LEDGER_EVENTS);
     g.ledgerEvents=merged.merged;
     const dec=await decryptAndInsertGroupEvents(g,targetWs,merged.addedEvents,{isSync:true});
-    if(dec.inserted>0||dec.recalled>0||dec.edited>0){
+    if(dec.inserted>0||dec.recalled>0||dec.edited>0||dec.announcementApplied>0){
       persist();render();
       if(dec.inserted>0)showToast(`✨ 已从群主持账本补录 +${dec.inserted} 条加密记录`);
     }
@@ -6194,25 +6262,65 @@ function openGroupCloudDrive(gid){
     window.__cfwF7Modal('cloud-drive',{roomId,title:g?g.name:'群加密云盘'});
   }
 }
-function updateGroupInfo(gid,{name,announcement}={}){
+function updateGroupInfo(gid,{name,announcement,welcomeText}={}){
   const GP=getMobileGP();
   const g=findMobileGroup(state.friends,gid);
   if(!GP||!g)return {ok:false,error:'group_not_found'};
-  const patch={};
-  if(name!==undefined)patch.name=name;
-  if(announcement!==undefined)patch.announcement=announcement;
-  const res=GP.updateGroupMetaInfo(g,state.me.fp,patch);
-  if(!res.ok){
-    showToast(res.error==='forbidden'?'仅群主或管理员可修改群资料':res.error==='invalid_group_name'?'群名称需 1–32 个字符':`更新失败：${res.error}`,true);
-    return res;
+  let changed=false;
+  let annEvent=null;
+  const cleanName=name!==undefined?String(name).trim():undefined;
+  if(cleanName!==undefined&&cleanName!==String(g.name||'')){
+    const nameRes=GP.updateGroupMetaInfo(g,state.me.fp,{name:cleanName});
+    if(!nameRes.ok){
+      showToast(nameRes.error==='forbidden'?'仅群主或管理员可修改群资料':nameRes.error==='invalid_group_name'?'群名称需 1–32 个字符':`更新失败：${nameRes.error}`,true);
+      return nameRes;
+    }
+    Object.assign(g,nameRes.group);
+    changed=true;
   }
-  if(!res.changed)return res;
-  Object.assign(g,res.group);
+  const annChanged=announcement!==undefined&&String(announcement).trim()!==String(g.announcement||'');
+  const welChanged=welcomeText!==undefined&&String(welcomeText).trim()!==String(g.welcomeText||'');
+  if((annChanged||welChanged)&&typeof GP.createGroupAnnouncementEvent==='function'){
+    const nextAnn=announcement!==undefined?String(announcement).trim():String(g.announcement||'');
+    const nextWel=welcomeText!==undefined?String(welcomeText).trim():g.welcomeText;
+    const myRec=(g.roster&&g.roster[state.me.fp])||{};
+    const annRes=GP.createGroupAnnouncementEvent(g,state.me.fp,{
+      text:nextAnn,
+      ...(welcomeText!==undefined?{welcomeText:nextWel}:{}),
+      pinned:Boolean(nextAnn),
+      authorCode:myRec.code||state.me.code||'',
+      authorNick:myRec.nick||currentMobileDisplayNick()
+    });
+    if(!annRes.ok){
+      showToast(annRes.error==='forbidden'?'仅群主或管理员可修改群资料':`更新失败：${annRes.error}`,true);
+      return annRes;
+    }
+    Object.assign(g,annRes.group);
+    annEvent=annRes.event;
+    changed=true;
+  }else if(annChanged||welChanged){
+    const patch={};
+    if(announcement!==undefined)patch.announcement=announcement;
+    if(welcomeText!==undefined)patch.welcomeText=welcomeText;
+    const res=GP.updateGroupMetaInfo(g,state.me.fp,patch);
+    if(!res.ok){
+      showToast(res.error==='forbidden'?'仅群主或管理员可修改群资料':`更新失败：${res.error}`,true);
+      return res;
+    }
+    if(res.changed){Object.assign(g,res.group);changed=true;}
+  }
+  if(!changed)return {ok:true,group:g,changed:false};
+  const gs=state.sessions[g.id]||(state.sessions[g.id]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+  const readKey=getMobileAnnReadKey(g);
+  if(readKey)gs.readAnnouncementId=readKey;
   syncGroupRosterToLegacyFields(g);
+  if(annEvent){
+    sendSealedGroupMessage(g,annEvent,{kind:'group-announcement',mid:annEvent.id,ts:annEvent.updatedAt}).catch(()=>{});
+  }
   sendGroupControlToRoster(g,GP.buildMetaSnapshot(g),state.activeWsId);
-  persist();render();
+  persist();render();notifyF7('group-announcement');
   showToast('已更新群资料并同步至全群');
-  return res;
+  return {ok:true,group:g,changed:true,event:annEvent};
 }
 function setGroupMemberRole(gid,targetFp,{admin,host}={}){
   const GP=getMobileGP();
@@ -6292,6 +6400,7 @@ function inviteToExistingGroup(gid,peerFps){
         name:g.name,
         vc:g.vc,
         announcement:g.announcement||'',
+        welcomeText:g.welcomeText||'',
         ownerFp:g.ownerFp,
         ledgerMode:g.ledgerMode,
         memberFps:Object.keys(g.roster||{})
@@ -8195,7 +8304,7 @@ window.CFWEngine={
   getAppVersionInfo,checkMobileUpdates,startMobileUpdateInstall,openMobileInstallPermission,openExternalReleaseUrl,openAboutUpdates,dismissCompatWarning,
   // Unified 6-Mod & Liangshan Group Chat API
   refreshMobileModManifest,hasActiveMod,inspectServerGates,fetchServerScoreboard,requestEmailGateOtp,verifyEmailGateOtp,checkEmailGateAllowlist,
-  getGroupMeetingState,openGroupManage,openGroupCloudDrive,updateGroupInfo,setGroupMemberRole,inviteToExistingGroup,kickGroupMember,disbandMobileGroup,recallGroupMessage,syncGroupLedgerNow,
+  getGroupMeetingState,openGroupManage,openGroupCloudDrive,updateGroupInfo,ackGroupAnnouncement,setGroupMemberRole,inviteToExistingGroup,kickGroupMember,disbandMobileGroup,recallGroupMessage,syncGroupLedgerNow,
   askMobileAiBot,uploadGroupDriveFile,listGroupDriveFiles,downloadGroupDriveFile,deleteGroupDriveFile,sendBurnMediaClip,openBurnMediaClip,
   askMobileConfirm,askMobilePrompt,
   exportMobileLocalBackup,importMobileLocalBackup,switchMobileAccount,createMobileAccount,selectLaunchAccount,dismissAccountChooser,resetLocalData,

@@ -2491,11 +2491,16 @@
               <label for="gmGroupAnn">{{ i18nT('group.announcement') }}（{{ tr('最多 300 字', 'max 300 chars') }}）</label>
               <textarea id="gmGroupAnn" v-model="gmAnnDraft" rows="2" maxlength="300" :placeholder="tr('写一句群公告…', 'Write a group announcement…')"></textarea>
             </div>
+            <div class="cfw-field">
+              <label for="gmGroupWelcome">{{ i18nT('group.welcomeLabel') }}（{{ tr('可选，最多 300 字', 'optional, max 300 chars') }}）</label>
+              <textarea id="gmGroupWelcome" v-model="gmWelcomeDraft" rows="2" maxlength="300" :placeholder="i18nT('group.welcomePlaceholder')"></textarea>
+            </div>
             <button class="cfw-btn primary full" type="submit" style="margin-bottom:12px">{{ tr('保存群资料并同步全群', i18nT('common.save')) }}</button>
           </form>
           <div v-else class="cfw-info-list" style="margin-bottom:12px">
             <div class="cfw-info-row"><span>{{ tr('群名称', 'Group Name') }}</span><span>{{ managedGroup.name }}</span></div>
             <div class="cfw-info-row"><span>{{ i18nT('group.announcement') }}</span><span>{{ managedGroup.announcement || tr('暂无群公告', 'None') }}</span></div>
+            <div v-if="managedGroup.welcomeText" class="cfw-info-row"><span>{{ i18nT('group.welcomeLabel') }}</span><span>{{ managedGroup.welcomeText }}</span></div>
           </div>
 
           <!-- 邀请更多好友（群主/管理员） -->
@@ -3346,6 +3351,7 @@ let joinGatesTimer = null;
 // Group Governance 表单状态
 const gmNameDraft = ref('');
 const gmAnnDraft = ref('');
+const gmWelcomeDraft = ref('');
 const gmInviteFps = ref([]);
 
 // Cloud Drive 状态
@@ -3507,6 +3513,7 @@ watch(() => modal.value, (m) => {
     const g = (state.value.friends || []).find(f => f && f.group && (f.groupId === m?.payload?.gid || f.id === m?.payload?.gid));
     gmNameDraft.value = g?.name || '';
     gmAnnDraft.value = g?.announcement || '';
+    gmWelcomeDraft.value = g?.welcomeText || '';
     gmInviteFps.value = [];
   } else if (t === 'cloud-drive') {
     loadDriveFiles();
@@ -4311,7 +4318,7 @@ function openGroupDriveFromInfo(g) {
 function saveManagedGroupInfo() {
   const g = managedGroup.value;
   if (!g) return;
-  eng()?.updateGroupInfo?.(g.groupId || g.id, { name: gmNameDraft.value, announcement: gmAnnDraft.value });
+  eng()?.updateGroupInfo?.(g.groupId || g.id, { name: gmNameDraft.value, announcement: gmAnnDraft.value, welcomeText: gmWelcomeDraft.value });
   bumpUI();
 }
 function submitGroupExtraInvites() {

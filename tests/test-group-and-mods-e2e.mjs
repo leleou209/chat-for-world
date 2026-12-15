@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import worker from '../server/src/worker.js';
 import { RegistryDO, SignalDO, RelayDO } from '../server/src/dos.js';
 import { AdminDO } from '../server/src/admin-do.js';
@@ -114,7 +115,7 @@ async function main() {
     });
     assert.equal(sigFan.ok, true);
     assert.equal(sigFan.totalTargets, 2, 'duplicate targets must be deduplicated');
-    console.log('PASS  [1/5] Core Blind Fanout (/relay/fanout & /signal/fanout) auth, 64KB cap, dedup & halfTierNotice');
+    console.log('PASS  [1/6] Core Blind Fanout (/relay/fanout & /signal/fanout) auth, 64KB cap, dedup & halfTierNotice');
   }
 
   /* ── 2. Immutable groupId, Roles (1 Owner, <=3 Admins, Unlimited Hosts), PGP Non-Friend Interop & Tamper Proof ── */
@@ -176,7 +177,7 @@ async function main() {
     authorPub: group.roster[bob.fp].pub
   });
   assert.equal(badOpen.ok, false);
-  console.log('PASS  [2/5] Immutable groupId, <=3 Admins / unlimited Hosts, PGP non-friend interop & tamper rejection');
+  console.log('PASS  [2/6] Immutable groupId, <=3 Admins / unlimited Hosts, PGP non-friend interop & tamper rejection');
 
   /* ── 3. Liangshan Meeting Quiet Lock + Multi-Host Ledger Convergence & 3s Anti-Storm Cooldown ── */
   {
@@ -216,7 +217,7 @@ async function main() {
     sched.markSynced(group.groupId, eve.fp, 10000);
     assert.equal(sched.canSync(group.groupId, eve.fp, 11000), false, '3s cooldown blocks sync storm');
     assert.equal(sched.canSync(group.groupId, eve.fp, 13500), true);
-    console.log('PASS  [3/5] Liangshan Meeting quiet-lock, multi-host diff convergence & 3s anti-storm cooldown');
+    console.log('PASS  [3/6] Liangshan Meeting quiet-lock, multi-host diff convergence & 3s anti-storm cooldown');
   }
 
   /* ── 4. Cloud Group Ledger (offline-mailbox) + Zero-Plaintext + Kick Token Rotation ── */
@@ -270,7 +271,7 @@ async function main() {
     });
     assert.equal(frankOpen.ok, false);
     assert.equal(frankOpen.reason, 'not-a-recipient');
-    console.log('PASS  [4/5] Cloud Group Ledger (zero-plaintext, pull, kick token rotation 403 & recipient exclusion)');
+    console.log('PASS  [4/6] Cloud Group Ledger (zero-plaintext, pull, kick token rotation 403 & recipient exclusion)');
   }
 
   /* ── 5. Unified Mod Client Socket (Registration Gates, Cloud Drive E2EE, Media Relay Burn, AI Bot) ── */
@@ -322,10 +323,143 @@ async function main() {
     const explicitBot = await MC.askBot(API, alice.token, { mode: 'group', prompt: '@bot 测试群助手', senderNick: alice.nick }, { fetchImpl });
     assert.equal(explicitBot.ok, true);
     assert.ok(explicitBot.reply.length > 0);
-    console.log('PASS  [5/5] Mod Client Socket (dynamic reg gates, Cloud Drive AES-GCM, Burn Media 404, explicit @Bot)');
+    console.log('PASS  [5/6] Mod Client Socket (dynamic reg gates, Cloud Drive AES-GCM, Burn Media 404, explicit @Bot)');
   }
 
-  console.log('\nALL 5/5 GROUP CHAT & MOD SOCKET E2E TESTS PASSED!');
+  /* ── 6. T3-01 Pinned Group Announcement, History, Welcome Text, Auth & E2E Sync ── */
+  {
+    const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const oldToken = group.ledgerToken;
+
+    // 6a. Non-admin (Eve is only a host, not owner/admin) MUST NOT create group-announcement
+    const eveForbidden = GP.createGroupAnnouncementEvent(group, eve.fp, {
+      text: '越权公告',
+      welcomeText: '越权欢迎语',
+      pinned: true
+    });
+    assert.equal(eveForbidden.ok, false);
+    assert.equal(eveForbidden.error, 'forbidden');
+
+    // 6b. Owner (Alice) creates pinned announcement + welcomeText
+    const ann1Res = GP.createGroupAnnouncementEvent(group, alice.fp, {
+      text: '今晚 20:00 召开版本评审会',
+      welcomeText: '欢迎新成员加入！请先查看顶部置顶公告。',
+      pinned: true,
+      authorCode: alice.code,
+      authorNick: alice.nick
+    });
+    assert.equal(ann1Res.ok, true);
+    assert.equal(ann1Res.event.t, 'group-announcement');
+    assert.ok(ann1Res.event.id.startsWith('ann_'));
+    assert.equal(ann1Res.event.authorCode, alice.code);
+    assert.equal(ann1Res.event.pinned, true);
+    assert.equal(ann1Res.event.welcomeText, '欢迎新成员加入！请先查看顶部置顶公告。');
+    assert.ok(ann1Res.event.updatedAt > 0);
+    group = ann1Res.group;
+
+    // Bootstrap Carol's local group copy via g-meta snapshot (simulates new member join)
+    const metaSnap = GP.buildMetaSnapshot(group);
+    assert.equal(metaSnap.announcementId, ann1Res.event.id);
+    assert.equal(metaSnap.welcomeText, '欢迎新成员加入！请先查看顶部置顶公告。');
+    assert.ok(Array.isArray(metaSnap.announcementHistory) && metaSnap.announcementHistory.length >= 2);
+    const carolBoot = GP.applyGroupMeta(null, metaSnap, alice.fp, carol.fp);
+    assert.equal(carolBoot.applied, true);
+    let carolGroup = carolBoot.group;
+    assert.equal(carolGroup.announcementId, ann1Res.event.id);
+    assert.equal(carolGroup.welcomeText, '欢迎新成员加入！请先查看顶部置顶公告。');
+
+    // 6c. Forged group-announcement frame from non-admin (Eve) MUST be rejected on receiver
+    const forgedByEve = {
+      t: 'group-announcement',
+      gid: group.groupId,
+      id: 'ann_forged_1',
+      text: '假冒群公告',
+      authorCode: alice.code,
+      authorFp: alice.fp,
+      updatedAt: Date.now() + 5000,
+      pinned: true
+    };
+    assert.equal(GP.applyGroupAnnouncement(carolGroup, forgedByEve, eve.fp).applied, false);
+    assert.equal(GP.applyGroupAnnouncement(carolGroup, { ...forgedByEve, authorFp: eve.fp }, eve.fp).reason, 'unauthorized_sender');
+
+    // 6d. Admin (Bob) issues a new encrypted group-announcement over Cloud Ledger -> Carol pulls & applies
+    const ann2Res = GP.createGroupAnnouncementEvent(group, bob.fp, {
+      text: '会议材料已归档至加密云盘',
+      pinned: true,
+      authorCode: bob.code,
+      authorNick: bob.nick
+    });
+    assert.equal(ann2Res.ok, true);
+    group = ann2Res.group;
+
+    const sealedAnn = await GP.sealGroupPayload({
+      groupId: group.groupId,
+      authorFp: bob.fp,
+      myPrivJwk: bob.privJwk,
+      recipients: GP.listRecipientMembers(group),
+      plaintextObj: ann2Res.event,
+      kind: 'group-announcement',
+      mid: ann2Res.event.id,
+      ts: ann2Res.event.updatedAt
+    });
+    const appAnn = await MC.groupLedgerAppend(API, bob.token, oldToken, {
+      groupId: group.groupId,
+      eventId: sealedAnn.mid,
+      authorFp: sealedAnn.authorFp,
+      ts: sealedAnn.ts,
+      kind: sealedAnn.kind,
+      cipher: sealedAnn.cipher,
+      iv: sealedAnn.iv,
+      heads: sealedAnn.heads
+    }, { fetchImpl });
+    assert.equal(appAnn.ok, true);
+
+    const pullAnn = await MC.groupLedgerPull(API, carol.token, oldToken, { groupId: group.groupId, after: 1 }, { fetchImpl });
+    assert.equal(pullAnn.ok, true);
+    const pulledEnv = pullAnn.items.find(it => it.eventId === sealedAnn.mid);
+    assert.ok(pulledEnv, 'group-announcement sealed envelope must sync via cloud ledger');
+    assert.equal(JSON.stringify(pulledEnv).includes('会议材料已归档'), false, 'cloud ledger must store zero plaintext');
+
+    const openedAnn = await GP.openGroupPayload({
+      envelope: { v: 1, gid: group.groupId, mid: pulledEnv.eventId, authorFp: pulledEnv.authorFp, ts: pulledEnv.ts, kind: pulledEnv.kind, cipher: pulledEnv.cipher, iv: pulledEnv.iv, heads: pulledEnv.heads },
+      myFp: carol.fp,
+      myPrivJwk: carol.privJwk,
+      authorPub: carolGroup.roster[bob.fp].pub
+    });
+    assert.equal(openedAnn.ok, true);
+    const appliedAnn = GP.applyGroupAnnouncement(carolGroup, openedAnn.payload, pulledEnv.authorFp);
+    assert.equal(appliedAnn.applied, true);
+    assert.equal(appliedAnn.isNewAnnouncement, true);
+    carolGroup = appliedAnn.group;
+    assert.equal(carolGroup.announcement, '会议材料已归档至加密云盘');
+    assert.equal(carolGroup.announcementId, ann2Res.event.id);
+    assert.ok(carolGroup.announcementHistory.length >= 2);
+    assert.equal(carolGroup.announcementHistory[0].id, ann2Res.event.id);
+    assert.equal(carolGroup.announcementHistory[1].id, ann1Res.event.id);
+
+    // Duplicate & stale rejection
+    assert.equal(GP.applyGroupAnnouncement(carolGroup, openedAnn.payload, pulledEnv.authorFp).reason, 'duplicate_announcement');
+    assert.equal(GP.applyGroupAnnouncement(carolGroup, ann1Res.event, alice.fp).reason, 'stale_announcement');
+
+    // 6e. Desktop & Mobile UI wiring parity checks
+    const deskHtml = fs.readFileSync(path.join(ROOT, 'client/renderer/index.html'), 'utf8');
+    const deskJs = fs.readFileSync(path.join(ROOT, 'client/renderer/js/app.js'), 'utf8');
+    const mobJs = fs.readFileSync(path.join(ROOT, 'mobile/app.js'), 'utf8');
+    const mobDetailVue = fs.readFileSync(path.join(ROOT, 'mobile-ui/src/components/ChatDetailPane.vue'), 'utf8');
+    const mobModalsVue = fs.readFileSync(path.join(ROOT, 'mobile-ui/src/components/ModalsLayer.vue'), 'utf8');
+    const mobBundleJs = fs.readFileSync(path.join(ROOT, 'mobile/ui/f7-ui.js'), 'utf8');
+
+    assert.ok(deskHtml.includes('id="groupAnnouncementBar"') && deskHtml.includes('id="gmWelcomeInput"'));
+    assert.ok(deskJs.includes('renderGroupAnnouncementBar') && deskJs.includes('ackDesktopGroupAnnouncement') && deskJs.includes('ensureDesktopGroupWelcomeCard'));
+    assert.ok(mobJs.includes('ackGroupAnnouncement') && mobJs.includes('ensureMobileGroupWelcomeCard') && mobJs.includes("env.kind==='group-announcement'"));
+    assert.ok(mobDetailVue.includes('data-testid="group-announce-banner"') && mobDetailVue.includes('data-testid="group-welcome-card"') && mobDetailVue.includes('ackAnnouncement'));
+    assert.ok(mobModalsVue.includes('gmGroupWelcome') && mobModalsVue.includes('gmWelcomeDraft'));
+    assert.ok(mobBundleJs.includes('group-announce-banner') && mobBundleJs.includes('group-welcome-card'));
+
+    console.log('PASS  [6/6] T3-01 Pinned Group Announcement, History, Welcome Card, Auth & Encrypted Sync');
+  }
+
+  console.log('\nALL 6/6 GROUP CHAT & MOD SOCKET E2E TESTS PASSED!');
 }
 
 try {

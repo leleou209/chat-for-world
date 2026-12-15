@@ -14,6 +14,9 @@
   const MAX_LEDGER_EVENTS = 500;
   const HOST_SYNC_COOLDOWN_MS = 3000;
   const MAX_SYNC_BATCH = 50;
+  const MAX_ANNOUNCEMENT_LENGTH = 300;
+  const MAX_WELCOME_LENGTH = 300;
+  const MAX_ANNOUNCEMENT_HISTORY = 20;
 
   const TEXT_ENC = new TextEncoder();
   const TEXT_DEC = new TextDecoder();
@@ -276,6 +279,10 @@
     return randomHex(24);
   }
 
+  function generateAnnouncementId() {
+    return 'ann_' + Date.now().toString(36) + '_' + randomHex(4);
+  }
+
   /* ==================== 群档案结构与角色辅助 ==================== */
   function cleanStr(val, maxLen) {
     const s = String(val == null ? '' : val).trim();
@@ -335,6 +342,45 @@
     return out;
   }
 
+  function normalizeAnnouncementEntry(raw, fallback = {}) {
+    if (!raw || typeof raw !== 'object') return null;
+    const text = cleanStr(raw.text, MAX_ANNOUNCEMENT_LENGTH);
+    if (!text) return null;
+    const updatedAtRaw = Number(raw.updatedAt != null ? raw.updatedAt : fallback.updatedAt);
+    const updatedAt = Number.isFinite(updatedAtRaw) && updatedAtRaw > 0 ? Math.floor(updatedAtRaw) : Date.now();
+    const id = cleanStr(raw.id || fallback.id, 96) || `ann_${updatedAt.toString(36)}`;
+    const welcomeText = cleanStr(raw.welcomeText, MAX_WELCOME_LENGTH);
+    const out = {
+      id,
+      text,
+      authorCode: cleanStr(raw.authorCode != null ? raw.authorCode : fallback.authorCode, 48),
+      authorFp: cleanStr(raw.authorFp != null ? raw.authorFp : fallback.authorFp, 128),
+      authorNick: cleanStr(raw.authorNick != null ? raw.authorNick : fallback.authorNick, 64),
+      updatedAt,
+      pinned: raw.pinned !== false
+    };
+    if (welcomeText) out.welcomeText = welcomeText;
+    return out;
+  }
+
+  function sanitizeAnnouncementHistory(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const byId = new Map();
+    for (const item of rawList) {
+      const norm = normalizeAnnouncementEntry(item);
+      if (!norm) continue;
+      const prev = byId.get(norm.id);
+      if (!prev || norm.updatedAt >= prev.updatedAt) {
+        byId.set(norm.id, norm);
+      }
+    }
+    const sorted = Array.from(byId.values()).sort((a, b) => {
+      if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+      return a.id < b.id ? 1 : (a.id > b.id ? -1 : 0);
+    });
+    return sorted.slice(0, MAX_ANNOUNCEMENT_HISTORY);
+  }
+
   function cloneGroup(group) {
     if (!group || typeof group !== 'object') return null;
     const roster = {};
@@ -363,12 +409,14 @@
         };
       }
     }
+    const announcementHistory = sanitizeAnnouncementHistory(group.announcementHistory).map(e => ({ ...e }));
     return {
       ...group,
       admins: Array.isArray(group.admins) ? [...group.admins] : [],
       hosts: Array.isArray(group.hosts) ? [...group.hosts] : [],
       roster,
-      muted
+      muted,
+      announcementHistory
     };
   }
 
@@ -401,6 +449,7 @@
     ownerNick = '群主',
     ownerPub = null,
     announcement = '',
+    welcomeText = '',
     vc,
     groupId,
     ledgerMode = 'meeting',
@@ -408,14 +457,31 @@
   } = {}) {
     const now = Date.now();
     const cleanOwnerFp = cleanStr(ownerFp, 128);
+    const cleanOwnerCode = cleanStr(ownerCode, 48);
+    const cleanOwnerNick = cleanStr(ownerNick, 64) || '群主';
+    const cleanAnn = cleanStr(announcement, MAX_ANNOUNCEMENT_LENGTH);
+    const cleanWelcome = cleanStr(welcomeText, MAX_WELCOME_LENGTH);
+    const annId = cleanAnn ? generateAnnouncementId() : '';
+    const annHistory = cleanAnn
+      ? [{
+          id: annId,
+          text: cleanAnn,
+          authorCode: cleanOwnerCode,
+          authorFp: cleanOwnerFp,
+          authorNick: cleanOwnerNick,
+          updatedAt: now,
+          pinned: true,
+          ...(cleanWelcome ? { welcomeText: cleanWelcome } : {})
+        }]
+      : [];
     const mode = ledgerMode === 'cloud' ? 'cloud' : 'meeting';
     const token = cleanStr(ledgerToken, 128) || (mode === 'cloud' ? generateLedgerToken() : '');
     const roster = {};
     if (cleanOwnerFp) {
       roster[cleanOwnerFp] = {
         fp: cleanOwnerFp,
-        code: cleanStr(ownerCode, 48),
-        nick: cleanStr(ownerNick, 64) || '群主',
+        code: cleanOwnerCode,
+        nick: cleanOwnerNick,
         pub: normalizePub(ownerPub),
         joinedAt: now
       };
@@ -423,7 +489,15 @@
     return {
       groupId: cleanStr(groupId, 64) || generateGroupId(),
       name: cleanStr(name, 32) || '未命名群聊',
-      announcement: cleanStr(announcement, 300),
+      announcement: cleanAnn,
+      announcementId: annId,
+      announcementAuthorCode: cleanAnn ? cleanOwnerCode : '',
+      announcementAuthorFp: cleanAnn ? cleanOwnerFp : '',
+      announcementAuthorNick: cleanAnn ? cleanOwnerNick : '',
+      announcementUpdatedAt: cleanAnn ? now : 0,
+      announcementPinned: Boolean(cleanAnn),
+      welcomeText: cleanWelcome,
+      announcementHistory: annHistory,
       vc: cleanStr(vc, 16) || generateGroupVc(),
       rev: 1,
       ownerFp: cleanOwnerFp,
@@ -501,7 +575,44 @@
 
     raw.groupId = cleanStr(raw.groupId || raw.gid, 64) || generateGroupId();
     raw.name = cleanStr(raw.name, 32) || '未命名群聊';
-    raw.announcement = cleanStr(raw.announcement, 300);
+    raw.announcement = cleanStr(raw.announcement, MAX_ANNOUNCEMENT_LENGTH);
+    raw.welcomeText = cleanStr(raw.welcomeText, MAX_WELCOME_LENGTH);
+    let annHistory = sanitizeAnnouncementHistory(raw.announcementHistory);
+    if (raw.announcement && annHistory.length === 0) {
+      const legacyTs = Number(raw.announcementUpdatedAt) > 0
+        ? Math.floor(Number(raw.announcementUpdatedAt))
+        : (Number(raw.updatedAt) > 0 ? Math.floor(Number(raw.updatedAt)) : now);
+      const legacyId = cleanStr(raw.announcementId, 96) || `ann_legacy_${legacyTs}`;
+      const ownerRec = ownerFp && roster[ownerFp] ? roster[ownerFp] : null;
+      annHistory = [{
+        id: legacyId,
+        text: raw.announcement,
+        authorCode: cleanStr(raw.announcementAuthorCode || (ownerRec && ownerRec.code) || '', 48),
+        authorFp: cleanStr(raw.announcementAuthorFp || ownerFp, 128),
+        authorNick: cleanStr(raw.announcementAuthorNick || (ownerRec && ownerRec.nick) || '', 64),
+        updatedAt: legacyTs,
+        pinned: raw.announcementPinned !== false,
+        ...(raw.welcomeText ? { welcomeText: raw.welcomeText } : {})
+      }];
+    }
+    const latestAnn = annHistory[0] || null;
+    raw.announcementId = raw.announcement
+      ? (cleanStr(raw.announcementId, 96) || (latestAnn && latestAnn.id) || '')
+      : '';
+    raw.announcementAuthorCode = raw.announcement
+      ? cleanStr(raw.announcementAuthorCode || (latestAnn && latestAnn.authorCode) || '', 48)
+      : '';
+    raw.announcementAuthorFp = raw.announcement
+      ? cleanStr(raw.announcementAuthorFp || (latestAnn && latestAnn.authorFp) || '', 128)
+      : '';
+    raw.announcementAuthorNick = raw.announcement
+      ? cleanStr(raw.announcementAuthorNick || (latestAnn && latestAnn.authorNick) || '', 64)
+      : '';
+    raw.announcementUpdatedAt = raw.announcement
+      ? (Number(raw.announcementUpdatedAt) > 0 ? Math.floor(Number(raw.announcementUpdatedAt)) : (latestAnn ? latestAnn.updatedAt : 0))
+      : 0;
+    raw.announcementPinned = Boolean(raw.announcement) && raw.announcementPinned !== false;
+    raw.announcementHistory = annHistory;
     raw.vc = cleanStr(raw.vc, 16) || generateGroupVc();
     raw.rev = Number.isInteger(Number(raw.rev)) && Number(raw.rev) >= 1 ? Number(raw.rev) : 1;
     raw.ownerFp = ownerFp;
@@ -746,13 +857,53 @@
       }
     }
 
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'welcomeText')) {
+      const cleanWelcome = String(patch.welcomeText == null ? '' : patch.welcomeText).trim();
+      if (cleanWelcome.length > MAX_WELCOME_LENGTH) {
+        return { ok: false, error: 'invalid_welcome_text' };
+      }
+      if (cleanWelcome !== cleanStr(next.welcomeText, MAX_WELCOME_LENGTH)) {
+        next.welcomeText = cleanWelcome;
+        changed = true;
+      }
+    }
+
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'announcement')) {
       const cleanAnn = String(patch.announcement == null ? '' : patch.announcement).trim();
-      if (cleanAnn.length > 300) {
+      if (cleanAnn.length > MAX_ANNOUNCEMENT_LENGTH) {
         return { ok: false, error: 'invalid_announcement' };
       }
       if (cleanAnn !== next.announcement) {
+        const aFp = cleanStr(actorFp, 128);
+        const actorRec = (next.roster && next.roster[aFp]) || {};
+        const annTs = Math.max(Date.now(), (Number(next.announcementUpdatedAt) || 0) + 1);
+        const authorCode = cleanStr(actorRec.code || '', 48);
+        const authorNick = cleanStr(actorRec.nick || '', 64);
         next.announcement = cleanAnn;
+        next.announcementUpdatedAt = annTs;
+        next.announcementAuthorFp = aFp;
+        next.announcementAuthorCode = authorCode;
+        next.announcementAuthorNick = authorNick;
+        next.announcementPinned = Boolean(cleanAnn);
+        if (cleanAnn) {
+          const annId = generateAnnouncementId();
+          next.announcementId = annId;
+          next.announcementHistory = sanitizeAnnouncementHistory([
+            {
+              id: annId,
+              text: cleanAnn,
+              authorCode,
+              authorFp: aFp,
+              authorNick,
+              updatedAt: annTs,
+              pinned: true,
+              ...(next.welcomeText ? { welcomeText: next.welcomeText } : {})
+            },
+            ...(Array.isArray(next.announcementHistory) ? next.announcementHistory : [])
+          ]);
+        } else {
+          next.announcementId = '';
+        }
         changed = true;
       }
     }
@@ -882,6 +1033,179 @@
     return Number(a.until) === Number(b.until) && cleanStr(a.by, 128) === cleanStr(b.by, 128);
   }
 
+  function createGroupAnnouncementEvent(group, actorFp, {
+    text = '',
+    welcomeText,
+    pinned = true,
+    id,
+    updatedAt,
+    authorCode,
+    authorNick
+  } = {}) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    const aFp = cleanStr(actorFp, 128);
+    if (!canManageGroup(group, aFp)) {
+      return { ok: false, error: 'forbidden' };
+    }
+    const rawText = String(text == null ? '' : text).trim();
+    if (rawText.length > MAX_ANNOUNCEMENT_LENGTH) {
+      return { ok: false, error: 'invalid_announcement' };
+    }
+    const hasWelcome = welcomeText !== undefined;
+    const rawWelcome = hasWelcome ? String(welcomeText == null ? '' : welcomeText).trim() : '';
+    if (hasWelcome && rawWelcome.length > MAX_WELCOME_LENGTH) {
+      return { ok: false, error: 'invalid_welcome_text' };
+    }
+
+    const next = cloneGroup(group);
+    const actorRec = (next.roster && next.roster[aFp]) || {};
+    const cleanCode = cleanStr(authorCode !== undefined ? authorCode : actorRec.code, 48);
+    const cleanNick = cleanStr(authorNick !== undefined ? authorNick : actorRec.nick, 64);
+    const ts = Number(updatedAt) > 0
+      ? Math.floor(Number(updatedAt))
+      : Math.max(Date.now(), (Number(next.announcementUpdatedAt) || 0) + 1);
+    const annId = cleanStr(id, 96) || generateAnnouncementId();
+    const isPinned = Boolean(rawText) && (pinned !== false);
+
+    const event = {
+      t: 'group-announcement',
+      gid: next.groupId,
+      id: annId,
+      text: rawText,
+      authorCode: cleanCode,
+      authorFp: aFp,
+      authorNick: cleanNick,
+      updatedAt: ts,
+      pinned: isPinned
+    };
+    if (hasWelcome) {
+      event.welcomeText = rawWelcome;
+      next.welcomeText = rawWelcome;
+    }
+
+    next.announcement = rawText;
+    next.announcementId = rawText ? annId : '';
+    next.announcementAuthorCode = cleanCode;
+    next.announcementAuthorFp = aFp;
+    next.announcementAuthorNick = cleanNick;
+    next.announcementUpdatedAt = ts;
+    next.announcementPinned = isPinned;
+
+    let entry = null;
+    if (rawText) {
+      entry = {
+        id: annId,
+        text: rawText,
+        authorCode: cleanCode,
+        authorFp: aFp,
+        authorNick: cleanNick,
+        updatedAt: ts,
+        pinned: isPinned,
+        ...(next.welcomeText ? { welcomeText: next.welcomeText } : {})
+      };
+      next.announcementHistory = sanitizeAnnouncementHistory([
+        entry,
+        ...(Array.isArray(next.announcementHistory) ? next.announcementHistory : [])
+      ]);
+    }
+
+    next.rev = Number(next.rev || 1) + 1;
+    next.updatedAt = Math.max(Date.now(), ts);
+    return { ok: true, group: next, event, announcement: entry };
+  }
+
+  function applyGroupAnnouncement(localGroup, eventPayload, senderFp) {
+    if (!localGroup || typeof localGroup !== 'object' || !eventPayload || typeof eventPayload !== 'object') {
+      return { applied: false, reason: 'invalid_announcement_event' };
+    }
+    if (localGroup.disbanded) {
+      return { applied: false, reason: 'group_disbanded' };
+    }
+    if (eventPayload.t && eventPayload.t !== 'group-announcement') {
+      return { applied: false, reason: 'invalid_event_type' };
+    }
+    if (eventPayload.gid && String(eventPayload.gid) !== String(localGroup.groupId)) {
+      return { applied: false, reason: 'group_id_mismatch' };
+    }
+    const sFp = cleanStr(senderFp, 128);
+    if (!canManageGroup(localGroup, sFp)) {
+      return { applied: false, reason: 'unauthorized_sender' };
+    }
+    if (eventPayload.authorFp && cleanStr(eventPayload.authorFp, 128) !== sFp) {
+      return { applied: false, reason: 'author_mismatch' };
+    }
+    const annId = cleanStr(eventPayload.id, 96);
+    if (!annId) {
+      return { applied: false, reason: 'invalid_announcement_id' };
+    }
+    const evUpdatedAt = Number(eventPayload.updatedAt);
+    if (!Number.isFinite(evUpdatedAt) || evUpdatedAt <= 0) {
+      return { applied: false, reason: 'invalid_updated_at' };
+    }
+    const rawText = String(eventPayload.text == null ? '' : eventPayload.text).trim();
+    if (rawText.length > MAX_ANNOUNCEMENT_LENGTH) {
+      return { applied: false, reason: 'invalid_announcement' };
+    }
+    const hasWelcome = Object.prototype.hasOwnProperty.call(eventPayload, 'welcomeText');
+    const rawWelcome = hasWelcome ? String(eventPayload.welcomeText == null ? '' : eventPayload.welcomeText).trim() : '';
+    if (hasWelcome && rawWelcome.length > MAX_WELCOME_LENGTH) {
+      return { applied: false, reason: 'invalid_welcome_text' };
+    }
+
+    const curUpdatedAt = Number(localGroup.announcementUpdatedAt) || 0;
+    const evTs = Math.floor(evUpdatedAt);
+    if (evTs < curUpdatedAt) {
+      return { applied: false, reason: 'stale_announcement' };
+    }
+    if (annId === cleanStr(localGroup.announcementId, 96) && evTs <= curUpdatedAt) {
+      return { applied: false, reason: 'duplicate_announcement' };
+    }
+
+    const next = cloneGroup(localGroup);
+    const senderRec = (next.roster && next.roster[sFp]) || {};
+    const cleanCode = cleanStr(eventPayload.authorCode || senderRec.code || '', 48);
+    const cleanNick = cleanStr(eventPayload.authorNick || senderRec.nick || '', 64);
+    const isPinned = Boolean(rawText) && (eventPayload.pinned !== false);
+
+    next.announcement = rawText;
+    next.announcementId = rawText ? annId : '';
+    next.announcementAuthorCode = cleanCode;
+    next.announcementAuthorFp = sFp;
+    next.announcementAuthorNick = cleanNick;
+    next.announcementUpdatedAt = evTs;
+    next.announcementPinned = isPinned;
+    if (hasWelcome) {
+      next.welcomeText = rawWelcome;
+    }
+
+    let entry = null;
+    if (rawText) {
+      entry = {
+        id: annId,
+        text: rawText,
+        authorCode: cleanCode,
+        authorFp: sFp,
+        authorNick: cleanNick,
+        updatedAt: evTs,
+        pinned: isPinned,
+        ...(next.welcomeText ? { welcomeText: next.welcomeText } : {})
+      };
+      next.announcementHistory = sanitizeAnnouncementHistory([
+        entry,
+        ...(Array.isArray(next.announcementHistory) ? next.announcementHistory : [])
+      ]);
+    }
+    next.updatedAt = Math.max(Number(next.updatedAt) || 0, evTs);
+
+    return {
+      applied: true,
+      group: next,
+      announcement: entry,
+      isNewAnnouncement: Boolean(rawText && annId !== cleanStr(localGroup.announcementId, 96))
+    };
+  }
+
   function buildMetaSnapshot(group) {
     if (!group || typeof group !== 'object') throw new Error('invalid group');
     const copy = cloneGroup(group);
@@ -891,6 +1215,14 @@
       rev: Number(copy.rev || 1),
       name: copy.name,
       announcement: copy.announcement || '',
+      announcementId: copy.announcementId || '',
+      announcementAuthorCode: copy.announcementAuthorCode || '',
+      announcementAuthorFp: copy.announcementAuthorFp || '',
+      announcementAuthorNick: copy.announcementAuthorNick || '',
+      announcementUpdatedAt: Number(copy.announcementUpdatedAt) || 0,
+      announcementPinned: Boolean(copy.announcement) && copy.announcementPinned !== false,
+      welcomeText: copy.welcomeText || '',
+      announcementHistory: sanitizeAnnouncementHistory(copy.announcementHistory),
       ownerFp: copy.ownerFp,
       admins: copy.admins,
       hosts: copy.hosts,
@@ -957,10 +1289,40 @@
           delete bootstrapMuted[admFp];
         }
       }
+      const bootstrapAnn = cleanStr(metaPayload.announcement, MAX_ANNOUNCEMENT_LENGTH);
+      const bootstrapWelcome = cleanStr(metaPayload.welcomeText, MAX_WELCOME_LENGTH);
+      const bootstrapAnnTs = Number(metaPayload.announcementUpdatedAt) > 0
+        ? Math.floor(Number(metaPayload.announcementUpdatedAt))
+        : (Number(metaPayload.updatedAt) || now);
+      const bootstrapAnnId = bootstrapAnn
+        ? (cleanStr(metaPayload.announcementId, 96) || `ann_meta_${incomingRev}_${bootstrapAnnTs}`)
+        : '';
+      let bootstrapHistory = sanitizeAnnouncementHistory(metaPayload.announcementHistory);
+      if (bootstrapAnn && bootstrapHistory.length === 0) {
+        const sRec = incomingRoster[sFp] || {};
+        bootstrapHistory = [{
+          id: bootstrapAnnId,
+          text: bootstrapAnn,
+          authorCode: cleanStr(metaPayload.announcementAuthorCode || sRec.code || '', 48),
+          authorFp: cleanStr(metaPayload.announcementAuthorFp || sFp, 128),
+          authorNick: cleanStr(metaPayload.announcementAuthorNick || sRec.nick || '', 64),
+          updatedAt: bootstrapAnnTs,
+          pinned: metaPayload.announcementPinned !== false,
+          ...(bootstrapWelcome ? { welcomeText: bootstrapWelcome } : {})
+        }];
+      }
       const nextGroup = {
         groupId: cleanStr(metaPayload.gid, 64),
         name: cleanStr(metaPayload.name, 32) || '未命名群聊',
-        announcement: cleanStr(metaPayload.announcement, 300),
+        announcement: bootstrapAnn,
+        announcementId: bootstrapAnnId,
+        announcementAuthorCode: bootstrapAnn ? cleanStr(metaPayload.announcementAuthorCode || '', 48) : '',
+        announcementAuthorFp: bootstrapAnn ? cleanStr(metaPayload.announcementAuthorFp || sFp, 128) : '',
+        announcementAuthorNick: bootstrapAnn ? cleanStr(metaPayload.announcementAuthorNick || '', 64) : '',
+        announcementUpdatedAt: bootstrapAnn ? bootstrapAnnTs : 0,
+        announcementPinned: Boolean(bootstrapAnn) && metaPayload.announcementPinned !== false,
+        welcomeText: bootstrapWelcome,
+        announcementHistory: bootstrapHistory,
         vc: cleanStr(metaPayload.vc, 16) || generateGroupVc(),
         rev: incomingRev,
         ownerFp,
@@ -1061,12 +1423,60 @@
       effectiveOwnerFp,
       incomingRoster
     );
+    const incomingAnn = cleanStr(metaPayload.announcement, MAX_ANNOUNCEMENT_LENGTH);
+    const incomingWelcome = Object.prototype.hasOwnProperty.call(metaPayload, 'welcomeText')
+      ? cleanStr(metaPayload.welcomeText, MAX_WELCOME_LENGTH)
+      : cleanStr(localGroup.welcomeText, MAX_WELCOME_LENGTH);
+    const annChanged = incomingAnn !== cleanStr(localGroup.announcement, MAX_ANNOUNCEMENT_LENGTH);
+    const incomingAnnTs = Number(metaPayload.announcementUpdatedAt) > 0
+      ? Math.floor(Number(metaPayload.announcementUpdatedAt))
+      : (annChanged ? (Number(metaPayload.updatedAt) || now) : (Number(localGroup.announcementUpdatedAt) || 0));
+    const incomingAnnId = incomingAnn
+      ? (cleanStr(metaPayload.announcementId, 96) || (annChanged ? `ann_meta_${incomingRev}_${incomingAnnTs}` : cleanStr(localGroup.announcementId, 96)) || `ann_meta_${incomingRev}_${incomingAnnTs}`)
+      : '';
+    const senderRec = incomingRoster[sFp] || (localGroup.roster && localGroup.roster[sFp]) || {};
+    const incomingAnnCode = incomingAnn
+      ? cleanStr(metaPayload.announcementAuthorCode || (annChanged ? senderRec.code : localGroup.announcementAuthorCode) || '', 48)
+      : '';
+    const incomingAnnFp = incomingAnn
+      ? cleanStr(metaPayload.announcementAuthorFp || (annChanged ? sFp : localGroup.announcementAuthorFp) || sFp, 128)
+      : '';
+    const incomingAnnNick = incomingAnn
+      ? cleanStr(metaPayload.announcementAuthorNick || (annChanged ? senderRec.nick : localGroup.announcementAuthorNick) || '', 64)
+      : '';
+    let mergedHistory = sanitizeAnnouncementHistory([
+      ...(Array.isArray(metaPayload.announcementHistory) ? metaPayload.announcementHistory : []),
+      ...(Array.isArray(localGroup.announcementHistory) ? localGroup.announcementHistory : [])
+    ]);
+    if (incomingAnn && !mergedHistory.some(h => h.id === incomingAnnId)) {
+      mergedHistory = sanitizeAnnouncementHistory([
+        {
+          id: incomingAnnId,
+          text: incomingAnn,
+          authorCode: incomingAnnCode,
+          authorFp: incomingAnnFp,
+          authorNick: incomingAnnNick,
+          updatedAt: incomingAnnTs,
+          pinned: metaPayload.announcementPinned !== false,
+          ...(incomingWelcome ? { welcomeText: incomingWelcome } : {})
+        },
+        ...mergedHistory
+      ]);
+    }
     const nextGroup = {
       ...cloneGroup(localGroup),
       groupId: localGroup.groupId,
       rev: incomingRev,
       name: cleanStr(metaPayload.name, 32) || localGroup.name,
-      announcement: cleanStr(metaPayload.announcement, 300),
+      announcement: incomingAnn,
+      announcementId: incomingAnnId,
+      announcementAuthorCode: incomingAnnCode,
+      announcementAuthorFp: incomingAnnFp,
+      announcementAuthorNick: incomingAnnNick,
+      announcementUpdatedAt: incomingAnn ? incomingAnnTs : 0,
+      announcementPinned: Boolean(incomingAnn) && metaPayload.announcementPinned !== false,
+      welcomeText: incomingWelcome,
+      announcementHistory: mergedHistory,
       ownerFp: effectiveOwnerFp,
       admins,
       hosts,
@@ -1461,12 +1871,16 @@
     MAX_LEDGER_EVENTS,
     HOST_SYNC_COOLDOWN_MS,
     MAX_SYNC_BATCH,
+    MAX_ANNOUNCEMENT_LENGTH,
+    MAX_WELCOME_LENGTH,
+    MAX_ANNOUNCEMENT_HISTORY,
 
     // Generators
     generateGroupId,
     generateEventId,
     generateGroupVc,
     generateLedgerToken,
+    generateAnnouncementId,
 
     // Record & Role Helpers
     createGroupRecord,
@@ -1485,6 +1899,8 @@
     isMemberMuted,
     setGroupMute,
     updateGroupMetaInfo,
+    createGroupAnnouncementEvent,
+    applyGroupAnnouncement,
     disbandGroup,
     buildMetaSnapshot,
     applyGroupMeta,
