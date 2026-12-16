@@ -227,10 +227,16 @@
       <div class="messages-stage">
         <div id="ledgerSyncPill" class="ledger-sync-pill hidden" role="status" aria-live="polite"></div>
         <div id="messages"></div>
-        <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn hidden" onclick="scrollDesktopMessagesToBottom()" title="回到底部" aria-label="回到底部">
-          <span id="scrollBottomBadge" class="scroll-bottom-badge hidden"></span>
-          <svg class="ic"><use href="#i-chev-down"/></svg>
-        </button>
+        <div class="stage-fabs">
+          <button type="button" id="mentionJumpBtn" class="mention-jump-btn hidden" onclick="jumpToNextUnreadMention()" title="定位到未读 @我的消息" aria-label="定位到未读 @我的消息">
+            <span class="mention-jump-at">@</span>
+            <span id="mentionJumpCount" class="mention-jump-count"></span>
+          </button>
+          <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn hidden" onclick="scrollDesktopMessagesToBottom()" title="回到底部" aria-label="回到底部">
+            <span id="scrollBottomBadge" class="scroll-bottom-badge hidden"></span>
+            <svg class="ic"><use href="#i-chev-down"/></svg>
+          </button>
+        </div>
       </div>
       <div id="replyStrip" class="chat-reply-strip hidden">
         <span class="chat-reply-bar"></span>

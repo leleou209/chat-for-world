@@ -1722,10 +1722,12 @@ function renderSessions(){ pushDesktopUnreadBadge();
     const isDemo=isDemoFriend(f);
     const demoBadge=isDemo?`<span class="sess-demo-tag">${isEn?'Demo':'示例'}</span>`:'';
     const lastMsg=s.msgs&&s.msgs.length?s.msgs[s.msgs.length-1]:null;
+    const hasUnreadMention=Boolean(s&&Array.isArray(s.msgs)&&s.msgs.some(m=>m&&!m.recall&&!m.burned&&m.mentionMe&&(m.mentionUnread||!m.read)));
+    const mentionTag=hasUnreadMention?`<span class="sess-mention">${esc(tDesk('group.mentionBadge','[有人@我]'))}</span>`:'';
     const draftStr=(current!==n&&s.draft&&String(s.draft).trim())?String(s.draft).trim().replace(/\s+/g,' '):'';
     const prevTxt=draftStr
-      ?('<span class="sess-draft">'+(isEn?'[Draft] ':'[草稿] ')+'</span>'+esc(draftStr))
-      :(lastMsg?(lastMsg.who==='me'?(isEn?'Me: ':'我：'):'')+esc(lastMsg.burned?('🔥 '+tDesk('burn.burned','此消息已阅后即焚')):(lastMsg.recall?tDesk('chat.recalled','此消息已撤回'):(lastMsg.text||(lastMsg.stickerId||lastMsg.sticker?(isEn?'[Sticker]':'[表情包]'):lastMsg.img?(isEn?'[Image]':'[图片]'):lastMsg.audio?(isEn?'[Voice]':'[语音]'):lastMsg.file?(isEn?'[File]':'[文件]'):'')))): tDesk('chat.empty','（暂无消息）'));
+      ?('<span class="sess-draft">'+(isEn?'[Draft] ':'[草稿] ')+'</span>'+mentionTag+esc(draftStr))
+      :(mentionTag+(lastMsg?(lastMsg.who==='me'?(isEn?'Me: ':'我：'):'')+esc(lastMsg.burned?('🔥 '+tDesk('burn.burned','此消息已阅后即焚')):(lastMsg.recall?tDesk('chat.recalled','此消息已撤回'):(lastMsg.text||(lastMsg.stickerId||lastMsg.sticker?(isEn?'[Sticker]':'[表情包]'):lastMsg.img?(isEn?'[Image]':'[图片]'):lastMsg.audio?(isEn?'[Voice]':'[语音]'):lastMsg.file?(isEn?'[File]':'[文件]'):'')))): tDesk('chat.empty','（暂无消息）')));
     const d=document.createElement('div');
     d.className='sess'+(s.pinned?' pinned':'')+(current===n?' active':'');
     d.dataset.sid=n;
@@ -2975,6 +2977,7 @@ function openSession(n){
   renderChatStatusBanner();
   if(typeof renderGroupAnnouncementBar==='function')renderGroupAnnouncementBar();
   updateScrollBottomBtn();
+  if(typeof updateDesktopMentionJumpBtn==='function')updateDesktopMentionJumpBtn();
   if(f.real&&unreadIds.length&&window.NET)sendReadReceiptReliable(f.fp,unreadIds);
   if(f.real&&!f.group)refreshPeerPresenceNow().catch(()=>{});
   if(f.group&&typeof syncGroupLedger==='function')syncGroupLedger(f,{force:false}).catch(()=>{});
@@ -3133,12 +3136,23 @@ function restoreMessagesScrollAnchor(box,anchor){
 // markdown 渲染 LRU：按 mid+text 缓存，长会话重复 tick 不再全量重算
 const _mdRenderCache=new Map();
 const _MD_CACHE_LIMIT=300;
+function getDesktopMentionRenderOpts(f){
+  const ws=typeof activeWorkspace==='function'?activeWorkspace():null;
+  const myNick=typeof currentDisplayNick==='function'?currentDisplayNick():'';
+  const myCode=(ws&&ws.kind==='cloud'?(ws.code||''):'')||(me&&me.code||'');
+  const mentionNames=f&&f.group&&f.roster&&typeof f.roster==='object'
+    ?Object.values(f.roster).map(r=>r&&r.nick).filter(Boolean)
+    :[];
+  return {highlightMentions:true,myNick,myCode,mentionNames,highlightAll:true};
+}
 function renderMarkdownCached(m){
+  const mentionOpts=arguments.length>1?arguments[1]:undefined;
   const text=String(m&&m.text||'');
-  const key=String(m&&m.mid||('t:'+text.length+':'+text.slice(0,48)))+String.fromCharCode(0)+text;
+  const myNick=mentionOpts&&mentionOpts.myNick?String(mentionOpts.myNick):'';
+  const key=String(m&&m.mid||('t:'+text.length+':'+text.slice(0,48)))+String.fromCharCode(0)+myNick+String.fromCharCode(0)+text;
   const hit=_mdRenderCache.get(key);
   if(hit!==undefined){_mdRenderCache.delete(key);_mdRenderCache.set(key,hit);return hit;}
-  const html=window.CFWMarkdown.renderMarkdown(text);
+  const html=window.CFWMarkdown.renderMarkdown(text,mentionOpts);
   _mdRenderCache.set(key,html);
   if(_mdRenderCache.size>_MD_CACHE_LIMIT)_mdRenderCache.delete(_mdRenderCache.keys().next().value);
   return html;
@@ -3321,10 +3335,12 @@ function renderMessages({scrollMode='preserve'}={}){
         inner+='<div class="drive-share-card"><div class="drive-share-title">☁️ '+esc(ds.name||'加密云盘文件')+'</div><div class="drive-share-sub">AES-256-GCM 端侧加密 · '+esc(ds.size?fmtSize(ds.size):'密文云盘')+'</div><button type="button" class="btn-mini acc" style="align-self:flex-start" onclick="event.stopPropagation();downloadCloudDriveFile(\''+esc(ds.fileId)+'\',\''+esc(ds.keyB64||'')+'\',\''+esc(ds.ivB64||'')+'\',\''+esc(ds.name||'file')+'\')">下载并端侧解密</button></div>';
       }
       if(m.text&&!(imageAttachment&&m.text==='[图片]')&&!(videoAttachment&&m.text==='[视频]')&&(m.text!=='[语音]')&&!(m.stickerId)&&!(m.sticker&&m.text==='[表情包]')&&!m.burnClip&&!m.driveShare){
+        const mentionOpts=getDesktopMentionRenderOpts(f);
         const hasMd=!q&&window.CFWMarkdown&&typeof CFWMarkdown.hasMarkdownSyntax==='function'&&CFWMarkdown.hasMarkdownSyntax(m.text);
+        const hasMen=!q&&!hasMd&&window.CFWMarkdown&&typeof CFWMarkdown.hasMentionSyntax==='function'&&typeof CFWMarkdown.renderMentions==='function'&&CFWMarkdown.hasMentionSyntax(m.text);
         const bodyHtml=q
           ?highlightChatText(m.text,q)
-          :(hasMd?renderMarkdownCached(m):esc(m.text).replace(/\n/g,'<br>'));
+          :(hasMd?renderMarkdownCached(m,mentionOpts):(hasMen?CFWMarkdown.renderMentions(m.text,mentionOpts):esc(m.text).replace(/\n/g,'<br>')));
         const editedHtml=m.edited?'<span class="cfw-edited">('+esc(tDesk('msg.edited','已编辑'))+')</span>':'';
         inner+='<span class="cfw-msg-body'+(hasMd?' is-md':'')+'">'+bodyHtml+editedHtml+'</span>';
       }
@@ -3392,6 +3408,7 @@ function renderMessages({scrollMode='preserve'}={}){
     if(chatPinnedToBottom)chatScrollUnread=0;
     updateScrollBottomBtn();
   }
+  if(typeof updateDesktopMentionJumpBtn==='function')updateDesktopMentionJumpBtn();
 }
 let MIDSEQ=0;
 function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),ts:(extra&&extra.ts)||Date.now(),read:who==='them'&&current===key};if(who==='me'){m.mid=(me&&me.fp?me.fp.replace(/[^0-9A-Fa-f]/g,''):'L')+':'+(++MIDSEQ);m.receipt='blocked'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
@@ -4086,8 +4103,12 @@ function send(){
     const myGroupNick=currentDisplayNick();
     const targetSession=current;
     const isExplicitBot=/^@(?:bot|ai|助手)\b/i.test(v)&&typeof hasActiveMod==='function'&&hasActiveMod('ai-bot');
+    const GP=window.CFWGroupProtocol;
+    const mentions=(GP&&typeof GP.extractGroupMentions==='function')?GP.extractGroupMentions(f,v,me&&me.fp||''):null;
+    if(mentions)m.mentions=mentions;
     if(typeof sendGroupSealedEvent==='function'){
       const grpPlain={text:v,from:myGroupNick,replyTo:replyTo||null};
+      if(mentions)grpPlain.mentions=mentions;
       if(burnSec>0)grpPlain.burnSec=burnSec;
       sendGroupSealedEvent(f,{
         plaintextObj:grpPlain,
@@ -8766,11 +8787,22 @@ async function ingestSealedGroupEnvelope(g,envelope,{isLedgerSync=false,deferCom
   }
   const burnSec=typeof normalizeBurnSec==='function'?normalizeBurnSec(payload.burnSec):0;
   const burnAt=(burnSec>0&&(isMe||current===sid))?(Date.now()+burnSec*1000):null;
+  const ws=typeof activeWorkspace==='function'?activeWorkspace():null;
+  const myCode=(ws&&ws.kind==='cloud'?(ws.code||''):'')||(me&&me.code||'');
+  const myNick=typeof currentDisplayNick==='function'?currentDisplayNick():'';
+  const mentions=(GP&&typeof GP.normalizeMentions==='function')
+    ?GP.normalizeMentions(payload.mentions,{group:g,authorFp:envelope.authorFp})
+    :(payload.mentions||null);
+  const msgText=String(payload.text||(payload.burnClip?'[阅后即焚媒体]':payload.driveShare?'[加密云盘文件]':''));
+  const mentionMe=Boolean(!isMe&&GP&&typeof GP.isMessageMentioningMe==='function'&&GP.isMessageMentioningMe(g,{text:msgText,mentions,authorFp:envelope.authorFp},{myCode,myFp:me&&me.fp||'',myNick,authorFp:envelope.authorFp}));
+  const mentionUnread=Boolean(mentionMe&&(current!==sid||!chatPinnedToBottom));
   const msgObj={
     who:isMe?'me':'them',
     from:isMe?undefined:senderNick,
     authorFp:envelope.authorFp,
-    text:String(payload.text||(payload.burnClip?'[阅后即焚媒体]':payload.driveShare?'[加密云盘文件]':'')),
+    text:msgText,
+    ...(mentions?{mentions}:{}),
+    ...(mentionMe?{mentionMe:true,mentionUnread}:{}),
     t:tStr,
     ts:evTs,
     mid:envelope.mid,
@@ -9511,26 +9543,102 @@ function updateDesktopMentionPopup(){
   const f=friend(current);
   if(f&&f.group&&f.roster){
     const GP=window.CFWGroupProtocol;
-    Object.values(f.roster).forEach(rec=>{
-      if(!rec||!rec.fp||(me&&rec.fp===me.fp))return;
-      const nick=rec.nick||fpToName(rec.fp)||rec.fp.slice(0,8);
-      const role=GP?GP.getMemberRole(f,rec.fp):'member';
-      const roleHint=role==='owner'?'👑 群主':role==='admin'?'🛡️ 管理员':role==='host'?'🎙️ 主持人':'群成员';
-      candidates.push({
-        insert:'@'+nick+' ',
-        label:nick,
-        hint:roleHint,
-        icon:nick.slice(0,1),
-        isBot:false
+    if(GP&&typeof GP.listMentionCandidates==='function'){
+      const list=GP.listMentionCandidates(f,{myFp:me&&me.fp||'',query,includeAll:true});
+      list.forEach(item=>{
+        if(item.isAll){
+          candidates.push({
+            insert:item.insert,
+            label:item.label,
+            hint:tDesk('group.mentionAllHint','通知全部群成员'),
+            icon:'📢',
+            isBot:false,
+            isAll:true
+          });
+          return;
+        }
+        const roleHint=item.role==='owner'?'👑 群主':item.role==='admin'?'🛡️ 管理员':item.role==='host'?'🎙️ 主持人':'群成员';
+        const hint=item.code?`${roleHint} · 路由号 ${item.code}`:roleHint;
+        candidates.push({
+          insert:item.insert,
+          label:item.nick,
+          hint,
+          code:item.code||'',
+          icon:item.nick.slice(0,1),
+          isBot:false
+        });
       });
-    });
+    }else{
+      Object.values(f.roster).forEach(rec=>{
+        if(!rec||!rec.fp||(me&&rec.fp===me.fp))return;
+        const nick=rec.nick||fpToName(rec.fp)||rec.fp.slice(0,8);
+        const role=GP?GP.getMemberRole(f,rec.fp):'member';
+        const roleHint=role==='owner'?'👑 群主':role==='admin'?'🛡️ 管理员':role==='host'?'🎙️ 主持人':'群成员';
+        candidates.push({
+          insert:'@'+nick+' ',
+          label:nick,
+          hint:rec.code?`${roleHint} · 路由号 ${rec.code}`:roleHint,
+          code:rec.code||'',
+          icon:nick.slice(0,1),
+          isBot:false
+        });
+      });
+    }
   }
-  const filtered=candidates.filter(c=>!query||c.label.toLowerCase().includes(query)||c.insert.toLowerCase().includes(query));
+  const filtered=candidates.filter(c=>!query||c.label.toLowerCase().includes(query)||c.insert.toLowerCase().includes(query)||(c.code&&String(c.code).toLowerCase().includes(query)));
   if(!filtered.length){closeDesktopMentionPopup();return;}
   _mentionItems=filtered.slice(0,8);
   _mentionIndex=Math.min(_mentionIndex,_mentionItems.length-1);
   _mentionRange={start:startIdx,end:pos};
   renderDesktopMentionPopup();
+}
+function getDesktopUnreadMentionList(sid=current){
+  if(!sid||!sessions[sid]||!Array.isArray(sessions[sid].msgs))return [];
+  const list=[];
+  sessions[sid].msgs.forEach((m,i)=>{
+    if(m&&!m.recall&&!m.burned&&m.mentionMe&&m.mentionUnread)list.push({m,i});
+  });
+  return list;
+}
+function updateDesktopMentionJumpBtn(){
+  const btn=$('mentionJumpBtn'),cnt=$('mentionJumpCount');
+  if(!btn)return;
+  const list=getDesktopUnreadMentionList(current);
+  const show=Boolean(current&&list.length>0);
+  btn.classList.toggle('hidden',!show);
+  if(cnt)cnt.textContent=list.length>1?String(list.length):'';
+}
+let _desktopMentionFlashTimer=null;
+function jumpToNextUnreadMention(){
+  if(!current||!sessions[current])return;
+  const list=getDesktopUnreadMentionList(current);
+  if(!list.length){updateDesktopMentionJumpBtn();return;}
+  const target=list[0];
+  const allMsgs=sessions[current].msgs||[];
+  const curWindow=Math.max(80,Number((typeof sessionRenderWindow==='object'&&sessionRenderWindow[current])||80));
+  const curStart=Math.max(0,allMsgs.length-curWindow);
+  if(target.i<curStart&&typeof sessionRenderWindow==='object'&&sessionRenderWindow){
+    sessionRenderWindow[current]=allMsgs.length-target.i+20;
+    renderMessages({scrollMode:'preserve'});
+  }
+  const box=$('messages');
+  let rowEl=null;
+  if(box&&typeof box.querySelector==='function'){
+    rowEl=target.m.mid
+      ?box.querySelector(`.msg[data-mid="${CSS&&CSS.escape?CSS.escape(target.m.mid):target.m.mid}"]`)
+      :box.querySelector(`.msg[data-msg-idx="${target.i}"]`);
+    if(!rowEl)rowEl=box.querySelector(`.msg[data-msg-idx="${target.i}"]`);
+  }
+  if(rowEl){
+    if(typeof rowEl.scrollIntoView==='function')rowEl.scrollIntoView({behavior:'smooth',block:'center'});
+    rowEl.classList.add('msg-mention-flash');
+    clearTimeout(_desktopMentionFlashTimer);
+    _desktopMentionFlashTimer=setTimeout(()=>{rowEl.classList.remove('msg-mention-flash');},2200);
+  }
+  target.m.mentionUnread=false;
+  persistState();
+  renderSessions();
+  updateDesktopMentionJumpBtn();
 }
 function renderDesktopMentionPopup(){
   const pop=$('mentionPopup');

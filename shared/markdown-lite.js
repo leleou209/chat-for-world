@@ -20,10 +20,16 @@
 
   /* ==================== 快速语法探测（纯文本聊天零开销） ==================== */
   const MD_DETECT_RE = /```|`[^`\n]+`|\*\*[^\s*]|~~[^\s~]|(?:^|[\s(\[（【])\*[^\s*\n]+|\bhttps?:\/\/\S+|\[[^\]]+\]\(https?:\/\/|(?:^|\n)(?:>|[-*]|\d+\.)\s+\S/;
+  const MENTION_DETECT_RE = /(?:^|[\s(\[（【,;，。])@[^\s@]{1,32}/;
 
   function hasMarkdownSyntax(text) {
     if (typeof text !== 'string' || text.length < 2) return false;
     return MD_DETECT_RE.test(text);
+  }
+
+  function hasMentionSyntax(text) {
+    if (typeof text !== 'string' || text.length < 2) return false;
+    return MENTION_DETECT_RE.test(text);
   }
 
   /* ==================== Step 3: 零依赖轻量代码块语法高亮 ==================== */
@@ -282,7 +288,56 @@
     return out;
   }
 
-  function renderInline(escapedLine) {
+  function escapeRegExp(s) {
+    return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function applyMentionHighlight(escapedStr, opts, stashFn) {
+    if (!escapedStr || escapedStr.indexOf('@') === -1) return escapedStr;
+    const cfg = opts && typeof opts === 'object' ? opts : {};
+    const myNickLower = String(cfg.myNick || '').trim().toLowerCase();
+    const myCodeLower = String(cfg.myCode || '').trim().toLowerCase();
+    const highlightAll = cfg.highlightAll !== false;
+    const names = Array.isArray(cfg.mentionNames)
+      ? Array.from(new Set(cfg.mentionNames.map(n => String(n || '').trim()).filter(Boolean)))
+          .sort((a, b) => b.length - a.length)
+          .slice(0, 60)
+      : [];
+    const nameAlts = names.map(n => escapeRegExp(escapeHtml(n)));
+    const parts = [
+      ...nameAlts,
+      '(?:所有人|all|everyone)',
+      '[^\\s@<>&"\'`()\\[\\]{}，。！？；：、\\x00]{1,32}'
+    ];
+    const re = new RegExp(
+      `(^|[\\s(\\[（【,;，。>])(@(?:${parts.join('|')}))(?=$|[\\s)\\]）】.,!?;:，。！？；：<])`,
+      'gi'
+    );
+    return escapedStr.replace(re, function (full, prefix, mentionTok) {
+      const handle = mentionTok.slice(1);
+      const handleLower = handle.toLowerCase();
+      const isAll = handleLower === '所有人' || handleLower === 'all' || handleLower === 'everyone';
+      const isBot = handleLower === 'bot' || handleLower === 'ai' || handleLower === '助手';
+      const isMe = Boolean(
+        (isAll && highlightAll) ||
+        (myNickLower && handleLower === myNickLower) ||
+        (myCodeLower && handleLower === myCodeLower)
+      );
+      const cls = 'md-mention' + (isMe ? ' is-me' : '') + (isAll ? ' is-all' : '') + (isBot ? ' is-bot' : '');
+      const spanHtml = `<span class="${cls}">${mentionTok}</span>`;
+      return prefix + (typeof stashFn === 'function' ? stashFn(spanHtml) : spanHtml);
+    });
+  }
+
+  function renderMentions(text, opts) {
+    if (text == null) return '';
+    const raw = String(text).replace(/\0/g, '').replace(/\r\n?/g, '\n');
+    if (!raw) return '';
+    const escaped = escapeHtml(raw);
+    return applyMentionHighlight(escaped, opts).replace(/\n/g, '<br>');
+  }
+
+  function renderInline(escapedLine, opts) {
     if (!escapedLine) return '';
     const tokens = [];
     function stash(html) {
@@ -321,6 +376,11 @@
     // 4. 加粗 / 删除线 / 斜体
     s = applyEmphasis(s);
 
+    // 4.5 @提及高亮（在恢复行内代码与链接占位符前执行，避免破坏 URL/@ 邮箱或行内代码）
+    if (!opts || opts.highlightMentions !== false) {
+      s = applyMentionHighlight(s, opts, stash);
+    }
+
     // 5. 还原行内占位符（最多两遍，支持 [`code`](https://...) 嵌套）
     for (let pass = 0; pass < 2 && tokens.length > 0 && s.indexOf('\x00MD_INL_') !== -1; pass++) {
       s = s.replace(/\x00MD_INL_(\d+)\x00/g, function (_, idxStr) {
@@ -331,8 +391,8 @@
     return s;
   }
 
-  /* ==================== 主管线：renderMarkdown(text) ==================== */
-  function renderMarkdown(text) {
+  /* ==================== 主管线：renderMarkdown(text, opts) ==================== */
+  function renderMarkdown(text, opts) {
     if (text == null) return '';
     // 剔除空字节（保证内部占位符 \x00 无法被外部输入伪造）并统一换行符
     const raw = String(text).replace(/\0/g, '').replace(/\r\n?/g, '\n');
@@ -375,7 +435,7 @@
         const qLines = [];
         while (i < lines.length && /^&gt;(?:[ \t]|$)/.test(lines[i])) {
           const inner = lines[i].replace(/^&gt;[ \t]?/, '');
-          qLines.push(renderInline(inner));
+          qLines.push(renderInline(inner, opts));
           i++;
         }
         blocks.push({ type: 'block', html: `<blockquote class="md-quote">${qLines.join('<br>')}</blockquote>` });
@@ -387,7 +447,7 @@
         const items = [];
         while (i < lines.length && /^[-*][ \t]+\S/.test(lines[i])) {
           const inner = lines[i].replace(/^[-*][ \t]+/, '');
-          items.push(`<li>${renderInline(inner)}</li>`);
+          items.push(`<li>${renderInline(inner, opts)}</li>`);
           i++;
         }
         blocks.push({ type: 'block', html: `<ul class="md-list">${items.join('')}</ul>` });
@@ -399,7 +459,7 @@
         const items = [];
         while (i < lines.length && /^\d+\.[ \t]+\S/.test(lines[i])) {
           const inner = lines[i].replace(/^\d+\.[ \t]+/, '');
-          items.push(`<li>${renderInline(inner)}</li>`);
+          items.push(`<li>${renderInline(inner, opts)}</li>`);
           i++;
         }
         blocks.push({ type: 'block', html: `<ol class="md-list">${items.join('')}</ol>` });
@@ -415,7 +475,7 @@
         !/^[-*][ \t]+\S/.test(lines[i]) &&
         !/^\d+\.[ \t]+\S/.test(lines[i])
       ) {
-        paraLines.push(renderInline(lines[i]));
+        paraLines.push(renderInline(lines[i], opts));
         i++;
       }
       blocks.push({ type: 'text', html: paraLines.join('<br>') });
@@ -447,7 +507,9 @@
   return Object.freeze({
     escapeHtml,
     hasMarkdownSyntax,
+    hasMentionSyntax,
     renderMarkdown,
+    renderMentions,
     highlightCode
   });
 });

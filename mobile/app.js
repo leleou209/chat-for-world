@@ -5849,11 +5849,19 @@ async function decryptAndInsertGroupEvents(g,targetWs,events,{isSync=false}={}){
     const sender=String(p.from||(g.roster&&g.roster[env.authorFp]&&g.roster[env.authorFp].nick)||'成员').slice(0,32);
     const txt=String(p.text||(p.burnClip?'[阅后即焚媒体]':(p.driveFile?`[群云盘文件] ${p.driveFile.name||''}`:'')));
     const burnSec=normalizeBurnSec(p.burnSec);
+    const myCode=(targetWs&&targetWs.kind==='cloud'?(targetWs.code||state.me.code||''):'');
+    const myNick=(targetWs&&targetWs.kind==='cloud'?(targetWs.cloudNick||state.me.name||''):(state.me.localNick||state.me.name||''));
+    const mentions=typeof GP.normalizeMentions==='function'?GP.normalizeMentions(p.mentions,{group:g,authorFp:env.authorFp}):(p.mentions||null);
+    const mentionMe=Boolean(!isMine&&typeof GP.isMessageMentioningMe==='function'&&GP.isMessageMentioningMe(g,{text:txt,mentions,authorFp:env.authorFp},{myCode,myFp:state.me.fp,myNick,authorFp:env.authorFp}));
+    const nearBottom=typeof window!=='undefined'?window.__cfwMobileNearBottom!==false:true;
+    const mentionUnread=Boolean(mentionMe&&(!viewingGrp||!nearBottom));
     const msgObj={
       who:isMine?'me':'them',
       from:sender,
       authorFp:env.authorFp,
       text:txt,
+      ...(mentions?{mentions}:{}),
+      ...(mentionMe?{mentionMe:true,mentionUnread}:{}),
       replyTo:p.replyTo||null,
       attachment:p.attachment||null,
       burnClip:p.burnClip||null,
@@ -6238,7 +6246,13 @@ async function handleMobileGroupIncoming(fp,object,meta=null){
     const txt=String(object.text||'');
     const isActiveWs=targetWs.id===state.activeWsId;
     const viewingGrp=isActiveWs&&state.page==='chat'&&state.chatId===g.id&&!isMobileInBackground();
-    const gMsg={who:'them',from:sender,authorFp:fp,text:txt,replyTo:object.replyTo||null,time:nowTime(),ts:Date.now(),mid:object.id||('gm:'+Date.now()),read:viewingGrp};
+    const myCode=(targetWs&&targetWs.kind==='cloud'?(targetWs.code||state.me.code||''):'');
+    const myNick=(targetWs&&targetWs.kind==='cloud'?(targetWs.cloudNick||state.me.name||''):(state.me.localNick||state.me.name||''));
+    const mentions=(GP&&typeof GP.normalizeMentions==='function')?GP.normalizeMentions(object.mentions,{group:g,authorFp:fp}):(object.mentions||null);
+    const mentionMe=Boolean(GP&&typeof GP.isMessageMentioningMe==='function'&&GP.isMessageMentioningMe(g,{text:txt,mentions,authorFp:fp},{myCode,myFp:state.me.fp,myNick,authorFp:fp}));
+    const nearBottom=typeof window!=='undefined'?window.__cfwMobileNearBottom!==false:true;
+    const mentionUnread=Boolean(mentionMe&&(!viewingGrp||!nearBottom));
+    const gMsg={who:'them',from:sender,authorFp:fp,text:txt,...(mentions?{mentions}:{}),...(mentionMe?{mentionMe:true,mentionUnread}:{}),replyTo:object.replyTo||null,time:nowTime(),ts:Date.now(),mid:object.id||('gm:'+Date.now()),read:viewingGrp};
     gs.messages=gs.messages||[];gs.messages.push(gMsg);
     gs.last=`${sender}: ${txt}`;gs.time=nowTime();gs.lastTs=Date.now();
     if(!viewingGrp)gs.unread=(gs.unread||0)+1;
@@ -6859,10 +6873,12 @@ function sendMessage(event){
   window.__mobileReplyTo=null;state.stickerOpen=false;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();s.lastTs=now;
   const isExplicitBot=/^@(?:bot|ai|助手)\b/i.test(text);
   if(f&&f.group){
-    persist();renderChat();document.getElementById('messageInput')?.focus();
     const GP=getMobileGP();
+    const mentions=(GP&&typeof GP.extractGroupMentions==='function')?GP.extractGroupMentions(f,text,state.me.fp):null;
+    if(mentions)message.mentions=mentions;
+    persist();renderChat();document.getElementById('messageInput')?.focus();
     if(GP){
-      const groupPayload={text,from:myNick,replyTo,...(burnSec>0?{burnSec}:{})};
+      const groupPayload={text,from:myNick,replyTo,...(mentions?{mentions}:{}),...(burnSec>0?{burnSec}:{})};
       sendSealedGroupMessage(f,groupPayload,{mid,ts:now,localMessage:message}).catch(err=>{
         showToast(`群加密发送失败：${err&&err.message||err}`,true);
       });
@@ -7316,13 +7332,26 @@ function setMobileLang(lang,{silent=false}={}){
 /* ==================== Markdown 安全渲染 / 消息多选批量操作 / 30 秒新手引导 ==================== */
 const MOBILE_ONBOARD_KEY='cfw_mobile_onboarded_v1';
 
-function renderMessageMarkdown(text){
+function renderMessageMarkdown(text,opts){
   const raw=String(text==null?'':text);
   if(!raw)return '';
   if(typeof window!=='undefined'&&window.CFWMarkdown&&typeof window.CFWMarkdown.renderMarkdown==='function'){
-    return window.CFWMarkdown.renderMarkdown(raw);
+    return window.CFWMarkdown.renderMarkdown(raw,opts);
   }
   return esc(raw).replace(/\n/g,'<br>');
+}
+function markGroupMentionRead(chatId,mid,idx){
+  const cid=chatId||state.chatId;
+  const s=cid?state.sessions[cid]:null;
+  if(!s||!Array.isArray(s.messages))return false;
+  let target=null;
+  if(mid)target=s.messages.find(m=>m&&m.mid===mid);
+  if(!target&&typeof idx==='number'&&idx>=0&&idx<s.messages.length)target=s.messages[idx];
+  if(!target||!target.mentionUnread)return false;
+  target.mentionUnread=false;
+  persist();
+  notifyF7('mention-read');
+  return true;
 }
 
 function mobileBatchMidOf(m,idx){
@@ -8304,7 +8333,7 @@ window.CFWEngine={
   getAppVersionInfo,checkMobileUpdates,startMobileUpdateInstall,openMobileInstallPermission,openExternalReleaseUrl,openAboutUpdates,dismissCompatWarning,
   // Unified 6-Mod & Liangshan Group Chat API
   refreshMobileModManifest,hasActiveMod,inspectServerGates,fetchServerScoreboard,requestEmailGateOtp,verifyEmailGateOtp,checkEmailGateAllowlist,
-  getGroupMeetingState,openGroupManage,openGroupCloudDrive,updateGroupInfo,ackGroupAnnouncement,setGroupMemberRole,inviteToExistingGroup,kickGroupMember,disbandMobileGroup,recallGroupMessage,syncGroupLedgerNow,
+  getGroupMeetingState,openGroupManage,openGroupCloudDrive,updateGroupInfo,ackGroupAnnouncement,markGroupMentionRead,setGroupMemberRole,inviteToExistingGroup,kickGroupMember,disbandMobileGroup,recallGroupMessage,syncGroupLedgerNow,
   askMobileAiBot,uploadGroupDriveFile,listGroupDriveFiles,downloadGroupDriveFile,deleteGroupDriveFile,sendBurnMediaClip,openBurnMediaClip,
   askMobileConfirm,askMobilePrompt,
   exportMobileLocalBackup,importMobileLocalBackup,switchMobileAccount,createMobileAccount,selectLaunchAccount,dismissAccountChooser,resetLocalData,

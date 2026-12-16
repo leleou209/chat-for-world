@@ -142,6 +142,27 @@ runTest('markdown-lite renders fenced code highlighting, inline formats, lists, 
   assert.match(html, /class="md-tok-str"/);
 });
 
+runTest('markdown-lite highlights @mentions safely without breaking URLs, emails, inline code, or XSS escaping', () => {
+  assert.equal(CFWMarkdown.hasMentionSyntax('普通消息没有提及'), false);
+  assert.equal(CFWMarkdown.hasMentionSyntax('user@example.com'), false);
+  assert.equal(CFWMarkdown.hasMentionSyntax('你好 @Alice 请查收'), true);
+
+  const opts = { highlightMentions: true, myNick: 'Alice', myCode: '1000011', mentionNames: ['Alice', 'Bob Chen'], highlightAll: true };
+  const plainHtml = CFWMarkdown.renderMentions('你好 @Alice 和 @Bob Chen，@所有人 注意 <img src=x onerror=alert(1)> foo@bar.com', opts);
+  assert.match(plainHtml, /<span class="md-mention is-me">@Alice<\/span>/);
+  assert.match(plainHtml, /<span class="md-mention">@Bob Chen<\/span>/);
+  assert.match(plainHtml, /<span class="md-mention is-me is-all">@所有人<\/span>/);
+  assert.ok(plainHtml.includes('&lt;img src=x onerror=alert(1)&gt;'), 'XSS payload must remain escaped');
+  assert.equal(/<img\b/i.test(plainHtml), false);
+  assert.equal(plainHtml.includes('class="md-mention">foo@'), false, 'email local-part must not trigger @mention');
+
+  const mdHtml = CFWMarkdown.renderMarkdown('**重要** @Alice 看一下 `@Alice` 和 https://example.com/@Alice', opts);
+  assert.match(mdHtml, /<strong>重要<\/strong>/);
+  assert.match(mdHtml, /<span class="md-mention is-me">@Alice<\/span>/);
+  assert.match(mdHtml, /<code class="md-inline-code">@Alice<\/code>/);
+  assert.match(mdHtml, /href="https:\/\/example\.com\/@Alice"/);
+});
+
 // ── 3. Group Member Mute Protocol ────────────────────────────────────────────
 runTest('group-protocol setGroupMute enforces role hierarchy, expiry, unmute & meeting lock', () => {
   const owner = { fp: 'fp_owner', code: '100001', nick: 'Owner', pub: { x25519: 'pub_o' } };

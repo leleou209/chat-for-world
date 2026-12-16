@@ -18,6 +18,7 @@ import { signSessionToken } from '../server/src/auth.js';
 const require = createRequire(import.meta.url);
 const GP = require('../shared/group-protocol.js');
 const MC = require('../shared/mod-client.js');
+const MD = require('../shared/markdown-lite.js');
 
 const ADMIN_TOK = 'grp-e2e-admin-secret';
 const SESS_TOK = 'grp-e2e-session-secret';
@@ -459,7 +460,126 @@ async function main() {
     console.log('PASS  [6/6] T3-01 Pinned Group Announcement, History, Welcome Card, Auth & Encrypted Sync');
   }
 
-  console.log('\nALL 6/6 GROUP CHAT & MOD SOCKET E2E TESTS PASSED!');
+  /* ── 7. T3-02 Group @Mentions, @All Role Gate, Unread Detection & Cross-Platform Parity ── */
+  {
+    const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const oldToken = group.ledgerToken;
+
+    // 7a. Candidate list: owner/admin sees @所有人, regular member/host does NOT; fuzzy match by nick or 路由号(code)
+    const ownerCands = GP.listMentionCandidates(group, { myFp: alice.fp, query: '' });
+    assert.equal(ownerCands[0].isAll, true, 'owner must see @所有人 first');
+    assert.equal(ownerCands[0].insert, '@所有人 ');
+
+    const adminCands = GP.listMentionCandidates(group, { myFp: bob.fp, query: 'all' });
+    assert.equal(adminCands.some(c => c.isAll), true, 'admin must see @所有人 when filtering "all"');
+
+    const eveCands = GP.listMentionCandidates(group, { myFp: eve.fp, query: '' });
+    assert.equal(eveCands.some(c => c.isAll), false, 'non-admin host/member must NOT see @所有人');
+
+    const codeMatch = GP.listMentionCandidates(group, { myFp: alice.fp, query: carol.code });
+    assert.equal(codeMatch.length, 1);
+    assert.equal(codeMatch[0].fp, carol.fp, 'candidate search must match by 路由号(code)');
+
+    // 7b. Mention extraction & role enforcement
+    const ownerMentions = GP.extractGroupMentions(group, '@所有人 @Carol 请同步会议纪要', alice.fp);
+    assert.deepEqual(ownerMentions, { all: true, codes: [carol.code] });
+
+    const eveMentions = GP.extractGroupMentions(group, '@所有人 @Carol 请注意', eve.fp);
+    assert.equal(Boolean(eveMentions && eveMentions.all), false, 'non-admin @所有人 must NOT set mentions.all');
+    assert.deepEqual(eveMentions, { codes: [carol.code] });
+
+    // Local P2P member without route code -> falls back to fps
+    const localGrp = GP.createGroupRecord({ name: '本地P2P群', ownerFp: alice.fp, ownerNick: alice.nick, ownerPub: alice.pub });
+    const localWithBob = GP.addGroupMember(localGrp, alice.fp, { fp: bob.fp, code: '', nick: 'LocalBob', pub: bob.pub }).group;
+    const localMentions = GP.extractGroupMentions(localWithBob, '@LocalBob 收到请回复', alice.fp);
+    assert.deepEqual(localMentions, { fps: [bob.fp] });
+
+    // 7c. Encrypted E2EE transport & @me matching (plus forged @all rejection)
+    const sealedMention = await GP.sealGroupPayload({
+      groupId: group.groupId,
+      authorFp: alice.fp,
+      myPrivJwk: alice.privJwk,
+      recipients: GP.listRecipientMembers(group),
+      plaintextObj: { text: '@所有人 @Carol 请看下最新版本', from: alice.nick, mentions: ownerMentions }
+    });
+    assert.equal(JSON.stringify(sealedMention).includes('1000033'), false, 'mentions.codes must stay inside E2EE ciphertext');
+    await MC.groupLedgerAppend(API, alice.token, oldToken, {
+      groupId: group.groupId,
+      eventId: sealedMention.mid,
+      authorFp: sealedMention.authorFp,
+      ts: sealedMention.ts,
+      kind: sealedMention.kind,
+      cipher: sealedMention.cipher,
+      iv: sealedMention.iv,
+      heads: sealedMention.heads
+    }, { fetchImpl });
+
+    const openedMention = await GP.openGroupPayload({
+      envelope: sealedMention,
+      myFp: dave.fp,
+      myPrivJwk: dave.privJwk,
+      authorPub: group.roster[alice.fp].pub
+    });
+    assert.equal(openedMention.ok, true);
+    assert.equal(
+      GP.isMessageMentioningMe(group, { ...openedMention.payload, authorFp: sealedMention.authorFp }, { myCode: dave.code, myFp: dave.fp, myNick: dave.nick, authorFp: sealedMention.authorFp }),
+      true,
+      'owner @所有人 must trigger @me for every member'
+    );
+    assert.equal(
+      GP.isMessageMentioningMe(group, { ...openedMention.payload, authorFp: sealedMention.authorFp }, { myCode: alice.code, myFp: alice.fp, myNick: alice.nick, authorFp: sealedMention.authorFp }),
+      false,
+      'author self-mention must NOT trigger unread @me'
+    );
+
+    // Forged mentions.all from non-admin Eve must be rejected by receiver
+    assert.equal(
+      GP.isMessageMentioningMe(group, { text: '@所有人 假冒全员', mentions: { all: true }, authorFp: eve.fp }, { myCode: dave.code, myFp: dave.fp, myNick: dave.nick, authorFp: eve.fp }),
+      false,
+      'forged mentions.all from non-admin must NOT match Dave'
+    );
+    assert.equal(
+      GP.isMessageMentioningMe(group, { text: '@Carol 单独找你', mentions: eveMentions, authorFp: eve.fp }, { myCode: carol.code, myFp: carol.fp, myNick: carol.nick, authorFp: eve.fp }),
+      true,
+      'targeted @Carol must match Carol'
+    );
+    assert.equal(
+      GP.isMessageMentioningMe(group, { text: '@Carol 单独找你', mentions: eveMentions, authorFp: eve.fp }, { myCode: dave.code, myFp: dave.fp, myNick: dave.nick, authorFp: eve.fp }),
+      false,
+      'targeted @Carol must NOT match Dave'
+    );
+
+    // 7d. XSS-safe mention highlight parity
+    const hl = MD.renderMentions('请 @Carol 与 @所有人 确认 <script>alert(1)</script>', {
+      myNick: 'Carol',
+      myCode: carol.code,
+      mentionNames: ['Carol', 'Bob'],
+      highlightAll: true
+    });
+    assert.match(hl, /<span class="md-mention is-me">@Carol<\/span>/);
+    assert.match(hl, /<span class="md-mention is-me is-all">@所有人<\/span>/);
+    assert.equal(/<script\b/i.test(hl), false);
+
+    // 7e. Desktop & Mobile UI wiring parity checks
+    const deskHtml = fs.readFileSync(path.join(ROOT, 'client/renderer/index.html'), 'utf8');
+    const deskCss = fs.readFileSync(path.join(ROOT, 'client/renderer/css/app.css'), 'utf8');
+    const deskJs = fs.readFileSync(path.join(ROOT, 'client/renderer/js/app.js'), 'utf8');
+    const mobJs = fs.readFileSync(path.join(ROOT, 'mobile/app.js'), 'utf8');
+    const mobDetailVue = fs.readFileSync(path.join(ROOT, 'mobile-ui/src/components/ChatDetailPane.vue'), 'utf8');
+    const mobListVue = fs.readFileSync(path.join(ROOT, 'mobile-ui/src/components/ChatSessionList.vue'), 'utf8');
+    const mobBundleJs = fs.readFileSync(path.join(ROOT, 'mobile/ui/f7-ui.js'), 'utf8');
+
+    assert.ok(deskHtml.includes('id="mentionJumpBtn"') && deskCss.includes('.sess-mention') && deskCss.includes('.md-mention'));
+    assert.ok(deskJs.includes('extractGroupMentions') && deskJs.includes('jumpToNextUnreadMention') && deskJs.includes('CFWMarkdown.renderMentions'));
+    assert.ok(mobJs.includes('extractGroupMentions') && mobJs.includes('isMessageMentioningMe') && mobJs.includes('markGroupMentionRead'));
+    assert.ok(mobDetailVue.includes('data-testid="mention-jump-pill"') && mobDetailVue.includes('jumpToUnreadMention'));
+    assert.ok(mobListVue.includes('data-testid="session-mention-badge"') && mobListVue.includes('hasUnreadMention'));
+    assert.ok(mobBundleJs.includes('mention-jump-pill') && mobBundleJs.includes('session-mention-badge'));
+
+    console.log('PASS  [7/7] T3-02 Group @Mentions, @All Role Gate, Unread Detection, XSS & UI Parity');
+  }
+
+  console.log('\nALL 7/7 GROUP CHAT & MOD SOCKET E2E TESTS PASSED!');
 }
 
 try {

@@ -271,12 +271,14 @@
           <div
             v-else
             class="cfw-msg-row message"
+            :data-mid="item.m.mid || ('idx:' + item.idx)"
             :class="[
               {
                 me: item.m.who === 'me',
                 'group-cont': item.samePrev,
                 'cfw-msg-new': newMsgKeys.has(item.key),
                 'msg-ledger-sync': !!item.m.ledgerSynced,
+                'cfw-mention-flash': highlightedMid && highlightedMid === (item.m.mid || ('idx:' + item.idx)),
                 'batch-row': batchMode,
                 'msg-batch-selected': batchMode && isBatchSelected(item)
               },
@@ -410,9 +412,10 @@
                   <small style="opacity:.8">{{ item.m.file.size || '' }}{{ item.fileStateLabel }}</small>
                 </button>
 
-                <!-- 文本正文（安全 Markdown 渲染 + 代码块高亮；纯文本零开销直出） -->
+                <!-- 文本正文（安全 Markdown 渲染 + @提及高亮 + 代码块高亮；纯文本零开销直出） -->
                 <template v-if="item.showText">
                   <div v-if="item.hasMarkdown" class="md-body" v-html="item.mdHtml"></div>
+                  <span v-else-if="item.hasMentions" class="cfw-mention-text" v-html="item.mentionHtml"></span>
                   <span v-else>{{ item.m.text }}</span>
                   <small v-if="item.m.edited" class="msg-edited-tag">({{ i18nT('msg.edited') }})</small>
                 </template>
@@ -465,19 +468,34 @@
       </div>
       </div>
 
-      <!-- 智能回到底部悬浮球 + 未读气泡 -->
-      <Transition name="fade">
-        <button
-          v-if="showScrollBottom || unreadBelow > 0"
-          class="cfw-scroll-bottom-fab"
-          type="button"
-          aria-label="回到底部"
-          @click="scrollToBottom(true)"
-        >
-          <span v-if="unreadBelow > 0" class="cfw-scroll-badge">{{ unreadBelow > 99 ? '99+' : unreadBelow }}</span>
-          <ArrowDown :size="18" :stroke-width="2.2" />
-        </button>
-      </Transition>
+      <!-- 右下角悬浮球栈：未读 @我 定位胶囊 + 回到底部 -->
+      <div class="cfw-stage-fabs">
+        <Transition name="fade">
+          <button
+            v-if="unreadMentions.length > 0"
+            class="cfw-mention-jump-fab"
+            type="button"
+            data-testid="mention-jump-pill"
+            :aria-label="i18nT('group.mentionJumpTitle')"
+            @click="jumpToUnreadMention"
+          >
+            <span class="cfw-mention-jump-at">@</span>
+            <span v-if="unreadMentions.length > 1" class="cfw-mention-jump-count">{{ unreadMentions.length > 99 ? '99+' : unreadMentions.length }}</span>
+          </button>
+        </Transition>
+        <Transition name="fade">
+          <button
+            v-if="showScrollBottom || unreadBelow > 0"
+            class="cfw-scroll-bottom-fab"
+            type="button"
+            aria-label="回到底部"
+            @click="scrollToBottom(true)"
+          >
+            <span v-if="unreadBelow > 0" class="cfw-scroll-badge">{{ unreadBelow > 99 ? '99+' : unreadBelow }}</span>
+            <ArrowDown :size="18" :stroke-width="2.2" />
+          </button>
+        </Transition>
+      </div>
     </div>
 
     <!-- 一次性阅后即焚解密播放浮层 -->
@@ -495,13 +513,13 @@
       <span>⚠️ {{ t('mod.aiBotWarning') }}</span>
     </div>
 
-    <!-- @成员 / @Bot 提及浮层 -->
-    <div v-if="mentionCandidates.length && !batchMode" class="cfw-mention-popup">
+    <!-- @成员 / @所有人 / @Bot 提及浮层 -->
+    <div v-if="mentionCandidates.length && !batchMode" class="cfw-mention-popup" data-testid="mobile-mention-popup">
       <button
         v-for="cand in mentionCandidates"
         :key="cand.key"
         class="cfw-mention-item"
-        :class="{ bot: cand.isBot }"
+        :class="{ bot: cand.isBot, all: cand.isAll }"
         type="button"
         @click="applyMention(cand)"
       >
@@ -936,25 +954,43 @@ function exitBatch() {
   eng()?.exitBatchMode?.();
   bumpUI();
 }
-function renderMd(text) {
+const mentionRenderOpts = computed(() => {
+  void uiStore.tick;
+  const f = activeFriend.value;
+  const s = state.value;
+  const myNick = isLocal.value ? (s.me?.localNick || s.me?.name || '') : (s.me?.name || '');
+  const myCode = isLocal.value ? '' : (s.me?.code || '');
+  const mentionNames = f?.group && f.roster && typeof f.roster === 'object'
+    ? Object.values(f.roster).map(r => r && r.nick).filter(Boolean)
+    : [];
+  return { highlightMentions: true, myNick, myCode, mentionNames, highlightAll: true };
+});
+function renderMd(text, opts) {
   const e = eng();
-  if (e && typeof e.renderMessageMarkdown === 'function') return e.renderMessageMarkdown(text);
+  if (e && typeof e.renderMessageMarkdown === 'function') return e.renderMessageMarkdown(text, opts);
   if (window.CFWMarkdown && typeof window.CFWMarkdown.renderMarkdown === 'function') {
-    return window.CFWMarkdown.renderMarkdown(text);
+    return window.CFWMarkdown.renderMarkdown(text, opts);
   }
   return '';
 }
-// markdown 渲染 LRU：按 mid+text 缓存，长会话 tick 不再全量重算
+// markdown 渲染 LRU：按 mid+myNick+text 缓存，长会话 tick 不再全量重算
 const _mdCache = new Map();
 const _MD_CACHE_MAX = 300;
-function renderMdCached(m, text) {
-  const key = (m && m.mid ? String(m.mid) : ('t:' + String(text).length)) + String.fromCharCode(0) + String(text);
+function renderMdCached(m, text, opts) {
+  const myNick = opts?.myNick ? String(opts.myNick) : '';
+  const key = (m && m.mid ? String(m.mid) : ('t:' + String(text).length)) + String.fromCharCode(0) + myNick + String.fromCharCode(0) + String(text);
   const hit = _mdCache.get(key);
   if (hit !== undefined) { _mdCache.delete(key); _mdCache.set(key, hit); return hit; }
-  const html = renderMd(text);
+  const html = renderMd(text, opts);
   _mdCache.set(key, html);
   if (_mdCache.size > _MD_CACHE_MAX) _mdCache.delete(_mdCache.keys().next().value);
   return html;
+}
+function renderMentionsText(text, opts) {
+  if (window.CFWMarkdown && typeof window.CFWMarkdown.renderMentions === 'function') {
+    return window.CFWMarkdown.renderMentions(text, opts);
+  }
+  return '';
 }
 
 const ledgerSyncBanner = computed(() => {
@@ -987,16 +1023,37 @@ const mentionCandidates = computed(() => {
     }
   }
   if (f.group && f.roster && typeof f.roster === 'object') {
-    const myFp = state.value.me?.fp;
+    const myFp = state.value.me?.fp || '';
     const GP = window.CFWGroupProtocol;
-    Object.values(f.roster).forEach((rec) => {
-      if (!rec || !rec.fp || rec.fp === myFp) return;
-      const nick = String(rec.nick || rec.fp.slice(0, 8));
-      if (kw && !nick.toLowerCase().includes(kw)) return;
-      const role = GP ? GP.getMemberRole(f, rec.fp) : 'member';
-      const roleTag = role === 'owner' ? '群主' : role === 'admin' ? '管理员' : role === 'host' ? '主持人' : '成员';
-      out.push({ key: rec.fp, insert: `@${nick} `, label: `@${nick}`, sub: roleTag, isBot: false });
-    });
+    if (GP && typeof GP.listMentionCandidates === 'function') {
+      const list = GP.listMentionCandidates(f, { myFp, query: kw, includeAll: true });
+      list.forEach((item) => {
+        if (item.isAll) {
+          out.push({
+            key: item.key,
+            insert: item.insert,
+            label: '📢 ' + item.label,
+            sub: i18nT('group.mentionAllHint'),
+            isBot: false,
+            isAll: true
+          });
+          return;
+        }
+        const roleTag = item.role === 'owner' ? '群主' : item.role === 'admin' ? '管理员' : item.role === 'host' ? '主持人' : '成员';
+        const sub = item.code ? `${roleTag} · ${item.code}` : roleTag;
+        out.push({ key: item.key, insert: item.insert, label: item.label, sub, isBot: false });
+      });
+    } else {
+      Object.values(f.roster).forEach((rec) => {
+        if (!rec || !rec.fp || rec.fp === myFp) return;
+        const nick = String(rec.nick || rec.fp.slice(0, 8));
+        const code = String(rec.code || '');
+        if (kw && !nick.toLowerCase().includes(kw) && !code.toLowerCase().includes(kw)) return;
+        const role = GP ? GP.getMemberRole(f, rec.fp) : 'member';
+        const roleTag = role === 'owner' ? '群主' : role === 'admin' ? '管理员' : role === 'host' ? '主持人' : '成员';
+        out.push({ key: rec.fp, insert: `@${nick} `, label: `@${nick}`, sub: code ? `${roleTag} · ${code}` : roleTag, isBot: false });
+      });
+    }
   }
   return out.slice(0, 8);
 });
@@ -1088,15 +1145,20 @@ const timelineResult = computed(() => {
     }
 
     const batchKey = (m && m.mid) ? String(m.mid) : ('idx:' + idx);
+    const mOpts = mentionRenderOpts.value;
     const hasMarkdown = !!(showText && !m.recall && !m.burned && window.CFWMarkdown && typeof window.CFWMarkdown.hasMarkdownSyntax === 'function' && window.CFWMarkdown.hasMarkdownSyntax(txt));
-    const mdHtml = hasMarkdown ? renderMdCached(m, txt) : '';
+    const hasMentions = !!(showText && !hasMarkdown && !m.recall && !m.burned && window.CFWMarkdown && typeof window.CFWMarkdown.hasMentionSyntax === 'function' && window.CFWMarkdown.hasMentionSyntax(txt));
+    const mdHtml = hasMarkdown ? renderMdCached(m, txt, mOpts) : '';
+    const mentionHtml = hasMentions ? renderMentionsText(txt, mOpts) : '';
 
     items.push({
       type: 'msg',
       key: 'm:' + (m.mid || idx),
       batchKey,
       hasMarkdown,
+      hasMentions,
       mdHtml,
+      mentionHtml,
       m, idx, samePrev, pos, showTail,
       whaleSticker, stickerOnly, mediaOnly, isVideo, displayImg, mediaPlaceholder, canCancelWait, fileStateLabel, showText, reactions, mediaAtt, burnBadgeText
     });
@@ -1215,6 +1277,51 @@ watch(
 const isNearBottom = ref(true);
 const showScrollBottom = ref(false);
 const unreadBelow = ref(0);
+const highlightedMid = ref('');
+let mentionFlashTimer = null;
+const unreadMentions = computed(() => {
+  void uiStore.tick;
+  const fid = activeFriend.value?.id;
+  if (!fid) return [];
+  const msgs = state.value.sessions?.[fid]?.messages || [];
+  const list = [];
+  msgs.forEach((m, idx) => {
+    if (m && !m.recall && !m.burned && m.mentionMe && m.mentionUnread) {
+      list.push({ m, idx, midKey: m.mid || ('idx:' + idx) });
+    }
+  });
+  return list;
+});
+async function jumpToUnreadMention() {
+  const fid = activeFriend.value?.id;
+  const target = unreadMentions.value[0];
+  if (!fid || !target) return;
+  const msgs = state.value.sessions?.[fid]?.messages || [];
+  if (msgs.length - target.idx > timelineLimit.value) {
+    timelineLimit.value = msgs.length - target.idx + 20;
+  }
+  await nextTick();
+  const el = msgListEl.value;
+  if (el) {
+    const rows = el.querySelectorAll('.cfw-msg-row[data-mid]');
+    for (const row of rows) {
+      if (row.getAttribute('data-mid') === target.midKey) {
+        if (typeof row.scrollIntoView === 'function') {
+          row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        break;
+      }
+    }
+  }
+  highlightedMid.value = target.midKey;
+  if (mentionFlashTimer) clearTimeout(mentionFlashTimer);
+  mentionFlashTimer = setTimeout(() => {
+    mentionFlashTimer = null;
+    highlightedMid.value = '';
+  }, 2200);
+  eng()?.markGroupMentionRead?.(fid, target.m.mid || '', target.idx);
+  bumpUI();
+}
 const imeHeightPx = ref(0);
 const newMsgKeys = ref(new Set());
 const newMsgTimers = new Map();
@@ -1279,6 +1386,7 @@ function onMsgScroll() {
   if (stickBottomForLayout) return;
   const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
   isNearBottom.value = dist < 96;
+  window.__cfwMobileNearBottom = isNearBottom.value;
   showScrollBottom.value = dist > 160;
   if (isNearBottom.value) unreadBelow.value = 0;
 }
@@ -1288,6 +1396,7 @@ function scrollToBottom(smooth = false) {
   if (!el) return;
   unreadBelow.value = 0;
   isNearBottom.value = true;
+  window.__cfwMobileNearBottom = true;
   showScrollBottom.value = false;
   if (smooth && typeof el.scrollTo === 'function') {
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
@@ -1371,6 +1480,10 @@ onBeforeUnmount(() => {
   if (stickBottomTimer) {
     clearTimeout(stickBottomTimer);
     stickBottomTimer = null;
+  }
+  if (mentionFlashTimer) {
+    clearTimeout(mentionFlashTimer);
+    mentionFlashTimer = null;
   }
   if (msgResizeObserver) {
     msgResizeObserver.disconnect();

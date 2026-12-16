@@ -87,8 +87,11 @@
 
             <div class="cfw-row-sub">
               <span v-if="f.typing" class="cfw-ellipsis cfw-row-typing" style="flex:1">{{ t('chat.typing') }}</span>
-              <span v-else-if="draftOf(f.id)" class="cfw-ellipsis" style="flex:1"><span class="cfw-row-draft">{{ tr('[草稿]', '[Draft]') }}</span>{{ draftOf(f.id) }}</span>
-              <span v-else class="cfw-ellipsis" style="flex:1">{{ sessionOf(f.id).last || '' }}</span>
+              <span v-else class="cfw-ellipsis" style="flex:1">
+                <span v-if="hasUnreadMention(f.id)" class="cfw-row-mention" data-testid="session-mention-badge">{{ mentionBadgeText }}</span>
+                <template v-if="draftOf(f.id)"><span class="cfw-row-draft">{{ tr('[草稿]', '[Draft]') }}</span>{{ draftOf(f.id) }}</template>
+                <template v-else>{{ sessionOf(f.id).last || '' }}</template>
+              </span>
               <span v-if="sessionOf(f.id).unread" class="cfw-unread-pill">
                 {{ sessionOf(f.id).unread > 99 ? '99+' : sessionOf(f.id).unread }}
               </span>
@@ -202,6 +205,15 @@ function onRowClick(id) {
 function pinChat(id) { openSwipeId.value = null; eng()?.toggleMobilePin(id); }
 function clearChat(id) { openSwipeId.value = null; eng()?.clearChatSession(id); }
 function sessionOf(id) { return state.value.sessions[id] || {}; }
+const mentionBadgeText = computed(() => {
+  const lang = state.value.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
+  return window.CFWi18n?.t ? window.CFWi18n.t('group.mentionBadge', {}, lang) : tr('[有人@我]', '[Mentioned]');
+});
+function hasUnreadMention(id) {
+  const msgs = sessionOf(id).messages;
+  if (!Array.isArray(msgs)) return false;
+  return msgs.some(m => m && !m.recall && !m.burned && m.mentionMe && (m.mentionUnread || !m.read));
+}
 function draftOf(id) {
   const wsId = state.value.activeWsId || 'local';
   return String(uiStore.drafts?.[`${wsId}:${id}`] || '').trim();

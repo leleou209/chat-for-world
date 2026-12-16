@@ -52,6 +52,11 @@
       'group.kick': '移出群聊',
       'group.disband': '解散群聊',
       'group.stepDownHost': '结束主持',
+      'group.mentionAll': '所有人',
+      'group.mentionAllHint': '通知全部群成员',
+      'group.mentionBadge': '[有人@我]',
+      'group.mentionJump': '@ 我',
+      'group.mentionJumpTitle': '定位到未读 @我的消息',
 
       // Mod Socket
       'mod.cloudDrive': '加密云盘',
@@ -290,6 +295,11 @@
       'group.kick': 'Remove Member',
       'group.disband': 'Disband Group',
       'group.stepDownHost': 'Step Down as Host',
+      'group.mentionAll': 'All',
+      'group.mentionAllHint': 'Notify all group members',
+      'group.mentionBadge': '[Mentioned]',
+      'group.mentionJump': '@ Me',
+      'group.mentionJumpTitle': 'Jump to unread @mention',
 
       // Mod Socket
       'mod.cloudDrive': 'Encrypted Cloud Drive',

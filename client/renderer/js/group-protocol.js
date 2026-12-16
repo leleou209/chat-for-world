@@ -17,6 +17,7 @@
   const MAX_ANNOUNCEMENT_LENGTH = 300;
   const MAX_WELCOME_LENGTH = 300;
   const MAX_ANNOUNCEMENT_HISTORY = 20;
+  const MAX_MENTIONS_PER_MESSAGE = 20;
 
   const TEXT_ENC = new TextEncoder();
   const TEXT_DEC = new TextDecoder();
@@ -1864,6 +1865,194 @@
     };
   }
 
+  /* ==================== 群内 @成员 / @所有人 提及协议 ==================== */
+  function escapeMentionRegExp(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function canMentionAll(group, actorFp) {
+    return Boolean(group && actorFp && canManageGroup(group, actorFp));
+  }
+
+  function hasAllMentionToken(text) {
+    if (typeof text !== 'string' || !text.includes('@')) return false;
+    return /(?:^|[\s(\[（【,;，。])@(?:所有人|all|everyone)(?=$|[\s)\]）】.,!?;:，。！？；：])/i.test(text);
+  }
+
+  function normalizeMentions(rawMentions, { group = null, authorFp = '' } = {}) {
+    if (!rawMentions || typeof rawMentions !== 'object' || Array.isArray(rawMentions)) return null;
+    const cleanAuthor = cleanStr(authorFp, 128);
+    const allowAll = !group || !cleanAuthor ? Boolean(rawMentions.all) : canMentionAll(group, cleanAuthor);
+    const all = Boolean(rawMentions.all === true && allowAll);
+    const codes = [];
+    const seenCodes = new Set();
+    if (Array.isArray(rawMentions.codes)) {
+      for (const raw of rawMentions.codes) {
+        if (codes.length >= MAX_MENTIONS_PER_MESSAGE) break;
+        const c = cleanStr(raw, 48);
+        if (!c || seenCodes.has(c)) continue;
+        seenCodes.add(c);
+        codes.push(c);
+      }
+    }
+    const fps = [];
+    const seenFps = new Set();
+    if (Array.isArray(rawMentions.fps)) {
+      for (const raw of rawMentions.fps) {
+        if (fps.length >= MAX_MENTIONS_PER_MESSAGE) break;
+        const fp = cleanStr(raw, 128);
+        if (!fp || seenFps.has(fp)) continue;
+        seenFps.add(fp);
+        fps.push(fp);
+      }
+    }
+    if (!all && !codes.length && !fps.length) return null;
+    const out = {};
+    if (all) out.all = true;
+    if (codes.length) out.codes = codes;
+    if (fps.length) out.fps = fps;
+    return out;
+  }
+
+  function extractGroupMentions(group, text, authorFp = '') {
+    if (!group || typeof group !== 'object' || typeof text !== 'string' || !text.includes('@')) {
+      return null;
+    }
+    const cleanAuthor = cleanStr(authorFp, 128);
+    const all = Boolean(hasAllMentionToken(text) && (!cleanAuthor || canMentionAll(group, cleanAuthor)));
+    const roster = group.roster && typeof group.roster === 'object' ? Object.values(group.roster) : [];
+    const sorted = roster
+      .filter(rec => rec && rec.fp && (!cleanAuthor || rec.fp !== cleanAuthor))
+      .map(rec => ({
+        fp: cleanStr(rec.fp, 128),
+        code: cleanStr(rec.code, 48),
+        nick: cleanStr(rec.nick, 64)
+      }))
+      .sort((a, b) => (b.nick.length - a.nick.length) || (b.code.length - a.code.length));
+
+    const codes = [];
+    const seenCodes = new Set();
+    const codelessFps = [];
+    const seenFps = new Set();
+
+    for (const rec of sorted) {
+      if (codes.length + codelessFps.length >= MAX_MENTIONS_PER_MESSAGE) break;
+      let matched = false;
+      if (rec.nick) {
+        const reNick = new RegExp(`(?:^|[\\s(\\[（【,;，。])@${escapeMentionRegExp(rec.nick)}(?=$|[\\s)\\]）】.,!?;:，。！？；：])`, 'i');
+        if (reNick.test(text)) matched = true;
+      }
+      if (!matched && rec.code) {
+        const reCode = new RegExp(`(?:^|[\\s(\\[（【,;，。])@${escapeMentionRegExp(rec.code)}(?=$|[\\s)\\]）】.,!?;:，。！？；：])`, 'i');
+        if (reCode.test(text)) matched = true;
+      }
+      if (!matched) continue;
+      if (rec.code) {
+        if (!seenCodes.has(rec.code)) {
+          seenCodes.add(rec.code);
+          codes.push(rec.code);
+        }
+      } else if (rec.fp && !seenFps.has(rec.fp)) {
+        seenFps.add(rec.fp);
+        codelessFps.push(rec.fp);
+      }
+    }
+
+    if (!all && !codes.length && !codelessFps.length) return null;
+    const out = {};
+    if (all) out.all = true;
+    if (codes.length) out.codes = codes;
+    if (codelessFps.length) out.fps = codelessFps;
+    return out;
+  }
+
+  function isMessageMentioningMe(group, payloadOrMsg, { myCode = '', myFp = '', myNick = '', authorFp = '' } = {}) {
+    if (!payloadOrMsg || typeof payloadOrMsg !== 'object') return false;
+    if (payloadOrMsg.recall || payloadOrMsg.burned) return false;
+    const cleanMyFp = cleanStr(myFp, 128);
+    const cleanMyCode = cleanStr(myCode, 48);
+    const cleanMyNick = cleanStr(myNick, 64);
+    const senderFp = cleanStr(authorFp || payloadOrMsg.authorFp, 128);
+    if (senderFp && cleanMyFp && senderFp === cleanMyFp) return false;
+
+    const rawMentions = payloadOrMsg.mentions;
+    if (rawMentions && typeof rawMentions === 'object' && !Array.isArray(rawMentions)) {
+      if (rawMentions.all === true) {
+        if (!group || !senderFp || canMentionAll(group, senderFp)) return true;
+      }
+      if (cleanMyCode && Array.isArray(rawMentions.codes) && rawMentions.codes.some(c => cleanStr(c, 48) === cleanMyCode)) {
+        return true;
+      }
+      if (cleanMyFp && Array.isArray(rawMentions.fps) && rawMentions.fps.some(f => cleanStr(f, 128) === cleanMyFp)) {
+        return true;
+      }
+      return false;
+    }
+
+    const text = typeof payloadOrMsg.text === 'string' ? payloadOrMsg.text : '';
+    if (!text || !text.includes('@')) return false;
+    if (hasAllMentionToken(text) && (!group || !senderFp || canMentionAll(group, senderFp))) {
+      return true;
+    }
+    if (cleanMyNick) {
+      const reNick = new RegExp(`(?:^|[\\s(\\[（【,;，。])@${escapeMentionRegExp(cleanMyNick)}(?=$|[\\s)\\]）】.,!?;:，。！？；：])`, 'i');
+      if (reNick.test(text)) return true;
+    }
+    if (cleanMyCode) {
+      const reCode = new RegExp(`(?:^|[\\s(\\[（【,;，。])@${escapeMentionRegExp(cleanMyCode)}(?=$|[\\s)\\]）】.,!?;:，。！？；：])`, 'i');
+      if (reCode.test(text)) return true;
+    }
+    return false;
+  }
+
+  function listMentionCandidates(group, { myFp = '', query = '', includeAll = true } = {}) {
+    if (!group || typeof group !== 'object') return [];
+    const q = String(query || '').trim().toLowerCase();
+    const cleanMyFp = cleanStr(myFp, 128);
+    const out = [];
+    if (includeAll && canMentionAll(group, cleanMyFp)) {
+      if (!q || '所有人'.includes(q) || 'all'.includes(q) || 'everyone'.includes(q)) {
+        out.push({
+          key: '__all__',
+          isAll: true,
+          fp: '',
+          code: '',
+          nick: '所有人',
+          role: 'all',
+          insert: '@所有人 ',
+          label: '@所有人'
+        });
+      }
+    }
+    const roleRank = { owner: 0, admin: 1, host: 2, member: 3 };
+    const members = Object.values(group.roster || {})
+      .filter(rec => rec && rec.fp && rec.fp !== cleanMyFp)
+      .map(rec => {
+        const nick = cleanStr(rec.nick, 64) || rec.fp.slice(0, 8);
+        const code = cleanStr(rec.code, 48);
+        const role = getMemberRole(group, rec.fp);
+        return {
+          key: rec.fp,
+          isAll: false,
+          fp: rec.fp,
+          code,
+          nick,
+          role,
+          insert: `@${nick} `,
+          label: `@${nick}`
+        };
+      })
+      .filter(item => {
+        if (!q) return true;
+        return item.nick.toLowerCase().includes(q)
+          || (item.code && item.code.toLowerCase().includes(q))
+          || item.fp.toLowerCase().includes(q);
+      })
+      .sort((a, b) => (roleRank[a.role] ?? 3) - (roleRank[b.role] ?? 3) || a.nick.localeCompare(b.nick));
+    out.push(...members);
+    return out;
+  }
+
   return Object.freeze({
     // Constants
     MAX_ADMINS,
@@ -1874,6 +2063,7 @@
     MAX_ANNOUNCEMENT_LENGTH,
     MAX_WELCOME_LENGTH,
     MAX_ANNOUNCEMENT_HISTORY,
+    MAX_MENTIONS_PER_MESSAGE,
 
     // Generators
     generateGroupId,
@@ -1915,6 +2105,13 @@
     computeMissingMids,
     selectEventsByMids,
     mergeLedgerEvents,
-    createHostSyncScheduler
+    createHostSyncScheduler,
+
+    // Group @Mentions Protocol (T3-02)
+    canMentionAll,
+    normalizeMentions,
+    extractGroupMentions,
+    isMessageMentioningMe,
+    listMentionCandidates
   });
 });
