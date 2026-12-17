@@ -52,8 +52,11 @@ function winPipeEsbuildMinify() {
       for (const item of Object.values(bundle)) {
         if (item.type === 'chunk' && typeof item.code === 'string' && item.code.length) {
           item.code = pipeMinify(item.code, 'js', ['--target=es2020']);
-        } else if (item.type === 'asset' && item.fileName.endsWith('.css') && typeof item.source === 'string') {
-          item.source = pipeMinify(item.source, 'css');
+        } else if (item.type === 'asset' && item.fileName.endsWith('.css') && item.source) {
+          const cssText = typeof item.source === 'string'
+            ? item.source
+            : Buffer.from(item.source).toString('utf8');
+          if (cssText.length) item.source = pipeMinify(cssText, 'css');
         }
       }
     }
@@ -71,7 +74,7 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: false,
     assetsInlineLimit: 4096,
-    ...(winMinifyPlugin ? { target: 'esnext', minify: false, cssMinify: false } : {}),
+    ...(winMinifyPlugin ? { target: 'esnext', minify: false } : {}),
     rollupOptions: {
       input: path.resolve(__dirname, 'src/main.js'),
       output: {
