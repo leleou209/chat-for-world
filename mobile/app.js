@@ -433,10 +433,49 @@ function isMobileInBackground(){
 function totalMobileUnreadCount(){
   try{
     const wss=ensureMobileWorkspaces();
-    return Object.values(wss||{}).reduce((acc,w)=>acc+Object.values(w&&w.sessions||{}).reduce((s,x)=>s+(Number(x&&x.unread)||0),0),0);
+    return Object.values(wss||{}).reduce((acc,w)=>acc+countMobileWorkspaceAlertableUnread(w),0);
   }catch(e){
-    return Object.values(state.sessions||{}).reduce((sum,s)=>sum+(Number(s&&s.unread)||0),0);
+    return countMobileWorkspaceAlertableUnread({friends:state&&state.friends,sessions:(state&&state.sessions)||{}});
   }
+}
+function countMobileSessionAlertableUnread(fr,sess){
+  const gp=(typeof globalThis!=='undefined'&&globalThis.CFWGroupProtocol)||null;
+  if(gp&&typeof gp.countAlertableSessionUnread==='function'){
+    return gp.countAlertableSessionUnread(fr,sess);
+  }
+  const u=Number(sess&&sess.unread)||0;
+  if(u<=0)return 0;
+  if(!fr||typeof fr!=='object')return u;
+  if(!fr.group)return fr.muted?0:u;
+  const mode=(fr.muteMode==='all'||fr.muteMode==='mentions_only'||fr.muteMode==='none')?fr.muteMode:(fr.muted?'mentions_only':'all');
+  if(mode==='all')return u;
+  if(mode==='none')return 0;
+  const msgs=Array.isArray(sess&&sess.messages)?sess.messages:[];
+  let mCnt=0;
+  for(let i=0;i<msgs.length;i++){
+    const m=msgs[i];
+    if(m&&!m.recall&&!m.burned&&m.mentionMe&&(m.mentionUnread||!m.read))mCnt++;
+  }
+  return Math.min(u,mCnt);
+}
+function countMobileWorkspaceAlertableUnread(w){
+  if(!w||!w.sessions)return 0;
+  const friendsArr=Array.isArray(w.friends)?w.friends:null;
+  let sum=0;
+  const entries=Object.entries(w.sessions);
+  for(let i=0;i<entries.length;i++){
+    const sid=entries[i][0],sess=entries[i][1];
+    const u=Number(sess&&sess.unread)||0;
+    if(u<=0)continue;
+    let fr=null;
+    if(friendsArr){
+      for(let j=0;j<friendsArr.length;j++){
+        if(friendsArr[j]&&friendsArr[j].id===sid){fr=friendsArr[j];break;}
+      }
+    }
+    sum+=countMobileSessionAlertableUnread(fr,sess);
+  }
+  return sum;
 }
 let _lastSyncedBadgeCount=-1;
 function syncMobileUnreadBadge(force=false){
@@ -506,19 +545,33 @@ function syncMobileKeepAliveStatus(){
     }
   }catch(e){}
 }
-function triggerMobileIncomingAlert({chatId,title,preview,kind='msg',wsId=null}){
-  // 单会话免打扰：仅抑制提醒（未读仍如实累计），不伪造已读。
+function triggerMobileIncomingAlert({chatId,title,preview,kind='msg',wsId=null,mentionMe=false,mentionAll=false}){
+  // 单会话/群免打扰：普通消息静默（未读仍如实累计）；群 'mentions_only' 下命中 @我/@所有人 时穿透强提醒。
+  let penetrated=false;
   try{
     const wss=ensureMobileWorkspaces();
     const ws=wsId&&wss[wsId]?wss[wsId]:(wss[state.activeWsId]||null);
     const fr=ws&&Array.isArray(ws.friends)?ws.friends.find(x=>x&&x.id===chatId):null;
-    if(fr&&fr.muted)return;
+    if(fr&&fr.group){
+      const GP=getMobileGP();
+      const policy=GP&&typeof GP.resolveGroupNotificationPolicy==='function'
+        ?GP.resolveGroupNotificationPolicy(fr,{isMe:false,isLedgerSync:false,mentionMe:!!mentionMe,mentionAll:!!mentionAll})
+        :(()=>{
+          const mode=(fr.muteMode==='all'||fr.muteMode==='mentions_only'||fr.muteMode==='none')?fr.muteMode:(fr.muted?'mentions_only':'all');
+          const hasM=Boolean(mentionMe||mentionAll);
+          return {shouldNotify:mode==='all'||(mode==='mentions_only'&&hasM),penetrated:mode==='mentions_only'&&hasM};
+        })();
+      if(!policy.shouldNotify)return;
+      penetrated=Boolean(policy.penetrated);
+    }else if(fr&&fr.muted){
+      return;
+    }
   }catch(e){}
   const prefs=getMobileNotifyPrefs();
   if(!prefs.notifyEnabled)return;
-  const safeTitle=String(title||'新消息').slice(0,48);
+  const safeTitle=(penetrated?`${String(title||'群聊消息').slice(0,38)} · [有人@我]`:String(title||'新消息')).slice(0,48);
   const rawPreview=String(preview||'收到一条新加密消息').replace(/\s+/g,' ').trim().slice(0,120)||'收到一条新加密消息';
-  const body=prefs.notifyPreview?rawPreview:'收到一条新加密消息';
+  const body=prefs.notifyPreview?(penetrated&&!rawPreview.includes('@')?`[有人@我] ${rawPreview}`:rawPreview):'收到一条新加密消息';
   const inBg=isMobileInBackground();
   const viewingSame=!inBg&&state.page==='chat'&&state.chatId===chatId&&(!wsId||wsId===state.activeWsId);
   if(viewingSame){
@@ -542,7 +595,7 @@ function triggerMobileIncomingAlert({chatId,title,preview,kind='msg',wsId=null})
   playMobileMsgChime();
   mobileHaptic('msg');
   if(typeof window.__cfwF7InAppBanner==='function'){
-    window.__cfwF7InAppBanner({chatId:String(chatId||''),wsId:wsId||state.activeWsId,title:safeTitle,body,kind});
+    window.__cfwF7InAppBanner({chatId:String(chatId||''),wsId:wsId||state.activeWsId,title:safeTitle,body,kind,penetrated});
   }else{
     showToast(`${safeTitle}：${body.slice(0,28)}`);
   }
@@ -3215,11 +3268,18 @@ async function onMobileMessage(fp,object,meta=null){
     const sender=String(object.from||f.cloudNick||f.name||'成员');
     const txt=String(object.text||'');
     const viewingGrp=isActiveWs&&state.page==='chat'&&state.chatId===g.id&&!isMobileInBackground();
-    const gMsg={who:'them',from:sender,text:txt,replyTo:object.replyTo||null,time:nowTime(),ts:Date.now(),mid:object.id||('gm:'+Date.now()),read:viewingGrp};
+    const GP=getMobileGP();
+    const myCode=(targetWs&&targetWs.kind==='cloud'?(targetWs.code||state.me.code||''):'');
+    const myNick=(targetWs&&targetWs.kind==='cloud'?(targetWs.cloudNick||state.me.name||''):(state.me.localNick||state.me.name||''));
+    const mentions=(GP&&typeof GP.normalizeMentions==='function')?GP.normalizeMentions(object.mentions,{group:g,authorFp:fp}):(object.mentions||null);
+    const mentionMe=Boolean(GP&&typeof GP.isMessageMentioningMe==='function'&&GP.isMessageMentioningMe(g,{text:txt,mentions,authorFp:fp},{myCode,myFp:state.me.fp,myNick,authorFp:fp}));
+    const nearBottom=typeof window!=='undefined'?window.__cfwMobileNearBottom!==false:true;
+    const mentionUnread=Boolean(mentionMe&&(!viewingGrp||!nearBottom));
+    const gMsg={who:'them',from:sender,authorFp:fp,text:txt,...(mentions?{mentions}:{}),...(mentionMe?{mentionMe:true,mentionUnread}:{}),replyTo:object.replyTo||null,time:nowTime(),ts:Date.now(),mid:object.id||('gm:'+Date.now()),read:viewingGrp};
     gs.messages=gs.messages||[];gs.messages.push(gMsg);
     gs.last=`${sender}: ${txt}`;gs.time=nowTime();gs.lastTs=Date.now();
     if(!viewingGrp)gs.unread=(gs.unread||0)+1;
-    triggerMobileIncomingAlert({chatId:g.id,title:g.name||'群聊消息',preview:`${sender}: ${txt}`,kind:'msg',wsId:targetWs.id});
+    triggerMobileIncomingAlert({chatId:g.id,title:g.name||'群聊消息',preview:`${sender}: ${txt}`,kind:'msg',wsId:targetWs.id,mentionMe,mentionAll:Boolean(mentions&&mentions.all)});
     persist();render();
   }else if(object.t==='attachment-pull'){ // 对方点击缩略图，按需推送完整媒体
     const fid=String(object.fileId||'');
@@ -3971,14 +4031,51 @@ function toggleMobilePin(chatId){
   persist();render();
   showToast(s.pinned?`已置顶「${f.localNick||f.name}」`:'已取消置顶');
 }
+function getMobileFriendMuteMode(f){
+  if(!f)return 'all';
+  const GP=getMobileGP();
+  if(f.group){
+    if(GP&&typeof GP.normalizeGroupMuteMode==='function')return GP.normalizeGroupMuteMode(f);
+    if(f.muteMode==='all'||f.muteMode==='mentions_only'||f.muteMode==='none')return f.muteMode;
+    return f.muted?'mentions_only':'all';
+  }
+  return f.muted?'none':'all';
+}
+function setMobileMuteMode(chatId,mode){
+  const f=friend(chatId);if(!f)return;
+  state.sessions[chatId]||(state.sessions[chatId]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
+  const GP=getMobileGP();
+  const label=f.localNick||f.cloudNick||f.name||'群聊';
+  if(f.group){
+    const nextMode=(GP&&typeof GP.normalizeGroupMuteMode==='function')
+      ?GP.normalizeGroupMuteMode(mode,false)
+      :((mode==='all'||mode==='mentions_only'||mode==='none')?mode:'all');
+    f.muteMode=nextMode;
+    if(nextMode==='all')delete f.muted;
+    else f.muted=true;
+    persist();render();
+    try{if(window.__cfwF7Sync)window.__cfwF7Sync('mute-mode');}catch(e){}
+    if(nextMode==='mentions_only')showToast(`已开启免打扰「${label}」（仅@我提醒）`);
+    else if(nextMode==='none')showToast(`已彻底静音「${label}」`);
+    else showToast(`已恢复「${label}」接收全部提醒`);
+    return;
+  }
+  const nextMuted=mode==='none'||mode===true;
+  if(nextMuted)f.muted=true;
+  else delete f.muted;
+  delete f.muteMode;
+  persist();render();
+  try{if(window.__cfwF7Sync)window.__cfwF7Sync('mute-mode');}catch(e){}
+  showToast(nextMuted?`已静音「${label}」`:'已取消静音');
+}
 function toggleMobileMute(chatId){
   const f=friend(chatId);if(!f)return;
-  const s=state.sessions[chatId]||(state.sessions[chatId]={unread:0,last:'',time:nowTime(),lastTs:Date.now(),messages:[]});
-  f.muted=!f.muted;
-  if(!f.muted)delete f.muted;
-  persist();render();
-  try{if(window.__cfwF7Sync)window.__cfwF7Sync();}catch(e){}
-  showToast(f.muted?`已静音「${f.localNick||f.cloudNick||f.name}」`:'已取消静音');
+  if(f.group){
+    const cur=getMobileFriendMuteMode(f);
+    setMobileMuteMode(chatId,cur==='all'?'mentions_only':'all');
+    return;
+  }
+  setMobileMuteMode(chatId,f.muted?'all':'none');
 }
 /* 纯本地黑名单：只写本机状态库，绝不进任何云端工作区或上传服务器。 */
 function normalizeBlockedEntry(target){
@@ -5788,7 +5885,7 @@ async function decryptAndInsertGroupEvents(g,targetWs,events,{isSync=false}={}){
   const id=await MobileNet.ensureIdentity();
   const isActiveWs=targetWs.id===state.activeWsId;
   const viewingGrp=isActiveWs&&state.page==='chat'&&state.chatId===g.id&&!isMobileInBackground();
-  let inserted=0,recalled=0,edited=0,announcementApplied=0,latestMsg=null;
+  let inserted=0,recalled=0,edited=0,announcementApplied=0,latestMsg=null,mentionAlertMsg=null;
   const existingMids=new Set(gs.messages.map(m=>m&&m.mid).filter(Boolean));
 
   for(const env of events){
@@ -5883,6 +5980,7 @@ async function decryptAndInsertGroupEvents(g,targetWs,events,{isSync=false}={}){
     existingMids.add(env.mid);
     inserted++;
     latestMsg=msgObj;
+    if(!isMine&&msgObj.mentionMe)mentionAlertMsg=msgObj;
     if(!isSync&&!isMine&&!viewingGrp)gs.unread=(gs.unread||0)+1;
   }
 
@@ -5902,8 +6000,19 @@ async function decryptAndInsertGroupEvents(g,targetWs,events,{isSync=false}={}){
           notifyF7('ledger-sync');
         }
       },6000);
-    }else if(latestMsg&&latestMsg.who==='them'){
-      triggerMobileIncomingAlert({chatId:g.id,title:g.name||'群聊消息',preview:`${latestMsg.from}: ${latestMsg.text}`,kind:'msg',wsId:targetWs.id});
+    }else{
+      const alertMsg=mentionAlertMsg||(latestMsg&&latestMsg.who==='them'?latestMsg:null);
+      if(alertMsg&&alertMsg.who==='them'){
+        triggerMobileIncomingAlert({
+          chatId:g.id,
+          title:g.name||'群聊消息',
+          preview:`${alertMsg.from}: ${alertMsg.text}`,
+          kind:'msg',
+          wsId:targetWs.id,
+          mentionMe:Boolean(alertMsg.mentionMe),
+          mentionAll:Boolean(alertMsg.mentions&&alertMsg.mentions.all)
+        });
+      }
     }
   }
   return {inserted,recalled,edited,announcementApplied};
@@ -6256,7 +6365,7 @@ async function handleMobileGroupIncoming(fp,object,meta=null){
     gs.messages=gs.messages||[];gs.messages.push(gMsg);
     gs.last=`${sender}: ${txt}`;gs.time=nowTime();gs.lastTs=Date.now();
     if(!viewingGrp)gs.unread=(gs.unread||0)+1;
-    triggerMobileIncomingAlert({chatId:g.id,title:g.name||'群聊消息',preview:`${sender}: ${txt}`,kind:'msg',wsId:targetWs.id});
+    triggerMobileIncomingAlert({chatId:g.id,title:g.name||'群聊消息',preview:`${sender}: ${txt}`,kind:'msg',wsId:targetWs.id,mentionMe,mentionAll:Boolean(mentions&&mentions.all)});
     persist();render();
   }
 }
@@ -8297,7 +8406,7 @@ window.CFWEngine={
   promoteMobileFriendToLocal,cancelMobileLocalPromote,acceptMobileLocalPromote,rejectMobileLocalPromote,trustMobileChangedPeerKey,dismissMobileChangedPeerKey,openPromotedFriendInLocal,removeMobileContact,refreshMobileContact,
   startMobileNetwork,reconnectMobileNetwork,setupLocalOnlyAccount,joinMobileCloudServer,openFriendRequest,sendFriendRequest,resendMobileFriendAdd,
   saveBootstrap,cancelBootstrap,saveSpace,publishSpacePost,deleteSpacePost,
-  sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileMute,toggleMobileVoiceRecord,cancelMobileVoiceRecord,
+  sendMessage,sendMobileSticker,sendMobileCustomSticker,toggleMobilePin,toggleMobileMute,getMobileFriendMuteMode,setMobileMuteMode,countMobileWorkspaceAlertableUnread,toggleMobileVoiceRecord,cancelMobileVoiceRecord,
   blockMobilePeer,unblockMobilePeer,getMobileBlockedPeers,isMobileBlockedContact,
   setMobilePrivacyScreen,getMobilePrivacyScreenPref,setMobileNotifyPrivacyMode,getMobileNotifyPrivacyMode,setMobileKeepAliveMode,getMobileKeepAliveMode,setMobileAppLockMode,getMobileAppLockMode,isMobileAppLockAvailable,getMobileUnifiedPushStatus,setMobileUnifiedPushEnabled,syncUnifiedPushEndpointToServer,handleDeepLinkUrl,
   consumePendingMobileShare,submitPendingShareToTarget,cancelPendingShare,

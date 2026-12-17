@@ -797,6 +797,14 @@ const friendAvatarStyle = computed(() => {
 const otherUnread = computed(() => {
   void uiStore.tick;
   const curId = state.value.chatId;
+  const e = eng();
+  if (e && typeof e.countMobileWorkspaceAlertableUnread === 'function') {
+    const filteredSessions = {};
+    for (const [id, s] of Object.entries(state.value.sessions || {})) {
+      if (id !== curId) filteredSessions[id] = s;
+    }
+    return e.countMobileWorkspaceAlertableUnread({ friends: state.value.friends, sessions: filteredSessions });
+  }
   return Object.entries(state.value.sessions || {}).reduce((sum, [id, s]) => sum + (id === curId ? 0 : (Number(s?.unread) || 0)), 0);
 });
 

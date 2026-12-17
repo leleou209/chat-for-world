@@ -160,6 +160,10 @@ function wsSub(w) {
   return `${eng()?.friendlyServerLabel(w.serverUrl)}${epTag} · ${tr('仅中继', 'Relay Only')}`;
 }
 function wsUnread(w) {
+  const e = eng();
+  if (e && typeof e.countMobileWorkspaceAlertableUnread === 'function') {
+    return e.countMobileWorkspaceAlertableUnread(w);
+  }
   return Object.values(w.sessions || {}).reduce((sum, s) => sum + (Number(s?.unread) || 0), 0);
 }
 function initialOf(n) { return String(n || '?').trim().slice(0, 1).toUpperCase(); }

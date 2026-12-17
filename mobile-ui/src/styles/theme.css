@@ -711,6 +711,21 @@ body[data-theme="graphite"] .cfw-pill-tag.removed {
   flex: none;
   font-variant-numeric: tabular-nums;
 }
+.cfw-unread-pill.muted {
+  background: #64748b;
+  color: #fff;
+}
+.dark .cfw-unread-pill.muted,
+body[data-theme="deep"] .cfw-unread-pill.muted,
+body[data-theme="graphite"] .cfw-unread-pill.muted {
+  background: #4b5e73;
+  color: #f1f5f9;
+}
+.cfw-row-mute-icon {
+  color: var(--tg-muted);
+  flex: none;
+  opacity: 0.78;
+}
 
 /* 空态卡片 */
 .cfw-empty-state {
@@ -2317,6 +2332,55 @@ body[data-theme="graphite"] .cfw-msg-row.me .cfw-bubble-file-btn { background: r
 .cfw-row-typing {
   color: var(--tg-accent-ink);
   font-weight: 500;
+}
+.cfw-mute-mode-card {
+  margin-top: 12px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: var(--tg-surface);
+  border: 0.5px solid var(--tg-sep);
+  box-shadow: var(--tg-card-shadow);
+}
+.cfw-mute-mode-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cfw-mute-mode-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--tg-ink);
+}
+.cfw-mute-mode-help {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--tg-muted);
+}
+.cfw-mute-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.cfw-mute-mode-btn {
+  border: 1px solid var(--tg-sep);
+  background: var(--tg-surface-soft);
+  color: var(--tg-muted);
+  border-radius: 10px;
+  padding: 8px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.14s ease;
+}
+.cfw-mute-mode-btn.active {
+  border-color: var(--tg-accent);
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent-ink);
 }
 
 /* 录音脉冲条 + 计时器 + 取消按钮 */

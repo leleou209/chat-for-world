@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import worker from '../server/src/worker.js';
 import { RegistryDO, SignalDO, RelayDO } from '../server/src/dos.js';
 import { AdminDO } from '../server/src/admin-do.js';
@@ -579,7 +580,176 @@ async function main() {
     console.log('PASS  [7/7] T3-02 Group @Mentions, @All Role Gate, Unread Detection, XSS & UI Parity');
   }
 
-  console.log('\nALL 7/7 GROUP CHAT & MOD SOCKET E2E TESTS PASSED!');
+  /* ── 8. T3-03 Group Mute Mode ('all'|'mentions_only'|'none') + @Me Penetration Matrix & Runtime Alerts ── */
+  {
+    const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+    // 8a. Normalization & legacy boolean muted compatibility
+    assert.equal(GP.normalizeGroupMuteMode(undefined, false), 'all');
+    assert.equal(GP.normalizeGroupMuteMode(undefined, true), 'mentions_only');
+    assert.equal(GP.normalizeGroupMuteMode({ muted: true }), 'mentions_only');
+    assert.equal(GP.normalizeGroupMuteMode({ muteMode: 'none', muted: true }), 'none');
+    assert.equal(GP.normalizeGroupMuteMode({ muteMode: 'all', muted: false }), 'all');
+    assert.equal(GP.normalizeGroupMuteMode('invalid_value', false), 'all');
+
+    // 8b. Full 3 x 3 Notification Routing Matrix: muteMode x (normal | @me | @all)
+    const matrixCases = [
+      // all: everything notifies, penetrated=false
+      { mode: 'all', mentionMe: false, mentionAll: false, expectNotify: true, expectPenetrated: false },
+      { mode: 'all', mentionMe: true, mentionAll: false, expectNotify: true, expectPenetrated: false },
+      { mode: 'all', mentionMe: false, mentionAll: true, expectNotify: true, expectPenetrated: false },
+      // mentions_only: normal silent, @me & @all penetrate with ring+vibrate+flash
+      { mode: 'mentions_only', mentionMe: false, mentionAll: false, expectNotify: false, expectPenetrated: false },
+      { mode: 'mentions_only', mentionMe: true, mentionAll: false, expectNotify: true, expectPenetrated: true },
+      { mode: 'mentions_only', mentionMe: false, mentionAll: true, expectNotify: true, expectPenetrated: true },
+      // none: everything silent
+      { mode: 'none', mentionMe: false, mentionAll: false, expectNotify: false, expectPenetrated: false },
+      { mode: 'none', mentionMe: true, mentionAll: false, expectNotify: false, expectPenetrated: false },
+      { mode: 'none', mentionMe: false, mentionAll: true, expectNotify: false, expectPenetrated: false }
+    ];
+    for (const tc of matrixCases) {
+      const p = GP.resolveGroupNotificationPolicy(tc.mode, { mentionMe: tc.mentionMe, mentionAll: tc.mentionAll });
+      assert.equal(p.shouldNotify, tc.expectNotify, `${tc.mode} mentionMe=${tc.mentionMe} mentionAll=${tc.mentionAll} shouldNotify`);
+      assert.equal(p.shouldRing, tc.expectNotify, `${tc.mode} shouldRing`);
+      assert.equal(p.shouldVibrate, tc.expectNotify, `${tc.mode} shouldVibrate`);
+      assert.equal(p.shouldFlash, tc.expectNotify, `${tc.mode} shouldFlash`);
+      assert.equal(p.penetrated, tc.expectPenetrated, `${tc.mode} penetrated`);
+    }
+    assert.equal(GP.resolveGroupNotificationPolicy('all', { isMe: true, mentionAll: true }).shouldNotify, false, 'own message never notifies');
+    assert.equal(GP.resolveGroupNotificationPolicy('all', { isLedgerSync: true, mentionMe: true }).shouldNotify, false, 'ledger catchup never notifies');
+
+    // 8c. Real E2EE decrypt + forged @all anti-bypass + alertable unread count
+    const carolLocalGroup = { ...group, muteMode: 'mentions_only', muted: true };
+    const normalEnv = await GP.sealGroupPayload({
+      groupId: group.groupId, authorFp: dave.fp, myPrivJwk: dave.privJwk,
+      recipients: GP.listRecipientMembers(group),
+      plaintextObj: { text: '普通群聊消息，不艾特任何人', from: dave.nick }
+    });
+    const forgedAllEnv = await GP.sealGroupPayload({
+      groupId: group.groupId, authorFp: eve.fp, myPrivJwk: eve.privJwk,
+      recipients: GP.listRecipientMembers(group),
+      plaintextObj: { text: '@所有人 试图伪造穿透免打扰', from: eve.nick, mentions: { all: true } }
+    });
+    const directMentionEnv = await GP.sealGroupPayload({
+      groupId: group.groupId, authorFp: dave.fp, myPrivJwk: dave.privJwk,
+      recipients: GP.listRecipientMembers(group),
+      plaintextObj: { text: '@Carol 紧急确认一下', from: dave.nick, mentions: GP.extractGroupMentions(group, '@Carol 紧急确认一下', dave.fp) }
+    });
+
+    const openForCarol = async (env, author) => {
+      const opened = await GP.openGroupPayload({ envelope: env, myFp: carol.fp, myPrivJwk: carol.privJwk, authorPub: author.pub });
+      assert.equal(opened.ok, true);
+      const normMentions = GP.normalizeMentions(opened.payload.mentions, { group: carolLocalGroup, authorFp: env.authorFp });
+      const mentionMe = GP.isMessageMentioningMe(carolLocalGroup, { text: opened.payload.text, mentions: normMentions, authorFp: env.authorFp }, { myCode: carol.code, myFp: carol.fp, myNick: carol.nick, authorFp: env.authorFp });
+      const policy = GP.resolveGroupNotificationPolicy(carolLocalGroup, { mentionMe, mentionAll: Boolean(normMentions && normMentions.all) });
+      return { opened, normMentions, mentionMe, policy };
+    };
+
+    const rNormal = await openForCarol(normalEnv, dave);
+    assert.equal(rNormal.policy.shouldNotify, false, 'mentions_only silences normal message');
+    const rForgedAll = await openForCarol(forgedAllEnv, eve);
+    assert.equal(rForgedAll.mentionMe, false);
+    assert.equal(rForgedAll.policy.shouldNotify, false, 'non-admin forged @all MUST NOT bypass mentions_only DND');
+    const rMention = await openForCarol(directMentionEnv, dave);
+    assert.equal(rMention.mentionMe, true);
+    assert.equal(rMention.policy.shouldNotify, true);
+    assert.equal(rMention.policy.penetrated, true, 'real @me penetrates mentions_only DND');
+
+    const sessSample = {
+      unread: 3,
+      messages: [
+        { mid: 'm1', read: false, mentionMe: false },
+        { mid: 'm2', read: false, mentionMe: false },
+        { mid: 'm3', read: false, mentionMe: true, mentionUnread: true }
+      ]
+    };
+    assert.equal(GP.countAlertableSessionUnread({ group: true, muteMode: 'all' }, sessSample), 3);
+    assert.equal(GP.countAlertableSessionUnread({ group: true, muteMode: 'mentions_only', muted: true }, sessSample), 1);
+    assert.equal(GP.countAlertableSessionUnread({ group: true, muteMode: 'none', muted: true }, sessSample), 0);
+    assert.equal(GP.countAlertableSessionUnread({ group: false, muted: true }, sessSample), 0);
+
+    // 8d. VM sandbox check of mobile triggerMobileIncomingAlert & totalMobileUnreadCount
+    const mobJs = fs.readFileSync(path.join(ROOT, 'mobile/app.js'), 'utf8');
+    const unreadStart = mobJs.indexOf('function totalMobileUnreadCount(){');
+    const unreadEnd = mobJs.indexOf('function getMobileBootstrappedAccounts(){', unreadStart);
+    const alertStart = mobJs.indexOf('function triggerMobileIncomingAlert(');
+    const alertEnd = mobJs.indexOf('restoreAppearanceFromVaultIfNeeded();', alertStart);
+    assert.ok(unreadStart !== -1 && unreadEnd > unreadStart && alertStart !== -1 && alertEnd > alertStart);
+
+    const notifyCalls = [];
+    const banners = [];
+    let chimes = 0;
+    let haptics = 0;
+    let inBg = true;
+    const mockFriends = [{ id: 'g:1', name: '测试大群', group: true, muteMode: 'mentions_only', muted: true }];
+    const mockSessions = { 'g:1': { unread: 2, messages: [{ mid: '1', read: false, mentionMe: false }, { mid: '2', read: false, mentionMe: true, mentionUnread: true }] } };
+    const mockWs = { local: { id: 'local', friends: mockFriends, sessions: mockSessions } };
+
+    const sb = {
+      state: { authenticated: true, activeWsId: 'local', page: 'chats', chatId: '', friends: mockFriends, sessions: mockSessions },
+      ensureMobileWorkspaces: () => mockWs,
+      getMobileGP: () => GP,
+      getMobileNotifyPrefs: () => ({ notifyEnabled: true, notifyPreview: true }),
+      isMobileInBackground: () => inBg,
+      playMobileMsgChime: () => { chimes++; },
+      mobileHaptic: () => { haptics++; },
+      syncMobileKeepAliveStatus: () => {},
+      showToast: () => {},
+      nativeMobileBridge: () => sb.window.CfwNative,
+      window: {
+        CfwNative: {
+          setUnreadBadgeCount: () => true,
+          notifyChat: (cid, title, body, kind, unread) => notifyCalls.push({ cid, title, body, kind, unread })
+        },
+        __cfwF7InAppBanner: b => banners.push(b)
+      },
+      globalThis: { CFWGroupProtocol: GP },
+      Object, Array, Number, Math, Boolean, String
+    };
+    vm.createContext(sb);
+    vm.runInContext(mobJs.slice(unreadStart, unreadEnd) + '\n' + mobJs.slice(alertStart, alertEnd), sb);
+
+    assert.equal(sb.totalMobileUnreadCount(), 1, 'mentions_only badge counts only penetrated @me');
+    // Normal message in mentions_only -> suppressed completely
+    sb.triggerMobileIncomingAlert({ chatId: 'g:1', title: '测试大群', preview: 'Dave: 吃了吗', mentionMe: false, mentionAll: false });
+    assert.equal(notifyCalls.length, 0);
+    // @me in mentions_only (background) -> triggers Android notifyChat with [@我]
+    sb.triggerMobileIncomingAlert({ chatId: 'g:1', title: '测试大群', preview: 'Dave: 快看', mentionMe: true, mentionAll: false });
+    assert.equal(notifyCalls.length, 1);
+    assert.ok(notifyCalls[0].title.includes('[有人@我]'));
+    // @all in mentions_only (foreground) -> triggers chime + haptic + inAppBanner
+    inBg = false;
+    sb.triggerMobileIncomingAlert({ chatId: 'g:1', title: '测试大群', preview: '@所有人 通知', mentionMe: true, mentionAll: true });
+    assert.equal(chimes, 1);
+    assert.equal(haptics, 1);
+    assert.equal(banners.length, 1);
+    assert.equal(banners[0].penetrated, true);
+    // none mode -> even @me & @all stay completely silent
+    mockFriends[0].muteMode = 'none';
+    assert.equal(sb.totalMobileUnreadCount(), 0);
+    sb.triggerMobileIncomingAlert({ chatId: 'g:1', title: '测试大群', preview: '@Carol', mentionMe: true, mentionAll: true });
+    assert.equal(chimes, 1);
+    assert.equal(haptics, 1);
+    assert.equal(banners.length, 1);
+
+    // 8e. Cross-platform UI wiring parity checks
+    const deskHtml = fs.readFileSync(path.join(ROOT, 'client/renderer/index.html'), 'utf8');
+    const deskJs = fs.readFileSync(path.join(ROOT, 'client/renderer/js/app.js'), 'utf8');
+    const mobListVue = fs.readFileSync(path.join(ROOT, 'mobile-ui/src/components/ChatSessionList.vue'), 'utf8');
+    const mobModalsVue = fs.readFileSync(path.join(ROOT, 'mobile-ui/src/components/ModalsLayer.vue'), 'utf8');
+    const mobBundleJs = fs.readFileSync(path.join(ROOT, 'mobile/ui/f7-ui.js'), 'utf8');
+
+    assert.ok(deskHtml.includes('id="csGroupMuteRow"') && deskHtml.includes('id="gmMuteModeBox"') && deskHtml.includes('data-cs-mute-mode="mentions_only"'));
+    assert.ok(deskJs.includes('setDesktopFriendMuteMode') && deskJs.includes('triggerDesktopIncomingAlert') && deskJs.includes('resolveGroupNotificationPolicy'));
+    assert.ok(mobJs.includes('setMobileMuteMode') && mobJs.includes('getMobileFriendMuteMode') && mobJs.includes('resolveGroupNotificationPolicy'));
+    assert.ok(mobListVue.includes('data-testid="session-mute-icon"') && mobListVue.includes('muted: isSessionMuted(f)'));
+    assert.ok(mobModalsVue.includes('data-testid="group-mute-mode-selector"') && mobModalsVue.includes('data-testid="gm-mute-mode-selector"'));
+    assert.ok(mobBundleJs.includes('group-mute-mode-selector') && mobBundleJs.includes('session-mute-icon'));
+
+    console.log('PASS  [8/8] T3-03 Group Mute Mode Matrix, @Me Penetration, Runtime Alert & UI Parity');
+  }
+
+  console.log('\nALL 8/8 GROUP CHAT & MOD SOCKET E2E TESTS PASSED!');
 }
 
 try {

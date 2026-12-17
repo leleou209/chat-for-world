@@ -266,6 +266,10 @@ const statusClass = computed(() => {
 
 const totalUnread = computed(() => {
   void uiStore.tick;
+  const e = eng();
+  if (e && typeof e.countMobileWorkspaceAlertableUnread === 'function') {
+    return e.countMobileWorkspaceAlertableUnread({ friends: state.value.friends, sessions: state.value.sessions });
+  }
   return Object.values(state.value.sessions || {}).reduce((sum, s) => sum + (Number(s?.unread) || 0), 0);
 });
 

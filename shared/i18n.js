@@ -57,6 +57,13 @@
       'group.mentionBadge': '[有人@我]',
       'group.mentionJump': '@ 我',
       'group.mentionJumpTitle': '定位到未读 @我的消息',
+      'group.notifyModeTitle': '群消息提醒',
+      'group.notifyAll': '接收全部',
+      'group.notifyAllDesc': '所有新消息均弹出通知并响铃',
+      'group.notifyMentionsOnly': '免打扰（仅@我）',
+      'group.notifyMentionsOnlyDesc': '普通消息静默不打扰，被 @我 或 @所有人 时仍穿透强提醒',
+      'group.notifyNone': '彻底静音',
+      'group.notifyNoneDesc': '屏蔽全部群消息通知，包括 @我 与 @所有人',
 
       // Mod Socket
       'mod.cloudDrive': '加密云盘',
@@ -300,6 +307,13 @@
       'group.mentionBadge': '[Mentioned]',
       'group.mentionJump': '@ Me',
       'group.mentionJumpTitle': 'Jump to unread @mention',
+      'group.notifyModeTitle': 'Group Notifications',
+      'group.notifyAll': 'All Messages',
+      'group.notifyAllDesc': 'Notify and ring for every new message',
+      'group.notifyMentionsOnly': 'Muted (@mentions only)',
+      'group.notifyMentionsOnlyDesc': 'Silence normal messages; @me and @all still notify and ring',
+      'group.notifyNone': 'Mute All',
+      'group.notifyNoneDesc': 'Silence all group notifications, including @mentions',
 
       // Mod Socket
       'mod.cloudDrive': 'Encrypted Cloud Drive',

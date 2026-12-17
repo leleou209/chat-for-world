@@ -1771,6 +1771,20 @@ body[data-theme="deep"] .cs-select.active,body[data-theme="graphite"] .cs-select
 .cs-switch:checked{background:var(--accent)}
 .cs-switch:checked::after{transform:translateX(18px)}
 .cs-group-row{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.cs-group-mute-row{padding:8px 2px;border-top:1px solid var(--line)}
+.cs-group-mute-head{margin-bottom:8px}
+.cs-group-mute-head b{display:block;font-size:13px;font-weight:600;color:var(--ink)}
+.cs-group-mute-head small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.45}
+.cs-mute-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.cs-mute-opt{
+  border:1px solid var(--line2);background:var(--card);color:var(--muted);
+  border-radius:10px;padding:7px 6px;font-size:11.5px;font-weight:600;
+  cursor:pointer;text-align:center;transition:all var(--d1) var(--e-std);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.cs-mute-opt:hover{border-color:var(--accent);color:var(--ink)}
+.cs-mute-opt.active{border-color:var(--accent);background:var(--accent-dim);color:var(--accent-ink)}
+.cs-mute-hint{margin-top:5px;font-size:11.5px;color:var(--muted);line-height:1.45}
 .cs-danger-zone{background:var(--danger-bg);border-color:var(--danger-line)}
 .cs-danger-actions{display:flex;gap:8px;flex-wrap:wrap}
 .cs-danger-actions .btn-mini{flex:1;justify-content:center;padding:8px 10px}

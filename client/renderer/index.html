@@ -467,6 +467,15 @@
       <button class="btn-mini acc" type="button" onclick="saveGroupManageInfo()">保存群资料与公告</button>
       <button class="btn-mini" type="button" onclick="triggerManualGroupSync()">立即同步账本</button>
     </div>
+    <div class="field" id="gmMuteModeBox">
+      <label id="gmMuteModeLabel">群消息提醒（本地免打扰）</label>
+      <div class="cs-mute-seg" role="radiogroup" aria-label="群消息提醒模式">
+        <button type="button" class="cs-mute-opt" data-gm-mute-mode="all" onclick="setDesktopGroupMuteModeFromModal('all')">🔔 接收全部</button>
+        <button type="button" class="cs-mute-opt" data-gm-mute-mode="mentions_only" onclick="setDesktopGroupMuteModeFromModal('mentions_only')">🔕 免打扰（仅@我）</button>
+        <button type="button" class="cs-mute-opt" data-gm-mute-mode="none" onclick="setDesktopGroupMuteModeFromModal('none')">🔇 彻底静音</button>
+      </div>
+      <div class="cs-mute-hint" id="gmMuteModeHint">所有新消息均弹出通知并响铃</div>
+    </div>
     <div id="gmCloudLedgerBox" class="gm-cloud-box hidden">
       <div class="gm-cloud-info">
         <div class="gm-cloud-title">☁️ 云端密文账本模式（offline-mailbox）</div>
@@ -925,13 +934,24 @@
         </div>
         <input type="checkbox" id="csPinToggle" class="cs-switch" onchange="toggleChatSettingsPin(this.checked)">
       </label>
-      <label class="cs-toggle-row">
+      <label class="cs-toggle-row" id="csMuteRow">
         <div>
           <b id="csMuteLabel">消息免打扰</b>
           <small id="csMuteSub">新消息不再弹出桌面提醒</small>
         </div>
         <input type="checkbox" id="csMuteToggle" class="cs-switch" onchange="toggleChatSettingsMute(this.checked)">
       </label>
+      <div id="csGroupMuteRow" class="cs-group-mute-row hidden">
+        <div class="cs-group-mute-head">
+          <b id="csGroupMuteTitle">群消息提醒</b>
+          <small id="csGroupMuteHint">所有新消息均弹出通知并响铃</small>
+        </div>
+        <div class="cs-mute-seg" role="radiogroup" aria-label="群消息提醒模式">
+          <button type="button" class="cs-mute-opt" data-cs-mute-mode="all" onclick="setDesktopChatMuteMode('all')">🔔 接收全部</button>
+          <button type="button" class="cs-mute-opt" data-cs-mute-mode="mentions_only" onclick="setDesktopChatMuteMode('mentions_only')">🔕 免打扰（仅@我）</button>
+          <button type="button" class="cs-mute-opt" data-cs-mute-mode="none" onclick="setDesktopChatMuteMode('none')">🔇 彻底静音</button>
+        </div>
+      </div>
       <div id="csGroupManageRow" class="cs-group-row hidden">
         <button type="button" class="btn-mini acc" style="width:100%;justify-content:center;padding:8px 12px" onclick="closeModal('m-chat-settings');openGroupManageModal()">
           <svg class="ic"><use href="#i-contacts"/></svg><span id="csGroupManageBtnText">打开群聊管理、公告与成员角色…</span>

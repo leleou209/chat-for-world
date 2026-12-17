@@ -2378,7 +2378,7 @@
               </div>
               <ChevronRight :size="16" style="color:var(--tg-muted)" />
             </button>
-            <button class="cfw-list-row" type="button" data-action="toggle-chat-mute" :data-chat-id="activeChatFriend.id" @click="toggleChatMute(activeChatFriend.id)">
+            <button v-if="!activeChatFriend.group" class="cfw-list-row" type="button" data-action="toggle-chat-mute" :data-chat-id="activeChatFriend.id" @click="toggleChatMute(activeChatFriend.id)">
               <BellOff :size="17" style="color:var(--tg-accent-ink);flex:none" />
               <div class="cfw-row-main">
                 <div class="cfw-row-title" style="font-size:14.5px">{{ tr('静音此会话（免打扰）', 'Mute This Chat') }}</div>
@@ -2402,6 +2402,33 @@
               </div>
             </button>
           </div>
+
+          <!-- 群消息免打扰模式（仅本机生效：接收全部 / 免打扰仅@我 / 彻底静音） -->
+          <section v-if="activeChatFriend.group" class="cfw-mute-mode-card" data-testid="group-mute-mode-selector">
+            <div class="cfw-mute-mode-head">
+              <div class="cfw-mute-mode-title">
+                <BellOff :size="16" style="color:var(--tg-accent-ink);flex:none" />
+                <strong>{{ i18nT('group.notifyModeTitle') }}</strong>
+              </div>
+              <span class="cfw-pill-tag" :class="getFriendMuteMode(activeChatFriend) === 'all' ? '' : 'neutral'">
+                {{ muteModeBadgeLabel(getFriendMuteMode(activeChatFriend)) }}
+              </span>
+            </div>
+            <p class="cfw-mute-mode-help">{{ muteModeDescLabel(getFriendMuteMode(activeChatFriend)) }}</p>
+            <div class="cfw-mute-mode-grid" role="radiogroup" :aria-label="i18nT('group.notifyModeTitle')">
+              <button
+                v-for="opt in groupMuteModeOptions"
+                :key="opt.mode"
+                class="cfw-mute-mode-btn"
+                :class="{ active: getFriendMuteMode(activeChatFriend) === opt.mode }"
+                type="button"
+                role="radio"
+                :aria-checked="getFriendMuteMode(activeChatFriend) === opt.mode"
+                :data-mute-mode="opt.mode"
+                @click="selectGroupMuteMode(activeChatFriend.id, opt.mode)"
+              >{{ opt.label }}</button>
+            </div>
+          </section>
 
           <!-- 定时自动销毁新消息（阅后即焚）专属设置区 -->
           <section class="cfw-burn-settings-card" data-testid="chat-burn-settings-card">
@@ -2586,6 +2613,33 @@
               </div>
             </div>
           </div>
+
+          <!-- 本群消息免打扰模式（本地设置：接收全部 / 仅@我 / 彻底静音） -->
+          <section class="cfw-mute-mode-card" style="margin-bottom:12px" data-testid="gm-mute-mode-selector">
+            <div class="cfw-mute-mode-head">
+              <div class="cfw-mute-mode-title">
+                <BellOff :size="16" style="color:var(--tg-accent-ink);flex:none" />
+                <strong>{{ i18nT('group.notifyModeTitle') }}</strong>
+              </div>
+              <span class="cfw-pill-tag" :class="getFriendMuteMode(managedGroup) === 'all' ? '' : 'neutral'">
+                {{ muteModeBadgeLabel(getFriendMuteMode(managedGroup)) }}
+              </span>
+            </div>
+            <p class="cfw-mute-mode-help">{{ muteModeDescLabel(getFriendMuteMode(managedGroup)) }}</p>
+            <div class="cfw-mute-mode-grid" role="radiogroup" :aria-label="i18nT('group.notifyModeTitle')">
+              <button
+                v-for="opt in groupMuteModeOptions"
+                :key="opt.mode"
+                class="cfw-mute-mode-btn"
+                :class="{ active: getFriendMuteMode(managedGroup) === opt.mode }"
+                type="button"
+                role="radio"
+                :aria-checked="getFriendMuteMode(managedGroup) === opt.mode"
+                :data-gm-mute-mode="opt.mode"
+                @click="selectGroupMuteMode(managedGroup.id, opt.mode)"
+              >{{ opt.label }}</button>
+            </div>
+          </section>
 
           <!-- 本群定时自动销毁新消息（阅后即焚） -->
           <section class="cfw-burn-settings-card" style="margin-bottom:12px">
@@ -4735,6 +4789,39 @@ function peekChatContact(id) { openUiModal('contact-profile', { contactId: id, r
 function backToChatInfo() { eng()?.openMobileChatInfoSheet(); }
 function togglePin(id) { close(); eng()?.toggleMobilePin(id); }
 function toggleChatMute(id) { close(); eng()?.toggleMobileMute?.(id); }
+const groupMuteModeOptions = computed(() => {
+  void uiStore.tick;
+  return [
+    { mode: 'all', label: `🔔 ${i18nT('group.notifyAll')}` },
+    { mode: 'mentions_only', label: `🔕 ${i18nT('group.notifyMentionsOnly')}` },
+    { mode: 'none', label: `🔇 ${i18nT('group.notifyNone')}` }
+  ];
+});
+function getFriendMuteMode(f) {
+  void uiStore.tick;
+  if (!f) return 'all';
+  if (typeof eng()?.getMobileFriendMuteMode === 'function') return eng().getMobileFriendMuteMode(f);
+  if (f.group) {
+    if (f.muteMode === 'all' || f.muteMode === 'mentions_only' || f.muteMode === 'none') return f.muteMode;
+    return f.muted ? 'mentions_only' : 'all';
+  }
+  return f.muted ? 'none' : 'all';
+}
+function muteModeBadgeLabel(mode) {
+  if (mode === 'mentions_only') return i18nT('group.notifyMentionsOnly');
+  if (mode === 'none') return i18nT('group.notifyNone');
+  return i18nT('group.notifyAll');
+}
+function muteModeDescLabel(mode) {
+  if (mode === 'mentions_only') return i18nT('group.notifyMentionsOnlyDesc');
+  if (mode === 'none') return i18nT('group.notifyNoneDesc');
+  return i18nT('group.notifyAllDesc');
+}
+function selectGroupMuteMode(id, mode) {
+  if (!id) return;
+  eng()?.setMobileMuteMode?.(id, mode);
+  bumpUI();
+}
 function isContactBlocked(f) { void uiStore.tick; return !!eng()?.isMobileBlockedContact?.(f); }
 function toggleBlockActiveContact() {
   const f = activeChatFriend.value;

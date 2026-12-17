@@ -18,6 +18,7 @@
   const MAX_WELCOME_LENGTH = 300;
   const MAX_ANNOUNCEMENT_HISTORY = 20;
   const MAX_MENTIONS_PER_MESSAGE = 20;
+  const GROUP_MUTE_MODES = Object.freeze(['all', 'mentions_only', 'none']);
 
   const TEXT_ENC = new TextEncoder();
   const TEXT_DEC = new TextDecoder();
@@ -2053,6 +2054,144 @@
     return out;
   }
 
+  /* ==================== 群免打扰模式与 @我 穿透通知路由 (T3-03) ==================== */
+  /**
+   * Normalize local group notification mute mode ('all' | 'mentions_only' | 'none').
+   * Legacy records with boolean `muted: true` upgrade cleanly to `'mentions_only'`.
+   */
+  function normalizeGroupMuteMode(modeOrRecord, legacyMuted = false) {
+    let rawMode = modeOrRecord;
+    let legacy = Boolean(legacyMuted);
+    if (modeOrRecord && typeof modeOrRecord === 'object') {
+      rawMode = modeOrRecord.muteMode;
+      legacy = Boolean(modeOrRecord.muted);
+    }
+    if (rawMode === 'all' || rawMode === 'mentions_only' || rawMode === 'none') {
+      return rawMode;
+    }
+    return legacy ? 'mentions_only' : 'all';
+  }
+
+  function isGroupNotificationsMuted(groupOrMode, legacyMuted = false) {
+    return normalizeGroupMuteMode(groupOrMode, legacyMuted) !== 'all';
+  }
+
+  /**
+   * Resolve whether an incoming group message should trigger notifications, ringtone,
+   * vibration, and taskbar/badge flash across the 3x3 (muteMode x mentionType) matrix.
+   */
+  function resolveGroupNotificationPolicy(groupOrMode, opts = {}) {
+    const muteMode = normalizeGroupMuteMode(groupOrMode, Boolean(opts && opts.legacyMuted));
+    const isMuted = muteMode !== 'all';
+    const isMe = Boolean(opts && opts.isMe);
+    const isLedgerSync = Boolean(opts && opts.isLedgerSync);
+    const hasMention = Boolean(opts && (opts.mentionMe || opts.mentionAll));
+
+    if (isMe) {
+      return {
+        muteMode,
+        isMuted,
+        hasMention,
+        shouldNotify: false,
+        shouldRing: false,
+        shouldVibrate: false,
+        shouldFlash: false,
+        penetrated: false,
+        reason: 'self'
+      };
+    }
+    if (isLedgerSync) {
+      return {
+        muteMode,
+        isMuted,
+        hasMention,
+        shouldNotify: false,
+        shouldRing: false,
+        shouldVibrate: false,
+        shouldFlash: false,
+        penetrated: false,
+        reason: 'ledger_sync'
+      };
+    }
+    if (muteMode === 'all') {
+      return {
+        muteMode,
+        isMuted: false,
+        hasMention,
+        shouldNotify: true,
+        shouldRing: true,
+        shouldVibrate: true,
+        shouldFlash: true,
+        penetrated: false,
+        reason: 'all'
+      };
+    }
+    if (muteMode === 'mentions_only') {
+      if (hasMention) {
+        return {
+          muteMode,
+          isMuted: true,
+          hasMention: true,
+          shouldNotify: true,
+          shouldRing: true,
+          shouldVibrate: true,
+          shouldFlash: true,
+          penetrated: true,
+          reason: 'mention_penetrated'
+        };
+      }
+      return {
+        muteMode,
+        isMuted: true,
+        hasMention: false,
+        shouldNotify: false,
+        shouldRing: false,
+        shouldVibrate: false,
+        shouldFlash: false,
+        penetrated: false,
+        reason: 'muted_normal'
+      };
+    }
+    return {
+      muteMode: 'none',
+      isMuted: true,
+      hasMention,
+      shouldNotify: false,
+      shouldRing: false,
+      shouldVibrate: false,
+      shouldFlash: false,
+      penetrated: false,
+      reason: 'muted_none'
+    };
+  }
+
+  /**
+   * Count unread messages that should contribute to OS/tab/tray alert badges.
+   * Muted chats do not inflate alert badges except for unread @mentions when in 'mentions_only'.
+   */
+  function countAlertableSessionUnread(friendOrGroup, session) {
+    const unread = Number(session && session.unread) || 0;
+    if (unread <= 0) return 0;
+    if (!friendOrGroup || typeof friendOrGroup !== 'object') return unread;
+    if (!friendOrGroup.group) {
+      return friendOrGroup.muted ? 0 : unread;
+    }
+    const mode = normalizeGroupMuteMode(friendOrGroup);
+    if (mode === 'all') return unread;
+    if (mode === 'none') return 0;
+    const list = Array.isArray(session.messages)
+      ? session.messages
+      : (Array.isArray(session.msgs) ? session.msgs : []);
+    let mentionCnt = 0;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (m && !m.recall && !m.burned && m.mentionMe && (m.mentionUnread || !m.read)) {
+        mentionCnt++;
+      }
+    }
+    return Math.min(unread, mentionCnt);
+  }
+
   return Object.freeze({
     // Constants
     MAX_ADMINS,
@@ -2064,6 +2203,7 @@
     MAX_WELCOME_LENGTH,
     MAX_ANNOUNCEMENT_HISTORY,
     MAX_MENTIONS_PER_MESSAGE,
+    GROUP_MUTE_MODES,
 
     // Generators
     generateGroupId,
@@ -2112,6 +2252,12 @@
     normalizeMentions,
     extractGroupMentions,
     isMessageMentioningMe,
-    listMentionCandidates
+    listMentionCandidates,
+
+    // Group Mute Mode & @Me Penetration Policy (T3-03)
+    normalizeGroupMuteMode,
+    isGroupNotificationsMuted,
+    resolveGroupNotificationPolicy,
+    countAlertableSessionUnread
   });
 });

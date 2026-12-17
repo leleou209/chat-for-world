@@ -78,6 +78,7 @@
             <div class="cfw-row-top">
               <span class="cfw-row-title-wrap">
                 <span class="cfw-row-title cfw-ellipsis">{{ displayName(f) }}</span>
+                <BellOff v-if="isSessionMuted(f)" :size="13" class="cfw-row-mute-icon" data-testid="session-mute-icon" :aria-label="muteTooltip(f)" />
                 <span v-if="f.group" class="cfw-pill-tag neutral">{{ tr('群', 'Group') }}</span>
                 <span v-else-if="f.friendState === 'pending_ack'" class="cfw-pill-tag pending">{{ tr('待对方确认', 'Pending') }}</span>
                 <span v-else-if="f.removedByPeer" class="cfw-pill-tag removed">{{ tr('已解除', 'Removed') }}</span>
@@ -92,7 +93,7 @@
                 <template v-if="draftOf(f.id)"><span class="cfw-row-draft">{{ tr('[草稿]', '[Draft]') }}</span>{{ draftOf(f.id) }}</template>
                 <template v-else>{{ sessionOf(f.id).last || '' }}</template>
               </span>
-              <span v-if="sessionOf(f.id).unread" class="cfw-unread-pill">
+              <span v-if="sessionOf(f.id).unread" class="cfw-unread-pill" :class="{ muted: isSessionMuted(f) }" :data-testid="isSessionMuted(f) ? 'session-unread-muted' : 'session-unread-pill'">
                 {{ sessionOf(f.id).unread > 99 ? '99+' : sessionOf(f.id).unread }}
               </span>
               <Pin v-else-if="sessionOf(f.id).pinned" :size="14" style="color:var(--tg-muted);flex:none;transform:rotate(35deg)" />
@@ -126,7 +127,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Pin, Search, SquarePen, Trash2, X } from 'lucide-vue-next';
+import { BellOff, Pin, Search, SquarePen, Trash2, X } from 'lucide-vue-next';
 import { avatarGradient, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const state = computed(() => { void uiStore.tick; return { ...(eng()?.state || {}) }; });
@@ -213,6 +214,22 @@ function hasUnreadMention(id) {
   const msgs = sessionOf(id).messages;
   if (!Array.isArray(msgs)) return false;
   return msgs.some(m => m && !m.recall && !m.burned && m.mentionMe && (m.mentionUnread || !m.read));
+}
+function getMuteMode(f) {
+  if (!f) return 'all';
+  if (typeof eng()?.getMobileFriendMuteMode === 'function') return eng().getMobileFriendMuteMode(f);
+  if (f.group) {
+    if (f.muteMode === 'all' || f.muteMode === 'mentions_only' || f.muteMode === 'none') return f.muteMode;
+    return f.muted ? 'mentions_only' : 'all';
+  }
+  return f.muted ? 'none' : 'all';
+}
+function isSessionMuted(f) { return getMuteMode(f) !== 'all'; }
+function muteTooltip(f) {
+  const mode = getMuteMode(f);
+  if (mode === 'mentions_only') return tr('免打扰（仅@我提醒）', 'Muted (@mentions only)');
+  if (mode === 'none') return tr('彻底静音', 'Muted (all silent)');
+  return '';
 }
 function draftOf(id) {
   const wsId = state.value.activeWsId || 'local';

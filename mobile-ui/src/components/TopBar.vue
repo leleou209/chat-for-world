@@ -50,13 +50,18 @@ const customAvatar = computed(() => {
 // 跨工作区未读红点：只汇总“非当前工作区”的未读，避免与当前会话页重复计数。
 const otherWorkspaceUnread = computed(() => {
   void uiStore.tick;
-  const st = eng()?.state;
+  const e = eng();
+  const st = e?.state;
   if (!st) return 0;
   const wss = st.workspaces || {};
   let sum = 0;
   Object.entries(wss).forEach(([id, w]) => {
     if (id === st.activeWsId) return;
-    Object.values((w && w.sessions) || {}).forEach(session => { sum += Number(session && session.unread) || 0; });
+    if (typeof e.countMobileWorkspaceAlertableUnread === 'function') {
+      sum += e.countMobileWorkspaceAlertableUnread(w);
+    } else {
+      Object.values((w && w.sessions) || {}).forEach(session => { sum += Number(session && session.unread) || 0; });
+    }
   });
   return sum;
 });
