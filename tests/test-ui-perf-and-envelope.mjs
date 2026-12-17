@@ -262,7 +262,7 @@ await gate('桌面端：mid+offsetTop 滚动锚点捕获与恢复', async () => 
   assert.equal(ctx.box.scrollTop, 60, '恢复后首条可见消息相对偏移保持一致');
   assert.equal(ctx.restoreMessagesScrollAnchor(ctx.box, { mid: 'missing', offsetTop: 0 }), false);
   assert.ok(/captureMessagesScrollAnchor\(box\)/.test(deskSrc) && /restoreMessagesScrollAnchor\(box,scrollAnchor\)/.test(deskSrc), 'renderMessages 必须使用锚点恢复');
-  assert.ok(/function renderMarkdownCached\(m\)/.test(deskSrc) && /_mdRenderCache/.test(deskSrc), 'markdown 必须走 mid+text LRU 缓存');
+  assert.ok(/function renderMarkdownCached\(m\b/.test(deskSrc) && /_mdRenderCache/.test(deskSrc), 'markdown 必须走 mid+text LRU 缓存');
 });
 
 await gate('桌面端：群账本补录整批去重/单次排序/单次落盘/单帧渲染', async () => {

@@ -251,6 +251,15 @@ html, body, #f7-app-root, #cfw-app {
   color: var(--tg-ink);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input, textarea, [contenteditable="true"],
+.cfw-bubble-text, .cfw-msg-text, .cfw-md-body, .md-code-body, code, pre, .cfw-selectable {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 button, input, textarea { font-family: inherit; }
