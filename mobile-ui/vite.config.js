@@ -74,7 +74,7 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: false,
     assetsInlineLimit: 4096,
-    ...(winMinifyPlugin ? { target: 'esnext', minify: false } : {}),
+    ...(winMinifyPlugin ? { target: 'esnext', minify: false, cssMinify: 'esbuild' } : {}),
     rollupOptions: {
       input: path.resolve(__dirname, 'src/main.js'),
       output: {
