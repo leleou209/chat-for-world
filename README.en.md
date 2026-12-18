@@ -116,7 +116,7 @@ The same codebase also grows upward: a tree-shaped multi-core server for one ope
 
 ## Core security architecture
 
-- **End-to-end encryption by default.** Messages, attachments and calls are encrypted client-side with **X25519 ECDH + AES-256-GCM**, with a fresh random IV per message and AAD binding sender/receiver/message ID. Group chats use a PGP-style single-ciphertext, multi-envelope scheme.
+- **End-to-end encryption by default.** Messages, attachments and calls are encrypted client-side with **X25519 ECDH + NIST FIPS 203 ML-KEM-768 hybrid post-quantum KEM + AES-256-GCM**, with a fresh random IV per message and AAD binding sender/receiver/message ID. Group chats use a PGP-style single-ciphertext, multi-envelope scheme.
 - **Zero plaintext at rest in the core.** The transport core (`RelayDO` / `SignalDO`) never retains message bodies, files or private keys. Optional cloud persistence lives only in explicitly disclosed Level 2 Mods (`offline-mailbox`, `cloud-drive`, `ai-bot`) marked with a *half-tier notice* on the trust wall.
 - **Local key sovereignty.** Desktop uses the OS credential vault (`safeStorage`); Android uses `AndroidKeyStore`. The ephemeral `/app` web client is statically gated against `document.cookie`, `localStorage` and `indexedDB` — closing the tab destroys the session.
 - **No P2P IP leakage from cloud workspaces.** WebRTC P2P and direct media are disabled by default on cloud servers; they are enabled only after you promote a contact to a *local account*.
@@ -170,7 +170,7 @@ The repo ships a zero-dependency CLI (`scripts/cfw.mjs`); Node.js 22+ is all you
 npm run doctor       # ~1s environment, toolchain & sync-drift health check
 npm run sync         # sync shared/*.js and admin-console/index.html
 npm run check:fast   # ~3s static gates: syntax, zero node:*, zero storage, sync, terminology, resilience
-npm run check        # full authoritative gate (check:fast + all E2E suites) — required before commit
+npm run check        # full authoritative gate (9 static checks + 59 headless E2E suites = 68/68, identical to CI; interactive browser/live scripts live in tests/manual/)
 ```
 
 CI runs `npm run check` on Ubuntu and `npm run check:fast` on Windows, and builds the Docker image on every push/PR.
@@ -196,7 +196,7 @@ Licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE
 
 We disclose current limitations openly instead of implying perfection:
 
-- **No Double Ratchet yet.** `v0.30` uses static X25519 + AES-256-GCM; per-message forward secrecy and post-compromise security are planned for the next crypto milestone.
+- **No Double Ratchet yet.** `v0.48` uses static X25519 + ML-KEM-768 hybrid KEM + AES-256-GCM; per-message forward secrecy (PFS) and post-compromise security (PCS) are the top priority of the upcoming `v1.00` crypto milestone.
 - **Metadata is visible to your server.** Self-hosted nodes and Workers relays see IPs, routing IDs, timestamps and ciphertext sizes — this is not an anonymity network like Tor.
 - **Device revocation is routing-level, not cryptographic key revocation.** Switching devices or a leaked login credential requires moving to a fresh local account or rotating your recovery passphrase.
 - **`/app` code is served live by the operator.** A malicious operator could inject JavaScript; treat the web client as operator-trusted.

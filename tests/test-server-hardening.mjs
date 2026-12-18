@@ -361,7 +361,7 @@ await gate('G-05 路由号使用 CSPRNG、形状为 n+6，连号发放要判红'
   const slots = [];
   for (let i = 0; i < 40; i++) {
     const code = await registry.genCode();
-    // 形状 = 台号 + 6 位用户位，**纯数字无空格**（plan.md §14.2）。旧断言写的是
+    // 形状 = 台号 + 6 位用户位，**纯数字无空格**（架构不变量）。旧断言写的是
     // /^\d{3} \d{3}$/，那是分片之前 6 位码的形状——照抄过来只会把新规则判成违规。
     assert.match(code, /^\d{7,12}$/, `路由号形状不符 n+6：${code}`);
     const parsed = parseRouteId(code);

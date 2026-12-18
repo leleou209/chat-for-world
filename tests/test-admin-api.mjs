@@ -1,4 +1,4 @@
-// chat for world · 只读与受控管理面门禁（G4-K07，plan.md §14.9）
+// chat for world · 只读与受控管理面门禁（G4-K07）
 //
 // 钉住三条不可商量的约束：
 // ① 任何列表/状态响应不得包含凭证与哈希字段（credentialCode/recovery/vcHash/vcSalt/passwordHash/passwordSalt/pub 密钥）；

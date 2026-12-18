@@ -271,10 +271,12 @@ await gate('A-07b 内部专用端点不外溢（404），K07 外部写端点无�
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fp: 'a07b-fp' })
   }), env));
   assert.equal(ok.body.ok, true);
-  // K04b 起新注册是两跳（先取候选台号，再落到那一台），所以这里断**路径序列**而不是条数：
-  // 「AdminDO 被问了一次、注册表也被问了一次」这两件事都必须看得见。
-  assert.deepEqual(calls.map(call => call.path), ['/admin/allocate', '/registry/identity'],
-    '新注册没有走「取候选台号 → 落到该台」这两跳');
+  // K04b 起新注册必经 AdminDO 分配候选台号再落到目标 RegistryDO（允许前置读取准入闸门配置）
+  const paths = calls.map(call => call.path);
+  const allocIdx = paths.indexOf('/admin/allocate');
+  const regIdx = paths.indexOf('/registry/identity');
+  assert.ok(allocIdx !== -1 && regIdx !== -1 && allocIdx < regIdx,
+    `新注册没有走「取候选台号 → 落到该台」这两跳，实际路径序列: ${paths.join(' -> ')}`);
 });
 await gate('A-07c 未绑定 ADMIN 时明确 503 而不是 500', async () => {
   const calls = [];

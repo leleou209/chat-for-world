@@ -1,8 +1,9 @@
+import { fileURLToPath } from 'node:url';
 /* G3-A07 系统文件分享入口的 wiring 检查；不把浏览器 API 存在误报为真机通过。 */
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/^\//, '').replace(/\//g, '\\');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const source = fs.readFileSync(path.join(root, 'mobile/app.js'), 'utf8');
 const errors = [];
 for (const marker of [

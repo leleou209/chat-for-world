@@ -48,7 +48,7 @@
 
 > 实现位置：`server/src/dos.js` 的 `RouterDO.attachWebSocket`（顶替 + 重连后 `flushPending`）与 `sweepStale`（20s / 90s 常量）。若将来要改成 `409` 抢占拒绝，必须同时处理半开连接的宽限接管，否则移动端重连会自锁。
 
-这条只是**降低**了无认证连接的危害，不等于认证存在：只要知道他人身份码，仍然可以建立自己的连接并接收定向到该码的信令。真正的密钥持有证明见 `plan.md` G4-C10 与 §14.1。
+限流只是防滥用层，不能替代连接认证；真实密钥持有证明与 12 小时 Session Token 约束详见 `docs/protocol-schema.md` 与 `SECURITY.md`。
 
 ## 客户端约定
 

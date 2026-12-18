@@ -61,7 +61,35 @@ const E2E_SUITES = [
   // 混合后量子加密（X25519 + NIST FIPS 203 ML-KEM-768）全栈互操作与鉴权升级
   'test-hybrid-pqc.mjs',
   // Android & 跨平台系统融合回归门禁（锁屏隐私通知 / 通知栏快捷动作 / 系统融合）
-  'test-android-system-integration.mjs'
+  'test-android-system-integration.mjs',
+  // 完整覆盖 tests/ 下全部可移植无头回归（客户端协议 / 附件 / 多账号 / 分片 / 集群 / 恢复 / 清理）
+  'test-android-file-chooser.mjs',
+  'test-attachment-controls.mjs',
+  'test-attachment-resource-guards.mjs',
+  'test-attachment-resume.mjs',
+  'test-attachment-schema.mjs',
+  'test-attachment-thumbnail.mjs',
+  'test-call-and-ux.mjs',
+  'test-cluster-admin.mjs',
+  'test-cross-server-shuttle.mjs',
+  'test-devices.mjs',
+  'test-local-backup.mjs',
+  'test-mobile-attachment-binary.mjs',
+  'test-mobile-file-share.mjs',
+  'test-mobile-x25519.mjs',
+  'test-multi-account.mjs',
+  'test-multi-server-pool.mjs',
+  'test-nick-index.mjs',
+  'test-p2p-privacy-gate.mjs',
+  'test-prune.mjs',
+  'test-recovery.mjs',
+  'test-relay-forward.mjs',
+  'test-schema.mjs',
+  'test-shard-routing.mjs',
+  'test-shard.mjs',
+  'test-share-queue.mjs',
+  'test-two-layer-friends.mjs',
+  'test-workspaces.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);

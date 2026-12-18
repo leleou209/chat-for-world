@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { deriveSharedKeyBytes, computeAuthProof } from '../server/src/auth.js';
+import { deriveSharedKeyBytes, computeAuthProof } from '../../server/src/auth.js';
 
 const secretsFile = process.env.CFW_LINUX_SECRETS_FILE || '';
 const linuxSecrets = secretsFile && fs.existsSync(secretsFile)

@@ -1,7 +1,8 @@
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/^\//, '').replace(/\//g, '\\');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const mainActivity = fs.readFileSync(path.join(root, 'android/app/src/main/java/com/chatforworld/mobile/MainActivity.java'), 'utf8');
 const manifest = fs.readFileSync(path.join(root, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
 const errors = [];

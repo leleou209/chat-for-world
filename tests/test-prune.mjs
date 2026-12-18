@@ -39,15 +39,21 @@ const stale = await seedIdentity(registry, 'fp-prune-stale', 'e2e-stale', cutoff
 const current = await seedIdentity(registry, 'fp-prune-current', 'e2e-current', now);
 
 const dryRun = await registry.prune({ before: cutoff, dryRun: true, namespace: 'e2e-' });
-assert.deepEqual(await body(dryRun), { ok: true, dryRun: true, cutoff, namespace: 'e2e-', matched: 1, deleted: 0 });
+assert.deepEqual(await body(dryRun), {
+  ok: true, dryRun: true, cutoff, unbootstrappedBefore: null, namespace: 'e2e-',
+  matched: 1, ghostMatched: 0, dormantMatched: 1, skippedProtected: 0, deleted: 0
+});
 assert.ok(await registry.userByCode(stale.code), 'dry-run must keep stale account');
 
 const applied = await registry.prune({ before: cutoff, dryRun: false, namespace: 'e2e-' });
 // K04b 起清退会重算本机计数并在回执里带 `accounts`。这里独立数一遍库里的条数来核对，
 // 而不是拿回执自己的数字当期望值（那是自指断言，永远绿）。
 assert.deepEqual(await body(applied), {
-  ok: true, dryRun: false, cutoff, namespace: 'e2e-', matched: 1, deleted: 1,
-  accounts: (await registry.state.storage.list({ prefix: 'user:' })).size
+  ok: true, dryRun: false, cutoff, unbootstrappedBefore: null, namespace: 'e2e-',
+  matched: 1, ghostMatched: 0, dormantMatched: 1, skippedProtected: 0,
+  deleted: 1, ghostDeleted: 0, dormantDeleted: 1,
+  accounts: (await registry.state.storage.list({ prefix: 'user:' })).size,
+  deletedAccounts: [{ code: stale.code, nick: stale.nick, fp: stale.fp, reason: 'dormant_bootstrapped' }]
 });
 assert.equal(await registry.userByCode(stale.code), undefined, 'stale user record must be removed');
 assert.equal(await registry.userByFp(stale.fp), null, 'stale fingerprint index must be removed');

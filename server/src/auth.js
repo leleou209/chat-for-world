@@ -1,4 +1,4 @@
-// chat for world · 认证模块（G4-K08 / G4-K09，plan.md §14.10 不变量②）
+// chat for world · 认证模块（G4-K08 / G4-K09）
 //
 // 认证判断只允许住在这个文件里：
 // 1. 身份码（credentialCode）生成、格式化、校验位验证与加盐哈希（G4-K08）；

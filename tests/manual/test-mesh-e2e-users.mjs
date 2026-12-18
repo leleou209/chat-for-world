@@ -2,7 +2,7 @@
 // 覆盖：距离矢量路由表（可达性 + 跳数开销）+ 4 名真实用户分布在 6核 / 3核 / 单核服 + X25519 ECDH + AES-256-GCM 双向互传 + 断链绕路自愈
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { deriveSharedKeyBytes, computeAuthProof } from '../server/src/auth.js';
+import { deriveSharedKeyBytes, computeAuthProof } from '../../server/src/auth.js';
 
 const ADMIN_TOKEN = 'mesh-lab-admin-token';
 const ADMIN_H = { 'x-admin-token': ADMIN_TOKEN, 'content-type': 'application/json' };

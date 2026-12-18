@@ -906,7 +906,7 @@ async function releaseNickLock(env, nick, code) {
 }
 
 /**
- * `POST /registry/bootstrap` 的三步协议（plan.md §14.4）：
+ * `POST /registry/bootstrap` 的三步协议（架构不变量）：
  * claim → 交给注册表写账号 → commit，失败则 release。
  * 已有的名字被抢占有两种合法情形，都必须**先回查持有者是否真的存在**：
  * ①条目是僵尸（账号已被清退）→ 带观察值走 /preempt 的 CAS；
@@ -2982,7 +2982,7 @@ export default {
       });
     }
 
-    // 只读与受控管理面（G4-K03 / G4-K07，plan.md §14.9）。
+    // 只读与受控管理面（G4-K03 / G4-K07）。
     // 全部 /admin/* 端点一律过 x-admin-token + 内部令牌，不挂在 /registry/* 公共分发支路上，
     // 且每次管理调用落一条不含令牌明文与完整 IP 的审计事件。
     if (path === '/admin/cluster' && request.method === 'GET') {
@@ -3200,7 +3200,7 @@ export default {
       return await handleMuxWs(request, env);
     }
 
-    // 信令与中继按台分片（K04a）。注册表仍以昵称/fp 寻址的入口尚未切换，见 plan.md §14.10。
+    // 信令与中继按台分片（K04a）。注册表仍以昵称/fp 寻址的入口尚未切换，详见 docs/protocol-schema.md。
     if (path.startsWith('/signal/') || path.startsWith('/relay/')) {
       const kind = path.split('/')[1];
       const ns = kind === 'signal' ? env.SIGNAL : env.RELAY;

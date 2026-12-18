@@ -1,8 +1,9 @@
+import { fileURLToPath } from 'node:url';
 /* G1-F02/F03 移动附件二进制缓存 wiring 检查；不把源码检查当作真机或双设备通过。 */
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/^\//, '').replace(/\//g, '\\');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const source = fs.readFileSync(path.join(root, 'mobile/app.js'), 'utf8');
 const network = fs.readFileSync(path.join(root, 'mobile/net.js'), 'utf8');
 const errors = [];

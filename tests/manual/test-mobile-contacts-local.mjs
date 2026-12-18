@@ -14,7 +14,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 
-const root = path.resolve(import.meta.dirname, '..');
+const root = path.resolve(import.meta.dirname, '../..');
 const mobileDir = path.join(root, 'mobile');
 const MIME = {
   '.html': 'text/html; charset=utf-8',

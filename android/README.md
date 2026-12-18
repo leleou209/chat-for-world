@@ -70,4 +70,4 @@ adb uninstall com.chatforworld.mobile.debug
 
 ## 发布判定
 
-Debug APK 只能用于开发联调。达到“可发布”前必须完成：两台 Android + 一台 Windows 全链路回归、后台/锁屏/断网恢复、图片和常见文件双向传输及 SHA-256 校验、签名 release APK 与 AAB、干净设备安装和权限审查。详细任务与状态见根目录 `plan.md`。
+Debug APK 只能用于开发联调。正式发版必须使用签名 Release APK，并通过 `npm run check`、`npm run release:verify` 及真机全链路回归（后台/锁屏/断网恢复、附件传输 SHA-256 校验、证书指纹固定）。发版门禁详见 [docs/release-ops.md](../docs/release-ops.md)。

@@ -13,7 +13,7 @@ import { aliasShardOf, legacyCodeKey, parseRouteId } from './shard.js';
 
 const LEASE_TTL_MS = 60000;
 // 与既有半年清退口径对齐：换号后旧地址继续投递 180 天，之后只保留「已换号」的墓碑。
-// 这是产品级时限，不是实现细节；改之前先看 plan.md §14.5.9 的代价三。
+// 这是产品级时限，不是实现细节；改之前先核对 docs/protocol-schema.md 中的路由号别名时限约定。
 export const ALIAS_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 const ENTRY_PREFIX = 'alias:';
 const STATES = new Set(['leased', 'bound', 'expired']);

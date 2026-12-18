@@ -1,6 +1,6 @@
 # Chat for World · 移动端 Web/PWA
 
-这是 `mobile/` 的移动页面单一来源，既可部署为 Web/PWA，也会在 `android/` 构建时打进 WebView Debug APK。当前状态是**已写代码 + 局部验证**，不是最终原生 Android 客户端，也不能替代双设备验收。统一状态“已写代码 / 局部验证 / 双设备通过 / 可发布”的定义见根目录 `plan.md`。
+这是 `mobile/` 的移动页面运行资产（由 `mobile-ui/` Vue 3 / Framework7 编译输出并同步 `shared/*.js`），既可部署为 Web/PWA，也会在 `android/` 构建时打进 Android APK。安全边界与发布门禁见根目录 `SECURITY.md` 与 `docs/release-ops.md`。
 
 ## 本版包含
 
@@ -48,4 +48,4 @@ npx wrangler pages deploy mobile --project-name chat-for-world-mobile
 
 ## 与原生 Android 的边界
 
-本版已经把浏览器 Web Crypto/WebRTC 链路接到官方 Worker/Pages 网关，但仍没有 Android Keystore、原生多账号、Foreground Service、DownloadManager 或签名 release APK/AAB。FCM 只为未来视频电话等紧急控制请求预留；上述工作现在统一记录在根目录 `plan.md` 的 G3 中；达到“可发布”前必须完成两台 Android + 一台 Windows 的全链路回归。
+本版已经把浏览器 Web Crypto / X25519 + ML-KEM-768 / WebRTC 链路接到官方 Worker / Linux Node 网关，并由 `android/` 原生壳补充 Keystore 保护、Foreground Service 零推送保活、原生锁屏隐私通知与签名 Release APK 链路；完整边界见 `SECURITY.md` 与 `docs/release-ops.md`。

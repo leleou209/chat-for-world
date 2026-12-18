@@ -37,7 +37,11 @@ function loadNet(relPath) {
     TextEncoder, TextDecoder, Uint8Array, BigInt,
     atob: s => Buffer.from(s, 'base64').toString('binary'),
     btoa: s => Buffer.from(s, 'binary').toString('base64'),
-    setTimeout, clearTimeout, console
+    setTimeout: (fn, ms, ...args) => { const t = setTimeout(fn, ms, ...args); if (t && typeof t.unref === 'function') t.unref(); return t; },
+    clearTimeout,
+    setInterval: (fn, ms, ...args) => { const t = setInterval(fn, ms, ...args); if (t && typeof t.unref === 'function') t.unref(); return t; },
+    clearInterval,
+    console
   };
   sandbox.window = sandbox;
   vm.runInNewContext(fs.readFileSync(path.join(root, relPath), 'utf8'), sandbox, { filename: relPath });

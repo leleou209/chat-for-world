@@ -1,9 +1,10 @@
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 
-const root = decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/^\//, '').replace(/\//g, '\\');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const files = ['client/renderer/js/net.js', 'mobile/net.js'];
 const errors = [];
 

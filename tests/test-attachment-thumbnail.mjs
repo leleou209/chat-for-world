@@ -1,7 +1,8 @@
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/^\//, '').replace(/\//g, '\\');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const checks = [
   ['client/renderer/js/app.js', ['createAttachmentThumbnail', 'attachmentThumbnailData', 'thumbnail=await createAttachmentThumbnail', 'msg-thumb']],
   ['mobile/app.js', ['createMobileAttachmentThumbnail', 'mobileAttachmentThumbnailData', 'thumbnail=isImage?await createMobileAttachmentThumbnail', 'message-thumb']],

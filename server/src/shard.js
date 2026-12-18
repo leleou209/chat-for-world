@@ -1,18 +1,18 @@
 // chat for world · 路由号编解码（G4-K02）
 //
 // 路由号 = 服务器号 × 10^6 + 用户位，纯数字、无分隔符，总长 n+6 随服务器数增长。
-// 这是全仓**唯一**允许计算分片键的地方（plan.md §14.10 不变量③）：将来码长规则若变，
+// 这是全仓**唯一**允许计算分片键的地方（架构不变量）：将来码长规则若变，
 // 只改这一个文件。
 //
 // 分工边界要写清楚：每台 100 人的容量上限**不在这里**校验。用户位是散布在
 // 000001–999998 里的槽位号，不是人数计数，所以「用户位大于 100」完全合法；
-// 容量由该台的 UserDO 自己原子判定（plan.md §14.3），因为只有它知道现在住了多少人。
+// 容量由该台的 UserDO 自己原子判定（架构不变量），因为只有它知道现在住了多少人。
 
 export const USER_DIGITS = 6;
 export const USER_MODULUS = 10 ** USER_DIGITS;          // 1_000_000
 export const MIN_TOTAL_DIGITS = USER_DIGITS + 1;        // 服务器号至少 1 位
 
-// 产品上限尚未裁决（plan.md §14.5.7）。这里只设一个防输入放大的护栏，
+// 产品上限尚未裁决（架构不变量）。这里只设一个防输入放大的护栏，
 // 不是容量规划：6 位服务器号已经是 100 万台，远超任何真实需求。
 export const MAX_TOTAL_DIGITS = 12;
 
@@ -21,7 +21,7 @@ export const MAX_TOTAL_DIGITS = 12;
 export const MAX_SERVER_DIGITS = MAX_TOTAL_DIGITS - USER_DIGITS;      // 6
 export const MAX_SERVER_NUMBER = 10 ** MAX_SERVER_DIGITS - 1;         // 999_999
 
-// 用户位保留值：000000 与 999999 不发放用户（plan.md §14.2）。
+// 用户位保留值：000000 与 999999 不发放用户（架构不变量）。
 export const RESERVED_USER_SLOTS = Object.freeze([0, USER_MODULUS - 1]);
 
 // 只允许 ASCII 数字与 ASCII 空格。空格是为了让用户可以从界面显示里连抄带空格一起粘贴；
@@ -108,7 +108,7 @@ export function isValidRouteId(input) {
 
 /**
  * 由服务器号与用户位合成路由号字符串。用户位固定补齐到 6 位。
- * 这里**不**加显示用的空格——界面分组方式还没定（plan.md §14.2 末注），
+ * 这里**不**加显示用的空格——界面分组方式还没定（架构不变量），
  * 一旦有东西依赖这个输出，分组就会永久定型。
  */
 export function formatRouteId(server, user) {

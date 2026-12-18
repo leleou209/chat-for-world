@@ -1,10 +1,10 @@
 // chat for world · AdminDO（G4-K03）：集群成员表、轮转游标、注册锁定、全局注册配额、黑名单
 //
-// 它是**唯一**该保持单全局实例的 DO（plan.md §14.4）：存的是集群级配置，量小、低频、需强一致。
+// 它是**唯一**该保持单全局实例的 DO（架构不变量）：存的是集群级配置，量小、低频、需强一致。
 //
 // 一条容易搞错的分工：**容量真值不在这里**。「这台住满了没有」由该台的 UserDO 单线程原子判定，
 // AdminDO 只维护成员表与轮转游标、给出**候选**建议。把它写成第二个容量计数器，就会得到
-// 一个需要跨 DO 对账的分布式计数问题（plan.md §14.3）。
+// 一个需要跨 DO 对账的分布式计数问题（架构不变量）。
 import { jsonResponse as j, requireInternalAdmin, listAll } from './dos.js';
 import { MAX_SERVER_NUMBER } from './shard.js';
 
@@ -32,8 +32,7 @@ export class AdminDO {
   async fetch(request) {
     const url = new URL(request.url);
     const sub = url.pathname.replace(/^\/admin/, '') || '/';
-    // 整个 DO 都是管理面，所以**无条件**要求内部令牌——只读接口也不例外（plan.md §14.9 约束②：
-    // 成员表、每台余量、黑名单条数本身就是有价值的侦察面）。
+    // 整个 DO 都是管理面，所以**无条件**要求内部令牌——只读接口也不例外（架构不变量）。
     // 注意不能用 internalAdminGuard：它按子路径白名单判定，本 DO 的 /cluster、/allocate 不在名单里，
     // 会让所有管理端点变成免认证——这正是 §14.10 禁止的「第二处能绕过的接缝」。
     const guard = requireInternalAdmin(request, this.env, sub, '/admin');
@@ -177,7 +176,7 @@ export class AdminDO {
 
   /**
    * 给出一个可接受的候选台号。全部已存在的台都不可用时自动追加新台——
-   * 「加新服务器」是这里的正常路径，「把老服务器往上合并」在本产品里不存在（plan.md §14.7）。
+   * 「加新服务器」是这里的正常路径，「把老服务器往上合并」在本产品里不存在（架构不变量）。
    *
    * 候选按**轮转游标**给，不是固定给最小活动台号：注册是「Worker 拿候选 → 该台自己判容量」，
    * 如果候选永远是同一台，那台住满之后每次注册都要先撞一次 507 才换台，等于把 §14.3 设计的
@@ -299,7 +298,7 @@ export class AdminDO {
   }
 
   /**
-   * 管理面审计日志（G4-K07，plan.md §14.9 约束③）：
+   * 管理面审计日志（G4-K07）：
    * 仅落白名单安全字段 { id, ts, action, targetRank, status, ok, ipHash }；
    * 绝不落管理令牌明文，绝不落完整来源 IP（调用方只传脱敏哈希）。
    */

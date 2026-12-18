@@ -450,7 +450,7 @@ await gate('N-15 锁的响应面不含在线态，也不含任何凭证类字段
     'x25519', 'ed25519', 'priv', 'token', 'online', 'lastSeen', 'devices'];
   for (const response of responses) {
     for (const key of keysOf(response.body)) {
-      assert.equal(forbidden.includes(key), false, `锁的响应里出现了 ${key}（在线态不进索引，plan.md §14.4）`);
+      assert.equal(forbidden.includes(key), false, `锁的响应里出现了 ${key}（在线态不进索引）`);
     }
   }
   // 阳性自检：植入一个必须被抓到，否则这轮扫描等于没跑

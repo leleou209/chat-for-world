@@ -1,8 +1,9 @@
+import { fileURLToPath } from 'node:url';
 /* G1-F04 附件断点续传 wiring 检查；只验证协议接线，不把源码检查当作双设备通过。 */
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/^\//, '').replace(/\//g, '\\');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const errors = [];
 for (const file of ['client/renderer/js/net.js', 'mobile/net.js']) {
   const source = fs.readFileSync(path.join(root, file), 'utf8');

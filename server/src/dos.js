@@ -7,7 +7,7 @@
 // 账号，不再接收新注册），也服务每一台 `user-<rank>`（≤100 账号，新注册落这里）。之所以不另写一个
 // UserDO：登录、验证码、设备槽、清退这些规则若出现第二份实现，就是建构 104 一路在防的「第二处谁能
 // 绕过的接缝」在数据层的翻版。
-// 分片键与路由号合成一律经 shard.js（plan.md §14.10 不变量③），本文件只调用不重写。
+// 分片键与路由号合成一律经 shard.js（架构不变量），本文件只调用不重写。
 import { USER_MODULUS, formatRouteId, routingInstanceFor, legacyCodeKey, parseRouteId } from './shard.js';
 import {
   generateCredentialCode, hashCredentialCode, verifyCredentialCode, validateCredentialCode,
@@ -177,7 +177,7 @@ function randomUserSlot() {
   throw new Error('无法取得加密安全随机用户位');
 }
 
-// 每台 100 个账号是产品规则（plan.md §14.2），真值住在**该台自己**的实例里，不在 AdminDO（§14.3）：
+// 每台 100 个账号是产品规则（架构不变量），真值住在**该台自己**的实例里，不在 AdminDO（§14.3）：
 // DO 单线程，所以「数一下再决定」本身就是原子的，不需要分布式计数。
 export const MAX_ACCOUNTS_PER_SERVER = 100;
 const COUNT_KEY = 'meta:accountCount';
@@ -343,7 +343,7 @@ function validatePushWakeEndpoint(rawEndpoint) {
 // 心跳宽容窗口：客户端每 45s 上报一次心跳，服务端保留 150s（>3.3x）宽容，避免后台定时器抖动误判离线
 const ONLINE_MS = 150 * 1000;
 
-// 令牌校验只有这一个实现（plan.md §14.10：认证判断不得出现第二处）。
+// 令牌校验只有这一个实现（架构不变量）。
 // 两种口径共用它：`internalAdminGuard` 按子路径判定（DO 上业务路由与破坏性路由混住时用），
 // `requireInternalAdmin` 无条件判定（整个 DO 都是管理面时用，如 AdminDO）。
 const INTERNAL_ADMIN_SUBS = new Set(['/reset', '/prune']);
@@ -638,7 +638,7 @@ export class RegistryDO {
 
   /**
    * 内部回查：这个路由号在**这一台**上是否真实存在。NickIndex 自己答不了这个问题
-   * （跨 DO 没有查询接缝），而「条目在、人没了」正是租约协议要自愈的那种失败（plan.md §14.4）。
+   * （跨 DO 没有查询接缝），而「条目在、人没了」正是租约协议要自愈的那种失败（架构不变量）。
    */
   async account(code, deviceIds = []) {
     const wanted = String(code || '').trim();
@@ -896,7 +896,7 @@ export class RegistryDO {
     if (password !== undefined || recovery !== undefined) {
       if (typeof password !== 'string' || password.length < 8 || !recovery || !recovery.salt || !recovery.iv || !recovery.ct) return j({ ok: false, error: 'recovery password must be at least 8 characters' }, 400);
     }
-    // 容量由**本台**原子判定（plan.md §14.3）：DO 单线程，所以「数一下再决定」本身就不会超卖。
+    // 容量由**本台**原子判定（架构不变量）：DO 单线程，所以「数一下再决定」本身就不会超卖。
     // 旧实例（global）不再接收新注册——新账号必须落在某一台上，否则 100 人/台这条产品规则
     // 根本没有执行者。Worker 若把请求投到这里，是路由错，如实报 503 而不是悄悄发老码。
     const rank = this.serverRank();
@@ -1274,7 +1274,7 @@ export class RegistryDO {
   }
 
   async verify({ nick, vc, code }) {
-    // G4-K11：verify 一律以昵称为入口，不接受裸 fp 或裸 routeId 直接试码（plan.md §14.6）。
+    // G4-K11：verify 一律以昵称为入口，不接受裸 fp 或裸 routeId 直接试码（架构不变量）。
     const n = String(nick || '').trim();
     if (!n) return j({ ok: false, error: 'nick required' }, 400);
     let u = null;
@@ -1326,7 +1326,7 @@ export class RegistryDO {
   }
 
   /**
-   * G4-K07 只读管理面（plan.md §14.9 约束①）：
+   * G4-K07 只读管理面（架构不变量）：
    * 仅投影公开/运维安全字段（routeId/nick/fp/listed/lastSeen/created/deviceCount），
    * 绝不包含 credentialCode、recovery、vcHash、vcSalt、passwordHash、passwordSalt 或任何密钥字段。
    */
