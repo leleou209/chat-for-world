@@ -439,9 +439,11 @@
                   <span class="cfw-msg-meta inline-foot">
                     <span>{{ item.m.time || '' }}</span>
                     <template v-if="item.m.who === 'me'">
-                      <CheckCheck v-if="item.m.read || item.m.receipt === 'read'" :size="14" :stroke-width="2.2" />
-                      <Check v-else-if="item.m.receipt === 'delivered'" :size="13" :stroke-width="2.2" />
-                      <Clock v-else :size="11" :stroke-width="2.1" />
+                      <CheckCheck v-if="item.receiptState === 'read'" :size="14" :stroke-width="2.2" class="cfw-rcpt-read" />
+                      <CheckCheck v-else-if="item.receiptState === 'delivered'" :size="14" :stroke-width="2.2" class="cfw-rcpt-delivered" />
+                      <Check v-else-if="item.receiptState === 'sent'" :size="13" :stroke-width="2.2" class="cfw-rcpt-sent" />
+                      <AlertCircle v-else-if="item.receiptState === 'failed'" :size="13" :stroke-width="2.2" class="cfw-rcpt-failed" />
+                      <Clock v-else :size="11" :stroke-width="2.1" class="cfw-rcpt-sending" />
                     </template>
                   </span>
                 </div>
@@ -451,12 +453,24 @@
               <span v-if="!item.reactions.length" class="cfw-msg-meta">
                 <span>{{ item.m.time || '' }}</span>
                 <template v-if="item.m.who === 'me'">
-                  <CheckCheck v-if="item.m.read || item.m.receipt === 'read'" :size="14" :stroke-width="2.2" />
-                  <Check v-else-if="item.m.receipt === 'delivered'" :size="13" :stroke-width="2.2" />
-                  <Clock v-else :size="11" :stroke-width="2.1" />
+                  <CheckCheck v-if="item.receiptState === 'read'" :size="14" :stroke-width="2.2" class="cfw-rcpt-read" />
+                  <CheckCheck v-else-if="item.receiptState === 'delivered'" :size="14" :stroke-width="2.2" class="cfw-rcpt-delivered" />
+                  <Check v-else-if="item.receiptState === 'sent'" :size="13" :stroke-width="2.2" class="cfw-rcpt-sent" />
+                  <AlertCircle v-else-if="item.receiptState === 'failed'" :size="13" :stroke-width="2.2" class="cfw-rcpt-failed" />
+                  <Clock v-else :size="11" :stroke-width="2.1" class="cfw-rcpt-sending" />
                 </template>
               </span>
             </div>
+            <button
+              v-if="item.m.who === 'me' && !item.m.recall && !item.m.burned && item.receiptState === 'failed'"
+              class="cfw-msg-fail-btn"
+              type="button"
+              data-action="retry-msg"
+              :data-mid="item.m.mid || ''"
+              :title="tr('发送失败 · 点击重发', 'Send failed · Tap to retry')"
+              :aria-label="tr('发送失败，点击重发', 'Send failed, tap to retry')"
+              @click.stop="retryMessage(item.m.mid)"
+            >!</button>
           </div>
         </template>
       </template>
@@ -738,7 +752,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronUp, Clock, Cloud, Download, FileText, Flame, Forward, Megaphone, Mic, MoreVertical, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Trash2, Video, WifiOff, X } from 'lucide-vue-next';
+import { AlertCircle, ArrowDown, ArrowUp, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronUp, Clock, Cloud, Download, FileText, Flame, Forward, Megaphone, Mic, MoreVertical, Paperclip, Phone, Plus, RefreshCw, Search, Settings, Smile, Sparkles, Square, Star, Trash2, Video, WifiOff, X } from 'lucide-vue-next';
 import { avatarGradient, bumpUI, eng, openUiModal, t, tr, uiStore } from '../store';
 
 const props = defineProps({
@@ -1159,10 +1173,15 @@ const timelineResult = computed(() => {
     const mdHtml = hasMarkdown ? renderMdCached(m, txt, mOpts) : '';
     const mentionHtml = hasMentions ? renderMentionsText(txt, mOpts) : '';
 
+    const receiptState = (m.who === 'me')
+      ? (window.CFWOutbox?.normalizeReceiptState ? window.CFWOutbox.normalizeReceiptState(m) : (m.read || m.receipt === 'read' ? 'read' : m.receipt === 'delivered' ? 'delivered' : m.receipt === 'sent' ? 'sent' : (m.receipt === 'failed' || m.receipt === 'blocked' ? 'failed' : (m.receipt === 'sending' ? 'sending' : 'delivered'))))
+      : null;
+
     items.push({
       type: 'msg',
       key: 'm:' + (m.mid || idx),
       batchKey,
+      receiptState,
       hasMarkdown,
       hasMentions,
       mdHtml,
@@ -1533,6 +1552,9 @@ function tapReconnect() {
 function retryOutbox() {
   const fp = activeFriend.value?.fp;
   if (fp) eng()?.retryChatOutbox?.(fp);
+}
+function retryMessage(mid) {
+  if (mid) eng()?.retryMobileMessage?.(mid);
 }
 function openChatInfo() { eng()?.openMobileChatInfoSheet(); }
 function toggleSearch() {

@@ -495,6 +495,23 @@
                     @click="toggleSoundAndVibrate"
                   ></button>
                 </div>
+
+                <div class="cfw-setting-row">
+                  <CheckCheck :size="17" style="color:var(--tg-accent-ink);flex:none" />
+                  <div class="cfw-row-main">
+                    <div class="cfw-row-title" style="font-size:14px">{{ i18nT('settings.readReceipts') }}</div>
+                    <div class="cfw-row-sub" style="font-size:12px">{{ i18nT('settings.readReceiptsHint') }}</div>
+                  </div>
+                  <button
+                    class="cfw-switch"
+                    :class="{ on: notifyPrefs.sendReadReceipts !== false }"
+                    type="button"
+                    role="switch"
+                    :aria-checked="notifyPrefs.sendReadReceipts !== false"
+                    data-action="toggle-read-receipts"
+                    @click="togglePref('sendReadReceipts')"
+                  ></button>
+                </div>
               </div>
 
               <!-- 手机视频通话默认清晰度与帧率 -->
@@ -3040,7 +3057,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
-  Activity, AlertTriangle, BatteryCharging, Ban, Bell, BellOff, Camera, Check, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, FileText, Flame, Folder, FolderInput,
+  Activity, AlertTriangle, BatteryCharging, Ban, Bell, BellOff, Camera, Check, CheckCheck, CheckSquare, ChevronLeft, ChevronRight, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, FileText, Flame, Folder, FolderInput,
   FolderOpen, FolderOutput, FolderPlus, Globe, HardDriveDownload, ImagePlus, Info, KeyRound, Lock, MessageCircle,
   Moon, Pencil, Pin, Plus, Puzzle, QrCode, Radio, RefreshCw, Reply, ScanLine, Search, Send, Server, Settings, Share2, Shield, ShieldCheck,
   Smartphone, Sparkles, Sun, Trash2, Undo2, User, UserPlus, Users, Volume2, X
@@ -4092,7 +4109,7 @@ function resetMobileAvatar() {
 
 const notifyPrefs = computed(() => {
   void uiStore.tick;
-  return eng()?.getMobileNotifyPrefs?.() || { notifyEnabled: true, notifyPreview: true, notifySound: true, notifyVibrate: true, keepAliveEnabled: true };
+  return eng()?.getMobileNotifyPrefs?.() || { notifyEnabled: true, notifyPreview: true, notifySound: true, notifyVibrate: true, keepAliveEnabled: true, sendReadReceipts: true };
 });
 const androidStatus = computed(() => {
   void uiStore.tick;

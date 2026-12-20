@@ -898,7 +898,7 @@ function wireDesktopNetHooks(){
   };
   NET.hooks.onReconnect=()=>{
     if(typeof attachDesktopGroupWsListeners==='function')attachDesktopGroupWsListeners();
-    flushAllOutbox();
+    flushAllOutbox({force:true});
     refreshPeerPresenceNow().catch(()=>{});
     if(typeof refreshActiveWorkspaceManifest==='function'){
       const ws=activeWorkspace();
@@ -1342,11 +1342,28 @@ function dismissDesktopChangedPeerKey(fp){
   if(currentPage==='contacts')renderContactsPage();
   toast('已拒绝未知公钥变更，继续锁定原指纹');
 }
+const desktopSeenMids=(typeof window!=='undefined'&&window.CFWOutbox&&typeof window.CFWOutbox.createSeenMidCache==='function')
+  ?window.CFWOutbox.createSeenMidCache({maxPerPeer:512})
+  :{has:()=>false,note:()=>true,checkAndNote:()=>true,clear:()=>{}};
+function rcptStateOf(m){
+  if(window.CFWOutbox&&typeof window.CFWOutbox.normalizeReceiptState==='function'){
+    return window.CFWOutbox.normalizeReceiptState(m);
+  }
+  if(!m||m.who!=='me')return null;
+  if(m.read||m.receipt==='read')return 'read';
+  if(m.receipt==='delivered')return 'delivered';
+  if(m.receipt==='sent')return 'sent';
+  if(m.receipt==='failed'||m.receipt==='blocked')return 'failed';
+  if(m.receipt==='sending')return 'sending';
+  return 'delivered';
+}
 function rcpt(m){
-  if(m.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收"><svg class="ic"><use href="#i-clock"/></svg></span>';
-  if(m.read||m.receipt==='read')return '<span class="receipt read" title="对方已读"><svg class="ic"><use href="#i-checks"/></svg></span>';
-  if(m.receipt==='sent')return '<span class="receipt sent" style="opacity:.7" title="已发出，等待对方端到端确认"><svg class="ic"><use href="#i-check"/></svg></span>';
-  return '<span class="receipt sent" title="对方已接收，尚未阅读"><svg class="ic"><use href="#i-check"/></svg></span>';
+  const st=rcptStateOf(m);
+  if(st==='sending')return '<span class="receipt sending" title="发送中…"><svg class="ic"><use href="#i-clock"/></svg></span>';
+  if(st==='failed')return '<span class="receipt failed" title="发送失败 · 点击左侧红叹号重发" onclick="event.stopPropagation();retryDesktopMessage(\''+esc(m.mid||'')+'\')"><svg class="ic"><use href="#i-alert"/></svg></span>';
+  if(st==='read')return '<span class="receipt read" title="对方已读"><svg class="ic"><use href="#i-checks"/></svg></span>';
+  if(st==='delivered')return '<span class="receipt delivered" title="已送达（对方已解密签收）"><svg class="ic"><use href="#i-checks"/></svg></span>';
+  return '<span class="receipt sent" title="已发出，等待对方端到端确认"><svg class="ic"><use href="#i-check"/></svg></span>';
 }
 let __modalBackdropDown=null;
 document.addEventListener('mousedown',e=>{
@@ -1572,6 +1589,7 @@ function enterApp(){
       applyDesktopContentProtectionUI(prot);
       window.cfw.desktop.setContentProtection(prot);
     }
+    applyDesktopReadReceiptsUI(getDesktopSendReadReceiptsPref());
     if (typeof window.cfw.desktop.setUnreadBadge === 'function') window.cfw.desktop.setUnreadBadge(aggregateDesktopUnread());
     if (typeof window.cfw.desktop.onLockScreen === 'function') window.cfw.desktop.onLockScreen(() => lockDesktopNow());
     if (typeof window.cfw.desktop.getSystemPrefs === 'function') syncDesktopSystemPrefsUI();
@@ -2526,6 +2544,19 @@ function pushDesktopUnreadBadge() {
 function applyDesktopContentProtectionUI(enabled) {
   const btn = $('contentProtectToggle');
   if (btn) btn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+}
+function getDesktopSendReadReceiptsPref() {
+  try { return localStorage.getItem('cfw-send-read-receipts') !== '0'; } catch (_) { return true; }
+}
+function applyDesktopReadReceiptsUI(enabled) {
+  const btn = $('readReceiptToggle');
+  if (btn) btn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+}
+function toggleDesktopReadReceipts() {
+  const next = !getDesktopSendReadReceiptsPref();
+  try { localStorage.setItem('cfw-send-read-receipts', next ? '1' : '0'); } catch (_) {}
+  applyDesktopReadReceiptsUI(next);
+  toast(next ? '已开启发送已读回执' : '已关闭发送已读回执（仍发送端到端送达回执）', 'ok');
 }
 function applyDesktopSystemPrefsUI(prefs) {
   const block = $('deskStartupSettingsBlock');
@@ -3510,7 +3541,8 @@ function renderMessages({scrollMode='preserve'}={}){
     const isMediaOnly=!!(!isStickerOnly&&!m.recall&&!m.burned&&!m.replyTo&&!m.file&&m.img&&(!m.text||m.text==='[图片]'));
     const tailHtml=showTail&&!isStickerOnly&&!isMediaOnly?MSG_TAIL_SVG:'';
     const chkHtml=inBatch?'<label class="msg-batch-chk" onclick="event.stopPropagation()"><input type="checkbox" '+(isBatchSel?'checked':'')+' onchange="toggleBatchSelectIndex('+i+')"><span></span></label>':'';
-    d.innerHTML=chkHtml+'<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+(inBatch?'':avTap)+'">'+av+'</div><div class="mbub-wrap">'+hoverBar+'<div class="mbub'+(isStickerOnly?' sticker-only':isMediaOnly?' media-only':'')+'">'+inner+tailHtml+'</div></div>';
+    const failRetryBtn=(m.who==='me'&&!m.recall&&!m.burned&&rcptStateOf(m)==='failed')?'<button type="button" class="msg-fail-retry" data-action="retry-msg" data-mid="'+esc(m.mid||'')+'" title="发送失败 · 点击重发" aria-label="重新发送" onclick="event.stopPropagation();retryDesktopMessage(\''+esc(m.mid||'')+'\')">!</button>':'';
+    d.innerHTML=chkHtml+'<div class="mav" style="cursor:pointer" title="'+(m.who==='me'?'我的空间':'查看资料')+'" onclick="'+(inBatch?'':avTap)+'">'+av+'</div><div class="mbub-wrap">'+hoverBar+failRetryBtn+'<div class="mbub'+(isStickerOnly?' sticker-only':isMediaOnly?' media-only':'')+'">'+inner+tailHtml+'</div></div>';
     if(inBatch){
       d.onclick=ev=>{
         if(ev.target&&ev.target.closest&&ev.target.closest('.msg-batch-chk'))return;
@@ -3544,7 +3576,7 @@ function renderMessages({scrollMode='preserve'}={}){
   if(typeof updateDesktopMentionJumpBtn==='function')updateDesktopMentionJumpBtn();
 }
 let MIDSEQ=0;
-function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),ts:(extra&&extra.ts)||Date.now(),read:who==='them'&&current===key};if(who==='me'){m.mid=(me&&me.fp?me.fp.replace(/[^0-9A-Fa-f]/g,''):'L')+':'+(++MIDSEQ);m.receipt='blocked'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
+function pushMsg(n,who,text,from,extra){const key=sessionKey(n),s=sessionFor(key);if(!s)return null;const m={who,text,t:nowT(),ts:(extra&&extra.ts)||Date.now(),read:who==='them'&&current===key};if(who==='me'){m.mid=(me&&me.fp?me.fp.replace(/[^0-9A-Fa-f]/g,''):'L')+':'+(++MIDSEQ);m.receipt='sending'}if(from)m.from=from;if(extra)Object.assign(m,extra);s.msgs.push(m);s.lastT=Date.now();
   if(current===key)renderMessages({scrollMode:who==='me'?'bottom':'incoming'});else s.unread++;
   if(who==='them'&&!(extra&&extra._suppressAlert)){
     const fObj=friend(key);
@@ -3657,15 +3689,54 @@ function armDeliveryAckWatchdog(task,message,fp,via){
     if(via==='direct'&&window.NET&&NET.teardownPeerPC){
       NET.teardownPeerPC(fp,true);
     }
-    liveMsg.receipt='blocked';
-    delete liveTask._awaitingAck;
-    liveTask.attempts=Math.min(12,Number(liveTask.attempts||0)+1);
-    liveTask.nextAt=Date.now()+Math.min(5*60*1000,Math.max(2000,5000*(2**Math.min(liveTask.attempts-1,4))));
+    if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskFailed==='function'){
+      window.CFWOutbox.markTaskFailed(liveTask,liveMsg,'未收到对端确认');
+    }else{
+      liveMsg.receipt='failed';
+      delete liveTask._awaitingAck;
+      liveTask.attempts=Math.min(12,Number(liveTask.attempts||0)+1);
+      liveTask.nextAt=Date.now()+Math.min(5*60*1000,Math.max(2000,5000*(2**Math.min(liveTask.attempts-1,4))));
+    }
     persistState();
     if(current===task.sessionId)renderMessages();
     else renderChatStatusBanner();
     scheduleOutbox(liveTask,liveTask.nextAt-Date.now());
   },8000);
+}
+function retryDesktopMessage(mid){
+  const midStr=String(mid||'').trim();
+  if(!midStr)return;
+  const curWsId=(activeWorkspace()&&activeWorkspace().id)||'local';
+  let task=outbox.find(t=>t&&t.mid===midStr&&(!t.wsId||t.wsId===curWsId)&&(t.kind==='message'||t.kind==='attachment'||t.kind==='group-message'));
+  let msg=task?sessionFor(task.sessionId)?.msgs?.find(item=>item&&item.mid===midStr):null;
+  let targetSession=task?task.sessionId:current;
+  if(!msg&&targetSession){
+    msg=sessionFor(targetSession)?.msgs?.find(item=>item&&item.mid===midStr)||null;
+  }
+  if(!task&&msg&&targetSession){
+    const f=friend(targetSession);
+    if(f&&f.real&&!f.group&&f.fp){
+      const wirePayload={t:'msg',kind:'text',id:msg.mid,text:String(msg.text||''),replyTo:msg.replyTo||null,ts:msg.ts||Date.now(),...(msg.burnSec>0?{burnSec:msg.burnSec}:{})};
+      outboxMessage(friendId(f),f.fp,msg,wirePayload);
+      task=outbox.find(t=>t&&t.mid===midStr&&(!t.wsId||t.wsId===curWsId));
+    }
+  }
+  if(!task){
+    toast('未找到可重发的待发任务','err');
+    return;
+  }
+  clearDeliveryAckTimer(midStr);
+  delete task._awaitingAck;
+  task.paused=false;
+  task.attempts=0;
+  task.nextAt=0;
+  if(msg){
+    if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskSending==='function')window.CFWOutbox.markTaskSending(task,msg);
+    else msg.receipt='sending';
+  }
+  persistState();
+  if(current===task.sessionId)renderMessages();
+  flushOutbox(task.fp,true,{force:true}).catch(()=>{});
 }
 function enqueueControlOutbox(fp,payload,opts={}){
   if(!fp||!payload||!payload.t)return null;
@@ -3714,6 +3785,7 @@ async function sendControlReliable(fp,payload,opts={}){
   return false;
 }
 function sendReadReceiptReliable(fp,mids){
+  if(!getDesktopSendReadReceiptsPref())return;
   if(!fp||!Array.isArray(mids)||!mids.length||!window.NET)return;
   const dedupKey='ctl:'+fp+':read';
   const existing=outbox.find(t=>t&&outboxTaskId(t)===dedupKey);
@@ -4139,12 +4211,17 @@ async function flushOutbox(fp,notify,{force=false}={}){
           message.receipt=message.groupDeliveredFps.length>=(Number(message.groupTotal)||1)?'delivered':'sent';
           outbox=outbox.filter(item=>outboxTaskId(item)!==outboxTaskId(task));
         }else{
+          if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskSending==='function')window.CFWOutbox.markTaskSending(task,message);
+          else if(message.receipt!=='delivered'&&message.receipt!=='read')message.receipt='sending';
           via=await NET.sendTo(fp,task.payload);
           if(message.receipt!=='delivered'&&message.receipt!=='read'){
-            message.receipt='sent';
-            task._awaitingAck=true;
+            if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskSent==='function')window.CFWOutbox.markTaskSent(task,message);
+            else{
+              message.receipt='sent';
+              task._awaitingAck=true;
+              task.nextAt=Date.now()+8000;
+            }
             task._lastVia=via;
-            task.nextAt=Date.now()+8000;
             armDeliveryAckWatchdog(task,message,fp,via);
           }else{
             clearDeliveryAckTimer(message.mid);
@@ -4172,9 +4249,16 @@ async function flushOutbox(fp,notify,{force=false}={}){
           break;
         }
         if(task.kind==='attachment'&&message.attachment)message.attachment=Object.assign({},message.attachment,{transferState:'queued'});
-        task.attempts=Math.min(12,Number(task.attempts||0)+1);
-        task.nextAt=Date.now()+Math.min(5*60*1000,Math.max(5000,15000*(2**Math.min(task.attempts-1,5))));
+        if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskFailed==='function'){
+          window.CFWOutbox.markTaskFailed(task,message,error&&error.message);
+        }else{
+          if(message&&!message.recall&&!message.read&&message.receipt!=='delivered'&&message.receipt!=='read')message.receipt='failed';
+          task.attempts=Math.min(12,Number(task.attempts||0)+1);
+          task.nextAt=Date.now()+Math.min(5*60*1000,Math.max(5000,15000*(2**Math.min(task.attempts-1,5))));
+        }
         persistState();scheduleOutbox(task,task.nextAt-Date.now());
+        if(current===task.sessionId)renderMessages();
+        else renderChatStatusBanner();
         if(notify){
           if(error&&error.code==='TARGET_OFFLINE')toast('对方当前离线，消息已暂存本机，上线后自动补发');
           else toast('发送失败：'+formatDesktopNetError(error,API),'err');
@@ -4188,10 +4272,20 @@ async function flushOutbox(fp,notify,{force=false}={}){
     if(hasMore){delete outboxReflush[fp];setTimeout(()=>flushOutbox(fp,false).catch(()=>{}),0);}
   }
 }
-function flushAllOutbox(){
+function flushAllOutbox(opts={}){
+  const force=!!(opts&&opts.force);
   const now=Date.now();
+  if(force){
+    outbox.forEach(task=>{
+      if(task&&OUTBOX_ACTIVE_KINDS.has(task.kind)&&!task.paused&&!task._awaitingAck){
+        task.nextAt=0;
+        const id=outboxTaskId(task);
+        if(id&&outboxTimers[id]){clearTimeout(outboxTimers[id]);delete outboxTimers[id];}
+      }
+    });
+  }
   outbox.forEach(task=>{if(task&&!task.paused&&!task._awaitingAck&&Number(task.nextAt||0)>now)scheduleOutbox(task,Number(task.nextAt)-now)});
-  Array.from(new Set(outbox.filter(task=>task&&OUTBOX_ACTIVE_KINDS.has(task.kind)&&!task.paused&&!task._awaitingAck&&Number(task.nextAt||0)<=now).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushOutbox(fp,false).catch(()=>{}));
+  Array.from(new Set(outbox.filter(task=>task&&OUTBOX_ACTIVE_KINDS.has(task.kind)&&!task.paused&&!task._awaitingAck&&Number(task.nextAt||0)<=now).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushOutbox(fp,false,{force}).catch(()=>{}));
 }
 function send(){
   const inp=$('msgInput');
@@ -5335,7 +5429,7 @@ function setTab(t){
   document.querySelectorAll('.set-pane').forEach(el=>el.classList.toggle('hidden',el.id!=='sp-'+t));
   if(t==='look')syncDesktopSystemPrefsUI();
   if(t==='id'){renderCloudWorkspaceSettings();refreshDevices();}
-  if(t==='privacy'){renderDesktopBlocklist();applyDesktopContentProtectionUI(false);try{applyDesktopContentProtectionUI(localStorage.getItem('cfw-content-protection')==='1');}catch(_){}}
+  if(t==='privacy'){renderDesktopBlocklist();applyDesktopContentProtectionUI(false);try{applyDesktopContentProtectionUI(localStorage.getItem('cfw-content-protection')==='1');}catch(_){}applyDesktopReadReceiptsUI(getDesktopSendReadReceiptsPref());}
   if(t==='srv')renderServers();
   if(t==='about'&&typeof renderAboutVersionCard==='function')renderAboutVersionCard();
 }
@@ -5961,8 +6055,8 @@ async function connectServer(i,opts={}){
     else if(currentPage==='space'){renderSpaceSidebar();renderSpacePage();}
     else if(currentPage==='files'){renderFilesSidebar();renderFilesPage();}
     persistState();
-    flushAllOutbox();
-    setTimeout(flushAllOutbox,500);
+    flushAllOutbox({force:true});
+    setTimeout(()=>flushAllOutbox({force:true}),500);
     return true;
   }catch(err){
     if(desktopConnectTimeoutTimer){clearTimeout(desktopConnectTimeoutTimer);desktopConnectTimeoutTimer=null;}
@@ -6474,15 +6568,28 @@ function seed(){
           me.cur = Number.isInteger(me.cur) && me.cur >= 0 && me.cur < me.servers.length ? me.cur : -1;
           wsStore = null;
         }
-        outbox = Array.isArray(st.data.outbox) ? st.data.outbox.filter(task => {
-          if (!task || !task.fp) return false;
-          if (task.kind === 'message') return !!(task.mid && task.payload);
-          if (task.kind === 'attachment') return !!(task.mid && task.fileId && task.payload);
-          if (task.kind === 'group-message') return !!(task.mid && task.payload);
-          if (task.kind === 'control') return !!(task.payload && task.payload.t);
-          if (task.kind === 'friend-notify') return !!(task.toNick || task.code);
-          return false;
-        }).map(task => ({...task, paused:task.kind==='attachment'&&task.paused===true})) : [];
+        if (window.CFWOutbox && typeof window.CFWOutbox.sanitizePersistedOutbox === 'function') {
+          outbox = window.CFWOutbox.sanitizePersistedOutbox(st.data.outbox);
+          window.CFWOutbox.reconcileRestoredOutbox(outbox, task => {
+            if (!task || !task.sessionId || !task.mid) return null;
+            const curWsId = (activeWorkspace() && activeWorkspace().id) || 'local';
+            if (!task.wsId || task.wsId === curWsId) {
+              return sessionFor(task.sessionId)?.msgs?.find(item => item && item.mid === task.mid) || null;
+            }
+            const wsObj = wsStore && wsStore.workspaces && wsStore.workspaces[task.wsId];
+            return wsObj && wsObj.sessions && wsObj.sessions[task.sessionId]?.msgs?.find(item => item && item.mid === task.mid) || null;
+          });
+        } else {
+          outbox = Array.isArray(st.data.outbox) ? st.data.outbox.filter(task => {
+            if (!task || !task.fp) return false;
+            if (task.kind === 'message') return !!(task.mid && task.payload);
+            if (task.kind === 'attachment') return !!(task.mid && task.fileId && task.payload);
+            if (task.kind === 'group-message') return !!(task.mid && task.payload);
+            if (task.kind === 'control') return !!(task.payload && task.payload.t);
+            if (task.kind === 'friend-notify') return !!(task.toNick || task.code);
+            return false;
+          }).map(task => ({...task, paused:task.kind==='attachment'&&task.paused===true})) : [];
+        }
         MIDSEQ = st.data.midSeq || 0;
         window.__restored = true;
         // 启动即完成云盘密钥从明文 localStorage → 加密 app-state 的一次性迁移
@@ -7384,11 +7491,12 @@ async function netOnMessage(fp,obj,ctx){
     const attachment=obj.attachment||null;
     if(attachment&&attachment.fileId&&NET.noteAttachmentMeta)NET.noteAttachmentMeta(fp,attachment);
     const existing=sessionFor(name)?.msgs?.find(item=>item.mid&&item.mid===obj.id);
-    if(existing){
+    if(existing||(obj.id&&desktopSeenMids.has(fp,obj.id))){
       NET.sendTo(fp,{t:'delivered',mids:[obj.id]}).catch(()=>{});
       if(current===name)sendReadReceiptReliable(fp,[obj.id]);
       return;
     }
+    if(obj.id)desktopSeenMids.note(fp,obj.id);
     const file=obj.file||(attachment&&(attachment.kind==='file'||attachment.kind==='video')?{name:attachment.name||'未命名文件',size:attachment.size?fmtSize(attachment.size):'未知大小'}:null);
     const receivedAttachment=attachment?Object.assign({},attachment,{transferState:attachment.transferState||'receiving'}):null;
     const burnSec=typeof normalizeBurnSec==='function'?normalizeBurnSec(obj.burnSec):0;
@@ -7415,26 +7523,48 @@ async function netOnMessage(fp,obj,ctx){
   }else if(obj.t==='read'){
     const s=sessionFor(name);if(!s)return;
     let hit=false;
-    s.msgs.forEach(m=>{
-      if(m.who==='me'&&obj.mids&&obj.mids.includes(m.mid)){
-        m.read=true;m.receipt='read';hit=true;
-        if(m.burnSec>0&&!m.burnAt&&!m.burned){m.burnAt=Date.now()+m.burnSec*1000;if(typeof ensureBurnTicker==='function')ensureBurnTicker();}
-        clearDeliveryAckTimer(m.mid);
-        outbox=outbox.filter(t=>outboxTaskId(t)!=='msg:'+m.mid);
-      }
-    });
+    if(window.CFWOutbox&&typeof window.CFWOutbox.applyIncomingReceipt==='function'){
+      const res=window.CFWOutbox.applyIncomingReceipt(s.msgs,'read',obj.mids);
+      hit=res.changed;
+      res.matchedMids.forEach(mid=>{
+        const msg=s.msgs.find(m=>m&&m.mid===mid);
+        if(msg&&msg.burnSec>0&&!msg.burnAt&&!msg.burned){msg.burnAt=Date.now()+msg.burnSec*1000;if(typeof ensureBurnTicker==='function')ensureBurnTicker();}
+        clearDeliveryAckTimer(mid);
+        outbox=outbox.filter(t=>outboxTaskId(t)!=='msg:'+mid);
+      });
+    }else{
+      s.msgs.forEach(m=>{
+        if(m.who==='me'&&obj.mids&&obj.mids.includes(m.mid)){
+          m.read=true;m.receipt='read';hit=true;
+          if(m.burnSec>0&&!m.burnAt&&!m.burned){m.burnAt=Date.now()+m.burnSec*1000;if(typeof ensureBurnTicker==='function')ensureBurnTicker();}
+          clearDeliveryAckTimer(m.mid);
+          outbox=outbox.filter(t=>outboxTaskId(t)!=='msg:'+m.mid);
+        }
+      });
+    }
     if(hit){persistState();if(current===name)renderMessages();}
   }else if(obj.t==='delivered'){
     const s=sessionFor(name);if(!s)return;
     let hit=false;
-    s.msgs.forEach(m=>{
-      if(m.who==='me'&&obj.mids&&obj.mids.includes(m.mid)){
-        clearDeliveryAckTimer(m.mid);
-        outbox=outbox.filter(t=>outboxTaskId(t)!=='msg:'+m.mid);
-        if(m.burnSec>0&&!m.burnAt&&!m.burned){m.burnAt=Date.now()+m.burnSec*1000;if(typeof ensureBurnTicker==='function')ensureBurnTicker();hit=true;}
-        if(m.receipt==='blocked'||m.receipt==='sent'){m.receipt='delivered';hit=true;}
-      }
-    });
+    if(window.CFWOutbox&&typeof window.CFWOutbox.applyIncomingReceipt==='function'){
+      const res=window.CFWOutbox.applyIncomingReceipt(s.msgs,'delivered',obj.mids);
+      hit=res.changed;
+      res.matchedMids.forEach(mid=>{
+        const msg=s.msgs.find(m=>m&&m.mid===mid);
+        clearDeliveryAckTimer(mid);
+        outbox=outbox.filter(t=>outboxTaskId(t)!=='msg:'+mid);
+        if(msg&&msg.burnSec>0&&!msg.burnAt&&!msg.burned){msg.burnAt=Date.now()+msg.burnSec*1000;if(typeof ensureBurnTicker==='function')ensureBurnTicker();hit=true;}
+      });
+    }else{
+      s.msgs.forEach(m=>{
+        if(m.who==='me'&&obj.mids&&obj.mids.includes(m.mid)){
+          clearDeliveryAckTimer(m.mid);
+          outbox=outbox.filter(t=>outboxTaskId(t)!=='msg:'+m.mid);
+          if(m.burnSec>0&&!m.burnAt&&!m.burned){m.burnAt=Date.now()+m.burnSec*1000;if(typeof ensureBurnTicker==='function')ensureBurnTicker();hit=true;}
+          if(m.receipt==='blocked'||m.receipt==='sent'||m.receipt==='sending'||m.receipt==='failed'){m.receipt='delivered';hit=true;}
+        }
+      });
+    }
     if(hit){persistState();if(current===name)renderMessages();else renderChatStatusBanner();}
   }else if(obj.t==='msg-recall'){
     const targetSid=obj.gid?sessionKey(obj.gid):name;

@@ -2532,6 +2532,42 @@ body[data-theme="graphite"] .cfw-net-strip.connecting {
 }
 .cfw-outbox-retry-btn:active { opacity: 0.78; }
 
+/* 四态回执与气泡旁红色重发叹号 */
+.cfw-msg-fail-btn {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-bottom: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(239, 68, 68, 0.36);
+}
+.cfw-msg-fail-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+}
+.cfw-msg-fail-btn:active { transform: scale(0.92); }
+.cfw-rcpt-sending { opacity: 0.72; }
+.cfw-rcpt-failed { color: #fca5a5; }
+.cfw-rcpt-sent { opacity: 0.78; }
+.cfw-rcpt-delivered { opacity: 0.96; }
+.cfw-rcpt-read { color: #93c5fd; opacity: 1; }
+
 /* 图片灯箱手势容器与 44x44 关闭按钮 */
 .cfw-lightbox {
   z-index: 13500;

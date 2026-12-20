@@ -201,7 +201,7 @@ function clearMobileWorkspaceAvatar(){
   showToast('已恢复默认头像');
 }
 const NOTIFY_PREFS_KEY='cfw-mobile-notify-prefs-v1';
-const DEFAULT_NOTIFY_PREFS={notifyEnabled:true,notifyPreview:true,notifySound:true,notifyVibrate:true,keepAliveEnabled:true};
+const DEFAULT_NOTIFY_PREFS={notifyEnabled:true,notifyPreview:true,notifySound:true,notifyVibrate:true,keepAliveEnabled:true,sendReadReceipts:true};
 function getMobileNotifyPrefs(){
   try{
     const raw=localStorage.getItem(NOTIFY_PREFS_KEY);
@@ -1248,7 +1248,29 @@ async function askMobilePrompt(title,defaultValue='',opts={}){
   if(window.__CFW_F7_ACTIVE__&&typeof window.__cfwF7Prompt==='function')return await window.__cfwF7Prompt(title,defaultValue,opts);
   return window.prompt(title,defaultValue);
 }
-function mobileReceipt(message){if(message.receipt==='blocked')return '<span class="receipt blocked" title="已写入本地队列，对方尚未接收">✓×</span>';if(message.read||message.receipt==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';if(message.receipt==='sent')return '<span class="receipt sent" title="已发往中继，等待对方确认">✓</span>';return '<span class="receipt sent" title="对方已接收，尚未阅读">✓</span>'}
+const mobileSeenMids=(typeof window!=='undefined'&&window.CFWOutbox&&typeof window.CFWOutbox.createSeenMidCache==='function')
+  ?window.CFWOutbox.createSeenMidCache({maxPerPeer:512})
+  :{has:()=>false,note:()=>true,checkAndNote:()=>true,clear:()=>{}};
+function mobileReceiptStateOf(message){
+  if(window.CFWOutbox&&typeof window.CFWOutbox.normalizeReceiptState==='function'){
+    return window.CFWOutbox.normalizeReceiptState(message);
+  }
+  if(!message||message.who!=='me')return null;
+  if(message.read||message.receipt==='read')return 'read';
+  if(message.receipt==='delivered')return 'delivered';
+  if(message.receipt==='sent')return 'sent';
+  if(message.receipt==='failed'||message.receipt==='blocked')return 'failed';
+  if(message.receipt==='sending')return 'sending';
+  return 'delivered';
+}
+function mobileReceipt(message){
+  const st=mobileReceiptStateOf(message);
+  if(st==='sending')return '<span class="receipt sending" title="发送中…">◷</span>';
+  if(st==='failed')return '<span class="receipt blocked" title="发送失败 · 点击重发">!</span>';
+  if(st==='read')return '<span class="receipt read" title="对方已读">✓✓</span>';
+  if(st==='delivered')return '<span class="receipt delivered" title="已送达（对方已解密签收）">✓✓</span>';
+  return '<span class="receipt sent" title="已发出，等待对方确认">✓</span>';
+}
 const mobileOutboxTimers={},mobileOutboxLocks={};
 const MOBILE_OUTBOX_BACKOFF_MS=[3000,6000,12000,25000,60000];
 const mobileDeliveryWatchdogs={};
@@ -1258,21 +1280,42 @@ function clearMobileDeliveryWatchdog(mid){
   clearTimeout(mobileDeliveryWatchdogs[key]);
   delete mobileDeliveryWatchdogs[key];
 }
-function scheduleMobileDeliveryWatchdog(sessionId,fp,mid,payload,wsId){
+function scheduleMobileDeliveryWatchdog(sessionId,fp,mid,payload,wsId,via){
   const key=String(mid||'');
   if(!key||!fp||!payload||!window.MobileNet)return;
   clearMobileDeliveryWatchdog(key);
   mobileDeliveryWatchdogs[key]=setTimeout(()=>{
     delete mobileDeliveryWatchdogs[key];
-    if(!window.MobileNet||MobileNet.network?.online===false)return;
-    if(wsId&&wsId!==state.activeWsId)return;
-    const f=mobileFriendByFp(fp);
-    if(!f||!f.online)return;
     const msg=state.sessions[sessionId]?.messages?.find(item=>item&&item.mid===key);
-    if(!msg||msg.recall||msg.read||msg.receipt==='delivered'||msg.receipt==='read')return;
+    const task=state.outbox.find(t=>t&&String(t.id)==='msg:'+key);
+    if(!msg||msg.recall||msg.read||msg.receipt==='delivered'||msg.receipt==='read'){
+      if(task){
+        state.outbox=state.outbox.filter(t=>String(t&&t.id)!=='msg:'+key);
+        persist();
+      }
+      return;
+    }
     if(msg.receipt!=='sent')return;
-    // 8s 内未收到对方端到端 delivered ACK：静默补发一次同 mid 密文（接收端按 mid 幂等去重并回发 delivered）
-    MobileNet.sendTo(fp,payload).catch(()=>{});
+    if(via==='direct'&&MobileNet.teardownPeerPC){
+      try{MobileNet.teardownPeerPC(fp,true);}catch(e){}
+    }
+    if(task){
+      if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskFailed==='function'){
+        window.CFWOutbox.markTaskFailed(task,msg,'未收到对端确认');
+      }else{
+        msg.receipt='failed';
+        delete task._awaitingAck;
+        task.attempts=Math.min(12,Number(task.attempts||0)+1);
+        task.nextAt=Date.now()+MOBILE_OUTBOX_BACKOFF_MS[Math.min(task.attempts-1,MOBILE_OUTBOX_BACKOFF_MS.length-1)];
+      }
+      persist();
+      if(state.chatId===sessionId)renderChat();
+      scheduleMobileOutbox(task,task.nextAt-Date.now());
+      return;
+    }
+    msg.receipt='failed';
+    persist();
+    if(state.chatId===sessionId)renderChat();
   },8000);
 }
 const MOBILE_OUTBOX_KINDS=new Set(['message','attachment','control','friend-notify','group-message']);
@@ -1305,6 +1348,8 @@ function queueMobileControl(fp,payload,{wsId=null,code=null,pub=null,dedupId=nul
   return task;
 }
 function queueMobileReadReceipt(fp,mids,wsId=null){
+  const prefs=getMobileNotifyPrefs();
+  if(prefs&&prefs.sendReadReceipts===false)return;
   const clean=Array.from(new Set((Array.isArray(mids)?mids:[mids]).map(m=>String(m||'').trim()).filter(Boolean)));
   if(!fp||!clean.length)return;
   const id='ctl:read:'+String(fp);
@@ -1498,7 +1543,7 @@ async function flushMobileOutbox(fp,notify,{force=false}={}){
   if(!fp||!window.MobileNet)return;
   if(force){
     state.outbox.forEach(task=>{
-      if(task&&isMobileOutboxKind(task.kind)&&!task.paused&&task.fp===fp){
+      if(task&&isMobileOutboxKind(task.kind)&&!task.paused&&!task._awaitingAck&&task.fp===fp){
         task.nextAt=0;
         clearTimeout(mobileOutboxTimers[String(task.id)]);
         delete mobileOutboxTimers[String(task.id)];
@@ -1506,7 +1551,7 @@ async function flushMobileOutbox(fp,notify,{force=false}={}){
     });
   }
   if(mobileOutboxLocks[fp]){mobileOutboxReflush[fp]=true;return;}
-  const pending=state.outbox.filter(task=>task&&isMobileOutboxKind(task.kind)&&!task.paused&&task.fp===fp&&(!task.wsId||task.wsId===state.activeWsId)&&Number(task.nextAt||0)<=Date.now());
+  const pending=state.outbox.filter(task=>task&&isMobileOutboxKind(task.kind)&&!task.paused&&!task._awaitingAck&&task.fp===fp&&(!task.wsId||task.wsId===state.activeWsId)&&Number(task.nextAt||0)<=Date.now());
   if(!pending.length)return;
   mobileOutboxLocks[fp]=true;
   delete mobileOutboxReflush[fp];
@@ -1611,12 +1656,23 @@ async function flushMobileOutbox(fp,notify,{force=false}={}){
           if(state.chatId===task.sessionId)renderChat();
           continue;
         }else{
+          if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskSending==='function')window.CFWOutbox.markTaskSending(task,message);
+          else if(message.receipt!=='delivered'&&message.receipt!=='read')message.receipt='sending';
           via=await MobileNet.sendTo(fp,task.payload);
-          const isRelayMsg=via==='relay'&&task.payload&&task.payload.t==='msg';
-          if(isRelayMsg&&message.receipt!=='delivered'&&message.receipt!=='read'){
-            message.receipt='sent';
+          const isMsgTask=task.payload&&task.payload.t==='msg';
+          if(isMsgTask&&message.receipt!=='delivered'&&message.receipt!=='read'){
+            if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskSent==='function')window.CFWOutbox.markTaskSent(task,message);
+            else{
+              message.receipt='sent';
+              task._awaitingAck=true;
+              task.nextAt=Date.now()+8000;
+            }
             if(typeof armBurnMessage==='function')armBurnMessage(message);
-            scheduleMobileDeliveryWatchdog(task.sessionId,fp,task.mid,task.payload,task.wsId||state.activeWsId);
+            scheduleMobileDeliveryWatchdog(task.sessionId,fp,task.mid,task.payload,task.wsId||state.activeWsId,via);
+            const f=mobileFriendByFp(fp);if(f){f.online=true;f.mode=via==='direct'?'P2P 直连':'服务器中转（加密）'}
+            persist();
+            if(state.chatId===task.sessionId)renderChat();
+            continue;
           }else if(message.receipt!=='read'){
             message.receipt='delivered';
             if(typeof armBurnMessage==='function')armBurnMessage(message);
@@ -1644,10 +1700,16 @@ async function flushMobileOutbox(fp,notify,{force=false}={}){
           break;
         }
         if(task.kind==='attachment'&&message.attachment)message.attachment={...message.attachment,transferState:'queued'};
-        task.attempts=Math.min(12,Number(task.attempts||0)+1);
-        const retryDelay=MOBILE_OUTBOX_BACKOFF_MS[Math.min(task.attempts-1,MOBILE_OUTBOX_BACKOFF_MS.length-1)];
-        task.nextAt=Date.now()+retryDelay;
-        persist();scheduleMobileOutbox(task,retryDelay);
+        if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskFailed==='function'){
+          window.CFWOutbox.markTaskFailed(task,message,error&&error.message);
+        }else{
+          if(message&&!message.recall&&!message.read&&message.receipt!=='delivered'&&message.receipt!=='read')message.receipt='failed';
+          task.attempts=Math.min(12,Number(task.attempts||0)+1);
+          const retryDelay=MOBILE_OUTBOX_BACKOFF_MS[Math.min(task.attempts-1,MOBILE_OUTBOX_BACKOFF_MS.length-1)];
+          task.nextAt=Date.now()+retryDelay;
+        }
+        persist();scheduleMobileOutbox(task,task.nextAt-Date.now());
+        if(state.chatId===task.sessionId)renderChat();
         if(notify){
           if(error&&error.code==='TARGET_OFFLINE')showToast('对方当前离线，消息已暂存本机，上线后自动补发',true);
           else showToast('发送失败：'+formatNetworkError(error,API),true);
@@ -1657,16 +1719,24 @@ async function flushMobileOutbox(fp,notify,{force=false}={}){
     }
   }finally{
     delete mobileOutboxLocks[fp];
-    const hasMore=mobileOutboxReflush[fp]||state.outbox.some(task=>task&&isMobileOutboxKind(task.kind)&&!task.paused&&task.fp===fp&&(!task.wsId||task.wsId===state.activeWsId)&&Number(task.nextAt||0)<=Date.now());
+    const hasMore=mobileOutboxReflush[fp]||state.outbox.some(task=>task&&isMobileOutboxKind(task.kind)&&!task.paused&&!task._awaitingAck&&task.fp===fp&&(!task.wsId||task.wsId===state.activeWsId)&&Number(task.nextAt||0)<=Date.now());
     if(hasMore){delete mobileOutboxReflush[fp];setTimeout(()=>flushMobileOutbox(fp,false).catch(()=>{}),0);}
   }
 }
 function flushAllMobileOutbox({force=false}={}){
   const now=Date.now();
-  if(!force){
-    state.outbox.forEach(task=>{if(task&&!task.paused&&Number(task.nextAt||0)>now)scheduleMobileOutbox(task,Number(task.nextAt)-now)});
+  if(force){
+    state.outbox.forEach(task=>{
+      if(task&&isMobileOutboxKind(task.kind)&&!task.paused&&!task._awaitingAck){
+        task.nextAt=0;
+        clearTimeout(mobileOutboxTimers[String(task.id)]);
+        delete mobileOutboxTimers[String(task.id)];
+      }
+    });
+  }else{
+    state.outbox.forEach(task=>{if(task&&!task.paused&&!task._awaitingAck&&Number(task.nextAt||0)>now)scheduleMobileOutbox(task,Number(task.nextAt)-now)});
   }
-  Array.from(new Set(state.outbox.filter(task=>task&&isMobileOutboxKind(task.kind)&&!task.paused&&(force||Number(task.nextAt||0)<=now)).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushMobileOutbox(fp,false,{force}).catch(()=>{}));
+  Array.from(new Set(state.outbox.filter(task=>task&&isMobileOutboxKind(task.kind)&&!task.paused&&!task._awaitingAck&&(force||Number(task.nextAt||0)<=now)).map(task=>task&&task.fp).filter(Boolean))).forEach(fp=>flushMobileOutbox(fp,false,{force}).catch(()=>{}));
 }
 // 服务端把旧号换成了集群码（G4-K04c）：本地存档、界面和网络层必须同时切到新号，
 // 否则下一次心跳/连接仍拿旧号，界面却已经显示新号。
@@ -1922,14 +1992,26 @@ function loadPersisted(){
     if(Array.isArray(saved.files))state.files=saved.files;
     if(Array.isArray(saved.folders))state.folders=saved.folders.filter(f=>f&&f.id&&f.name);
     if(Array.isArray(saved.outbox)){
-      state.outbox=saved.outbox.filter(task=>{
-        if(!task||!task.fp||!task.payload)return false;
-        if(task.kind==='message')return !!task.mid;
-        if(task.kind==='attachment')return !!(task.mid&&task.fileId);
-        if(task.kind==='group-message')return !!(task.mid&&task.sessionId);
-        if(task.kind==='control'||task.kind==='friend-notify')return true;
-        return false;
-      }).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}));
+      if(window.CFWOutbox&&typeof window.CFWOutbox.sanitizePersistedOutbox==='function'){
+        state.outbox=window.CFWOutbox.sanitizePersistedOutbox(saved.outbox);
+        window.CFWOutbox.reconcileRestoredOutbox(state.outbox,task=>{
+          if(!task||!task.sessionId||!task.mid)return null;
+          if(!task.wsId||task.wsId===state.activeWsId){
+            return state.sessions[task.sessionId]?.messages?.find(item=>item&&item.mid===task.mid)||null;
+          }
+          const wsObj=state.workspaces&&state.workspaces[task.wsId];
+          return wsObj&&wsObj.sessions&&wsObj.sessions[task.sessionId]?.messages?.find(item=>item&&item.mid===task.mid)||null;
+        });
+      }else{
+        state.outbox=saved.outbox.filter(task=>{
+          if(!task||!task.fp||!task.payload)return false;
+          if(task.kind==='message')return !!task.mid;
+          if(task.kind==='attachment')return !!(task.mid&&task.fileId);
+          if(task.kind==='group-message')return !!(task.mid&&task.sessionId);
+          if(task.kind==='control'||task.kind==='friend-notify')return true;
+          return false;
+        }).map(task=>({...task,paused:task.kind==='attachment'&&task.paused===true}));
+      }
     }
     if(sgMigrated){try{persistNow();}catch(e){}}
   }catch(e){
@@ -3145,11 +3227,12 @@ async function onMobileMessage(fp,object,meta=null){
     // 修复按需图片/视频拉取变 application/octet-stream：所有含 fileId 的附件元信息一律登记
     if(attachment&&attachment.fileId&&MobileNet.noteAttachmentMeta)MobileNet.noteAttachmentMeta(fp,attachment);
     const duplicate=(s.messages||[]).find(item=>item.mid&&item.mid===object.id);
-    if(duplicate){
+    if(duplicate||(object.id&&mobileSeenMids.has(fp,object.id))){
       MobileNet.sendTo(fp,{t:'delivered',mids:[object.id]}).catch(()=>{});
       if(isActiveWs&&state.chatId===f.id&&!isMobileInBackground())queueMobileReadReceipt(fp,[object.id],targetWs.id);
       return;
     }
+    if(object.id)mobileSeenMids.note(fp,object.id);
     const isSticker=object.kind==='sticker'||!!object.stickerId||!!object.sticker;
     const isVideo=object.kind==='video'||attachment?.kind==='video';
     const isImage=(object.kind==='img'||attachment?.kind==='img'),file=object.file||(attachment&&(attachment.kind==='file'||attachment.kind==='video')?{name:attachment.name||'未命名文件',size:attachment.size?Math.max(1,Math.round(attachment.size/1024))+' KB':'未知大小'}:null),isFile=!!file;
@@ -3184,9 +3267,49 @@ async function onMobileMessage(fp,object,meta=null){
       }
     }else if(window.__CFW_F7_ACTIVE__){notifyF7('chat');}
   }else if(object.t==='read'){
-    (s.messages||[]).forEach(m=>{if(m.who==='me'&&object.mids&&object.mids.includes(m.mid)){m.read=true;m.receipt='read';clearMobileDeliveryWatchdog(m.mid);if(typeof armBurnMessage==='function')armBurnMessage(m);}});persist();if(isActiveWs&&state.page==='chat'&&state.chatId===f.id)renderChat();
+    let changed=false;
+    if(window.CFWOutbox&&typeof window.CFWOutbox.applyIncomingReceipt==='function'){
+      const res=window.CFWOutbox.applyIncomingReceipt(s.messages,'read',object.mids);
+      changed=res.changed;
+      res.matchedMids.forEach(mid=>{
+        const m=(s.messages||[]).find(item=>item&&item.mid===mid);
+        clearMobileDeliveryWatchdog(mid);
+        state.outbox=state.outbox.filter(t=>String(t&&t.id)!=='msg:'+mid);
+        if(m&&typeof armBurnMessage==='function')armBurnMessage(m);
+      });
+    }else{
+      (s.messages||[]).forEach(m=>{
+        if(m.who==='me'&&object.mids&&object.mids.includes(m.mid)){
+          m.read=true;m.receipt='read';changed=true;
+          clearMobileDeliveryWatchdog(m.mid);
+          state.outbox=state.outbox.filter(t=>String(t&&t.id)!=='msg:'+m.mid);
+          if(typeof armBurnMessage==='function')armBurnMessage(m);
+        }
+      });
+    }
+    if(changed||((object.mids||[]).length)){persist();if(isActiveWs&&state.page==='chat'&&state.chatId===f.id)renderChat();}
   }else if(object.t==='delivered'){
-    (s.messages||[]).forEach(m=>{if(m.who==='me'&&object.mids&&object.mids.includes(m.mid)&&(m.receipt==='blocked'||m.receipt==='sent')){m.receipt='delivered';clearMobileDeliveryWatchdog(m.mid);if(typeof armBurnMessage==='function')armBurnMessage(m);}});persist();if(isActiveWs&&state.page==='chat'&&state.chatId===f.id)renderChat();
+    let changed=false;
+    if(window.CFWOutbox&&typeof window.CFWOutbox.applyIncomingReceipt==='function'){
+      const res=window.CFWOutbox.applyIncomingReceipt(s.messages,'delivered',object.mids);
+      changed=res.changed;
+      res.matchedMids.forEach(mid=>{
+        const m=(s.messages||[]).find(item=>item&&item.mid===mid);
+        clearMobileDeliveryWatchdog(mid);
+        state.outbox=state.outbox.filter(t=>String(t&&t.id)!=='msg:'+mid);
+        if(m&&typeof armBurnMessage==='function')armBurnMessage(m);
+      });
+    }else{
+      (s.messages||[]).forEach(m=>{
+        if(m.who==='me'&&object.mids&&object.mids.includes(m.mid)&&(m.receipt==='blocked'||m.receipt==='sent'||m.receipt==='sending'||m.receipt==='failed')){
+          m.receipt='delivered';changed=true;
+          clearMobileDeliveryWatchdog(m.mid);
+          state.outbox=state.outbox.filter(t=>String(t&&t.id)!=='msg:'+m.mid);
+          if(typeof armBurnMessage==='function')armBurnMessage(m);
+        }
+      });
+    }
+    if(changed||((object.mids||[]).length)){persist();if(isActiveWs&&state.page==='chat'&&state.chatId===f.id)renderChat();}
   }else if(object.t==='msg-recall'){
     const target=(s.messages||[]).find(m=>m.mid===object.id);
     if(target){target.recall=true;target.text='';target.img=null;target.audio=null;target.file=null;target.fileData=null;target.attachment=null;s.last='此消息已撤回';persist();if(isActiveWs&&state.page==='chat'&&state.chatId===f.id)renderChat();}
@@ -3988,7 +4111,7 @@ function sendMobileSticker(stickerId){
   if(!st||!state.chatId)return;
   const f=friend(state.chatId),s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]});
   const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),label='[表情包] '+st.label,now=Date.now();
-  const message={who:'me',text:label,stickerId:st.id,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  const message={who:'me',text:label,stickerId:st.id,time:nowTime(),ts:now,mid,receipt:f?.real?'sending':'read'};
   s.messages=s.messages||[];s.messages.push(message);s.last=label;s.time=nowTime();s.lastTs=now;
   state.stickerOpen=false;persist();renderChat();
   if(f?.real&&window.MobileNet){
@@ -4006,7 +4129,7 @@ async function sendMobileCustomSticker(customId){
   const comma=rawSrc.indexOf(',');
   const approxSize=comma>=0?Math.max(0,Math.round((rawSrc.length-comma-1)*3/4)):0;
   const cached=await cacheMobileAttachmentLocally(rawSrc,{fileId:mobileAttachmentId(),kind:'img',name:(item.label||'表情包')+'.png',mime:mobileDataUrlMime(rawSrc)||'image/png',size:approxSize});
-  const message={who:'me',text:'[表情包]',img:rawSrc,sticker:true,attachment:cached,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  const message={who:'me',text:'[表情包]',img:rawSrc,sticker:true,attachment:cached,time:nowTime(),ts:now,mid,receipt:f?.real?'sending':'read'};
   s.messages=s.messages||[];s.messages.push(message);s.last='[表情包]';s.time=nowTime();s.lastTs=now;
   state.stickerOpen=false;persist();renderChat();
   if(f?.real&&window.MobileNet){
@@ -6895,7 +7018,7 @@ async function sendBurnMediaClip(chatId,file,kind=''){
     const now=Date.now(),mid='burn:'+now.toString(36)+Math.floor(Math.random()*1e4);
     const s=state.sessions[f.id]||(state.sessions[f.id]={unread:0,messages:[]});
     const label=`🔥 阅后即焚${resolvedKind==='video'?'视频':'语音'}`;
-    const message={who:'me',from:currentMobileDisplayNick(),authorFp:state.me.fp,text:label,burnClip,time:nowTime(),ts:now,mid,receipt:'blocked'};
+    const message={who:'me',from:currentMobileDisplayNick(),authorFp:state.me.fp,text:label,burnClip,time:nowTime(),ts:now,mid,receipt:(f.group||f.real)?'sending':'read'};
     s.messages=s.messages||[];s.messages.push(message);
     s.last=label;s.time=nowTime();s.lastTs=now;
     persist();renderChat();
@@ -6978,7 +7101,7 @@ function sendMessage(event){
   const s=state.sessions[state.chatId]||(state.sessions[state.chatId]={messages:[]}),mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4),replyTo=window.__mobileReplyTo||null,now=Date.now();
   const myNick=currentMobileDisplayNick();
   const burnSec=normalizeBurnSec(s.burnSec!==undefined&&s.burnSec!==null?s.burnSec:state.composerBurnSec);
-  const message={who:'me',from:myNick,authorFp:state.me.fp,text,replyTo,time:nowTime(),ts:now,mid,receipt:'blocked',...(burnSec>0?{burnSec,burnAt:null}:{})};
+  const message={who:'me',from:myNick,authorFp:state.me.fp,text,replyTo,time:nowTime(),ts:now,mid,receipt:(f&&(f.group||f.real))?'sending':'read',...(burnSec>0?{burnSec,burnAt:null}:{})};
   window.__mobileReplyTo=null;state.stickerOpen=false;s.messages=s.messages||[];s.messages.push(message);s.last=text;s.time=nowTime();s.lastTs=now;
   const isExplicitBot=/^@(?:bot|ai|助手)\b/i.test(text);
   if(f&&f.group){
@@ -7020,11 +7143,11 @@ function addLocalFile(file){
     const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
     let message;
     if(isImage){
-      message={who:'me',text:'[图片]',img:data,time,mid,receipt:'blocked',attachment:{...attachment,transferState:'ready'}};s.messages.push(message);s.last='[图片]';
+      message={who:'me',text:'[图片]',img:data,time,mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment:{...attachment,transferState:'ready'}};s.messages.push(message);s.last='[图片]';
     }else if(isVideo){
-      message={who:'me',text:'[视频]',file:{name,size},fileData:data,time,mid,receipt:'blocked',attachment:{...attachment,transferState:'ready'}};s.messages.push(message);s.last='[视频]';
+      message={who:'me',text:'[视频]',file:{name,size},fileData:data,time,mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment:{...attachment,transferState:'ready'}};s.messages.push(message);s.last='[视频]';
     }else{
-      message={who:'me',text:'[文件] '+name,file:{name,size},fileData:data,time,mid,receipt:'blocked',attachment};s.messages.push(message);s.last='[文件] '+name;
+      message={who:'me',text:'[文件] '+name,file:{name,size},fileData:data,time,mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment};s.messages.push(message);s.last='[文件] '+name;
     }
     s.time=time;s.lastTs=Date.now();
     state.files.unshift({id,workspaceId:targetWsId,fileId:attachment.fileId,session:targetChatId,name,size,mime:file.type||'application/octet-stream',kind:isImage?'img':isVideo?'video':'file',folderId:null,direction:'share',status:isVideo?'等待对方下载 · 点击后传输':'共享中',data,meta:(f?.name||'会话')+' · '+time});
@@ -7574,7 +7697,7 @@ async function batchMergeForward(targetChatId){
   const now=Date.now();
   const mid='m:'+now.toString(36)+Math.floor(Math.random()*1e4);
   const tsSess=state.sessions[targetChatId]||(state.sessions[targetChatId]={unread:0,last:'',time:nowTime(),lastTs:now,messages:[]});
-  const msg={who:'me',from:myNick,authorFp:state.me.fp,text:mergedText,time:nowTime(),ts:now,mid,receipt:'blocked'};
+  const msg={who:'me',from:myNick,authorFp:state.me.fp,text:mergedText,time:nowTime(),ts:now,mid,receipt:(target.group||target.real)?'sending':'read'};
   tsSess.messages=tsSess.messages||[];
   tsSess.messages.push(msg);
   tsSess.last=header;
@@ -8120,7 +8243,7 @@ async function toggleMobileVoiceRecord(){
         const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
         let audioAttachment=null;
         try{audioAttachment=await saveMobileAttachment(audioUrl,{fileId:mobileAttachmentId(),kind:'audio',name:'语音消息.webm',mime:cleanMime,size:blob.size});}catch{}
-        const message={who:'me',text:'[语音]',audio:audioUrl,attachment:audioAttachment,time:nowTime(),mid,receipt:'blocked'};
+        const message={who:'me',text:'[语音]',audio:audioUrl,attachment:audioAttachment,time:nowTime(),mid,receipt:(f&&(f.group||f.real))?'sending':'read'};
         s.messages.push(message); s.last='[语音]'; s.time=nowTime(); s.lastTs=Date.now(); persist(); if(state.chatId===targetChatId)renderChat();
         if(f?.real&&window.MobileNet){
           queueMobileMessage(targetChatId,f.fp,message,{t:'msg',kind:'audio',id:mid,text:'[语音]',audio:audioUrl,ts:Date.now()});
@@ -8414,7 +8537,45 @@ window.CFWEngine={
     if(!fp)return;
     const has=state.outbox.some(t=>t&&isMobileOutboxKind(t.kind)&&!t.paused&&t.fp===fp&&(!t.wsId||t.wsId===state.activeWsId));
     if(!has)return;
+    state.outbox.forEach(t=>{
+      if(t&&isMobileOutboxKind(t.kind)&&!t.paused&&t.fp===fp&&(!t.wsId||t.wsId===state.activeWsId)){
+        delete t._awaitingAck;
+        t.attempts=0;
+        t.nextAt=0;
+        const msg=t.sessionId&&t.mid?state.sessions[t.sessionId]?.messages?.find(m=>m&&m.mid===t.mid):null;
+        if(msg&&window.CFWOutbox&&typeof window.CFWOutbox.markTaskSending==='function')window.CFWOutbox.markTaskSending(t,msg);
+      }
+    });
+    renderChat();
     flushMobileOutbox(fp,true,{force:true}).catch(()=>{});
+  },
+  retryMobileMessage(mid){
+    const midStr=String(mid||'').trim();
+    if(!midStr)return false;
+    let task=state.outbox.find(t=>t&&String(t.mid||'')===midStr&&(!t.wsId||t.wsId===state.activeWsId)&&(t.kind==='message'||t.kind==='attachment'||t.kind==='group-message'));
+    let sessionId=task?task.sessionId:state.chatId;
+    let msg=sessionId?state.sessions[sessionId]?.messages?.find(m=>m&&m.mid===midStr):null;
+    if(!task&&msg&&sessionId){
+      const f=friend(sessionId);
+      if(f&&f.real&&!f.group&&f.fp){
+        queueMobileMessage(sessionId,f.fp,msg,{t:'msg',kind:'text',id:midStr,text:String(msg.text||''),replyTo:msg.replyTo||null,ts:msg.ts||Date.now(),...(msg.burnSec>0?{burnSec:msg.burnSec}:{})});
+        task=state.outbox.find(t=>t&&String(t.mid||'')===midStr&&(!t.wsId||t.wsId===state.activeWsId));
+      }
+    }
+    if(!task){showToast('未找到可重发的待发任务',true);return false;}
+    clearMobileDeliveryWatchdog(midStr);
+    delete task._awaitingAck;
+    task.paused=false;
+    task.attempts=0;
+    task.nextAt=0;
+    if(msg){
+      if(window.CFWOutbox&&typeof window.CFWOutbox.markTaskSending==='function')window.CFWOutbox.markTaskSending(task,msg);
+      else msg.receipt='sending';
+    }
+    persist();
+    if(state.chatId===task.sessionId)renderChat();
+    flushMobileOutbox(task.fp,true,{force:true}).catch(()=>{});
+    return true;
   },
   downloadMobileFile,shareMobileAttachment,createMobileFolder,deleteMobileFolder,openMoveFileFolderModal,
   pauseMobileAttachment,resumeMobileAttachment,cancelMobileAttachment,retryMobileAttachment,
@@ -8696,7 +8857,7 @@ window.__cfwNativeQuickReply=function(rawId,textB64){
     time:nowTime(),
     ts:now,
     mid,
-    receipt:'blocked',
+    receipt:(f&&(f.group||f.real))?'sending':'read',
     ...(burnSec>0?{burnSec,burnAt:null}:{})
   };
   s.messages=s.messages||[];
@@ -8882,7 +9043,7 @@ function sendTextToMobileChat(targetChatId,rawText){
     time:nowTime(),
     ts:now,
     mid,
-    receipt:'blocked',
+    receipt:(f&&(f.group||f.real))?'sending':'read',
     ...(burnSec>0?{burnSec,burnAt:null}:{})
   };
   s.messages=s.messages||[];

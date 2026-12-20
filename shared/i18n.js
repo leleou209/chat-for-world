@@ -161,6 +161,13 @@
       'chat.sendImage': '发送图片',
       'chat.voiceRecord': '按住说话',
       'chat.noActiveChat': '从左侧选择一个会话开始加密聊天',
+      'receipt.sending': '发送中…',
+      'receipt.failed': '发送失败 · 点击重发',
+      'receipt.sent': '已发出 · 等待对方确认',
+      'receipt.delivered': '已送达（对方已解密签收）',
+      'receipt.read': '对方已读',
+      'settings.readReceipts': '发送已读回执',
+      'settings.readReceiptsHint': '开启后阅读消息会向对方发送双勾已读状态；关闭后仍发送端到端送达回执',
 
       // Contacts UI
       'contacts.search': '搜索联系人或群聊',
@@ -411,6 +418,13 @@
       'chat.sendImage': 'Send Image',
       'chat.voiceRecord': 'Hold to Talk',
       'chat.noActiveChat': 'Select a conversation to start encrypted messaging',
+      'receipt.sending': 'Sending…',
+      'receipt.failed': 'Send failed · Tap to retry',
+      'receipt.sent': 'Sent · Awaiting peer confirmation',
+      'receipt.delivered': 'Delivered (decrypted by peer)',
+      'receipt.read': 'Read',
+      'settings.readReceipts': 'Send Read Receipts',
+      'settings.readReceiptsHint': 'Notify peers with double-check read receipts when you view messages; delivery receipts remain active',
 
       // Contacts UI
       'contacts.search': 'Search contacts or groups',

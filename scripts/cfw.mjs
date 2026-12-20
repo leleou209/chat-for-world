@@ -80,6 +80,7 @@ const E2E_SUITES = [
   'test-multi-account.mjs',
   'test-multi-server-pool.mjs',
   'test-nick-index.mjs',
+  'test-outbox-and-receipts.mjs',
   'test-p2p-privacy-gate.mjs',
   'test-prune.mjs',
   'test-recovery.mjs',

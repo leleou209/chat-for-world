@@ -81,6 +81,7 @@
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 10.5a7 7 0 0014 0M12 17.5V21.5M8.5 21.5h7"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.5" r=".9" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-reply" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 00-4-4H4"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4z"/></symbol>
   <symbol id="i-thumb" viewBox="0 0 24 24"><path d="M7 10v12M15 5.88L14 10h5.83a2 2 0 011.92 2.56l-2.33 8A2 2 0 0117.5 22H4a2 2 0 01-2-2v-8a2 2 0 012-2h2.76a2 2 0 001.79-1.11L12 2a3.13 3.13 0 013 3.88z"/></symbol>
@@ -794,6 +795,10 @@
               <button type="button" class="switch" id="contentProtectToggle" role="switch" aria-checked="false" onclick="toggleDesktopContentProtection()"><span class="switch-knob"></span></button>
             </div>
             <div class="privacy-toggle-row">
+              <div class="privacy-toggle-meta"><b data-i18n="settings.readReceipts">发送已读回执</b><small data-i18n="settings.readReceiptsHint">开启后阅读消息会向对方发送双勾已读状态；关闭后仍发送端到端送达回执</small></div>
+              <button type="button" class="switch" id="readReceiptToggle" role="switch" aria-checked="true" onclick="toggleDesktopReadReceipts()"><span class="switch-knob"></span></button>
+            </div>
+            <div class="privacy-toggle-row">
               <div class="privacy-toggle-meta"><b>快速锁屏</b><small>快捷键 Ctrl+Shift+L（macOS 为 Control+Shift+L）；需输入本地恢复密码解锁，未设置时可一键解锁。</small></div>
               <button type="button" class="btn-mini" onclick="lockDesktopNow()">立即锁屏</button>
             </div>
@@ -1163,6 +1168,7 @@
 <script src="js/workspaces.js"></script>
 <script src="js/ml-kem-768.js"></script>
 <script src="js/e2ee-envelope.js"></script>
+<script src="js/outbox-queue.js"></script>
 <script src="js/net.js"></script>
 <script src="js/call.js"></script>
 <script src="js/ui-schema.js"></script>

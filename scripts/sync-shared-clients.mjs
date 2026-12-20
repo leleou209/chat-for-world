@@ -23,6 +23,7 @@ const SHARED_FILES = [
   'server-identity.js',
   'ml-kem-768.js',
   'e2ee-envelope.js',
+  'outbox-queue.js',
   'stickers.js'
 ];
 

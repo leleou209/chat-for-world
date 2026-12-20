@@ -516,7 +516,10 @@ body[data-theme="deep"] .msg-time-gap{background:rgba(255,255,255,.07)}
 .msg.grp-spacer .mav{visibility:hidden;pointer-events:none}
 .mav{width:30px;height:30px;border-radius:50%;flex:none;overflow:hidden;background:var(--accent-dim);margin-bottom:2px}
 .mav img,.mav .wav{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
-.mbub-wrap{position:relative;display:flex;align-items:flex-end;max-width:100%;min-width:0}
+.mbub-wrap{position:relative;display:flex;align-items:flex-end;gap:6px;max-width:100%;min-width:0}
+.msg-fail-retry{flex:none;width:21px;height:21px;margin-bottom:3px;border-radius:50%;border:0;background:#ef4444;color:#fff;font-size:12.5px;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 6px rgba(239,68,68,.38);transition:transform var(--d1),filter var(--d1)}
+.msg-fail-retry:hover{filter:brightness(1.08);transform:scale(1.08)}
+.msg-fail-retry:active{transform:scale(.95)}
 .mbub{position:relative;display:flow-root;padding:8px 12px 7px;border-radius:16px;font-size:14px;line-height:1.5;word-break:break-word;min-width:0}
 .msg.them .mbub{background:var(--bubble-recv);color:var(--ink);border:1px solid var(--bubble-recv-border);box-shadow:0 1px 3px rgba(15,23,42,.06)}
 .msg.me .mbub{background:var(--bubble-sent-grad);color:var(--bubble-on-primary);box-shadow:0 2px 8px rgba(15,23,42,.12)}
@@ -541,13 +544,16 @@ body[data-theme="deep"] .msg-time-gap{background:rgba(255,255,255,.07)}
 .msg.me .cfw-bubble-foot{color:var(--bubble-meta);opacity:.92}
 .cfw-bubble-foot .ic{width:13px;height:13px;vertical-align:0}
 .cfw-bubble-foot .receipt{display:inline-flex;align-items:center}
-.cfw-bubble-foot .receipt.blocked{color:var(--receipt-blocked)}
-.cfw-bubble-foot .receipt.sent{color:var(--bubble-meta)}
-.cfw-bubble-foot .receipt.read{color:var(--receipt-read)}
+.cfw-bubble-foot .receipt.sending{color:var(--bubble-meta);opacity:.78;animation:cfwPulse 1.4s ease-in-out infinite}
+.cfw-bubble-foot .receipt.failed,.cfw-bubble-foot .receipt.blocked{color:#fca5a5;cursor:pointer}
+.cfw-bubble-foot .receipt.sent{color:var(--bubble-meta);opacity:.78}
+.cfw-bubble-foot .receipt.delivered{color:var(--bubble-meta);opacity:.95}
+.cfw-bubble-foot .receipt.read{color:var(--receipt-read);opacity:1}
+@keyframes cfwPulse{0%,100%{opacity:.45}50%{opacity:.95}}
 .cfw-bubble-foot .star-mark{width:11px;height:11px;color:var(--star);fill:var(--star)}
 .mbub.sticker-only .cfw-bubble-foot,.mbub.media-only .cfw-bubble-foot{float:none;position:absolute;right:8px;bottom:8px;margin:0;padding:3px 7px;border-radius:999px;background:rgba(15,23,42,.52);color:#fff !important;opacity:1;backdrop-filter:blur(6px)}
 .mbub.sticker-only .cfw-bubble-foot .receipt,.mbub.media-only .cfw-bubble-foot .receipt{color:#E0F2FE !important}
-.mbub.sticker-only .cfw-bubble-foot .receipt.blocked,.mbub.media-only .cfw-bubble-foot .receipt.blocked{color:#FCD34D !important}
+.mbub.sticker-only .cfw-bubble-foot .receipt.failed,.mbub.media-only .cfw-bubble-foot .receipt.failed,.mbub.sticker-only .cfw-bubble-foot .receipt.blocked,.mbub.media-only .cfw-bubble-foot .receipt.blocked{color:#FCA5A5 !important}
 .msg-hover-bar{position:absolute;top:-14px;display:inline-flex;align-items:center;gap:2px;padding:3px 5px;border-radius:999px;background:var(--hover-bar-bg);border:1px solid var(--hover-bar-border);box-shadow:0 4px 16px rgba(15,23,42,.16);opacity:0;pointer-events:none;transform:translateY(3px);transition:opacity var(--d1),transform var(--d1);z-index:12;backdrop-filter:blur(8px)}
 .msg.them .msg-hover-bar{right:6px}
 .msg.me .msg-hover-bar{left:6px}
