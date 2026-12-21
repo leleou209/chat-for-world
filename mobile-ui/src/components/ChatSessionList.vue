@@ -164,7 +164,20 @@ const sessions = computed(() => {
       if (String(sess.last || '').toLowerCase().includes(q)) return true;
       return (sess.messages || []).some(m => !m.recall && String(m.text || '').toLowerCase().includes(q));
     })
-    .sort((a, b) => ((s.sessions[b.id]?.pinned ? 1 : 0) - (s.sessions[a.id]?.pinned ? 1 : 0)) || (Number(s.sessions[b.id]?.lastTs || 0) - Number(s.sessions[a.id]?.lastTs || 0)));
+    .sort((a, b) => {
+      const sa = s.sessions[a.id];
+      const sb = s.sessions[b.id];
+      const pinDiff = (sb?.pinned ? 1 : 0) - (sa?.pinned ? 1 : 0);
+      if (pinDiff) return pinDiff;
+      const MS = window.CFWMultiSync;
+      const ta = MS && typeof MS.effectiveSessionSortTs === 'function'
+        ? MS.effectiveSessionSortTs(sa)
+        : Math.max(Number(sa?.lastTs || 0), draftOf(a.id) ? Number(sa?.draftAt || 0) : 0);
+      const tb = MS && typeof MS.effectiveSessionSortTs === 'function'
+        ? MS.effectiveSessionSortTs(sb)
+        : Math.max(Number(sb?.lastTs || 0), draftOf(b.id) ? Number(sb?.draftAt || 0) : 0);
+      return tb - ta;
+    });
 });
 
 const openSwipeId = ref(null);
@@ -233,7 +246,9 @@ function muteTooltip(f) {
 }
 function draftOf(id) {
   const wsId = state.value.activeWsId || 'local';
-  return String(uiStore.drafts?.[`${wsId}:${id}`] || '').trim();
+  const raw = uiStore.drafts?.[`${wsId}:${id}`];
+  const fallback = sessionOf(id).draft;
+  return String((raw !== undefined ? raw : fallback) || '').trim().replace(/\s+/g, ' ');
 }
 function displayName(f) { return isLocal.value ? (f.localNick || f.name) : (f.cloudNick || f.name); }
 function initialOf(n) { return String(n || '?').trim().slice(0, 1).toUpperCase(); }

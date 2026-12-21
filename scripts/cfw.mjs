@@ -79,6 +79,7 @@ const E2E_SUITES = [
   'test-mobile-x25519.mjs',
   'test-multi-account.mjs',
   'test-multi-server-pool.mjs',
+  'test-multi-sync-and-drafts.mjs',
   'test-nick-index.mjs',
   'test-outbox-and-receipts.mjs',
   'test-p2p-privacy-gate.mjs',

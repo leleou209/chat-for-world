@@ -24,6 +24,7 @@ const SHARED_FILES = [
   'ml-kem-768.js',
   'e2ee-envelope.js',
   'outbox-queue.js',
+  'multi-sync.js',
   'stickers.js'
 ];
 

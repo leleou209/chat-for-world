@@ -740,8 +740,9 @@
 
   // 可靠加密控制信道：经 X25519/AES-GCM 端到端加密后走 SignalDO (keepOffline=true)，服务端零明文、离线可暂存送达
   NET.sendControl = async function (fp, payload, opts = {}) {
-    const env = await encryptFor(fp, payload, opts && opts.pub);
-    return signalSend(fp, { t: 'ctl', env }, opts);
+    const normOpts = Object.assign({}, opts || {}, { toCode: (opts && (opts.toCode || opts.code)) || undefined });
+    const env = await encryptFor(fp, payload, normOpts.pub);
+    return signalSend(fp, { t: 'ctl', env }, normOpts);
   };
 
   // ICE 候选通常会在一次握手中产生多条；合并成一个信令请求，避免候选风暴占用 Worker 配额。
@@ -759,7 +760,10 @@
 
   /* ---------- 分发 ---------- */
   function routePeerKey(from, fromDeviceId) {
-    if (from === NET.me.fp && fromDeviceId && fromDeviceId !== NET.me.deviceId) return 'self:' + fromDeviceId;
+    if (from === NET.me.fp && fromDeviceId && fromDeviceId !== NET.me.deviceId) {
+      if (NET.knownOwnDevices) NET.knownOwnDevices.add(String(fromDeviceId));
+      return 'self:' + fromDeviceId;
+    }
     return from;
   }
   function route(m, meta = {}) {
@@ -912,7 +916,9 @@
   const _e2eReplay = E2E.createReplayCache();
 
   function extractPeerKeys(fp, explicitPub) {
-    const registered = explicitPub || NET.peerPubs[fp] || (NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].pub);
+    const isSelfPeer = String(fp || '').startsWith('self:') || (NET.me && NET.me.fp && fp === NET.me.fp);
+    const selfPubFallback = isSelfPeer ? ((NET.me && NET.me.pub) || (typeof window !== 'undefined' && window.__myPub) || null) : null;
+    const registered = explicitPub || NET.peerPubs[fp] || (NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].pub) || selfPubFallback;
     if (typeof registered === 'string') return { x25519: registered, mlkem768: null };
     if (!registered || typeof registered !== 'object') return { x25519: null, mlkem768: null };
     const x = registered.x25519 || (registered.pub && (typeof registered.pub === 'string' ? registered.pub : registered.pub.x25519)) || null;

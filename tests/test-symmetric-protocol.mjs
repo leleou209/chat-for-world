@@ -895,6 +895,111 @@ try {
       assert.equal(wsBody.error, 'device_revoked');
     }
   });
+
+  /* ── S-07 同账号多设备（Device 1 ↔ Device 2）self-sent-echo & self-read-sync 实时加密自同步 ── */
+  await gate('S-07 同账号多设备实时加密自同步（self-sent-echo + self-read-sync）：跳过源设备、离线可暂存、零明文', async () => {
+    const aliceDev2Id = 'android:alice-dev2';
+    const reg2 = await httpJson(baseUrl, '/registry/identity', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        code: alice.code,
+        fp: alice.fp,
+        pub: { x25519: alice.pubX },
+        deviceId: aliceDev2Id,
+        platform: 'android',
+        deviceLabel: 'Alice-Android'
+      }
+    });
+    assert.equal(reg2.status, 200, `alice dev2 register failed: ${JSON.stringify(reg2)}`);
+    const auth2 = await authDevice(baseUrl, { code: alice.code, privJwk: alice.privJwk, deviceId: aliceDev2Id });
+    assert.equal(auth2.ok, true);
+
+    const wsDev1 = await new RawWsClient(port, sigUrl(alice.code, alice.deviceId, alice.token)).connect();
+    await wsDev1.waitMessage(m => m && m.data && m.data.t === 'hello', 3000, 'alice dev1 hello');
+    const wsDev2 = await new RawWsClient(port, sigUrl(alice.code, aliceDev2Id, auth2.token)).connect();
+    await wsDev2.waitMessage(m => m && m.data && m.data.t === 'hello', 3000, 'alice dev2 hello');
+
+    const echoPayload = {
+      t: 'self-sent-echo',
+      v: 1,
+      wsKind: 'cloud',
+      serverUrl: baseUrl,
+      chatId: `u:${bob.fp}`,
+      peerFp: bob.fp,
+      isGroup: false,
+      msgId: 'm-sync-101',
+      ts: Date.now(),
+      originDeviceId: alice.deviceId,
+      payload: { id: 'm-sync-101', kind: 'text', text: 'PC端加密自同步回显', ts: Date.now() }
+    };
+    const echoEnv = await encryptCtl(alice.privJwk, alice.pubX, echoPayload);
+    const sendEcho = await httpJson(baseUrl, '/signal/send', {
+      method: 'POST',
+      token: alice.token,
+      body: { to: alice.code, toDeviceId: null, from: alice.fp, fromDeviceId: alice.deviceId, data: { t: 'ctl', env: echoEnv } }
+    });
+    assert.equal(sendEcho.status, 200);
+    assert.equal(sendEcho.body.delivered, true);
+
+    const dev2EchoFrame = await wsDev2.waitMessage(
+      m => m && m.data && m.data.t === 'ctl' && m._sigId === sendEcho.body.sigId,
+      3000,
+      'dev2 self-sent-echo'
+    );
+    assert.equal(dev2EchoFrame.from, alice.fp);
+    assert.equal(dev2EchoFrame.fromDeviceId, alice.deviceId);
+    const plainEcho = await decryptCtl(alice.privJwk, alice.pubX, dev2EchoFrame.data.env);
+    assert.equal(plainEcho.t, 'self-sent-echo');
+    assert.equal(plainEcho.msgId, 'm-sync-101');
+    assert.equal(plainEcho.payload.text, 'PC端加密自同步回显');
+    wsDev2.sendJson({ t: 'signal-ack', ids: [sendEcho.body.sigId] });
+
+    // 确认源设备 Device 1 绝不收到自己发出的广播
+    await sleep(120);
+    assert.equal(wsDev1.messages.filter(m => m && m._sigId === sendEcho.body.sigId).length, 0, 'origin device must not receive its own self-sync broadcast');
+
+    // Device 2 离线期间由 Device 1 发 self-read-sync，Device 2 上线补收并解密
+    wsDev2.close(1000, 'dev2-offline-for-read');
+    await wsDev2.waitClose(3000);
+    const readPayload = {
+      t: 'self-read-sync',
+      v: 1,
+      wsKind: 'cloud',
+      serverUrl: baseUrl,
+      chatId: `u:${bob.fp}`,
+      peerFp: bob.fp,
+      isGroup: false,
+      lastReadMsgId: 'm-bob-9',
+      lastReadTs: Date.now(),
+      readMids: ['m-bob-8', 'm-bob-9'],
+      originDeviceId: alice.deviceId
+    };
+    const readEnv = await encryptCtl(alice.privJwk, alice.pubX, readPayload);
+    const sendRead = await httpJson(baseUrl, '/signal/send', {
+      method: 'POST',
+      token: alice.token,
+      body: { to: alice.code, toDeviceId: null, from: alice.fp, fromDeviceId: alice.deviceId, data: { t: 'ctl', env: readEnv } }
+    });
+    assert.equal(sendRead.status, 200);
+    assert.equal(sendRead.body.stashed, true);
+
+    const wsDev2Back = await new RawWsClient(port, sigUrl(alice.code, aliceDev2Id, auth2.token)).connect();
+    const dev2ReadFrame = await wsDev2Back.waitMessage(
+      m => m && m.data && m.data.t === 'ctl' && m._sigId === sendRead.body.sigId,
+      3000,
+      'dev2 offline self-read-sync'
+    );
+    const plainRead = await decryptCtl(alice.privJwk, alice.pubX, dev2ReadFrame.data.env);
+    assert.equal(plainRead.t, 'self-read-sync');
+    assert.deepEqual(plainRead.readMids, ['m-bob-8', 'm-bob-9']);
+    wsDev2Back.sendJson({ t: 'signal-ack', ids: [sendRead.body.sigId] });
+    await sleep(60);
+
+    wsDev1.close(1000, 's07-done');
+    wsDev2Back.close(1000, 's07-done');
+    await Promise.all([wsDev1.waitClose(3000), wsDev2Back.waitClose(3000)]);
+  });
 } finally {
   if (serverProc && !serverProc.killed) {
     try { serverProc.kill('SIGTERM'); } catch {}

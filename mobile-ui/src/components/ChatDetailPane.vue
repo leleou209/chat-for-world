@@ -1258,12 +1258,25 @@ function saveDraft(wsId, fid, text) {
   const val = String(text || '');
   if (val.trim()) uiStore.drafts[k] = val;
   else delete uiStore.drafts[k];
+  eng()?.saveSessionDraft?.(fid, val, window.__mobileReplyTo || null, wsId);
+}
+function loadDraftFor(wsId, fid) {
+  if (!fid) return '';
+  const k = draftKey(wsId, fid);
+  if (typeof uiStore.drafts[k] === 'string' && uiStore.drafts[k].trim()) return uiStore.drafts[k];
+  const persisted = eng()?.getSessionDraft?.(fid, wsId);
+  if (persisted && persisted.draft) {
+    uiStore.drafts[k] = persisted.draft;
+    return persisted.draft;
+  }
+  const sess = state.value.sessions?.[fid];
+  return typeof sess?.draft === 'string' ? sess.draft : '';
 }
 
 let lastWsId = state.value.activeWsId || 'local';
 let lastChatId = activeFriend.value?.id || null;
 if (lastChatId) {
-  draftText.value = uiStore.drafts[draftKey(lastWsId, lastChatId)] || '';
+  draftText.value = loadDraftFor(lastWsId, lastChatId);
 }
 
 watch(
@@ -1282,7 +1295,7 @@ watch(
     }
     lastWsId = nextWs;
     lastChatId = nextId;
-    draftText.value = nextId ? (uiStore.drafts[draftKey(nextWs, nextId)] || '') : '';
+    draftText.value = nextId ? loadDraftFor(nextWs, nextId) : '';
     nextTick(autoGrowComposer);
   }
 );
@@ -1653,7 +1666,11 @@ function onFileClick(item) {
   if (item.m.fileData) eng()?.downloadMobileFile(item.m.attachment?.fileId || '', item.m.file?.name || '文件');
   else if (item.m.attachment?.fileId) eng()?.pullAttachment(item.m.attachment.fileId);
 }
-function clearReply() { window.__mobileReplyTo = null; bumpUI(); }
+function clearReply() {
+  window.__mobileReplyTo = null;
+  saveDraft(state.value.activeWsId || 'local', activeFriend.value?.id, draftText.value);
+  bumpUI();
+}
 function pickFile() { document.getElementById('mobileFileInput')?.click(); }
 function toggleStickers() {
   clearImeSwitchTimer();
@@ -1733,7 +1750,10 @@ function onSend(ev) {
   if ((inp?.value || draftText.value || '').trim()) triggerSendHaptic();
   eng()?.sendMessage(ev);
   draftText.value = '';
-  if (activeFriend.value?.id) delete uiStore.drafts[draftKey(state.value.activeWsId || 'local', activeFriend.value.id)];
+  if (activeFriend.value?.id) {
+    delete uiStore.drafts[draftKey(state.value.activeWsId || 'local', activeFriend.value.id)];
+    eng()?.clearSessionDraft?.(activeFriend.value.id, state.value.activeWsId || 'local');
+  }
 }
 function insertEmoji(em) {
   const inp = document.getElementById('messageInput');

@@ -502,7 +502,7 @@ function notifyOffline(){
   try{if(window.NET&&NET.stop)NET.stop();}catch(e){}
 }
 window.addEventListener('pagehide',notifyOffline);
-window.addEventListener('beforeunload',()=>{try{clearTimeout(saveTimer);saveNow();}catch(e){}notifyOffline();});
+window.addEventListener('beforeunload',()=>{try{if(current&&sessions[current])saveDesktopSessionDraft(current);clearTimeout(saveTimer);saveNow();}catch(e){}notifyOffline();});
 
 /* ================= 工具 ================= */
 const $=id=>document.getElementById(id);
@@ -1721,7 +1721,11 @@ function renderSessions(){ pushDesktopUnreadBadge();
   if(!box)return;
   box.querySelectorAll('.sess,.side-empty').forEach(e=>e.remove());
   const q=desktopSessionSearch;
-  const sorted=allKeys.sort((a,b)=>((sessions[b].pinned?1:0)-(sessions[a].pinned?1:0))||((sessions[b].lastT||0)-(sessions[a].lastT||0))).filter(n=>{
+  const MS=window.CFWMultiSync;
+  const sortTs=s=>MS&&typeof MS.effectiveSessionSortTs==='function'
+    ?MS.effectiveSessionSortTs(s)
+    :Math.max(Number(s&&s.lastT||0),(s&&s.draft&&String(s.draft).trim())?Number(s.draftAt||0):0);
+  const sorted=allKeys.sort((a,b)=>((sessions[b].pinned?1:0)-(sessions[a].pinned?1:0))||(sortTs(sessions[b])-sortTs(sessions[a]))).filter(n=>{
     if(!q)return true;
     const f=friend(n),label=(f?f.name:n).toLowerCase();
     if(label.includes(q))return true;
@@ -1742,7 +1746,10 @@ function renderSessions(){ pushDesktopUnreadBadge();
     const lastMsg=s.msgs&&s.msgs.length?s.msgs[s.msgs.length-1]:null;
     const hasUnreadMention=Boolean(s&&Array.isArray(s.msgs)&&s.msgs.some(m=>m&&!m.recall&&!m.burned&&m.mentionMe&&(m.mentionUnread||!m.read)));
     const mentionTag=hasUnreadMention?`<span class="sess-mention">${esc(tDesk('group.mentionBadge','[有人@我]'))}</span>`:'';
-    const draftStr=(current!==n&&s.draft&&String(s.draft).trim())?String(s.draft).trim().replace(/\s+/g,' '):'';
+    const draftMeta=(MS&&typeof MS.getSessionDraftPreview==='function')
+      ?MS.getSessionDraftPreview(s)
+      :{hasDraft:!!(s&&s.draft&&String(s.draft).trim()),singleLine:s&&s.draft?String(s.draft).trim().replace(/\s+/g,' '):''};
+    const draftStr=(current!==n&&draftMeta.hasDraft)?draftMeta.singleLine:'';
     const prevTxt=draftStr
       ?('<span class="sess-draft">'+(isEn?'[Draft] ':'[草稿] ')+'</span>'+mentionTag+esc(draftStr))
       :(mentionTag+(lastMsg?(lastMsg.who==='me'?(isEn?'Me: ':'我：'):'')+esc(lastMsg.burned?('🔥 '+tDesk('burn.burned','此消息已阅后即焚')):(lastMsg.recall?tDesk('chat.recalled','此消息已撤回'):(lastMsg.text||(lastMsg.stickerId||lastMsg.sticker?(isEn?'[Sticker]':'[表情包]'):lastMsg.img?(isEn?'[Image]':'[图片]'):lastMsg.audio?(isEn?'[Voice]':'[语音]'):lastMsg.file?(isEn?'[File]':'[文件]'):'')))): tDesk('chat.empty','（暂无消息）')));
@@ -2899,14 +2906,35 @@ function resizeDesktopMsgInput(){
   el.style.height=(h>0?h:36)+'px';
   el.style.overflowY=el.scrollHeight>maxH?'auto':'hidden';
 }
+let __deskDraftPersistTimer=null;
+function scheduleDesktopDraftPersist(){
+  if(!me||!(window.cfw&&window.cfw.appstore))return;
+  if(__deskDraftPersistTimer)clearTimeout(__deskDraftPersistTimer);
+  __deskDraftPersistTimer=setTimeout(()=>{
+    __deskDraftPersistTimer=null;
+    persistState();
+  },250);
+}
 function saveDesktopSessionDraft(key){
   if(!key||!sessions[key])return;
   const inp=$('msgInput');
   const val=inp?inp.value:'';
-  if(val&&val.trim())sessions[key].draft=val;
-  else delete sessions[key].draft;
-  if(window.__desktopReplyTo)sessions[key].replyDraft={...window.__desktopReplyTo};
-  else delete sessions[key].replyDraft;
+  const MS=window.CFWMultiSync;
+  let changed=false;
+  if(MS&&typeof MS.applySessionDraft==='function'){
+    changed=MS.applySessionDraft(sessions[key],val,window.__desktopReplyTo||null,Date.now());
+  }else{
+    const prevDraft=sessions[key].draft||'';
+    const nextDraft=(val&&val.trim())?val:'';
+    const prevReply=sessions[key].replyDraft?JSON.stringify(sessions[key].replyDraft):'';
+    const nextReply=window.__desktopReplyTo?JSON.stringify({...window.__desktopReplyTo}):'';
+    changed=prevDraft!==nextDraft||prevReply!==nextReply;
+    if(nextDraft){sessions[key].draft=nextDraft;if(changed||!sessions[key].draftAt)sessions[key].draftAt=Date.now();}
+    else{delete sessions[key].draft;delete sessions[key].draftAt;}
+    if(window.__desktopReplyTo)sessions[key].replyDraft={...window.__desktopReplyTo};
+    else delete sessions[key].replyDraft;
+  }
+  if(changed)scheduleDesktopDraftPersist();
 }
 function onDesktopMsgKeydown(e){
   if(!e)return;
@@ -2923,8 +2951,18 @@ function onDesktopMsgInput(){
   if(typeof updateDesktopMentionPopup==='function')updateDesktopMentionPopup();
   if(!current)return;
   if(sessions[current]){
-    if(val&&val.trim())sessions[current].draft=val;
-    else delete sessions[current].draft;
+    const MS=window.CFWMultiSync;
+    let changed=false;
+    if(MS&&typeof MS.applySessionDraft==='function'){
+      changed=MS.applySessionDraft(sessions[current],val,window.__desktopReplyTo!==undefined?window.__desktopReplyTo:undefined,Date.now());
+    }else{
+      const prevDraft=sessions[current].draft||'';
+      const nextDraft=(val&&val.trim())?val:'';
+      changed=prevDraft!==nextDraft;
+      if(nextDraft){sessions[current].draft=nextDraft;if(changed||!sessions[current].draftAt)sessions[current].draftAt=Date.now();}
+      else{delete sessions[current].draft;delete sessions[current].draftAt;}
+    }
+    if(changed)scheduleDesktopDraftPersist();
   }
   const f=friend(current);
   if(!f||!f.real||f.group||!f.fp||!window.NET)return;
@@ -3112,9 +3150,10 @@ function openSession(n){
   if(typeof armUnstartedBurnMessages==='function')armUnstartedBurnMessages(key);
   if(typeof closeDesktopMentionPopup==='function')closeDesktopMentionPopup();
   const unreadIds=(sessions[key].msgs||[]).filter(m=>m.who==='them'&&!m.read&&m.mid).map(m=>m.mid);
+  const hadUnread=Number(sessions[key].unread||0)>0||unreadIds.length>0||(sessions[key].msgs||[]).some(m=>m&&m.mentionUnread);
   sessions[key].unread=0;
-  (sessions[key].msgs||[]).forEach(m=>{if(m.who==='them')m.read=true});
-  if(unreadIds.length)persistState();
+  (sessions[key].msgs||[]).forEach(m=>{if(m.who==='them')m.read=true;if(m.mentionUnread)m.mentionUnread=false;});
+  if(hadUnread)persistState();
   $('chatEmpty').classList.add('hidden');$('chatBox').classList.remove('hidden');
   $('peerName').textContent=f.name;
   setAvatar($('peerHeadAv'),f,f.name);
@@ -3143,6 +3182,7 @@ function openSession(n){
   updateScrollBottomBtn();
   if(typeof updateDesktopMentionJumpBtn==='function')updateDesktopMentionJumpBtn();
   if(f.real&&unreadIds.length&&window.NET)sendReadReceiptReliable(f.fp,unreadIds);
+  if(hadUnread&&typeof emitDesktopSelfReadSync==='function')emitDesktopSelfReadSync(activeWorkspace(),f,sessions[key],unreadIds);
   if(f.real&&!f.group)refreshPeerPresenceNow().catch(()=>{});
   if(f.group&&typeof syncGroupLedger==='function')syncGroupLedger(f,{force:false}).catch(()=>{});
 }
@@ -3814,6 +3854,10 @@ function outboxMessage(sessionId,fp,m,payload){
   if(!outbox.some(task=>outboxTaskId(task)===id))outbox.push({id,kind:'message',wsId:curWsId,sessionId,fp,mid:m.mid,payload,attempts:0,nextAt:0,createdAt:Date.now()});
   persistState();
   renderChatStatusBanner();
+  if(typeof emitDesktopSelfSentEcho==='function'){
+    const fObj=friend(sessionId);
+    if(fObj&&!fObj.selfDevice)emitDesktopSelfSentEcho(activeWorkspace(),fObj,m,payload);
+  }
 }
 function scheduleOutbox(task,delay){
   const id=outboxTaskId(task);if(!id)return;
@@ -4318,7 +4362,12 @@ function send(){
   if(inp){inp.value='';resizeDesktopMsgInput();}
   if(typeof closeDesktopMentionPopup==='function')closeDesktopMentionPopup();
   if(typeof updateBotPrivacyBanner==='function')updateBotPrivacyBanner('');
-  if(sessions[current]){delete sessions[current].draft;delete sessions[current].replyDraft;}
+  if(sessions[current]){
+    const MS=window.CFWMultiSync;
+    if(MS&&typeof MS.clearSessionDraft==='function')MS.clearSessionDraft(sessions[current]);
+    else{delete sessions[current].draft;delete sessions[current].replyDraft;delete sessions[current].draftAt;}
+    renderSessions();
+  }
   const replyTo=window.__desktopReplyTo||null;
   clearDesktopReply();
   const burnSec=typeof normalizeBurnSec==='function'?normalizeBurnSec(composerBurnSec):0;
@@ -6015,6 +6064,9 @@ async function connectServer(i,opts={}){
       if(myEpoch!==desktopWsEpoch||(scopeSignal&&scopeSignal.aborted))return false;
       s.bootstrapped=!!hb.listed;
       if(hb.nick)s.cloudNick=hb.nick;
+      if(Array.isArray(hb.devices)&&window.NET&&NET.knownOwnDevices&&me&&me.deviceId){
+        hb.devices.forEach(dev=>{if(dev&&dev.id&&dev.id!==me.deviceId)NET.knownOwnDevices.add(String(dev.id));});
+      }
     }catch(e){
       if(isDesktopSupersededError(e)||myEpoch!==desktopWsEpoch)return false;
     }
@@ -7149,6 +7201,9 @@ setInterval(() => {
         s.bootstrapped=false;ws.bootstrapped=false;
         renderIdentity();renderServers();persistState();
       }
+      if(Array.isArray(d.devices)&&window.NET&&NET.knownOwnDevices&&me&&me.deviceId){
+        d.devices.forEach(dev=>{if(dev&&dev.id&&dev.id!==me.deviceId)NET.knownOwnDevices.add(String(dev.id));});
+      }
     }).catch(() => {});
   }
 }, 45000);
@@ -7254,9 +7309,147 @@ function findCloudPeerContext(fp,sourceApi){
   if(f)return {ws:curWs,friend:f,isCurrent:true};
   return null;
 }
+/* ===== E2：多设备同登状态同步（跨端已读消红点 + 自发消息实时加密回显） ===== */
+const desktopSeenSelfEchoMids=(window.CFWMultiSync&&typeof window.CFWMultiSync.createSelfEchoDedupCache==='function')
+  ?window.CFWMultiSync.createSelfEchoDedupCache({maxEntries:512})
+  :null;
+function hasDesktopSiblingDevice(){
+  if(typeof window!=='undefined'&&window.__cfwForceSelfSync)return true;
+  if(window.NET&&NET.knownOwnDevices&&NET.knownOwnDevices.size>0)return true;
+  return (friends||[]).some(f=>f&&f.selfDevice);
+}
+function sendDesktopSelfSyncFrame(payload,dedupKey){
+  if(!payload||!window.NET||!me||!me.fp)return false;
+  const selfFp=(window.CFWMultiSync&&window.CFWMultiSync.SELF_SYNC_FP)||'self:sync';
+  if(me.code&&typeof NET.sendControl==='function'){
+    const opts={toCode:me.code,pub:me.pub,api:API,dedupKey};
+    NET.sendControl(selfFp,payload,opts).then(res=>{
+      if(!res||!res.ok)enqueueControlOutbox(selfFp,payload,opts);
+    }).catch(()=>{enqueueControlOutbox(selfFp,payload,opts);});
+    return true;
+  }
+  const openSelf=(friends||[]).filter(f=>f&&f.selfDevice&&f.fp&&NET.peers&&NET.peers[f.fp]&&NET.peers[f.fp].dc&&NET.peers[f.fp].dc.readyState==='open');
+  if(!openSelf.length)return false;
+  openSelf.forEach(sf=>{NET.sendTo(sf.fp,payload).catch(()=>{});});
+  return true;
+}
+function emitDesktopSelfReadSync(ws,f,s,readMids){
+  const MS=window.CFWMultiSync;
+  if(!MS||!me||!me.fp||!f||f.selfDevice||isDemoFriend(f))return false;
+  if(!hasDesktopSiblingDevice())return false;
+  const wsKind=(ws&&ws.kind==='cloud')?'cloud':'local';
+  if(wsKind==='cloud'&&!me.code)return false;
+  const msgs=(s&&Array.isArray(s.msgs))?s.msgs:[];
+  let maxTs=0,lastMid=null;
+  for(const m of msgs){
+    if(m&&m.who!=='me'){
+      const t=Number(m.ts)||0;
+      if(t>=maxTs){maxTs=t;if(m.mid)lastMid=m.mid;}
+    }
+  }
+  const cleanMids=Array.isArray(readMids)?readMids:[];
+  if(!lastMid&&cleanMids.length)lastMid=cleanMids[cleanMids.length-1];
+  const payload=MS.buildSelfReadSyncPayload({
+    wsKind,
+    serverUrl:wsKind==='cloud'?(ws.serverUrl||API):'',
+    chatId:friendId(f),
+    peerFp:f.group?(f.groupId||f.fp):f.fp,
+    isGroup:!!f.group,
+    lastReadMsgId:lastMid,
+    lastReadTs:maxTs||Date.now(),
+    readMids:cleanMids,
+    originDeviceId:me.deviceId||null
+  });
+  if(!payload)return false;
+  const dedupKey='ctl:self:read:'+String(payload.wsKind)+':'+String(payload.peerFp||payload.chatId);
+  return sendDesktopSelfSyncFrame(payload,dedupKey);
+}
+function emitDesktopSelfSentEcho(ws,f,m,rawPayload){
+  const MS=window.CFWMultiSync;
+  if(!MS||!me||!me.fp||!f||!m||!m.mid||f.selfDevice||isDemoFriend(f)||m.syncedEcho)return false;
+  if(!hasDesktopSiblingDevice())return false;
+  const wsKind=(ws&&ws.kind==='cloud')?'cloud':'local';
+  if(wsKind==='cloud'&&!me.code)return false;
+  const payload=MS.buildSelfSentEchoPayload({
+    wsKind,
+    serverUrl:wsKind==='cloud'?(ws.serverUrl||API):'',
+    chatId:friendId(f),
+    peerFp:f.group?(f.groupId||f.fp):f.fp,
+    isGroup:!!f.group,
+    msgId:m.mid,
+    ts:Number(m.ts)||Date.now(),
+    originDeviceId:me.deviceId||null,
+    payload:Object.assign({},rawPayload||{},{
+      id:m.mid,
+      text:(rawPayload&&rawPayload.text!=null)?rawPayload.text:(m.text||''),
+      ts:Number(m.ts)||Date.now(),
+      from:(rawPayload&&rawPayload.from)||m.from||'',
+      replyTo:(rawPayload&&rawPayload.replyTo)||m.replyTo||null,
+      mentions:(rawPayload&&rawPayload.mentions)||m.mentions||null,
+      burnSec:(rawPayload&&rawPayload.burnSec)||m.burnSec||0,
+      stickerId:(rawPayload&&rawPayload.stickerId)||m.stickerId||null,
+      sticker:!!((rawPayload&&rawPayload.sticker)||m.sticker),
+      file:(rawPayload&&rawPayload.file)||m.file||null,
+      attachment:(rawPayload&&rawPayload.attachment)||m.attachment||null
+    })
+  });
+  if(!payload)return false;
+  const dedupKey='ctl:self:echo:'+String(m.mid);
+  return sendDesktopSelfSyncFrame(payload,dedupKey);
+}
+function handleDesktopSelfSyncFrame(fp,obj,ctx){
+  const MS=window.CFWMultiSync;
+  if(!MS||!obj||!String(fp||'').startsWith('self:'))return false;
+  if(obj.originDeviceId&&me&&me.deviceId&&obj.originDeviceId===me.deviceId)return false;
+  const st=ensureWsStore();
+  if(!st||!st.workspaces)return false;
+  const curWsId=st.activeId||'local';
+  const sourceApi=(ctx&&ctx.api)||API;
+  const wsCtx=MS.resolveWorkspaceContext(st.workspaces,curWsId,obj,sourceApi);
+  if(!wsCtx||!wsCtx.ws)return false;
+  const targetFriends=wsCtx.isActive?friends:(wsCtx.ws.friends||(wsCtx.ws.friends=[]));
+  const targetSessions=wsCtx.isActive?sessions:(wsCtx.ws.sessions||(wsCtx.ws.sessions={}));
+  const hit=MS.resolveSessionTarget(targetFriends,targetSessions,obj,f=>friendId(f));
+  if(!hit||!hit.sessionId)return false;
+  const sess=hit.session||(targetSessions[hit.sessionId]={unread:0,lastT:Date.now(),msgs:[]});
+  if(obj.t===MS.SELF_SYNC_TYPES.READ_SYNC){
+    const res=MS.applySelfReadSync(sess,obj,{messagesKey:'msgs'});
+    if(!res.changed)return false;
+    persistState();
+    if(wsCtx.isActive){
+      renderSessions();
+      renderWorkspaceRail();
+      if(current===hit.sessionId){renderBadge();updateDesktopMentionJumpBtn();}
+    }else{
+      renderWorkspaceRail();
+      pushDesktopUnreadBadge();
+    }
+    return true;
+  }
+  if(obj.t===MS.SELF_SYNC_TYPES.SENT_ECHO){
+    const res=MS.applySelfSentEcho(sess,obj,{
+      messagesKey:'msgs',
+      timeText:typeof now==='function'?now():'',
+      myFp:me&&me.fp||'',
+      seenCache:desktopSeenSelfEchoMids
+    });
+    if(!res.inserted)return false;
+    persistState();
+    if(wsCtx.isActive){
+      renderSessions();
+      if(current===hit.sessionId)renderMessages({scrollMode:'incoming'});
+    }
+    return true;
+  }
+  return false;
+}
 async function netOnMessage(fp,obj,ctx){
   if(isPeerBlocked(fp))return; // 纯本地黑名单：静默忽略被拉黑者的所有帧
   if(!obj||typeof obj!=='object')return;
+  if(obj.t==='self-read-sync'||obj.t==='self-sent-echo'){
+    handleDesktopSelfSyncFrame(fp,obj,ctx);
+    return;
+  }
   const sourceApi=(ctx&&ctx.api)||API;
   const name=fpToSession(fp);
   if(name)markPeerSeenOnline(fp,obj&&obj._via);
@@ -7519,7 +7712,10 @@ async function netOnMessage(fp,obj,ctx){
     }
     if(m&&attachment&&pendingAttachmentData[fp+'|'+attachment.fileId]){const data=pendingAttachmentData[fp+'|'+attachment.fileId];delete pendingAttachmentData[fp+'|'+attachment.fileId];await netOnAttachment(fp,data)}
     NET.sendTo(fp,{t:'delivered',mids:[obj.id]}).catch(()=>{});
-    if(current===name)sendReadReceiptReliable(fp,[obj.id]);
+    if(current===name){
+      sendReadReceiptReliable(fp,[obj.id]);
+      if(typeof emitDesktopSelfReadSync==='function')emitDesktopSelfReadSync(activeWorkspace(),fRec||friend(name),sessionFor(name),[obj.id]);
+    }
   }else if(obj.t==='read'){
     const s=sessionFor(name);if(!s)return;
     let hit=false;
@@ -7834,14 +8030,30 @@ function setDesktopReply(i){
   const nick=m.who==='me'?myNick:peerNick;
   const preview=m.text||(m.img?'[图片]':m.audio?'[语音]':m.file?('[文件] '+m.file.name):'消息');
   window.__desktopReplyTo={id:m.mid||null,nick,preview:String(preview).slice(0,80)};
-  if(current&&sessions[current])sessions[current].replyDraft={...window.__desktopReplyTo};
+  if(current&&sessions[current]){
+    const MS=window.CFWMultiSync;
+    if(MS&&typeof MS.applySessionDraft==='function'){
+      MS.applySessionDraft(sessions[current],$('msgInput')?.value||'',window.__desktopReplyTo,Date.now());
+    }else{
+      sessions[current].replyDraft={...window.__desktopReplyTo};
+    }
+    scheduleDesktopDraftPersist();
+  }
   const strip=$('replyStrip'), txt=$('replyStripText');
   if(strip&&txt){txt.textContent='回复 '+nick+'：'+window.__desktopReplyTo.preview; strip.classList.remove('hidden');}
   $('msgInput')&&$('msgInput').focus();
 }
 function clearDesktopReply(){
   window.__desktopReplyTo=null;
-  if(current&&sessions[current])delete sessions[current].replyDraft;
+  if(current&&sessions[current]){
+    const MS=window.CFWMultiSync;
+    if(MS&&typeof MS.applySessionDraft==='function'){
+      MS.applySessionDraft(sessions[current],$('msgInput')?.value||'',null,Date.now());
+    }else{
+      delete sessions[current].replyDraft;
+    }
+    scheduleDesktopDraftPersist();
+  }
   const strip=$('replyStrip'); if(strip)strip.classList.add('hidden');
 }
 
@@ -8981,6 +9193,9 @@ async function sendGroupSealedEvent(g,{plaintextObj,kind='msg',mid,ts}={}){
     }));
   }
   persistState();
+  if(kind==='msg'&&!isDemoFriend(g)&&typeof emitDesktopSelfSentEcho==='function'){
+    emitDesktopSelfSentEcho(ws,g,{mid,ts:ts||Date.now(),text:(plaintextObj&&plaintextObj.text)||'',from:(plaintextObj&&plaintextObj.from)||'',replyTo:(plaintextObj&&plaintextObj.replyTo)||null,mentions:(plaintextObj&&plaintextObj.mentions)||null,burnSec:(plaintextObj&&plaintextObj.burnSec)||0},Object.assign({t:'msg',id:mid,ts:ts||Date.now()},plaintextObj||{}));
+  }
   return {ok:true,sealedEnv,delivered,cloudAppended};
 }
 
@@ -9145,6 +9360,9 @@ async function ingestSealedGroupEnvelopeBatch(g,envelopes,{isLedgerSync=true}={}
   if(current===sid){
     renderMessages({scrollMode:'incoming'});
     if(added&&isLedgerSync)showLedgerSyncPill(g,added);
+    if(added&&!isLedgerSync&&!isDemoFriend(g)&&typeof emitDesktopSelfReadSync==='function'){
+      emitDesktopSelfReadSync(activeWorkspace(),g,s,[]);
+    }
   }
   if(!isLedgerSync&&added){
     const alertMsg=mentionAlertMsg||latestAlertMsg;

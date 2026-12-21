@@ -1765,7 +1765,7 @@
   NET.sendControl = async function (fp, payload, opts = {}) {
     if (!fp || !payload || typeof payload !== 'object') throw new Error('控制帧参数无效');
     if (!NET.me.code) throw new Error('当前未连接信令通道');
-    const targetCode = (opts && opts.code) || NET.peerCodes[fp] || (NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].code) || null;
+    const targetCode = (opts && (opts.code || opts.toCode)) || NET.peerCodes[fp] || (NET.cloudPeerPubs[fp] && NET.cloudPeerPubs[fp].code) || null;
     if (!targetCode) throw new Error('缺少对方路由号');
     const env = await encryptFor(fp, payload, opts && opts.pub ? opts.pub : null);
     return signalSend(fp, { t: 'ctl', env }, { code: targetCode });
@@ -1783,7 +1783,9 @@
     }, 120);
   }
   function route(message) {
-    const fp = message.from === NET.me.fp && message.fromDeviceId && message.fromDeviceId !== NET.me.deviceId ? 'self:' + message.fromDeviceId : message.from;
+    const isSelfSibling = message.from === NET.me.fp && message.fromDeviceId && message.fromDeviceId !== NET.me.deviceId;
+    if (isSelfSibling && NET.knownOwnDevices) NET.knownOwnDevices.add(String(message.fromDeviceId));
+    const fp = isSelfSibling ? 'self:' + message.fromDeviceId : message.from;
     const data = message.data || {};
     const sigId = message._sigId || (data && data._sigId) || null;
     const meta = { sigId, api: message._api || NET.api, wsId: message._wsId || null, ch: message._ch || null };
@@ -1907,7 +1909,11 @@
   const _e2eReplay = E2E.createReplayCache();
 
   function extractPeerKeys(fp, explicitPub = null) {
-    const peer = explicitPub || NET.peerPubs[fp] || NET.cloudPeerPubs[fp];
+    const isSelfPeer = String(fp || '').startsWith('self:') || (NET.me && NET.me.fp && fp === NET.me.fp);
+    const selfPubFallback = isSelfPeer
+      ? ((NET.me && NET.me.pub) || (NET.identity && NET.identity.publicJwk && NET.identity.publicJwk.x) || null)
+      : null;
+    const peer = explicitPub || NET.peerPubs[fp] || NET.cloudPeerPubs[fp] || selfPubFallback;
     if (typeof peer === 'string') return { x25519: peer, mlkem768: null };
     if (!peer || typeof peer !== 'object') return { x25519: null, mlkem768: null };
     const x = peer.x25519 || (peer.pub && (typeof peer.pub === 'string' ? peer.pub : peer.pub.x25519)) || null;

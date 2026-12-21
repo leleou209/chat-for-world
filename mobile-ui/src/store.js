@@ -37,6 +37,14 @@ export function bumpUI() {
     uiStore.theme = e.getMobileTheme();
     uiStore.lang = e.state?.uiLang || window.CFWi18n?.getLang?.() || 'zh-CN';
     uiStore.replyTo = window.__mobileReplyTo || null;
+    const wsId = e.state?.activeWsId || 'local';
+    const sessMap = e.state?.sessions || {};
+    for (const [cid, s] of Object.entries(sessMap)) {
+      const k = `${wsId}:${cid}`;
+      const d = s && typeof s.draft === 'string' && s.draft.trim() ? s.draft : '';
+      if (d) uiStore.drafts[k] = d;
+      else if (uiStore.drafts[k] !== undefined) delete uiStore.drafts[k];
+    }
   } else if (typeof window !== 'undefined' && window.CFWi18n && typeof window.CFWi18n.getLang === 'function') {
     uiStore.lang = window.CFWi18n.getLang();
   }
@@ -105,6 +113,7 @@ export function setComposerDraft(wsId, chatId, text) {
   const val = String(text || '');
   if (val.trim()) uiStore.drafts[k] = val;
   else delete uiStore.drafts[k];
+  eng()?.saveSessionDraft?.(chatId, val, window.__mobileReplyTo !== undefined ? window.__mobileReplyTo : undefined, wsId);
   bumpUI();
 }
 
