@@ -25,6 +25,7 @@ const SHARED_FILES = [
   'e2ee-envelope.js',
   'outbox-queue.js',
   'multi-sync.js',
+  'chat-media-perf.js',
   'stickers.js'
 ];
 

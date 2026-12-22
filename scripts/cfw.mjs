@@ -91,7 +91,8 @@ const E2E_SUITES = [
   'test-shard.mjs',
   'test-share-queue.mjs',
   'test-two-layer-friends.mjs',
-  'test-workspaces.mjs'
+  'test-workspaces.mjs',
+  'test-e3-media-grid-and-pagination.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);

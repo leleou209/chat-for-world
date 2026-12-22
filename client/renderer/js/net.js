@@ -1392,6 +1392,10 @@
     if (thumbnail.size != null && (!Number.isSafeInteger(thumbnail.size) || thumbnail.size < 0 || thumbnail.size > 200000)) return '附件缩略图大小无效';
     if (thumbnail.sha256 != null && !ATTACHMENT_SHA256_RE.test(String(thumbnail.sha256))) return '附件缩略图 SHA-256 无效';
     if (thumbnail.dataUrl != null && (typeof thumbnail.dataUrl !== 'string' || thumbnail.dataUrl.length > 180000 || !ATTACHMENT_THUMBNAIL_RE.test(thumbnail.dataUrl))) return '附件缩略图数据无效';
+    if (thumbnail.thumbDataUrl != null && (typeof thumbnail.thumbDataUrl !== 'string' || thumbnail.thumbDataUrl.length > 180000 || !ATTACHMENT_THUMBNAIL_RE.test(thumbnail.thumbDataUrl))) return '附件缩略图占位数据无效';
+    if (thumbnail.width != null && (!Number.isSafeInteger(thumbnail.width) || thumbnail.width < 1 || thumbnail.width > 16384)) return '附件缩略图宽度无效';
+    if (thumbnail.height != null && (!Number.isSafeInteger(thumbnail.height) || thumbnail.height < 1 || thumbnail.height > 16384)) return '附件缩略图高度无效';
+    if (thumbnail.tiny != null && typeof thumbnail.tiny !== 'boolean') return '附件缩略图标记无效';
     return null;
   }
   function validateAttachmentMeta(meta) {

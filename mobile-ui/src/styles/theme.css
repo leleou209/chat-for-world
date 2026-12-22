@@ -918,6 +918,8 @@ body[data-theme="graphite"] .cfw-unread-pill.muted {
   gap: 6px;
   max-width: 82%;
   margin-top: 9px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 .cfw-msg-row.group-cont { margin-top: 2px; }
 .cfw-msg-row.me {
@@ -1009,6 +1011,155 @@ body[data-theme="graphite"] .cfw-unread-pill.muted {
   border-radius: 13px;
   object-fit: cover;
   cursor: zoom-in;
+  transition: filter .32s ease, opacity .32s ease, transform .32s ease;
+}
+.cfw-media-box {
+  position: relative;
+  overflow: hidden;
+  border-radius: 13px;
+  background: rgba(148, 163, 184, 0.18);
+  max-width: 240px;
+  max-height: 290px;
+}
+.cfw-media-box .msg-media-img {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 290px;
+}
+.is-blur-thumb {
+  filter: blur(12px) saturate(0.92);
+  transform: scale(1.08);
+  opacity: 0.94;
+}
+.is-sharp {
+  filter: blur(0);
+  transform: scale(1);
+  opacity: 1;
+}
+.cfw-media-blur-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.56);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+.cfw-media-grid {
+  display: grid;
+  gap: 4px;
+  width: min(260px, 68vw);
+  border-radius: 13px;
+  overflow: hidden;
+}
+.cfw-media-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cfw-media-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cfw-media-tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.18);
+  cursor: pointer;
+}
+.cfw-media-tile-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: filter .32s ease, transform .32s ease;
+}
+.cfw-media-tile-ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 11px;
+  color: var(--tg-muted);
+  text-align: center;
+  padding: 4px;
+}
+.cfw-media-tile-fail {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 0;
+  background: #ef4444;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+.cfw-media-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 4px;
+}
+.cfw-media-preview-item {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--tg-surface-2, rgba(148, 163, 184, 0.14));
+  border: 1px solid var(--tg-line, rgba(148, 163, 184, 0.25));
+}
+.cfw-media-preview-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cfw-media-preview-file {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  font-size: 11px;
+  text-align: center;
+}
+.cfw-media-preview-rm {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(15, 23, 42, 0.68);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cfw-media-compress-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--tg-surface-2, rgba(148, 163, 184, 0.12));
+  font-size: 12.5px;
+}
+.cfw-media-compress-opt input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--tg-accent);
 }
 
 /* 气泡内嵌时间与 SVG 双勾 */

@@ -108,7 +108,7 @@ UI 映射：`blocked` = `✓×`，`delivered` = `✓`，`read` = `✓✓`。服�
 }
 ```
 
-`thumbnail.dataUrl` 是可选的、最多 180000 个字符的 JPEG/PNG 小图，仅用于元数据到达后的即时预览；原图本体不放入普通消息历史。发送方和接收方通过 `fileId` 关联本地加密缓存。`chunk` 对象只能引用一个 `fileId`：
+`thumbnail.dataUrl` 是可选的、最多 180000 个字符的 JPEG/PNG 小图（优先使用约 24px / `< 1.5KB` 的极小占位图 `thumbDataUrl` 零延迟先显并附带可选原始宽高 `width` / `height` 与 `tiny: true` 以防布局塌陷），仅用于元数据到达后的即时预览；原图本体不放入普通消息历史。发送方和接收方通过 `fileId` 关联本地加密缓存。`chunk` 对象只能引用一个 `fileId`：
 
 ```json
 {

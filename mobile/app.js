@@ -826,11 +826,14 @@ function attachmentTransferMeta(dataUrl,meta){
   const value=String(dataUrl||''),raw=value.slice(value.indexOf(',')+1);
   return {...meta,totalChunks:Math.max(1,Math.ceil(raw.length/48000)),chunkSize:48000};
 }
-function createMobileAttachmentThumbnail(dataUrl){
+function createMobileAttachmentThumbnail(dataUrl,opts){
+  if(!(opts&&opts.fullPreview)&&window.CFWChatMediaPerf&&typeof CFWChatMediaPerf.generateTinyBlurThumbnail==='function'){
+    return CFWChatMediaPerf.generateTinyBlurThumbnail(dataUrl,opts);
+  }
   if(typeof Image==='undefined'||typeof document==='undefined'||!/^data:image\//i.test(String(dataUrl||'')))return Promise.resolve(null);
   return new Promise(resolve=>{
     const image=new Image();
-    image.onload=()=>{try{const max=256,scale=Math.min(1,max/image.naturalWidth||1,max/image.naturalHeight||1),w=Math.max(1,Math.round(image.naturalWidth*scale)),h=Math.max(1,Math.round(image.naturalHeight*scale)),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');if(!ctx)return resolve(null);ctx.drawImage(image,0,0,w,h);const thumb=canvas.toDataURL('image/jpeg',.72);resolve(thumb.length<=180000?{mime:'image/jpeg',dataUrl:thumb,size:Math.max(0,Math.round((thumb.length-23)*3/4))}:null)}catch(error){resolve(null)}};
+    image.onload=()=>{try{const max=256,scale=Math.min(1,max/image.naturalWidth||1,max/image.naturalHeight||1),w=Math.max(1,Math.round(image.naturalWidth*scale)),h=Math.max(1,Math.round(image.naturalHeight*scale)),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');if(!ctx)return resolve(null);ctx.drawImage(image,0,0,w,h);const thumb=canvas.toDataURL('image/jpeg',.72);resolve(thumb.length<=180000?{mime:'image/jpeg',dataUrl:thumb,size:Math.max(0,Math.round((thumb.length-23)*3/4)),width:image.naturalWidth||w,height:image.naturalHeight||h}:null)}catch(error){resolve(null)}};
     image.onerror=()=>resolve(null);
     image.src=String(dataUrl);
   });
@@ -850,8 +853,37 @@ function createMobileVideoThumbnail(dataUrl){
   });
 }
 function mobileAttachmentThumbnailData(meta){
-  const value=meta&&meta.thumbnail&&typeof meta.thumbnail.dataUrl==='string'?meta.thumbnail.dataUrl:'';
+  const thumb=meta&&meta.thumbnail;
+  const value=thumb&&(typeof thumb.thumbDataUrl==='string'&&thumb.thumbDataUrl?thumb.thumbDataUrl:(typeof thumb.dataUrl==='string'?thumb.dataUrl:''));
   return /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]*={0,2}$/i.test(value)&&value.length<=180000?value:null;
+}
+const _mobAutoPullAttempted=new Set();
+const _mobAutoPullQueue=[];
+let _mobAutoPullActive=0;
+function pumpMobileProgressivePullQueue(){
+  while(_mobAutoPullActive<2&&_mobAutoPullQueue.length){
+    const fid=_mobAutoPullQueue.shift();
+    if(!fid)continue;
+    _mobAutoPullActive++;
+    requestMobileAttachmentPull(fid,0).catch(()=>{}).finally(()=>{
+      _mobAutoPullActive=Math.max(0,_mobAutoPullActive-1);
+      pumpMobileProgressivePullQueue();
+    });
+  }
+}
+function scheduleMobileProgressiveImagePull(chatId,message){
+  const fid=message&&message.attachment&&message.attachment.fileId?String(message.attachment.fileId):'';
+  if(!chatId||!fid||message.who!=='them'||message.img||String(message.attachment.transferState||'')!=='ready')return;
+  if(_mobAutoPullAttempted.has(fid))return;
+  const f=friend(chatId);
+  if(!f||!f.real||!f.fp||!window.MobileNet)return;
+  _mobAutoPullAttempted.add(fid);
+  if(_mobAutoPullAttempted.size>500){
+    const first=_mobAutoPullAttempted.values().next().value;
+    if(first)_mobAutoPullAttempted.delete(first);
+  }
+  _mobAutoPullQueue.push(fid);
+  setTimeout(pumpMobileProgressivePullQueue,20);
 }
 async function saveMobileAttachment(dataUrl,meta){
   const base=attachmentMetaOnly(meta),sha256=base.sha256||await attachmentHash(dataUrl);base.sha256=sha256;
@@ -4303,12 +4335,15 @@ function renderMessageTimelineHtml(f,messages){
   const q=state.chatSearchOpen?String(state.chatSearchQuery||'').trim().toLowerCase():'';
   let lastDay='',matched=0;
   const out=[];
-  (messages||[]).forEach((m,idx)=>{
-    if(q&&!String(m.text||'').toLowerCase().includes(q))return;
+  const list=Array.isArray(messages)?messages:[];
+  const entries=(window.CFWChatMediaPerf&&typeof CFWChatMediaPerf.sliceWindowEntries==='function')
+    ?CFWChatMediaPerf.sliceWindowEntries(list,null,{query:q}).entries
+    :(q?list.map((m,i)=>({m,i})).filter(e=>String(e.m?.text||'').toLowerCase().includes(q)):list.slice(Math.max(0,list.length-50)).map((m,k)=>({m,i:Math.max(0,list.length-50)+k})));
+  entries.forEach(({m,i})=>{
     matched++;
     const day=m.ts?formatDateDivider(m.ts):'';
     if(day&&day!==lastDay){lastDay=day;out.push(`<div class="date-divider">${esc(day)}</div>`);}
-    out.push(renderMessageBubbleHtml(f,m,idx));
+    out.push(renderMessageBubbleHtml(f,m,i));
   });
   return {html:out.join(''),matched};
 }
@@ -7365,37 +7400,54 @@ function sendMessage(event){
     askMobileAiBot(text,{mode:'dm-bot'}).catch(()=>{});
   }
 }
-function addLocalFile(file){
+async function addLocalFile(file,opts){
   if(!file||!state.chatId)return;
-  const targetChatId=state.chatId,targetWsId=state.activeWsId,wss=ensureMobileWorkspaces(),targetWs=wss[targetWsId]||wss.local;
-  const f=(targetWs.friends||state.friends).find(x=>x.id===targetChatId),s=targetWs.sessions[targetChatId]||(targetWs.sessions[targetChatId]={messages:[]}),mime=String(file.type||''),isImage=mime.startsWith('image/'),isVideo=mime.startsWith('video/'),reader=new FileReader();
-  reader.onload=async event=>{
-    const data=String(event.target.result||''),time=nowTime(),name=file.name||'未命名文件',size=Math.max(1,Math.round(file.size/1024))+' KB',id='local-'+Date.now(),thumbnail=isImage?await createMobileAttachmentThumbnail(data):isVideo?await createMobileVideoThumbnail(data):null,cached=await saveMobileAttachment(data,{fileId:mobileAttachmentId(),kind:isImage?'img':isVideo?'video':'file',name,mime:file.type||'application/octet-stream',size:file.size,thumbnail}),attachment=attachmentTransferMeta(data,cached);
-    const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
-    let message;
-    if(isImage){
-      message={who:'me',text:'[图片]',img:data,time,mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment:{...attachment,transferState:'ready'}};s.messages.push(message);s.last='[图片]';
-    }else if(isVideo){
-      message={who:'me',text:'[视频]',file:{name,size},fileData:data,time,mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment:{...attachment,transferState:'ready'}};s.messages.push(message);s.last='[视频]';
+  const targetChatId=opts&&opts.targetChatId?opts.targetChatId:state.chatId,targetWsId=state.activeWsId,wss=ensureMobileWorkspaces(),targetWs=wss[targetWsId]||wss.local;
+  const f=(targetWs.friends||state.friends).find(x=>x.id===targetChatId),s=targetWs.sessions[targetChatId]||(targetWs.sessions[targetChatId]={messages:[]}),mime=String(file.type||''),isImage=isLikelyMobileImageFile(file),isVideo=mime.startsWith('video/');
+  const sendOriginal=Boolean(opts&&opts.sendOriginal);
+  const mediaGroupId=opts&&opts.mediaGroupId?String(opts.mediaGroupId):'';
+  let data='',outMime=mime||'application/octet-stream',outSize=Number(file.size)||0;
+  try{
+    if(isImage&&window.CFWChatMediaPerf&&typeof CFWChatMediaPerf.compressImageInCanvas==='function'){
+      const comp=await CFWChatMediaPerf.compressImageInCanvas(file,{sendOriginal,maxDim:1920,quality:0.82,preferWebp:true});
+      data=String(comp.dataUrl||'');
+      outMime=comp.mime||outMime;
+      outSize=Number(comp.bytes)||outSize;
     }else{
-      message={who:'me',text:'[文件] '+name,file:{name,size},fileData:data,time,mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment};s.messages.push(message);s.last='[文件] '+name;
+      data=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=event=>resolve(String(event.target?.result||''));
+        reader.onerror=()=>reject(new Error('读取文件失败，请重试'));
+        reader.readAsDataURL(file);
+      });
     }
-    s.time=time;s.lastTs=Date.now();
-    state.files.unshift({id,workspaceId:targetWsId,fileId:attachment.fileId,session:targetChatId,name,size,mime:file.type||'application/octet-stream',kind:isImage?'img':isVideo?'video':'file',folderId:null,direction:'share',status:isVideo?'等待对方下载 · 点击后传输':'共享中',data,meta:(f?.name||'会话')+' · '+time});
-    persist();render();showToast(isImage?'图片已发送，对方点击后下载原图':isVideo?'视频已发送，对方点击后开始传输':'文件已加入我的共享队列');
-    if(f?.real&&window.MobileNet){
-      if(isImage||isVideo){ // 媒体：只发消息+缩略图，完整数据等对方拉取
-        const payload={t:'msg',kind:isImage?'img':'video',id:mid,file:isVideo?{name,size}:undefined,attachment:message.attachment,text:'',ts:Date.now()};
-        queueMobileMessage(targetChatId,f.fp,message,payload);
-      }else{
-        const payload={t:'msg',kind:'file',id:mid,file:{name,size},attachment,text:'',ts:Date.now()};
-        queueMobileAttachment(targetChatId,f.fp,message,payload);
-      }
-      flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
+  }catch(err){
+    showToast((err&&err.message)||'读取文件失败，请重试',true);
+    return;
+  }
+  const time=nowTime(),name=file.name||'未命名文件',size=Math.max(1,Math.round(outSize/1024))+' KB',id='local-'+Date.now(),thumbnail=isImage?await createMobileAttachmentThumbnail(data):isVideo?await createMobileVideoThumbnail(data):null,cached=await saveMobileAttachment(data,{fileId:mobileAttachmentId(),kind:isImage?'img':isVideo?'video':'file',name,mime:outMime,size:outSize,thumbnail}),attachment=attachmentTransferMeta(data,cached);
+  const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
+  let message;
+  if(isImage){
+    message={who:'me',text:'[图片]',img:data,time,ts:Date.now(),mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment:{...attachment,transferState:'ready'},...(mediaGroupId?{mediaGroupId}:{})};s.messages.push(message);s.last='[图片]';
+  }else if(isVideo){
+    message={who:'me',text:'[视频]',file:{name,size},fileData:data,time,ts:Date.now(),mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment:{...attachment,transferState:'ready'}};s.messages.push(message);s.last='[视频]';
+  }else{
+    message={who:'me',text:'[文件] '+name,file:{name,size},fileData:data,time,ts:Date.now(),mid,receipt:(f&&(f.group||f.real))?'sending':'read',attachment};s.messages.push(message);s.last='[文件] '+name;
+  }
+  s.time=time;s.lastTs=Date.now();
+  state.files.unshift({id,workspaceId:targetWsId,fileId:attachment.fileId,session:targetChatId,name,size,mime:outMime,kind:isImage?'img':isVideo?'video':'file',folderId:null,direction:'share',status:isVideo?'等待对方下载 · 点击后传输':'共享中',data,meta:(f?.name||'会话')+' · '+time});
+  persist();render();showToast(isImage?'图片已发送，对方点击后下载原图':isVideo?'视频已发送，对方点击后开始传输':'文件已加入我的共享队列');
+  if(f?.real&&window.MobileNet){
+    if(isImage||isVideo){ // 媒体：只发消息+缩略图，完整数据等对方拉取
+      const payload={t:'msg',kind:isImage?'img':'video',id:mid,file:isVideo?{name,size}:undefined,attachment:message.attachment,text:'',ts:Date.now(),...(mediaGroupId?{mediaGroupId}:{})};
+      queueMobileMessage(targetChatId,f.fp,message,payload);
+    }else{
+      const payload={t:'msg',kind:'file',id:mid,file:{name,size},attachment,text:'',ts:Date.now()};
+      queueMobileAttachment(targetChatId,f.fp,message,payload);
     }
-  };
-  reader.onerror=()=>showToast('读取文件失败，请重试',true);
-  reader.readAsDataURL(file);
+    flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
+  }
 }
 async function editMobileMessage(chatIdOrIdx,midArg,newTextArg){
   const isDirect=arguments.length>=3||(typeof chatIdOrIdx==='string'&&typeof midArg==='string'&&newTextArg!==undefined);
@@ -7681,9 +7733,72 @@ document.addEventListener('click',event=>{
 document.getElementById('modalRoot')?.addEventListener('click',event=>{if(!window.__CFW_F7_ACTIVE__&&event.target===event.currentTarget)closeModal()});
 document.getElementById('modalRoot')?.addEventListener('focusin',event=>{if(window.__CFW_F7_ACTIVE__)return;const el=event.target;if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA'))setTimeout(()=>{try{el.scrollIntoView({block:'center',behavior:'smooth'});}catch{}},180);});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(typeof window.__cfwF7CancelDialog==='function'&&window.__cfwF7CancelDialog())return;if(typeof window.__cfwF7Lightbox==='function')window.__cfwF7Lightbox(null);closeModal();}});
+const _mobileMediaSendQueue={targetChatId:null,items:[],sendOriginal:false,sending:false};
+function clearMobileMediaSendQueue(){
+  (_mobileMediaSendQueue.items||[]).forEach(it=>{if(it&&it.previewUrl){try{URL.revokeObjectURL(it.previewUrl);}catch(e){}}});
+  _mobileMediaSendQueue.targetChatId=null;
+  _mobileMediaSendQueue.items=[];
+  _mobileMediaSendQueue.sendOriginal=false;
+  _mobileMediaSendQueue.sending=false;
+}
+function openMobileMediaSendPreview(files){
+  const list=Array.from(files||[]).filter(Boolean).slice(0,20);
+  if(!list.length||!state.chatId)return;
+  if(!window.__CFW_F7_ACTIVE__||typeof window.__cfwF7Modal!=='function'){
+    const mgId=list.filter(f=>isLikelyMobileImageFile(f)).length>=2?('mg:'+Date.now().toString(36)):'';
+    list.forEach(file=>addLocalFile(file,{mediaGroupId:mgId}));
+    return;
+  }
+  clearMobileMediaSendQueue();
+  _mobileMediaSendQueue.targetChatId=state.chatId;
+  _mobileMediaSendQueue.items=list.map(f=>{
+    const isImg=isLikelyMobileImageFile(f);
+    let previewUrl='';
+    if(isImg&&typeof URL!=='undefined'&&typeof URL.createObjectURL==='function'){try{previewUrl=URL.createObjectURL(f);}catch(e){}}
+    return {id:'mmp:'+Date.now().toString(36)+':'+Math.random().toString(36).slice(2,7),file:f,name:f.name||'未命名文件',size:Number(f.size)||0,isImg,previewUrl};
+  });
+  window.__cfwF7Modal('media-send-preview');
+  try{if(window.__cfwF7Sync)window.__cfwF7Sync('media-send-preview');}catch(e){}
+}
+function getMobileMediaSendQueue(){
+  return _mobileMediaSendQueue;
+}
+function setMobileMediaSendOriginal(val){
+  _mobileMediaSendQueue.sendOriginal=Boolean(val);
+}
+function removeMobileMediaSendItem(id){
+  const idx=(_mobileMediaSendQueue.items||[]).findIndex(it=>it&&it.id===id);
+  if(idx<0)return;
+  const [rm]=_mobileMediaSendQueue.items.splice(idx,1);
+  if(rm&&rm.previewUrl){try{URL.revokeObjectURL(rm.previewUrl);}catch(e){}}
+  if(!_mobileMediaSendQueue.items.length){clearMobileMediaSendQueue();closeModal();}
+  try{if(window.__cfwF7Sync)window.__cfwF7Sync('media-send-preview');}catch(e){}
+}
+async function confirmMobileMediaSend(){
+  if(_mobileMediaSendQueue.sending)return;
+  const targetChatId=_mobileMediaSendQueue.targetChatId||state.chatId;
+  const items=(_mobileMediaSendQueue.items||[]).slice();
+  const sendOriginal=Boolean(_mobileMediaSendQueue.sendOriginal);
+  if(!targetChatId||!items.length){clearMobileMediaSendQueue();closeModal();return;}
+  _mobileMediaSendQueue.sending=true;
+  const imgCount=items.filter(it=>it&&it.isImg).length;
+  const mediaGroupId=imgCount>=2?('mg:'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)):'';
+  closeModal();
+  try{
+    for(const it of items){
+      await addLocalFile(it.file,{targetChatId,sendOriginal,mediaGroupId:it.isImg?mediaGroupId:''});
+    }
+  }finally{
+    clearMobileMediaSendQueue();
+  }
+}
 document.getElementById('mobileFileInput').addEventListener('change',event=>{
-  Array.from(event.target.files||[]).forEach(file=>addLocalFile(file));
+  const files=Array.from(event.target.files||[]);
   event.target.value='';
+  if(!files.length)return;
+  const hasImg=files.some(f=>isLikelyMobileImageFile(f));
+  if(files.length===1&&!hasImg){addLocalFile(files[0]);return;}
+  openMobileMediaSendPreview(files);
 });
 document.getElementById('mobileStickerInput')?.addEventListener('change',async event=>{
   const file=event.target.files&&event.target.files[0];event.target.value='';
@@ -7742,7 +7857,7 @@ document.getElementById('mobileSpaceImgInput')?.addEventListener('change',async 
   if(!isLikelyMobileImageFile(file))return showToast('请选择图片作为动态配图',true);
   try{
     const raw=await decodeMobileImageFileToDataUrl(file,1080,0.82);
-    const thumb=await createMobileAttachmentThumbnail(raw).catch(()=>null);
+    const thumb=await createMobileAttachmentThumbnail(raw,{fullPreview:true}).catch(()=>null);
     state.spaceDraftImg=(thumb&&thumb.dataUrl)||raw;
     renderSpace();
   }catch(err){
@@ -8846,6 +8961,8 @@ window.CFWEngine={
   renameMobileDevice,revokeMobileDevice,closeModal,showToast,persist,render,renderChat,renderContacts,renderSpace,renderFiles,
   saveSessionDraft:saveMobileSessionDraft,clearSessionDraft:clearMobileSessionDraft,getSessionDraft:getMobileSessionDraft,
   pullAttachment:fid=>requestMobileAttachmentPull(fid),
+  scheduleProgressiveImagePull:scheduleMobileProgressiveImagePull,
+  getMobileMediaSendQueue,setMobileMediaSendOriginal,removeMobileMediaSendItem,confirmMobileMediaSend,clearMobileMediaSendQueue,
   openChatSession(chatId){
     state.chatId=chatId;
     state.batchMode=false;

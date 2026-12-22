@@ -2158,6 +2158,39 @@
           </div>
         </template>
 
+        <!-- 9b-1. 移动端发送图片/文件预览确认与压缩选项弹窗 -->
+        <template v-else-if="modal.type === 'media-send-preview'">
+          <div class="cfw-sheet-head">
+            <h3>{{ tr('发送媒体预览', 'Preview Media to Send') }} ({{ mediaPreviewQueue.items.length }})</h3>
+            <button class="cfw-icon-btn" style="width:34px;height:34px" type="button" data-action="close-modal" :aria-label="i18nT('common.close')" @click="cancelMediaSendPreview"><X :size="18" /></button>
+          </div>
+          <div v-if="mediaPreviewQueue.items.length" class="cfw-media-preview-grid">
+            <div v-for="it in mediaPreviewQueue.items" :key="it.id" class="cfw-media-preview-item">
+              <img v-if="it.isImg && it.previewUrl" :src="it.previewUrl" :alt="it.name" />
+              <div v-else class="cfw-media-preview-file">
+                <FileText :size="18" style="color:var(--tg-accent-ink)" />
+                <span class="cfw-ellipsis">{{ it.name }}</span>
+              </div>
+              <button class="cfw-media-preview-rm" type="button" aria-label="移除" @click="removeMediaSendItem(it.id)">
+                <X :size="12" />
+              </button>
+            </div>
+          </div>
+          <div v-else style="text-align:center;padding:20px 10px;color:var(--tg-muted);font-size:13px">
+            {{ tr('当前暂无待发送文件', 'No files queued') }}
+          </div>
+          <label v-if="mediaPreviewHasImage" class="cfw-media-compress-opt">
+            <input type="checkbox" :checked="mediaPreviewSendOriginal" @change="toggleMediaSendOriginal($event.target.checked)" />
+            <span>{{ i18nT('media.sendOriginal') }}</span>
+          </label>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button class="cfw-btn" style="flex:1" type="button" @click="cancelMediaSendPreview">{{ i18nT('common.cancel') }}</button>
+            <button class="cfw-btn primary" style="flex:2" type="button" :disabled="!mediaPreviewQueue.items.length" @click="confirmMediaSendPreview">
+              <Send :size="15" /> {{ i18nT('desktop.previewSendBtn') }} ({{ mediaPreviewQueue.items.length }})
+            </button>
+          </div>
+        </template>
+
         <!-- 9b-2. Android 系统分享目标选择弹窗（T5-03） -->
         <template v-else-if="modal.type === 'share-target'">
           <div class="cfw-sheet-head">
@@ -4449,6 +4482,34 @@ async function submitShareTarget(targetChatId, mode = 'send') {
     shareSubmitting.value = false;
     bumpUI();
   }
+}
+const mediaPreviewSendOriginal = ref(false);
+const mediaPreviewQueue = computed(() => {
+  void uiStore.tick;
+  const q = eng()?.getMobileMediaSendQueue?.();
+  return q && Array.isArray(q.items) ? q : { items: [], sendOriginal: false };
+});
+const mediaPreviewHasImage = computed(() => mediaPreviewQueue.value.items.some(it => it && it.isImg));
+watch(() => modal.value?.type, (t) => {
+  if (t === 'media-send-preview') {
+    mediaPreviewSendOriginal.value = Boolean(eng()?.getMobileMediaSendQueue?.()?.sendOriginal);
+  }
+});
+function toggleMediaSendOriginal(val) {
+  mediaPreviewSendOriginal.value = Boolean(val);
+  eng()?.setMobileMediaSendOriginal?.(Boolean(val));
+}
+function removeMediaSendItem(id) {
+  eng()?.removeMobileMediaSendItem?.(id);
+  bumpUI();
+}
+function cancelMediaSendPreview() {
+  eng()?.clearMobileMediaSendQueue?.();
+  close();
+}
+async function confirmMediaSendPreview() {
+  await eng()?.confirmMobileMediaSend?.();
+  bumpUI();
 }
 function replayOnboarding() {
   eng()?.openOnboardingModal?.(true);

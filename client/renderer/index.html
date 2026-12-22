@@ -1148,7 +1148,11 @@
     <h3><svg class="ic" style="color:var(--accent-ink)"><use href="#i-img"/></svg><span id="mediaPreviewTitle">发送文件预览</span><span id="mediaPreviewCount" class="media-preview-count"></span></h3>
     <div class="sub" id="mediaPreviewPeerSub"></div>
     <div id="mediaPreviewList" class="media-preview-list"></div>
-    <div class="field" style="margin-top:10px;margin-bottom:4px">
+    <label class="media-compress-opt" id="mediaPreviewCompressRow">
+      <input type="checkbox" id="mediaPreviewOriginalChk" onchange="toggleMediaPreviewOriginal(this.checked)">
+      <span data-i18n="media.sendOriginal">发送原图（默认智能轻压缩 ≤1920px）</span>
+    </label>
+    <div class="field" style="margin-top:8px;margin-bottom:4px">
       <input id="mediaPreviewCaption" placeholder="可选：输入附言说明（留空则仅发送文件）…" data-i18n-placeholder="desktop.previewCaptionPlaceholder" onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();confirmMediaPreviewSend();}">
     </div>
     <div class="dialog-actions" style="margin-top:12px">
@@ -1170,6 +1174,7 @@
 <script src="js/e2ee-envelope.js"></script>
 <script src="js/outbox-queue.js"></script>
 <script src="js/multi-sync.js"></script>
+<script src="js/chat-media-perf.js"></script>
 <script src="js/net.js"></script>
 <script src="js/call.js"></script>
 <script src="js/ui-schema.js"></script>

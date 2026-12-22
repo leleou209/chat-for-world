@@ -266,7 +266,11 @@
       'desktop.previewFilesTitle': '发送文件预览',
       'desktop.previewCaptionPlaceholder': '可选：输入附言说明（留空则仅发送文件）…',
       'desktop.previewSendBtn': '确认发送',
-      'desktop.previewAddMore': '继续添加文件'
+      'desktop.previewAddMore': '继续添加文件',
+      'media.sendOriginal': '发送原图（默认智能轻压缩 ≤1920px）',
+      'media.compressBadge': '默认轻压缩省流量',
+      'chat.loadEarlierCount': '向上加载更早消息（还有 {count} 条）',
+      'chat.loadNewerCount': '下方还有 {count} 条较新消息 · 点击定位最新'
     }),
 
     'en': Object.freeze({
@@ -523,7 +527,11 @@
       'desktop.previewFilesTitle': 'Preview Files to Send',
       'desktop.previewCaptionPlaceholder': 'Optional caption (leave blank to send files only)…',
       'desktop.previewSendBtn': 'Confirm & Send',
-      'desktop.previewAddMore': 'Add More Files'
+      'desktop.previewAddMore': 'Add More Files',
+      'media.sendOriginal': 'Send Original (default: smart compress ≤1920px)',
+      'media.compressBadge': 'Smart compression enabled',
+      'chat.loadEarlierCount': 'Load earlier ({count} more)',
+      'chat.loadNewerCount': '{count} newer messages below · Jump to latest'
     })
   });
 

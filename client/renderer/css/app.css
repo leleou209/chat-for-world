@@ -508,7 +508,7 @@ body[data-theme="deep"] #messages{background-image:url("data:image/svg+xml,%3Csv
 .msg-date-sep{align-self:center;position:sticky;top:4px;z-index:3;margin:10px 0 8px;padding:3px 12px;border-radius:999px;background:var(--date-pill-bg);color:var(--date-pill-ink);font-size:11.5px;font-weight:600;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);user-select:none}
 .msg-time-gap{align-self:center;margin:12px 0 4px;padding:2px 10px;border-radius:999px;font-size:11px;color:var(--muted);background:rgba(15,23,42,.07);user-select:none}
 body[data-theme="deep"] .msg-time-gap{background:rgba(255,255,255,.07)}
-.msg{display:flex;gap:8px;align-items:flex-end;max-width:72%;position:relative;margin-top:10px}
+.msg{display:flex;gap:8px;align-items:flex-end;max-width:72%;position:relative;margin-top:10px;content-visibility:auto;contain-intrinsic-size:auto 68px}
 .msg.pos-mid,.msg.pos-last{margin-top:2px}
 .msg.them{align-self:flex-start}
 .msg.me{align-self:flex-end;flex-direction:row-reverse}
@@ -713,7 +713,21 @@ body[data-theme="deep"] .dialog{border-color:var(--line2)}
 .at-btn:hover{background:var(--accent-dim);color:var(--accent-ink)}
 .at-btn .ic{width:17px;height:17px}
 .msg .from{display:block;font-size:10.5px;color:var(--accent-ink);margin-bottom:3px;font-weight:600}
-.msg-img{max-width:210px;max-height:160px;border-radius:10px;display:block;cursor:zoom-in;margin:2px 0}.msg-thumb{opacity:.82;filter:saturate(.86)}
+.msg-img{max-width:210px;max-height:160px;border-radius:10px;display:block;cursor:zoom-in;margin:2px 0;transition:filter .32s ease,opacity .32s ease,transform .32s ease}.msg-thumb{opacity:.88;filter:saturate(.88)}
+.msg-img-wrap{position:relative;display:block;overflow:hidden;border-radius:12px;background:rgba(148,163,184,.16);max-width:240px;max-height:260px}
+.msg-img-wrap .msg-img{margin:0;width:100%;height:100%;object-fit:cover;max-width:100%;max-height:260px}
+.msg-thumb-blur{filter:blur(12px) saturate(.92);transform:scale(1.08);opacity:.94}
+.msg-img-badge{position:absolute;left:8px;bottom:8px;padding:2px 7px;border-radius:999px;background:rgba(15,23,42,.56);color:#fff;font-size:10.5px;font-weight:600;pointer-events:none;backdrop-filter:blur(4px)}
+.msg-media-grid{display:grid;gap:4px;width:min(280px,62vw);border-radius:12px;overflow:hidden}
+.msg-media-grid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.msg-media-grid.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.msg-grid-tile{position:relative;aspect-ratio:1/1;overflow:hidden;border-radius:6px;background:rgba(148,163,184,.16);cursor:pointer}
+.msg-grid-tile img{width:100%;height:100%;object-fit:cover;display:block;transition:filter .32s ease,transform .32s ease}
+.msg-grid-tile .msg-grid-fail{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:0;background:#ef4444;color:#fff;font-size:11px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.load-earlier-btn,.load-newer-btn{align-self:center;margin:6px auto 10px;padding:5px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--accent-ink);font-size:11.5px;font-weight:600;cursor:pointer;box-shadow:var(--sh);transition:background var(--d1),border-color var(--d1)}
+.load-earlier-btn:hover,.load-newer-btn:hover{border-color:var(--accent);background:var(--accent-dim)}
+.media-compress-opt{display:flex;align-items:center;gap:8px;margin-top:8px;padding:6px 10px;border-radius:10px;background:var(--card2);border:1px solid var(--line);font-size:12px;color:var(--ink-2);cursor:pointer;user-select:none}
+.media-compress-opt input{accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
 .img-lightbox{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(7,14,24,.88);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);user-select:none;overflow:hidden}
 .img-lightbox.open{display:flex}
 .lb-stage{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:56px 72px 84px;overflow:hidden}

@@ -269,6 +269,69 @@
           </div>
 
           <div
+            v-else-if="item.type === 'media-grid'"
+            class="cfw-msg-row message"
+            :data-mid="item.m.mid || ('idx:' + item.idx)"
+            :class="[
+              {
+                me: item.m.who === 'me',
+                'group-cont': item.samePrev,
+                'cfw-msg-new': newMsgKeys.has(item.key)
+              },
+              'pos-' + item.pos
+            ]"
+          >
+            <div
+              v-if="activeFriend.group && item.m.who !== 'me'"
+              class="cfw-avatar xs"
+              :style="[friendAvatarStyle, { visibility: item.showTail ? 'visible' : 'hidden' }]"
+            >
+              <span>{{ initialOf(item.m.from || displayName(activeFriend)) }}</span>
+            </div>
+            <div class="cfw-bubble message-bubble media-only">
+              <div v-if="activeFriend.group && item.m.who !== 'me' && !item.samePrev && item.m.from" class="cfw-group-sender" style="padding:4px 6px 2px">
+                <span>{{ item.m.from }}</span>
+              </div>
+              <div class="cfw-media-grid" :class="'cols-' + item.cols">
+                <div
+                  v-for="tile in item.tiles"
+                  :key="tile.key"
+                  class="cfw-media-tile"
+                  @click.stop="onMediaClick(tile)"
+                >
+                  <img
+                    v-if="tile.displayImg"
+                    class="cfw-media-tile-img"
+                    :class="{ 'is-blur-thumb': tile.isBlurThumb, 'is-sharp': !tile.isBlurThumb }"
+                    :src="tile.displayImg"
+                    loading="lazy"
+                    alt="图片"
+                    data-action="preview-image"
+                  />
+                  <span v-else class="cfw-media-tile-ph">{{ tile.mediaPlaceholder || '加载中…' }}</span>
+                  <button
+                    v-if="tile.m.who === 'me' && tile.receiptState === 'failed'"
+                    class="cfw-media-tile-fail"
+                    type="button"
+                    aria-label="重新发送"
+                    @click.stop="retryMessage(tile.m.mid)"
+                  >!</button>
+                </div>
+              </div>
+              <span class="cfw-msg-meta">
+                <span>{{ item.m.time || '' }}</span>
+                <template v-if="item.m.who === 'me'">
+                  <CheckCheck v-if="item.receiptState === 'read'" :size="14" :stroke-width="2.2" class="cfw-rcpt-read" />
+                  <CheckCheck v-else-if="item.receiptState === 'delivered'" :size="14" :stroke-width="2.2" class="cfw-rcpt-delivered" />
+                  <Check v-else-if="item.receiptState === 'sent'" :size="13" :stroke-width="2.2" class="cfw-rcpt-sent" />
+                  <AlertCircle v-else-if="item.receiptState === 'failed'" :size="13" :stroke-width="2.2" class="cfw-rcpt-failed" />
+                  <Clock v-else :size="11" :stroke-width="2.1" class="cfw-rcpt-sending" />
+                </template>
+              </span>
+            </div>
+          </div>
+
+          <div
             v-else
             class="cfw-msg-row message"
             :data-mid="item.m.mid || ('idx:' + item.idx)"
@@ -388,7 +451,18 @@
                 <img v-if="item.whaleSticker" class="sticker-img" :src="item.whaleSticker.src" :alt="item.whaleSticker.label" />
                 <img v-else-if="item.m.sticker && item.m.img" class="sticker-img" :src="item.m.img" alt="表情包" data-action="preview-image" @click.stop="previewImg(item.m.img)" />
                 <video v-else-if="item.isVideo && item.m.fileData" class="msg-media-img" :src="item.m.fileData" controls preload="metadata"></video>
-                <img v-else-if="item.displayImg" class="msg-media-img" :src="item.displayImg" alt="图片" data-action="preview-image" @click.stop="onMediaClick(item)" />
+                <div v-else-if="item.displayImg" class="cfw-media-box" :style="item.mediaAspectStyle">
+                  <img
+                    class="msg-media-img"
+                    :class="{ 'is-blur-thumb': item.isBlurThumb, 'is-sharp': !item.isBlurThumb }"
+                    :src="item.displayImg"
+                    loading="lazy"
+                    alt="图片"
+                    data-action="preview-image"
+                    @click.stop="onMediaClick(item)"
+                  />
+                  <span v-if="item.isBlurThumb" class="cfw-media-blur-badge">{{ item.tx === 'pulling' ? tr('加载中…', 'Loading…') : (item.tx === 'waiting' ? tr('等待上线', 'Waiting') : tr('原图', 'HD')) }}</span>
+                </div>
                 <div v-else-if="item.mediaPlaceholder" style="font-size:13px;opacity:.9;padding:4px 2px;cursor:pointer" @click.stop="onMediaClick(item)">
                   {{ item.mediaPlaceholder }}
                   <button
@@ -480,6 +554,13 @@
         <p>{{ state.chatSearchQuery ? tr('没有匹配的消息', 'No matching messages') : t('chat.empty') }}</p>
         <button v-if="state.chatSearchQuery" class="cfw-btn primary sm" type="button" @click="closeSearch">{{ tr('清除搜索', 'Clear Search') }}</button>
       </div>
+      <button
+        v-if="hiddenNewerCount > 0"
+        class="cfw-btn sm"
+        type="button"
+        style="display:block;margin:8px auto 10px"
+        @click="scrollToBottom(true)"
+      >{{ tr('下方还有 ' + hiddenNewerCount + ' 条较新消息 · 定位最新', hiddenNewerCount + ' newer messages · Jump to latest') }}</button>
       </div>
 
       <!-- 右下角悬浮球栈：未读 @我 定位胶囊 + 回到底部 -->
@@ -1083,16 +1164,118 @@ const mentionCandidates = computed(() => {
 const groupSyncing = ref(false);
 const burnFileInputRef = ref(null);
 const burnPreview = ref(null);
-// 时间线窗口化：默认只渲染末尾 80 条，向上翻历史时按页展开
-const TIMELINE_PAGE = 80;
-const timelineLimit = ref(TIMELINE_PAGE);
+// 时间线窗口化：首屏仅加载末尾 50 条，超过 200 条自动滑动窗口裁剪 off-screen DOM
+const TIMELINE_PAGE = window.CFWChatMediaPerf?.DEFAULT_PAGE_SIZE || 50;
+const MAX_DOM_WINDOW = window.CFWChatMediaPerf?.MAX_DOM_WINDOW || 200;
+const timelineWindow = ref(null);
+let autoPagingLock = false;
+let msgScrollEndTimer = null;
+
+function ensureTimelineWindow(total) {
+  if (window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.normalizeWindowState === 'function') {
+    return window.CFWChatMediaPerf.normalizeWindowState(timelineWindow.value, total, { pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW });
+  }
+  const t = Math.max(0, Number(total) || 0);
+  const start = Math.max(0, t - TIMELINE_PAGE);
+  return { startIdx: start, endIdx: t, total: t, pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW, hiddenBefore: start, hiddenAfter: 0 };
+}
+
 function loadEarlierTimeline() {
+  const fid = activeFriend.value?.id;
+  const msgs = fid ? (state.value.sessions?.[fid]?.messages || []) : [];
+  if (!msgs.length) return;
   const el = msgListEl.value;
   const prevHeight = el ? el.scrollHeight : 0;
-  timelineLimit.value += TIMELINE_PAGE;
+  const prevTop = el ? el.scrollTop : 0;
+  const cur = ensureTimelineWindow(msgs.length);
+  const next = window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.shiftWindowOlder === 'function'
+    ? window.CFWChatMediaPerf.shiftWindowOlder(cur, msgs.length, { step: TIMELINE_PAGE })
+    : { ...cur, startIdx: Math.max(0, cur.startIdx - TIMELINE_PAGE) };
+  if (next.startIdx === cur.startIdx && next.endIdx === cur.endIdx) return;
+  timelineWindow.value = next;
   nextTick(() => {
-    if (el) el.scrollTop += el.scrollHeight - prevHeight;
+    if (el) el.scrollTop = Math.max(0, prevTop + (el.scrollHeight - prevHeight));
   });
+}
+
+function loadNewerTimeline() {
+  const fid = activeFriend.value?.id;
+  const msgs = fid ? (state.value.sessions?.[fid]?.messages || []) : [];
+  if (!msgs.length) return;
+  const el = msgListEl.value;
+  const prevTop = el ? el.scrollTop : 0;
+  const cur = ensureTimelineWindow(msgs.length);
+  if (cur.hiddenAfter <= 0) return;
+  const next = window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.shiftWindowNewer === 'function'
+    ? window.CFWChatMediaPerf.shiftWindowNewer(cur, msgs.length, { step: TIMELINE_PAGE })
+    : { ...cur, endIdx: msgs.length };
+  if (next.startIdx === cur.startIdx && next.endIdx === cur.endIdx) return;
+  timelineWindow.value = next;
+  nextTick(() => {
+    if (el) el.scrollTop = Math.max(0, prevTop);
+  });
+}
+
+function buildMsgTimelineData(e, s, f, m, idx, posInfo, nowTs, mOpts, myFp) {
+  const { samePrev, pos, showTail } = posInfo;
+  const whaleSticker = m.stickerId && window.CFWStickers ? window.CFWStickers.getById(m.stickerId) : null;
+  const stickerOnly = !m.recall && !m.replyTo && !m.file && !!(whaleSticker || (m.sticker && m.img));
+  const mediaAtt = m.attachment && (m.attachment.kind === 'img' || m.attachment.kind === 'video') ? m.attachment : null;
+  const isVideo = !!(m.attachment && m.attachment.kind === 'video');
+  const tx = mediaAtt ? String(mediaAtt.transferState || '') : '';
+  const pct = (tx === 'sending' || tx === 'receiving' || tx === 'pulling' || tx === 'paused') && mediaAtt?.progress != null ? ` ${mediaAtt.progress}%` : '';
+  const thumb = mediaAtt ? e.mobileAttachmentThumbnailData(mediaAtt) : null;
+  const displayImg = !stickerOnly && !isVideo ? (m.img || thumb || null) : (!m.fileData && thumb ? thumb : null);
+  const isBlurThumb = Boolean(!m.img && displayImg && mediaAtt && mediaAtt.thumbnail && mediaAtt.thumbnail.tiny);
+  if (!isVideo && m.who === 'them' && mediaAtt && mediaAtt.fileId && tx === 'ready' && !m.img && typeof e.scheduleProgressiveImagePull === 'function') {
+    e.scheduleProgressiveImagePull(f.id, m);
+  }
+  const ratio = (window.CFWChatMediaPerf && mediaAtt && mediaAtt.thumbnail)
+    ? window.CFWChatMediaPerf.computeAspectRatioStyle(mediaAtt.thumbnail)
+    : null;
+  const mediaAspectStyle = (isBlurThumb && ratio) ? { aspectRatio: String(ratio) } : undefined;
+  const mediaOnly = !stickerOnly && !m.recall && !m.replyTo && !m.file && !!(displayImg || (isVideo && m.fileData)) && (!m.text || m.text === '[图片]' || m.text === '[表情包]' || String(m.text).startsWith('[视频]'));
+  const txt = String(m.text || '');
+  const showText = !!txt && !m.burnClip && !m.driveFile && !whaleSticker && !(m.sticker && txt === '[表情包]') && !((m.img || (mediaAtt && mediaAtt.kind === 'img')) && txt === '[图片]') && !(isVideo && txt.startsWith('[视频]')) && !(m.file && txt.startsWith('[文件]')) && txt !== '[语音]';
+  const mediaPlaceholder = !displayImg && !m.fileData && mediaAtt
+    ? (tx === 'failed' ? '媒体传输失败 · 点击重试' : tx === 'waiting' ? '等待对方上线后自动下载 · 点击重试' : tx === 'paused' ? `传输已暂停${pct}` : tx === 'pulling' ? `下载中${pct}…` : (m.who === 'me' ? `发送中${pct}…` : (isVideo ? '视频 · 点击加载' : '图片 · 点击查看原图')))
+    : '';
+  const canCancelWait = tx === 'waiting' && !!mediaAtt?.fileId;
+  const fileStateLabel = m.file && !m.fileData ? (tx === 'failed' ? ' · 失败' : tx === 'waiting' ? ' · 等待上线' : tx === 'pulling' ? ` · ${pct}` : ' · 接收中') : '';
+  const reactions = m.reactions
+    ? Object.entries(m.reactions).filter(([, arr]) => Array.isArray(arr) && arr.length).map(([em, arr]) => ({ em, count: arr.length, mine: arr.includes(myFp) }))
+    : [];
+  let burnBadgeText = '';
+  if (!m.burned && !m.recall) {
+    if (Number(m.burnAt) > 0) {
+      const remain = Math.max(1, Math.ceil((Number(m.burnAt) - nowTs) / 1000));
+      burnBadgeText = lang.value === 'en' ? `${remain}s left` : `${remain}s 后焚毁`;
+    } else if (Number(m.burnSec) > 0) {
+      burnBadgeText = lang.value === 'en'
+        ? `Burns in ${formatBurnShort(m.burnSec)}`
+        : `${formatBurnShort(m.burnSec)} 后焚毁`;
+    }
+  }
+  const batchKey = (m && m.mid) ? String(m.mid) : ('idx:' + idx);
+  const hasMarkdown = !!(showText && !m.recall && !m.burned && window.CFWMarkdown && typeof window.CFWMarkdown.hasMarkdownSyntax === 'function' && window.CFWMarkdown.hasMarkdownSyntax(txt));
+  const hasMentions = !!(showText && !hasMarkdown && !m.recall && !m.burned && window.CFWMarkdown && typeof window.CFWMarkdown.hasMentionSyntax === 'function' && window.CFWMarkdown.hasMentionSyntax(txt));
+  const mdHtml = hasMarkdown ? renderMdCached(m, txt, mOpts) : '';
+  const mentionHtml = hasMentions ? renderMentionsText(txt, mOpts) : '';
+  const receiptState = (m.who === 'me')
+    ? (window.CFWOutbox?.normalizeReceiptState ? window.CFWOutbox.normalizeReceiptState(m) : (m.read || m.receipt === 'read' ? 'read' : m.receipt === 'delivered' ? 'delivered' : m.receipt === 'sent' ? 'sent' : (m.receipt === 'failed' || m.receipt === 'blocked' ? 'failed' : (m.receipt === 'sending' ? 'sending' : 'delivered'))))
+    : null;
+  return {
+    type: 'msg',
+    key: 'm:' + (m.mid || idx),
+    batchKey,
+    receiptState,
+    hasMarkdown,
+    hasMentions,
+    mdHtml,
+    mentionHtml,
+    m, idx, samePrev, pos, showTail,
+    whaleSticker, stickerOnly, mediaOnly, isVideo, displayImg, isBlurThumb, tx, mediaAspectStyle, mediaPlaceholder, canCancelWait, fileStateLabel, showText, reactions, mediaAtt, burnBadgeText
+  };
 }
 
 const timelineResult = computed(() => {
@@ -1100,102 +1283,78 @@ const timelineResult = computed(() => {
   const e = eng();
   const s = state.value;
   const f = activeFriend.value;
-  if (!f || !e) return { items: [], matched: 0 };
+  if (!f || !e) return { items: [], matched: 0, hidden: 0, hiddenAfter: 0 };
   const nowTs = Math.max(Date.now(), Number(s.burnTick) || 0);
   const msgs = s.sessions[f.id]?.messages || [];
   const q = s.chatSearchOpen ? String(s.chatSearchQuery || '').trim().toLowerCase() : '';
-  const filtered = [];
-  msgs.forEach((m, idx) => {
-    if (q && !String(m.text || '').toLowerCase().includes(q)) return;
-    filtered.push({ m, idx });
-  });
-  const visible = q ? filtered : filtered.slice(Math.max(0, filtered.length - timelineLimit.value));
+  const sliced = (window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.sliceWindowEntries === 'function')
+    ? window.CFWChatMediaPerf.sliceWindowEntries(msgs, timelineWindow.value, { query: q, pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW })
+    : (() => {
+        const list = q ? msgs.map((m, i) => ({ m, i })).filter(en => String(en.m?.text || '').toLowerCase().includes(q)) : msgs.slice(Math.max(0, msgs.length - TIMELINE_PAGE)).map((m, k) => ({ m, i: Math.max(0, msgs.length - TIMELINE_PAGE) + k }));
+        return { entries: list, matched: q ? list.length : msgs.length, hiddenBefore: q ? 0 : Math.max(0, msgs.length - list.length), hiddenAfter: 0 };
+      })();
+
+  const grouped = (!q && window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.groupConsecutiveMediaEntries === 'function')
+    ? window.CFWChatMediaPerf.groupConsecutiveMediaEntries(sliced.entries, { batchMode: batchMode.value })
+    : sliced.entries.map(entry => ({ kind: 'single', entry }));
 
   const items = [];
   let lastDay = '';
   const myFp = String(s.me?.fp || 'me');
+  const mOpts = mentionRenderOpts.value;
 
-  visible.forEach((entry, posIdx) => {
-    const { m, idx } = entry;
-    if (m && (m.who === 'system' || m.kind === 'group-welcome')) {
+  grouped.forEach((gEntry, gIdx) => {
+    const isGrid = gEntry.kind === 'media-grid';
+    const entry = isGrid ? gEntry.last : gEntry.entry;
+    const { m, i: idx } = entry;
+    const firstM = isGrid ? gEntry.first.m : m;
+    if (!isGrid && m && (m.who === 'system' || m.kind === 'group-welcome')) {
       items.push({ type: 'welcome', key: 'w:' + (m.mid || idx), m, idx });
       return;
     }
-    const day = m.ts ? e.formatDateDivider(m.ts) : '';
+    const day = firstM.ts ? e.formatDateDivider(firstM.ts) : '';
     if (day && day !== lastDay) {
       lastDay = day;
       items.push({ type: 'date', key: 'd:' + day + ':' + idx, label: day });
     }
-    const prev = posIdx > 0 ? visible[posIdx - 1].m : null;
-    const next = posIdx < visible.length - 1 ? visible[posIdx + 1].m : null;
+    const prevObj = gIdx > 0 ? grouped[gIdx - 1] : null;
+    const nextObj = gIdx < grouped.length - 1 ? grouped[gIdx + 1] : null;
+    const prev = prevObj ? (prevObj.kind === 'media-grid' ? prevObj.last.m : prevObj.entry.m) : null;
+    const next = nextObj ? (nextObj.kind === 'media-grid' ? nextObj.first.m : nextObj.entry.m) : null;
     const prevDay = prev?.ts ? e.formatDateDivider(prev.ts) : '';
     const nextDay = next?.ts ? e.formatDateDivider(next.ts) : '';
-    const samePrev = !!(prev && prev.who === m.who && prevDay === day && (!m.ts || !prev.ts || Math.abs(m.ts - prev.ts) <= 180000));
+    const samePrev = !!(prev && prev.who === firstM.who && prevDay === day && (!firstM.ts || !prev.ts || Math.abs(firstM.ts - prev.ts) <= 180000));
     const sameNext = !!(next && next.who === m.who && nextDay === day && (!m.ts || !next.ts || Math.abs(next.ts - m.ts) <= 180000));
     const pos = !samePrev && !sameNext ? 'single' : !samePrev && sameNext ? 'first' : samePrev && sameNext ? 'mid' : 'last';
     const showTail = pos === 'single' || pos === 'last';
 
-    const whaleSticker = m.stickerId && window.CFWStickers ? window.CFWStickers.getById(m.stickerId) : null;
-    const stickerOnly = !m.recall && !m.replyTo && !m.file && !!(whaleSticker || (m.sticker && m.img));
-    const mediaAtt = m.attachment && (m.attachment.kind === 'img' || m.attachment.kind === 'video') ? m.attachment : null;
-    const isVideo = !!(m.attachment && m.attachment.kind === 'video');
-    const tx = mediaAtt ? String(mediaAtt.transferState || '') : '';
-    const pct = (tx === 'sending' || tx === 'receiving' || tx === 'pulling' || tx === 'paused') && mediaAtt?.progress != null ? ` ${mediaAtt.progress}%` : '';
-    const thumb = mediaAtt ? e.mobileAttachmentThumbnailData(mediaAtt) : null;
-    const displayImg = !stickerOnly && !isVideo ? (m.img || thumb || null) : (!m.fileData && thumb ? thumb : null);
-    const mediaOnly = !stickerOnly && !m.recall && !m.replyTo && !m.file && !!(displayImg || (isVideo && m.fileData)) && (!m.text || m.text === '[图片]' || m.text === '[表情包]' || String(m.text).startsWith('[视频]'));
-    const txt = String(m.text || '');
-    const showText = !!txt && !m.burnClip && !m.driveFile && !whaleSticker && !(m.sticker && txt === '[表情包]') && !((m.img || (mediaAtt && mediaAtt.kind === 'img')) && txt === '[图片]') && !(isVideo && txt.startsWith('[视频]')) && !(m.file && txt.startsWith('[文件]')) && txt !== '[语音]';
-    const mediaPlaceholder = !displayImg && !m.fileData && mediaAtt
-      ? (tx === 'failed' ? '媒体传输失败 · 点击重试' : tx === 'waiting' ? '等待对方上线后自动下载 · 点击重试' : tx === 'paused' ? `传输已暂停${pct}` : tx === 'pulling' ? `下载中${pct}…` : (m.who === 'me' ? `发送中${pct}…` : (isVideo ? '视频 · 点击加载' : '图片 · 点击查看原图')))
-      : '';
-    const canCancelWait = tx === 'waiting' && !!mediaAtt?.fileId;
-    const fileStateLabel = m.file && !m.fileData ? (tx === 'failed' ? ' · 失败' : tx === 'waiting' ? ' · 等待上线' : tx === 'pulling' ? ` · ${pct}` : ' · 接收中') : '';
-    const reactions = m.reactions
-      ? Object.entries(m.reactions).filter(([, arr]) => Array.isArray(arr) && arr.length).map(([em, arr]) => ({ em, count: arr.length, mine: arr.includes(myFp) }))
-      : [];
-    let burnBadgeText = '';
-    if (!m.burned && !m.recall) {
-      if (Number(m.burnAt) > 0) {
-        const remain = Math.max(1, Math.ceil((Number(m.burnAt) - nowTs) / 1000));
-        burnBadgeText = lang.value === 'en' ? `${remain}s left` : `${remain}s 后焚毁`;
-      } else if (Number(m.burnSec) > 0) {
-        burnBadgeText = lang.value === 'en'
-          ? `Burns in ${formatBurnShort(m.burnSec)}`
-          : `${formatBurnShort(m.burnSec)} 后焚毁`;
-      }
+    if (isGrid) {
+      const tiles = gEntry.items.map(it => buildMsgTimelineData(e, s, f, it.m, it.i, { samePrev, pos, showTail }, nowTs, mOpts, myFp));
+      const lastTile = tiles[tiles.length - 1];
+      items.push({
+        type: 'media-grid',
+        key: 'mg:' + (firstM.mid || idx),
+        cols: gEntry.cols,
+        tiles,
+        m,
+        idx,
+        samePrev,
+        pos,
+        showTail,
+        receiptState: lastTile ? lastTile.receiptState : null
+      });
+      return;
     }
 
-    const batchKey = (m && m.mid) ? String(m.mid) : ('idx:' + idx);
-    const mOpts = mentionRenderOpts.value;
-    const hasMarkdown = !!(showText && !m.recall && !m.burned && window.CFWMarkdown && typeof window.CFWMarkdown.hasMarkdownSyntax === 'function' && window.CFWMarkdown.hasMarkdownSyntax(txt));
-    const hasMentions = !!(showText && !hasMarkdown && !m.recall && !m.burned && window.CFWMarkdown && typeof window.CFWMarkdown.hasMentionSyntax === 'function' && window.CFWMarkdown.hasMentionSyntax(txt));
-    const mdHtml = hasMarkdown ? renderMdCached(m, txt, mOpts) : '';
-    const mentionHtml = hasMentions ? renderMentionsText(txt, mOpts) : '';
-
-    const receiptState = (m.who === 'me')
-      ? (window.CFWOutbox?.normalizeReceiptState ? window.CFWOutbox.normalizeReceiptState(m) : (m.read || m.receipt === 'read' ? 'read' : m.receipt === 'delivered' ? 'delivered' : m.receipt === 'sent' ? 'sent' : (m.receipt === 'failed' || m.receipt === 'blocked' ? 'failed' : (m.receipt === 'sending' ? 'sending' : 'delivered'))))
-      : null;
-
-    items.push({
-      type: 'msg',
-      key: 'm:' + (m.mid || idx),
-      batchKey,
-      receiptState,
-      hasMarkdown,
-      hasMentions,
-      mdHtml,
-      mentionHtml,
-      m, idx, samePrev, pos, showTail,
-      whaleSticker, stickerOnly, mediaOnly, isVideo, displayImg, mediaPlaceholder, canCancelWait, fileStateLabel, showText, reactions, mediaAtt, burnBadgeText
-    });
+    items.push(buildMsgTimelineData(e, s, f, m, idx, { samePrev, pos, showTail }, nowTs, mOpts, myFp));
   });
-  return { items, matched: filtered.length, hidden: q ? 0 : Math.max(0, filtered.length - visible.length) };
+  return { items, matched: sliced.matched, hidden: sliced.hiddenBefore || 0, hiddenAfter: sliced.hiddenAfter || 0 };
 });
 
 const timeline = computed(() => timelineResult.value.items);
 const matchedCount = computed(() => timelineResult.value.matched);
 const hiddenTimelineCount = computed(() => timelineResult.value.hidden || 0);
+const hiddenNewerCount = computed(() => timelineResult.value.hiddenAfter || 0);
 
 const netBanner = computed(() => {
   void uiStore.tick;
@@ -1337,8 +1496,8 @@ async function jumpToUnreadMention() {
   const target = unreadMentions.value[0];
   if (!fid || !target) return;
   const msgs = state.value.sessions?.[fid]?.messages || [];
-  if (msgs.length - target.idx > timelineLimit.value) {
-    timelineLimit.value = msgs.length - target.idx + 20;
+  if (window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.centerWindowOnIndex === 'function') {
+    timelineWindow.value = window.CFWChatMediaPerf.centerWindowOnIndex(msgs.length, target.idx, { pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW });
   }
   await nextTick();
   const el = msgListEl.value;
@@ -1420,29 +1579,54 @@ function markNewMessageKey(key) {
   }, 420));
 }
 
+function checkAutoScrollPaging() {
+  const el = msgListEl.value;
+  if (!el || autoPagingLock || stickBottomForLayout || state.value.chatSearchOpen) return;
+  const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+  if (el.scrollTop <= 48 && hiddenTimelineCount.value > 0) {
+    autoPagingLock = true;
+    loadEarlierTimeline();
+    setTimeout(() => { autoPagingLock = false; }, 80);
+  } else if (hiddenNewerCount.value > 0 && dist <= 48) {
+    autoPagingLock = true;
+    loadNewerTimeline();
+    setTimeout(() => { autoPagingLock = false; }, 80);
+  }
+}
+
 function onMsgScroll() {
   const el = msgListEl.value;
   if (!el) return;
   if (stickBottomForLayout) return;
   const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-  isNearBottom.value = dist < 96;
+  isNearBottom.value = dist < 96 && hiddenNewerCount.value === 0;
   window.__cfwMobileNearBottom = isNearBottom.value;
-  showScrollBottom.value = dist > 160;
+  showScrollBottom.value = dist > 160 || hiddenNewerCount.value > 0;
   if (isNearBottom.value) unreadBelow.value = 0;
+  clearTimeout(msgScrollEndTimer);
+  msgScrollEndTimer = setTimeout(checkAutoScrollPaging, 120);
 }
 
 function scrollToBottom(smooth = false) {
   const el = msgListEl.value;
   if (!el) return;
+  const fid = activeFriend.value?.id;
+  const msgs = fid ? (state.value.sessions?.[fid]?.messages || []) : [];
+  if (hiddenNewerCount.value > 0 && window.CFWChatMediaPerf) {
+    timelineWindow.value = window.CFWChatMediaPerf.createWindowState(msgs.length, { pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW });
+  }
   unreadBelow.value = 0;
   isNearBottom.value = true;
   window.__cfwMobileNearBottom = true;
   showScrollBottom.value = false;
-  if (smooth && typeof el.scrollTo === 'function') {
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  } else {
-    el.scrollTop = el.scrollHeight;
-  }
+  nextTick(() => {
+    if (!msgListEl.value) return;
+    if (smooth && typeof msgListEl.value.scrollTo === 'function') {
+      msgListEl.value.scrollTo({ top: msgListEl.value.scrollHeight, behavior: 'smooth' });
+    } else {
+      msgListEl.value.scrollTop = msgListEl.value.scrollHeight;
+    }
+  });
 }
 
 watch(
@@ -1462,7 +1646,10 @@ watch(
       unreadBelow.value = 0;
       isNearBottom.value = true;
       showScrollBottom.value = false;
-      timelineLimit.value = TIMELINE_PAGE;
+      const msgs = fid ? (state.value.sessions?.[fid]?.messages || []) : [];
+      timelineWindow.value = window.CFWChatMediaPerf
+        ? window.CFWChatMediaPerf.createWindowState(msgs.length, { pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW })
+        : null;
       await nextTick();
       scrollToBottom(false);
       return;
@@ -1473,6 +1660,9 @@ watch(
         markNewMessageKey('m:' + (msgs[i]?.mid || i));
       }
       if (who === 'me' || isNearBottom.value) {
+        if (window.CFWChatMediaPerf) {
+          timelineWindow.value = window.CFWChatMediaPerf.normalizeWindowState(timelineWindow.value, msgs.length, { pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW });
+        }
         await nextTick();
         scrollToBottom(false);
       } else {
@@ -1511,11 +1701,18 @@ onMounted(() => {
     msgResizeObserver.observe(msgListEl.value);
   }
   window.addEventListener('cfw:ime', onImeInsetsChange);
+  if (msgListEl.value && 'onscrollend' in msgListEl.value) {
+    msgListEl.value.addEventListener('scrollend', checkAutoScrollPaging, { passive: true });
+  }
   nextTick(() => scrollToBottom(false));
 });
 onBeforeUnmount(() => {
   if (lastChatId) saveDraft(lastWsId, lastChatId, draftText.value);
   window.removeEventListener('cfw:ime', onImeInsetsChange);
+  if (msgListEl.value) {
+    msgListEl.value.removeEventListener('scrollend', checkAutoScrollPaging);
+  }
+  clearTimeout(msgScrollEndTimer);
   clearImeSwitchTimer();
   if (stickBottomTimer) {
     clearTimeout(stickBottomTimer);

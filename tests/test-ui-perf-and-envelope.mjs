@@ -265,6 +265,21 @@ await gate('桌面端：mid+offsetTop 滚动锚点捕获与恢复', async () => 
   assert.ok(/function renderMarkdownCached\(m\b/.test(deskSrc) && /_mdRenderCache/.test(deskSrc), 'markdown 必须走 mid+text LRU 缓存');
 });
 
+await gate('shared/chat-media-perf：10,000 条消息分页切片性能基准与 200 条窗口上限', async () => {
+  const P = require('../shared/chat-media-perf.js');
+  const tenK = Array.from({ length: 10000 }, (_, i) => ({ mid: `perf-${i}`, who: i % 2 ? 'them' : 'me', text: `row-${i}`, ts: 1700000000000 + i * 500 }));
+  const t0 = performance.now();
+  let win = P.createWindowState(tenK.length);
+  assert.equal(win.endIdx - win.startIdx, 50, '首屏默认 50 条');
+  for (let round = 0; round < 10; round++) {
+    win = P.shiftWindowOlder(win, tenK.length);
+    const slice = P.sliceWindowEntries(tenK, win);
+    assert.ok(slice.entries.length <= 200, '滑动窗口 DOM 数不得超过 200');
+  }
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 50, `10,000 条消息 10 轮分页切片耗时应 < 50ms（实际 ${elapsed.toFixed(2)}ms）`);
+});
+
 await gate('桌面端：群账本补录整批去重/单次排序/单次落盘/单帧渲染', async () => {
   assert.ok(/function ingestSealedGroupEnvelopeBatch\(g,envelopes/.test(deskSrc), '缺少批处理函数');
   assert.ok(/deferCommit/.test(deskSrc), '单条 ingest 必须支持 deferCommit');
