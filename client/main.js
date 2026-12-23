@@ -255,8 +255,8 @@ if (!hasSingleInstanceLock) {
 // 冷启动深链（Windows/Linux 会把 cfw:// 链接作为启动参数传入）
 pendingDeepLinkUrl = extractDeepLink(process.argv);
 
-function createWindow() {
-  const saved = appstore.loadPublic();
+async function createWindow() {
+  const saved = await appstore.loadPublic();
   const hasProfile = !!(saved && saved.data && saved.data.me && (saved.data.me.fp || saved.data.me.nick || saved.data.me.code));
   const sysPrefs = readDesktopPrefs();
   const shouldStartHidden = !explicitProfileLaunch && (backgroundMode || sysPrefs.startMinimized) && hasProfile;
@@ -310,9 +310,12 @@ function createWindow() {
     if (mainWindow === win) mainWindow = null;
   });
   createTray();
-  // 开发诊断：渲染层 console 转发到主进程 stdout
-  win.webContents.on('console-message', (e, level, message, line, sourceId) => {
-    console.log('[renderer]', message, '(', (sourceId || '').split(/[\\/]/).pop() + ':' + line, ')');
+  // 开发诊断：渲染层 console 转发到主进程 stdout（Electron 35+ 单参数事件签名）
+  win.webContents.on('console-message', (event) => {
+    const message = event && event.message !== undefined ? event.message : '';
+    const line = event && event.lineNumber !== undefined ? event.lineNumber : 0;
+    const sourceId = (event && event.sourceId) || '';
+    console.log('[renderer]', message, '(', String(sourceId).split(/[\\/]/).pop() + ':' + line, ')');
   });
   // 开发验收可显式设置 CFW_DEV_AUTOFILL=1；正式包默认不替用户填写首启向导。
   if (process.env.CFW_DEV_AUTOFILL === '1') {
@@ -355,7 +358,7 @@ function stopKeepAliveBlocker() {
 
 function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    createWindow();
+    createWindow().catch((err) => console.error('[main] createWindow failed:', err));
     return;
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -509,7 +512,7 @@ app.on('open-url', (event, url) => {
   deliverDeepLink(String(url || ''));
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
   // 注册 OS 级 cfw:// 协议（dev 模式下可能抛错，安全包裹）
   try { app.setAsDefaultProtocolClient('cfw'); } catch (e) { console.warn('[main] setAsDefaultProtocolClient failed:', e && e.message || e); }
@@ -537,12 +540,12 @@ app.whenReady().then(() => {
       }
     }
   } catch (e) { console.warn('[main] permission handler init failed:', e && e.message || e); }
-  identity.init();
+  await identity.init();
   profiles.ensure(activeProfileId, { nick: identity.get().nick });
   ipcMain.handle('identity:get', () => identity.publicInfo());
   ipcMain.handle('identity:reset', () => identity.reset());
-  ipcMain.handle('identity:set', (e, patch) => {
-    const next = identity.setFields(patch || {});
+  ipcMain.handle('identity:set', async (e, patch) => {
+    const next = await identity.setFields(patch || {});
     if (patch && (Object.prototype.hasOwnProperty.call(patch, 'nick') || Object.prototype.hasOwnProperty.call(patch, 'label'))) {
       profiles.ensure(activeProfileId, { nick: next.nick, label: patch.label });
     }
@@ -576,9 +579,9 @@ app.whenReady().then(() => {
       servers: (extra && extra.servers) || []
     }, password);
   });
-  ipcMain.handle('identity:import-backup', (e, { backup, password } = {}) => {
+  ipcMain.handle('identity:import-backup', async (e, { backup, password } = {}) => {
     const restored = localBackup.openLocalBackup(backup, password);
-    const info = identity.restoreFromX25519({
+    const info = await identity.restoreFromX25519({
       x: restored.publicJwk.x,
       d: restored.privateJwk.d,
       nick: restored.localNick || null
@@ -1050,10 +1053,12 @@ app.whenReady().then(() => {
       powerMonitor.on('unlock-screen', () => notifyRendererResume('screen-unlock'));
     }
   } catch (_) {}
-  createWindow();
+  await createWindow();
   app.on('activate', () => {
     showMainWindow();
   });
+}).catch((err) => {
+  console.error('[main] app startup failed:', err && err.stack || err);
 });
 
 app.on('before-quit', () => {

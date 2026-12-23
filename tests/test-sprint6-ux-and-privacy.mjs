@@ -65,13 +65,14 @@ await gate('S6-02 Android Deep Link / FLAG_SECURE / 自适应保活契约', asyn
   assert.match(manifest, /singleTask/, 'AndroidManifest 必须使用 singleTask 启动模式');
 
   const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  const lockHelper = read('android/app/src/main/java/com/chatforworld/mobile/AppLockHelper.java');
   requireAll(activity, [
-    'FLAG_SECURE',
     'cfw-deep-link',
     'consumePendingDeepLink',
     'setPrivacyScreen',
     'setKeepAliveMode'
   ], 'MainActivity.java');
+  assert.ok(lockHelper.includes('FLAG_SECURE'), 'AppLockHelper.java 必须设置 FLAG_SECURE');
 
   const keepAlive = read('android/app/src/main/java/com/chatforworld/mobile/KeepAliveService.java');
   assert.match(keepAlive, /balanced/, 'KeepAliveService 必须包含 balanced 档位');

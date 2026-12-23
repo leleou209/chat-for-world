@@ -3,12 +3,6 @@ package com.chatforworld.mobile;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.KeyguardManager;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
-import android.app.RemoteInput;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentResolver;
@@ -19,39 +13,25 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.Icon;
-import android.hardware.biometrics.BiometricManager;
-import android.hardware.biometrics.BiometricPrompt;
-import android.media.AudioAttributes;
 import android.media.AudioManager;
-import android.media.RingtoneManager;
 import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.CancellationSignal;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
-import android.provider.OpenableColumns;
 import android.provider.Settings;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.util.Log;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -63,15 +43,10 @@ import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
-import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -94,29 +69,21 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends Activity implements AppLockHelper.Host {
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final int MEDIA_PERMISSION_REQUEST = 1002;
     private static final int NOTIFY_PERMISSION_REQUEST = 1003;
-    private static final int DEVICE_CREDENTIAL_REQUEST = 1004;
     private static final String APP_ASSET_HOST = "appassets.androidplatform.net";
     private static final String KEYSTORE_ALIAS = "cfw.identity.v1";
     private static final String VAULT_KEYSTORE_ALIAS = "cfw.vault.v1";
@@ -124,55 +91,18 @@ public final class MainActivity extends Activity {
     static final String APP_PREFS = "cfw-native-prefs";
     private static final String PREF_KEEPALIVE_ENABLED = "keepalive_enabled";
     private static final String PREF_BOOT_AUTOSTART = "boot_autostart_enabled";
-    private static final String PREF_PRIVACY_SCREEN = "privacy_screen";
-    private static final String PREF_NOTIF_LOCKSCREEN_PRIVATE = "pref_notif_lockscreen_private";
-    private static final String PREF_APP_LOCK_MODE = "pref_app_lock_mode";
-    private static final String APP_LOCK_OFF = "off";
-    private static final String APP_LOCK_IMMEDIATE = "immediate";
-    private static final String APP_LOCK_1M = "1m";
-    private static final String APP_LOCK_5M = "5m";
-    private static final long APP_LOCK_1M_MS = 60_000L;
-    private static final long APP_LOCK_5M_MS = 300_000L;
-    private static final String PREF_PENDING_MARK_READ_IDS = "pending_mark_read_ids";
-    private static final String PREF_PENDING_QUICK_REPLIES = "pending_quick_replies_encrypted";
-    private static final String QUICK_REPLY_KEYSTORE_ALIAS = "cfw.quickreply.v1";
     private static final int MAX_DEEP_LINK_LENGTH = 8192;
-    private static final int MAX_SHARED_FILES = 9;
-    private static final int MAX_SHARED_TEXT_LENGTH = 16000;
-    private static final long MAX_SHARED_FILE_BYTES = 16L * 1024L * 1024L;
-    private static final long MAX_SHARED_BATCH_BYTES = 32L * 1024L * 1024L;
-    private static final long SHARED_IN_STALE_MS = 30L * 60L * 1000L;
-    private static final String SHARED_IN_DIR_NAME = "shared_in";
-    private static final String CHANNEL_MSG_LEGACY = "cfw_msg_v1";
-    private static final String CHANNEL_CALL_LEGACY = "cfw_call_v1";
-    private static final String CHANNEL_MSG = "cfw_msg_v2";
-    private static final String CHANNEL_CALL = "cfw_call_v2";
-    private static final String CHANNEL_BADGE = "cfw_badge_v1";
-    private static final String MSG_NOTIFY_GROUP = "cfw_msg_group";
-    private static final String PREF_UNREAD_BADGE_COUNT = "pref_unread_badge_count";
-    private static final String EXTRA_OPEN_CHAT_ID = "cfw_open_chat_id";
-    private static final int MSG_SUMMARY_NOTIFY_ID = 2998;
-    private static final int CALL_NOTIFY_ID = 2999;
     private static final long MAX_UPDATE_APK_BYTES = 256L * 1024L * 1024L;
-    private static final AtomicInteger NOTIFY_ID = new AtomicInteger(2000);
     private static final AtomicBoolean UPDATE_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
-    private static final Set<Integer> ACTIVE_MSG_NOTIFY_IDS = Collections.synchronizedSet(new HashSet<>());
-    private static volatile int currentUnreadBadgeCount = 0;
     private static final NativeTransportManager TRANSPORT_MANAGER = new NativeTransportManager();
     private static volatile WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
     private static volatile boolean currentlyInForeground = false;
-    private static volatile boolean appLockSessionUnlocked = false;
-    private static volatile long appLockLastBackgroundRealtimeMs = 0L;
 
     private FrameLayout rootLayout;
     private View appLockOverlay;
-    private TextView appLockStatusText;
-    private Button appLockUnlockBtn;
-    private volatile boolean appLocked = false;
-    private volatile boolean appLockAuthInFlight = false;
-    private volatile boolean appLockAuthUserCanceled = false;
+    private final AppLockHelper appLockHelper = new AppLockHelper();
+    private final ShareIntentHelper shareIntentHelper = new ShareIntentHelper();
     private volatile boolean suppressBgLockForSystemPicker = false;
-    private CancellationSignal biometricCancelSignal = null;
     private WebView webView;
     private volatile boolean webViewRenderDead = false;
     private ValueCallback<Uri[]> filePathCallback;
@@ -186,8 +116,6 @@ public final class MainActivity extends Activity {
     private volatile String lastReportedTransport = null;
     private volatile String pendingOpenChatId = null;
     private volatile String pendingDeepLinkUrl = null;
-    private final Object pendingShareLock = new Object();
-    private volatile String pendingSharePayloadJson = null;
     private volatile WindowInsets latestDecorInsets = null;
     private volatile int lastDispatchedImeHeightPx = -1;
     private volatile int lastDispatchedImeOffsetPx = -1;
@@ -201,6 +129,49 @@ public final class MainActivity extends Activity {
 
     public static NativeTransportManager getTransportManager() {
         return TRANSPORT_MANAGER;
+    }
+
+    @Override
+    public WebView getActiveWebView() {
+        return webView;
+    }
+
+    @Override
+    public boolean isWebViewRenderDead() {
+        return webViewRenderDead;
+    }
+
+    @Override
+    public void onAppLockUnlocked() {
+        if (pendingDeepLinkUrl != null) dispatchPendingDeepLink();
+        if (shareIntentHelper.hasPendingShare()) dispatchPendingShare();
+        if (pendingOpenChatId != null && webView != null && !webViewRenderDead) {
+            final String clean = pendingOpenChatId;
+            final String escaped = clean.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "");
+            webView.postDelayed(() -> {
+                if (webView != null && !appLockHelper.isAppLocked()) {
+                    webView.evaluateJavascript(
+                            "window.__cfwOpenChatFromNotification && window.__cfwOpenChatFromNotification('" + escaped + "')",
+                            null);
+                }
+            }, 120);
+        }
+    }
+
+    static int chatNotifyId(String chatId) {
+        return NotificationBridgeHelper.chatNotifyId(chatId);
+    }
+
+    static void removeActiveMsgNotifyId(int notifyId, String chatId) {
+        NotificationBridgeHelper.removeActiveMsgNotifyId(notifyId, chatId);
+    }
+
+    static void handleMarkReadAction(Context appContext, String chatId) {
+        NotificationBridgeHelper.handleMarkReadAction(activeInstance.get(), appContext, chatId);
+    }
+
+    static void handleQuickReplyAction(Context appContext, String chatId, String replyText, int notifyId) {
+        NotificationBridgeHelper.handleQuickReplyAction(activeInstance.get(), appContext, chatId, replyText, notifyId);
     }
 
     public static void onKeepAliveTick() {
@@ -230,26 +201,23 @@ public final class MainActivity extends Activity {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         initRootContainer();
         installImeInsetsObserver();
-        applyWindowSecurityFlags();
+        appLockHelper.applyWindowSecurityFlags(this);
 
-        currentUnreadBadgeCount = Math.max(0, getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                .getInt(PREF_UNREAD_BADGE_COUNT, 0));
-        KeepAliveService.setUnreadCount(this, currentUnreadBadgeCount);
-        ensureNotificationChannels();
+        if (NotificationBridgeHelper.initOnCreate(this, NOTIFY_PERMISSION_REQUEST)) {
+            suppressBgLockForSystemPicker = true;
+        }
         activeInstance = new WeakReference<>(this);
         handleLaunchIntent(getIntent(), false);
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         registerNetworkCallback();
         initWebView(true);
-        if (shouldEngageAppLock(getAppLockModePref(this), appLockLastBackgroundRealtimeMs, SystemClock.elapsedRealtime(), appLockSessionUnlocked)) {
-            setAppLockedState(true, true);
-        }
+        appLockHelper.handleCreate(this, this);
     }
 
     private void initRootContainer() {
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(0xFF0F172A);
-        appLockOverlay = buildAppLockOverlay();
+        appLockOverlay = appLockHelper.buildAppLockOverlay(this, this);
         rootLayout.addView(appLockOverlay, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -398,62 +366,6 @@ public final class MainActivity extends Activity {
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
     }
 
-    private View buildAppLockOverlay() {
-        LinearLayout overlay = new LinearLayout(this);
-        overlay.setOrientation(LinearLayout.VERTICAL);
-        overlay.setGravity(Gravity.CENTER);
-        overlay.setBackgroundColor(0xFF0F172A);
-        overlay.setClickable(true);
-        overlay.setFocusable(true);
-        overlay.setVisibility(View.GONE);
-        int pad = dp(32);
-        overlay.setPadding(pad, pad, pad, pad);
-
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.mipmap.app_icon);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(72), dp(72));
-        iconLp.bottomMargin = dp(18);
-        overlay.addView(icon, iconLp);
-
-        TextView title = new TextView(this);
-        title.setText("Chat for World 已锁定");
-        title.setTextColor(0xFFF8FAFC);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        title.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        titleLp.bottomMargin = dp(8);
-        overlay.addView(title, titleLp);
-
-        appLockStatusText = new TextView(this);
-        appLockStatusText.setText("请验证指纹、面容或设备锁屏密码以继续");
-        appLockStatusText.setTextColor(0xFF94A3B8);
-        appLockStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        appLockStatusText.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        statusLp.bottomMargin = dp(24);
-        overlay.addView(appLockStatusText, statusLp);
-
-        appLockUnlockBtn = new Button(this);
-        appLockUnlockBtn.setText("验证解锁");
-        appLockUnlockBtn.setTextColor(0xFFFFFFFF);
-        appLockUnlockBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        appLockUnlockBtn.setAllCaps(false);
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(0xFF11A8E8);
-        btnBg.setCornerRadius(dp(24));
-        appLockUnlockBtn.setBackground(btnBg);
-        appLockUnlockBtn.setPadding(dp(28), dp(12), dp(28), dp(12));
-        appLockUnlockBtn.setOnClickListener(v -> promptAppLockAuth(true));
-        overlay.addView(appLockUnlockBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        return overlay;
-    }
-
     private void initWebView(boolean clearHttpCache) {
         if (webView != null) {
             try {
@@ -496,7 +408,7 @@ public final class MainActivity extends Activity {
                 super.onPageFinished(view, url);
                 // 冷启动：页面 JS 就绪后再派发一次缓存的 cfw:// Deep Link 与系统分享（consume 接口仍是原子兜底）
                 if (pendingDeepLinkUrl != null) dispatchPendingDeepLink();
-                if (pendingSharePayloadJson != null) dispatchPendingShare();
+                if (shareIntentHelper.hasPendingShare()) dispatchPendingShare();
                 if (latestDecorInsets != null) {
                     lastDispatchedImeHeightPx = -1;
                     dispatchImeInsetsFromDecor(latestDecorInsets, false);
@@ -730,7 +642,7 @@ public final class MainActivity extends Activity {
         if (appLockOverlay != null) {
             appLockOverlay.bringToFront();
         }
-        applyAppLockOverlayVisibility();
+        appLockHelper.applyAppLockOverlayVisibility(this, webView);
     }
 
     /**
@@ -975,197 +887,28 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean notifyChat(String chatId, String title, String body, String kind, int unreadCount) {
-            try {
-                if (Build.VERSION.SDK_INT >= 33 &&
-                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    return false;
-                }
-                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm == null) return false;
-                boolean isCall = "call".equals(kind);
-                String channelId = isCall ? CHANNEL_CALL : CHANNEL_MSG;
-                String safeChatId = chatId == null ? "" : chatId.trim();
-                int notifyId;
-                if (isCall) {
-                    notifyId = CALL_NOTIFY_ID;
-                } else if (!safeChatId.isEmpty()) {
-                    notifyId = chatNotifyId(safeChatId);
-                    ACTIVE_MSG_NOTIFY_IDS.add(notifyId);
-                } else {
-                    notifyId = NOTIFY_ID.incrementAndGet();
-                    ACTIVE_MSG_NOTIFY_IDS.add(notifyId);
-                }
-
-                Intent launch = new Intent(context, MainActivity.class);
-                launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
-                if (!safeChatId.isEmpty()) {
-                    launch.putExtra(EXTRA_OPEN_CHAT_ID, safeChatId);
-                }
-                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
-                        | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
-                PendingIntent pi = PendingIntent.getActivity(context, notifyId, launch, piFlags);
-
-                String safeTitle = (title == null || title.trim().isEmpty()) ? "Chat for World" : title.trim();
-                String safeBody = body == null ? "" : body;
-
-                Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                        ? new Notification.Builder(context, channelId)
-                        : new Notification.Builder(context);
-                builder.setSmallIcon(R.drawable.ic_stat_cfw)
-                        .setColor(0xFF11A8E8)
-                        .setContentTitle(safeTitle)
-                        .setContentText(safeBody)
-                        .setWhen(System.currentTimeMillis())
-                        .setShowWhen(true)
-                        .setAutoCancel(!isCall)
-                        .setOngoing(isCall)
-                        .setOnlyAlertOnce(false)
-                        .setCategory(isCall ? Notification.CATEGORY_CALL : Notification.CATEGORY_MESSAGE)
-                        .setContentIntent(pi);
-                int effectiveBadge = Math.max(unreadCount, currentUnreadBadgeCount);
-                if (effectiveBadge > 0) {
-                    builder.setNumber(effectiveBadge);
-                }
-                if (!isCall) {
-                    builder.setGroup(MSG_NOTIFY_GROUP);
-                }
-                if (safeBody.length() > 28) {
-                    builder.setStyle(new Notification.BigTextStyle().bigText(safeBody));
-                }
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                    builder.setPriority(Notification.PRIORITY_HIGH);
-                    builder.setDefaults(Notification.DEFAULT_ALL);
-                }
-                if (isCall) {
-                    try {
-                        builder.setFullScreenIntent(pi, true);
-                    } catch (Exception ignored) {}
-                } else {
-                    boolean lockscreenPrivate = isNotifyPrivacyModeEnabled(context);
-                    if (lockscreenPrivate) {
-                        builder.setVisibility(Notification.VISIBILITY_PRIVATE);
-                        Notification.Builder pubBuilder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                                ? new Notification.Builder(context, channelId)
-                                : new Notification.Builder(context);
-                        String publicText = unreadCount > 1
-                                ? ("收到 " + unreadCount + " 条新加密消息")
-                                : "收到 1 条新加密消息";
-                        pubBuilder.setSmallIcon(R.drawable.ic_stat_cfw)
-                                .setColor(0xFF11A8E8)
-                                .setContentTitle("Chat for World")
-                                .setContentText(publicText)
-                                .setWhen(System.currentTimeMillis())
-                                .setShowWhen(true)
-                                .setAutoCancel(true)
-                                .setCategory(Notification.CATEGORY_MESSAGE)
-                                .setVisibility(Notification.VISIBILITY_PUBLIC);
-                        if (effectiveBadge > 0) {
-                            pubBuilder.setNumber(effectiveBadge);
-                        }
-                        builder.setPublicVersion(pubBuilder.build());
-                    } else {
-                        builder.setVisibility(Notification.VISIBILITY_PUBLIC);
-                    }
-                    Intent markReadIntent = new Intent(context, NotificationActionReceiver.class);
-                    markReadIntent.setAction(NotificationActionReceiver.ACTION_MARK_READ);
-                    markReadIntent.putExtra(NotificationActionReceiver.EXTRA_CHAT_ID, safeChatId);
-                    markReadIntent.putExtra(NotificationActionReceiver.EXTRA_NOTIFY_ID, notifyId);
-                    PendingIntent markReadPi = PendingIntent.getBroadcast(
-                            context,
-                            notifyId,
-                            markReadIntent,
-                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                    );
-                    Notification.Action markReadAction = new Notification.Action.Builder(
-                            Icon.createWithResource(context, R.drawable.ic_stat_cfw),
-                            "标记已读",
-                            markReadPi
-                    ).build();
-                    builder.addAction(markReadAction);
-
-                    Intent replyIntent = new Intent(context, NotificationActionReceiver.class);
-                    replyIntent.setAction(NotificationActionReceiver.ACTION_QUICK_REPLY);
-                    replyIntent.putExtra(NotificationActionReceiver.EXTRA_CHAT_ID, safeChatId);
-                    replyIntent.putExtra(NotificationActionReceiver.EXTRA_NOTIFY_ID, notifyId);
-                    int replyFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        replyFlags |= PendingIntent.FLAG_MUTABLE;
-                    }
-                    PendingIntent replyPi = PendingIntent.getBroadcast(
-                            context,
-                            notifyId + 50000,
-                            replyIntent,
-                            replyFlags
-                    );
-                    RemoteInput remoteInput = new RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT_REPLY)
-                            .setLabel("回复加密消息…")
-                            .build();
-                    Notification.Action replyAction = new Notification.Action.Builder(
-                            Icon.createWithResource(context, R.drawable.ic_stat_cfw),
-                            "回复",
-                            replyPi
-                    ).addRemoteInput(remoteInput).build();
-                    builder.addAction(replyAction);
-                }
-                nm.notify(notifyId, builder.build());
-                if (!isCall && effectiveBadge > 0) {
-                    syncUnreadBadgeNotifications(context, effectiveBadge, true);
-                }
-                return true;
-            } catch (Exception error) {
-                Log.w("CfwNative", "notifyChat failed: " + error.getMessage());
-                return false;
-            }
+            return NotificationBridgeHelper.notifyChat(context, chatId, title, body, kind, unreadCount);
         }
 
         @JavascriptInterface
         public void cancelNotification(String chatId) {
-            try {
-                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm == null) return;
-                if ("call".equals(chatId)) {
-                    nm.cancel(CALL_NOTIFY_ID);
-                    return;
-                }
-                if (chatId == null || chatId.trim().isEmpty()) {
-                    clearAllMessageNotifications();
-                    return;
-                }
-                int id = chatNotifyId(chatId.trim());
-                nm.cancel(id);
-                ACTIVE_MSG_NOTIFY_IDS.remove(id);
-                if (ACTIVE_MSG_NOTIFY_IDS.isEmpty() && currentUnreadBadgeCount <= 0) {
-                    nm.cancel(MSG_SUMMARY_NOTIFY_ID);
-                }
-            } catch (Exception ignored) {}
+            NotificationBridgeHelper.cancelNotification(context, chatId);
         }
 
         @JavascriptInterface
         public void clearAllMessageNotifications() {
-            try {
-                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm == null) return;
-                synchronized (ACTIVE_MSG_NOTIFY_IDS) {
-                    for (Integer id : ACTIVE_MSG_NOTIFY_IDS) {
-                        if (id != null) nm.cancel(id);
-                    }
-                    ACTIVE_MSG_NOTIFY_IDS.clear();
-                }
-                if (currentUnreadBadgeCount <= 0) {
-                    nm.cancel(MSG_SUMMARY_NOTIFY_ID);
-                }
-            } catch (Exception ignored) {}
+            NotificationBridgeHelper.clearAllMessageNotifications(context);
         }
 
         @JavascriptInterface
         public boolean setUnreadBadgeCount(int count) {
-            syncUnreadBadgeCount(context, count);
+            NotificationBridgeHelper.syncUnreadBadgeCount(context, count);
             return true;
         }
 
         @JavascriptInterface
         public int getUnreadBadgeCount() {
-            return currentUnreadBadgeCount;
+            return NotificationBridgeHelper.getUnreadBadgeCount();
         }
 
         @JavascriptInterface
@@ -1189,132 +932,67 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public String consumePendingMarkReadIds() {
-            return consumePendingMarkReadQueueJson(context);
+            return NotificationBridgeHelper.consumePendingMarkReadQueueJson(context);
         }
 
         @JavascriptInterface
         public String consumePendingQuickReplies() {
-            return consumePendingQuickRepliesJson(context);
+            return NotificationBridgeHelper.consumePendingQuickRepliesJson(context);
         }
 
         @JavascriptInterface
         public String consumePendingShare() {
-            synchronized (activity.pendingShareLock) {
-                String json = activity.pendingSharePayloadJson;
-                activity.pendingSharePayloadJson = null;
-                return json == null ? "" : json;
-            }
+            return activity.shareIntentHelper.consumePendingShare();
         }
 
         @JavascriptInterface
         public String readSharedFileBase64(String fileRef) {
-            if (!isValidShareRef(fileRef)) return "";
-            File sharedDir = getSharedInDir(context);
-            File target = new File(sharedDir, fileRef);
-            try {
-                String dirCanon = sharedDir.getCanonicalPath() + File.separator;
-                String targetCanon = target.getCanonicalPath();
-                if (!targetCanon.startsWith(dirCanon) || !target.exists() || !target.isFile()) {
-                    return "";
-                }
-                long len = target.length();
-                if (len <= 0L || len > MAX_SHARED_FILE_BYTES) {
-                    return "";
-                }
-                byte[] buf = new byte[16 * 1024];
-                ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.min(len, 1024L * 1024L));
-                try (FileInputStream fis = new FileInputStream(target)) {
-                    int n;
-                    long total = 0L;
-                    while ((n = fis.read(buf)) > 0) {
-                        total += n;
-                        if (total > MAX_SHARED_FILE_BYTES) {
-                            return "";
-                        }
-                        bos.write(buf, 0, n);
-                    }
-                }
-                return Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
-            } catch (Exception err) {
-                Log.w("CfwNative", "readSharedFileBase64 failed");
-                return "";
-            } finally {
-                try {
-                    if (target.exists()) target.delete();
-                } catch (Exception ignored) {}
-            }
+            return activity.shareIntentHelper.readSharedFileBase64(context, fileRef);
         }
 
         @JavascriptInterface
         public void clearPendingShareFiles() {
-            synchronized (activity.pendingShareLock) {
-                activity.pendingSharePayloadJson = null;
-            }
-            wipeSharedInDir(context, null, true);
+            activity.shareIntentHelper.clearPendingShareFiles(context);
         }
 
         @JavascriptInterface
         public boolean setNotifyPrivacyMode(boolean enabled) {
-            context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                    .edit().putBoolean(PREF_NOTIF_LOCKSCREEN_PRIVATE, enabled).apply();
-            return enabled;
+            return NotificationBridgeHelper.setNotifyPrivacyMode(context, enabled);
         }
 
         @JavascriptInterface
         public boolean getNotifyPrivacyMode() {
-            return isNotifyPrivacyModeEnabled(context);
+            return NotificationBridgeHelper.isNotifyPrivacyModeEnabled(context);
         }
 
         @JavascriptInterface
         public boolean setPrivacyScreen(boolean enabled) {
-            context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                    .edit().putBoolean(PREF_PRIVACY_SCREEN, enabled).apply();
-            activity.runOnUiThread(activity::applyWindowSecurityFlags);
-            return enabled;
+            return activity.appLockHelper.setPrivacyScreen(activity, enabled);
         }
 
         @JavascriptInterface
         public boolean isPrivacyScreenEnabled() {
-            return context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                    .getBoolean(PREF_PRIVACY_SCREEN, false);
+            return AppLockHelper.isPrivacyScreenEnabled(context);
         }
 
         @JavascriptInterface
         public String getAppLockMode() {
-            return getAppLockModePref(context);
+            return AppLockHelper.getAppLockModePref(context);
         }
 
         @JavascriptInterface
         public boolean isAppLockAvailable() {
-            return activity.canAuthenticateAppLock();
+            return AppLockHelper.canAuthenticateAppLock(context);
         }
 
         @JavascriptInterface
         public boolean setAppLockMode(String mode) {
-            String normalized = normalizeAppLockMode(mode);
-            if (!APP_LOCK_OFF.equals(normalized) && !activity.canAuthenticateAppLock()) {
-                return false;
-            }
-            context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                    .edit().putString(PREF_APP_LOCK_MODE, normalized).commit();
-            if (APP_LOCK_OFF.equals(normalized)) {
-                appLockSessionUnlocked = true;
-                appLockLastBackgroundRealtimeMs = 0L;
-                activity.runOnUiThread(() -> activity.setAppLockedState(false, false));
-            } else {
-                appLockSessionUnlocked = true;
-                appLockLastBackgroundRealtimeMs = 0L;
-                activity.runOnUiThread(activity::applyWindowSecurityFlags);
-            }
-            return true;
+            return activity.appLockHelper.setAppLockMode(activity, activity, mode);
         }
 
         @JavascriptInterface
         public void lockAppNow() {
-            if (APP_LOCK_OFF.equals(getAppLockModePref(context))) return;
-            appLockSessionUnlocked = false;
-            appLockLastBackgroundRealtimeMs = 0L;
-            activity.runOnUiThread(() -> activity.setAppLockedState(true, true));
+            activity.appLockHelper.lockAppNow(activity, activity);
         }
 
         @JavascriptInterface
@@ -1381,11 +1059,10 @@ public final class MainActivity extends Activity {
             boolean bootAutoPref = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
                     .getBoolean(PREF_BOOT_AUTOSTART, false);
             String mfg = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.replace("\"", "").replace("\\", "");
-            boolean privacyScreen = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                    .getBoolean(PREF_PRIVACY_SCREEN, false);
-            boolean notifyLockscreenPrivate = isNotifyPrivacyModeEnabled(context);
-            String appLockMode = getAppLockModePref(context);
-            boolean appLockAvailable = activity.canAuthenticateAppLock();
+            boolean privacyScreen = AppLockHelper.isPrivacyScreenEnabled(context);
+            boolean notifyLockscreenPrivate = NotificationBridgeHelper.isNotifyPrivacyModeEnabled(context);
+            String appLockMode = AppLockHelper.getAppLockModePref(context);
+            boolean appLockAvailable = AppLockHelper.canAuthenticateAppLock(context);
             String keepAliveMode = KeepAliveService.getKeepAliveMode(context);
             boolean unifiedPushEnabled = UnifiedPushReceiver.isEnabled(context);
             return "{\"notifGranted\":" + notifGranted
@@ -1395,7 +1072,7 @@ public final class MainActivity extends Activity {
                     + ",\"keepAliveMode\":\"" + keepAliveMode + "\""
                     + ",\"privacyScreen\":" + privacyScreen
                     + ",\"notifyLockscreenPrivate\":" + notifyLockscreenPrivate
-                    + ",\"unreadBadgeCount\":" + currentUnreadBadgeCount
+                    + ",\"unreadBadgeCount\":" + NotificationBridgeHelper.getUnreadBadgeCount()
                     + ",\"appLockMode\":\"" + appLockMode + "\""
                     + ",\"appLockAvailable\":" + appLockAvailable
                     + ",\"unifiedPushEnabled\":" + unifiedPushEnabled
@@ -2058,27 +1735,15 @@ public final class MainActivity extends Activity {
         }
 
         private SecretKey getOrCreateKey() throws Exception {
-            return getOrCreateKey(KEYSTORE_ALIAS);
+            return NotificationBridgeHelper.getOrCreateKeystoreSecretKey(KEYSTORE_ALIAS);
         }
 
         private SecretKey getOrCreateKey(String alias) throws Exception {
-            KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
-            keyStore.load(null);
-            if (keyStore.containsAlias(alias)) {
-                return ((KeyStore.SecretKeyEntry) keyStore.getEntry(alias, null)).getSecretKey();
-            }
-            KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(alias,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setRandomizedEncryptionRequired(true)
-                    .build());
-            return generator.generateKey();
+            return NotificationBridgeHelper.getOrCreateKeystoreSecretKey(alias);
         }
     }
 
-    private void acquireShortRxWakeLock() {
+    void acquireShortRxWakeLock() {
         try {
             if (rxWakeLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -2184,13 +1849,6 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    static boolean isNotifyPrivacyModeEnabled(Context ctx) {
-        if (ctx == null) return true;
-        return ctx.getApplicationContext()
-                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                .getBoolean(PREF_NOTIF_LOCKSCREEN_PRIVATE, true);
-    }
-
     static void onUnifiedPushEndpointUpdated(String endpoint) {
         MainActivity inst = activeInstance.get();
         if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) return;
@@ -2239,684 +1897,6 @@ public final class MainActivity extends Activity {
         });
     }
 
-    static synchronized void syncUnreadBadgeCount(Context ctx, int count) {
-        if (ctx == null) return;
-        Context app = ctx.getApplicationContext();
-        int safe = Math.max(0, Math.min(count, 99999));
-        currentUnreadBadgeCount = safe;
-        app.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                .edit().putInt(PREF_UNREAD_BADGE_COUNT, safe).apply();
-        KeepAliveService.setUnreadCount(app, safe);
-        syncUnreadBadgeNotifications(app, safe, false);
-    }
-
-    static synchronized void syncUnreadBadgeNotifications(Context ctx, int count, boolean fromNotifyChat) {
-        if (ctx == null) return;
-        Context app = ctx.getApplicationContext();
-        if (Build.VERSION.SDK_INT >= 33 &&
-                app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
-        NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
-        int safe = Math.max(0, Math.min(count, 99999));
-        try {
-            if (safe <= 0) {
-                nm.cancel(MSG_SUMMARY_NOTIFY_ID);
-                KeepAliveService.cancelPendingBgMessageNotification(app);
-                synchronized (ACTIVE_MSG_NOTIFY_IDS) {
-                    for (Integer id : ACTIVE_MSG_NOTIFY_IDS) {
-                        if (id != null) nm.cancel(id);
-                    }
-                    ACTIVE_MSG_NOTIFY_IDS.clear();
-                }
-                return;
-            }
-            Intent launch = new Intent(app, MainActivity.class);
-            launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
-            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
-                    | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
-            PendingIntent pi = PendingIntent.getActivity(app, MSG_SUMMARY_NOTIFY_ID, launch, piFlags);
-
-            boolean hasActiveMsgs;
-            synchronized (ACTIVE_MSG_NOTIFY_IDS) {
-                hasActiveMsgs = !ACTIVE_MSG_NOTIFY_IDS.isEmpty();
-            }
-            if (hasActiveMsgs) {
-                Notification.Builder summary = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                        ? new Notification.Builder(app, CHANNEL_MSG)
-                        : new Notification.Builder(app);
-                summary.setSmallIcon(R.drawable.ic_stat_cfw)
-                        .setColor(0xFF11A8E8)
-                        .setContentTitle("Chat for World")
-                        .setContentText("有 " + safe + " 条未读加密消息")
-                        .setNumber(safe)
-                        .setGroup(MSG_NOTIFY_GROUP)
-                        .setGroupSummary(true)
-                        .setOnlyAlertOnce(true)
-                        .setAutoCancel(true)
-                        .setCategory(Notification.CATEGORY_MESSAGE)
-                        .setVisibility(Notification.VISIBILITY_PRIVATE)
-                        .setContentIntent(pi);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    summary.setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN);
-                }
-                Notification.Builder pub = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                        ? new Notification.Builder(app, CHANNEL_MSG)
-                        : new Notification.Builder(app);
-                pub.setSmallIcon(R.drawable.ic_stat_cfw)
-                        .setColor(0xFF11A8E8)
-                        .setContentTitle("Chat for World")
-                        .setContentText("收到 " + safe + " 条新加密消息")
-                        .setNumber(safe)
-                        .setAutoCancel(true)
-                        .setCategory(Notification.CATEGORY_MESSAGE)
-                        .setVisibility(Notification.VISIBILITY_PUBLIC);
-                summary.setPublicVersion(pub.build());
-                nm.notify(MSG_SUMMARY_NOTIFY_ID, summary.build());
-            } else if (!fromNotifyChat) {
-                Notification.Builder badgeNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                        ? new Notification.Builder(app, CHANNEL_BADGE)
-                        : new Notification.Builder(app);
-                badgeNotif.setSmallIcon(R.drawable.ic_stat_cfw)
-                        .setColor(0xFF11A8E8)
-                        .setContentTitle("Chat for World")
-                        .setContentText("有 " + safe + " 条未读加密消息")
-                        .setNumber(safe)
-                        .setOnlyAlertOnce(true)
-                        .setAutoCancel(true)
-                        .setCategory(Notification.CATEGORY_MESSAGE)
-                        .setVisibility(Notification.VISIBILITY_SECRET)
-                        .setContentIntent(pi);
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                    badgeNotif.setPriority(Notification.PRIORITY_MIN);
-                }
-                nm.notify(MSG_SUMMARY_NOTIFY_ID, badgeNotif.build());
-            }
-        } catch (Exception ignored) {}
-    }
-
-    static int chatNotifyId(String chatId) {
-        int h = chatId.hashCode();
-        if (h == Integer.MIN_VALUE) h = 0;
-        return 3000 + (Math.abs(h) % 50000);
-    }
-
-    static void removeActiveMsgNotifyId(int notifyId, String chatId) {
-        if (notifyId > 0) {
-            ACTIVE_MSG_NOTIFY_IDS.remove(notifyId);
-        }
-        if (chatId != null && !chatId.trim().isEmpty()) {
-            ACTIVE_MSG_NOTIFY_IDS.remove(chatNotifyId(chatId.trim()));
-        }
-    }
-
-    static synchronized void enqueuePendingMarkRead(Context ctx, String chatId) {
-        if (ctx == null || chatId == null) return;
-        String clean = chatId.trim();
-        if (clean.isEmpty()) return;
-        SharedPreferences prefs = ctx.getApplicationContext()
-                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE);
-        JSONArray arr = new JSONArray();
-        try {
-            String raw = prefs.getString(PREF_PENDING_MARK_READ_IDS, "[]");
-            JSONArray existing = new JSONArray(raw == null ? "[]" : raw);
-            boolean exists = false;
-            for (int i = 0; i < existing.length(); i++) {
-                String item = existing.optString(i, "");
-                if (!item.isEmpty()) {
-                    arr.put(item);
-                    if (clean.equals(item)) exists = true;
-                }
-            }
-            if (!exists && arr.length() < 128) {
-                arr.put(clean);
-            }
-        } catch (Exception ignored) {
-            arr = new JSONArray();
-            arr.put(clean);
-        }
-        prefs.edit().putString(PREF_PENDING_MARK_READ_IDS, arr.toString()).commit();
-    }
-
-    static synchronized String consumePendingMarkReadQueueJson(Context ctx) {
-        if (ctx == null) return "[]";
-        SharedPreferences prefs = ctx.getApplicationContext()
-                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE);
-        String raw = prefs.getString(PREF_PENDING_MARK_READ_IDS, "[]");
-        if (raw == null || raw.isEmpty() || "[]".equals(raw)) {
-            return "[]";
-        }
-        prefs.edit().putString(PREF_PENDING_MARK_READ_IDS, "[]").commit();
-        return raw;
-    }
-
-    static void handleMarkReadAction(Context appContext, String chatId) {
-        if (appContext == null || chatId == null) return;
-        final String clean = chatId.trim();
-        if (clean.isEmpty()) return;
-        MainActivity inst = activeInstance.get();
-        if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) {
-            enqueuePendingMarkRead(appContext, clean);
-            return;
-        }
-        WebView wv = inst.webView;
-        if (wv == null) {
-            enqueuePendingMarkRead(appContext, clean);
-            return;
-        }
-        inst.acquireShortRxWakeLock();
-        final String script = "window.__cfwNativeMarkRead ? !!window.__cfwNativeMarkRead("
-                + JSONObject.quote(clean) + ") : false";
-        wv.post(() -> {
-            WebView activeWv = inst.webView;
-            if (activeWv == null || inst.webViewRenderDead || inst.isFinishing() || inst.isDestroyed()) {
-                enqueuePendingMarkRead(appContext, clean);
-                return;
-            }
-            try {
-                activeWv.resumeTimers();
-                activeWv.evaluateJavascript(script, value -> {
-                    if (!"true".equals(value)) {
-                        enqueuePendingMarkRead(appContext, clean);
-                    }
-                });
-            } catch (Exception ignored) {
-                enqueuePendingMarkRead(appContext, clean);
-            }
-        });
-    }
-
-    private static SecretKey getOrCreateKeystoreSecretKey(String alias) throws Exception {
-        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
-        keyStore.load(null);
-        if (keyStore.containsAlias(alias)) {
-            return ((KeyStore.SecretKeyEntry) keyStore.getEntry(alias, null)).getSecretKey();
-        }
-        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(alias,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setRandomizedEncryptionRequired(true)
-                .build());
-        return generator.generateKey();
-    }
-
-    static String encryptStringWithKeystore(String clearText, String alias) {
-        if (clearText == null || clearText.isEmpty()) return "";
-        try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreSecretKey(alias));
-            byte[] encrypted = cipher.doFinal(clearText.getBytes(StandardCharsets.UTF_8));
-            byte[] packed = new byte[12 + encrypted.length];
-            System.arraycopy(cipher.getIV(), 0, packed, 0, 12);
-            System.arraycopy(encrypted, 0, packed, 12, encrypted.length);
-            return Base64.encodeToString(packed, Base64.NO_WRAP);
-        } catch (Exception err) {
-            return "plain:" + Base64.encodeToString(clearText.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-        }
-    }
-
-    static String decryptStringWithKeystore(String packedB64, String alias) {
-        if (packedB64 == null || packedB64.isEmpty()) return "";
-        if (packedB64.startsWith("plain:")) {
-            try {
-                return new String(Base64.decode(packedB64.substring(6), Base64.NO_WRAP), StandardCharsets.UTF_8);
-            } catch (Exception ignored) {
-                return "";
-            }
-        }
-        try {
-            byte[] value = Base64.decode(packedB64, Base64.NO_WRAP);
-            if (value.length <= 12) return "";
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeystoreSecretKey(alias),
-                    new GCMParameterSpec(128, value, 0, 12));
-            return new String(cipher.doFinal(value, 12, value.length - 12), StandardCharsets.UTF_8);
-        } catch (Exception err) {
-            return "";
-        }
-    }
-
-    static synchronized void enqueuePendingQuickReplyEncrypted(Context ctx, String chatId, String clearText) {
-        if (ctx == null || chatId == null || clearText == null) return;
-        String cleanId = chatId.trim();
-        String text = clearText.length() > 4000 ? clearText.substring(0, 4000) : clearText;
-        if (cleanId.isEmpty() || text.isEmpty()) return;
-
-        SharedPreferences prefs = ctx.getApplicationContext()
-                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE);
-        JSONArray arr = new JSONArray();
-        try {
-            String raw = prefs.getString(PREF_PENDING_QUICK_REPLIES, "[]");
-            JSONArray existing = new JSONArray(raw == null ? "[]" : raw);
-            for (int i = 0; i < existing.length() && i < 64; i++) {
-                String item = existing.optString(i, "");
-                if (!item.isEmpty()) arr.put(item);
-            }
-
-            JSONObject entry = new JSONObject();
-            entry.put("chatId", cleanId);
-            entry.put("textB64", Base64.encodeToString(text.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
-            entry.put("ts", System.currentTimeMillis());
-
-            String payloadStr = entry.toString();
-            String packedB64 = encryptStringWithKeystore(payloadStr, QUICK_REPLY_KEYSTORE_ALIAS);
-            if (packedB64 != null && !packedB64.isEmpty()) {
-                arr.put(packedB64);
-            }
-        } catch (Exception ignored) {}
-        prefs.edit().putString(PREF_PENDING_QUICK_REPLIES, arr.toString()).commit();
-    }
-
-    static synchronized String consumePendingQuickRepliesJson(Context ctx) {
-        if (ctx == null) return "[]";
-        SharedPreferences prefs = ctx.getApplicationContext()
-                .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE);
-        String raw = prefs.getString(PREF_PENDING_QUICK_REPLIES, "[]");
-        if (raw == null || raw.isEmpty() || "[]".equals(raw)) {
-            return "[]";
-        }
-        prefs.edit().putString(PREF_PENDING_QUICK_REPLIES, "[]").commit();
-
-        JSONArray out = new JSONArray();
-        try {
-            JSONArray arr = new JSONArray(raw);
-            for (int i = 0; i < arr.length(); i++) {
-                String packedB64 = arr.optString(i, "");
-                if (packedB64.isEmpty()) continue;
-                String decrypted = decryptStringWithKeystore(packedB64, QUICK_REPLY_KEYSTORE_ALIAS);
-                if (decrypted != null && !decrypted.isEmpty()) {
-                    JSONObject obj = new JSONObject(decrypted);
-                    out.put(obj);
-                }
-            }
-        } catch (Exception ignored) {}
-        return out.toString();
-    }
-
-    static void wakeMainActivityForPending(Context appContext) {
-        if (appContext == null) return;
-        try {
-            Intent launch = new Intent(appContext, MainActivity.class);
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            appContext.startActivity(launch);
-        } catch (Exception ignored) {}
-    }
-
-    static void handleQuickReplyAction(Context appContext, String chatId, String replyText, int notifyId) {
-        if (appContext == null || chatId == null || replyText == null) return;
-        final String cleanChatId = chatId.trim();
-        final String cleanText = replyText.length() > 4000 ? replyText.substring(0, 4000) : replyText;
-        if (cleanChatId.isEmpty() || cleanText.isEmpty()) return;
-
-        final String textB64 = Base64.encodeToString(cleanText.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-        MainActivity inst = activeInstance.get();
-        if (inst == null || inst.isFinishing() || inst.isDestroyed() || inst.webViewRenderDead) {
-            enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
-            wakeMainActivityForPending(appContext);
-            return;
-        }
-        WebView wv = inst.webView;
-        if (wv == null) {
-            enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
-            wakeMainActivityForPending(appContext);
-            return;
-        }
-        inst.acquireShortRxWakeLock();
-        final String script = "window.__cfwNativeQuickReply ? !!window.__cfwNativeQuickReply("
-                + JSONObject.quote(cleanChatId) + ", "
-                + JSONObject.quote(textB64) + ") : false";
-        wv.post(() -> {
-            WebView activeWv = inst.webView;
-            if (activeWv == null || inst.webViewRenderDead || inst.isFinishing() || inst.isDestroyed()) {
-                enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
-                wakeMainActivityForPending(appContext);
-                return;
-            }
-            try {
-                activeWv.resumeTimers();
-                activeWv.evaluateJavascript(script, value -> {
-                    if ("true".equals(value)) {
-                        try {
-                            NotificationManager nm = (NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE);
-                            if (nm != null) {
-                                if (notifyId > 0) {
-                                    nm.cancel(notifyId);
-                                } else {
-                                    nm.cancel(chatNotifyId(cleanChatId));
-                                }
-                            }
-                            removeActiveMsgNotifyId(notifyId, cleanChatId);
-                        } catch (Exception ignored) {}
-                    } else {
-                        enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
-                        wakeMainActivityForPending(appContext);
-                    }
-                });
-            } catch (Exception ignored) {
-                enqueuePendingQuickReplyEncrypted(appContext, cleanChatId, cleanText);
-                wakeMainActivityForPending(appContext);
-            }
-        });
-    }
-
-    private void ensureNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                try { nm.deleteNotificationChannel(CHANNEL_MSG_LEGACY); } catch (Exception ignored) {}
-                try { nm.deleteNotificationChannel(CHANNEL_CALL_LEGACY); } catch (Exception ignored) {}
-
-                NotificationChannel msgCh = new NotificationChannel(CHANNEL_MSG, "聊天消息", NotificationManager.IMPORTANCE_HIGH);
-                msgCh.setDescription("新聊天消息横幅、提示音与震动提醒");
-                msgCh.enableLights(true);
-                msgCh.setLightColor(0xFF11A8E8);
-                msgCh.enableVibration(true);
-                msgCh.setVibrationPattern(new long[]{0, 110, 70, 110});
-                msgCh.setShowBadge(true);
-                msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                AudioAttributes msgAudio = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                msgCh.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), msgAudio);
-
-                NotificationChannel callCh = new NotificationChannel(CHANNEL_CALL, "语音与视频通话", NotificationManager.IMPORTANCE_HIGH);
-                callCh.setDescription("来电全屏与铃声提醒");
-                callCh.enableLights(true);
-                callCh.setLightColor(0xFF11A8E8);
-                callCh.enableVibration(true);
-                callCh.setVibrationPattern(new long[]{0, 450, 350, 450});
-                callCh.setShowBadge(true);
-                callCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                AudioAttributes callAudio = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                callCh.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), callAudio);
-
-                nm.createNotificationChannel(msgCh);
-                nm.createNotificationChannel(callCh);
-
-                NotificationChannel badgeCh = new NotificationChannel(
-                        CHANNEL_BADGE,
-                        "未读角标同步",
-                        NotificationManager.IMPORTANCE_MIN
-                );
-                badgeCh.setDescription("静默同步桌面应用图标未读消息角标数量");
-                badgeCh.setShowBadge(true);
-                badgeCh.enableLights(false);
-                badgeCh.enableVibration(false);
-                badgeCh.setSound(null, null);
-                badgeCh.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
-                nm.createNotificationChannel(badgeCh);
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            suppressBgLockForSystemPicker = true;
-            requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, NOTIFY_PERMISSION_REQUEST);
-        }
-    }
-
-    static String normalizeAppLockMode(String raw) {
-        if (raw == null) return APP_LOCK_OFF;
-        String clean = raw.trim().toLowerCase(Locale.US);
-        if (APP_LOCK_IMMEDIATE.equals(clean) || "0".equals(clean)) return APP_LOCK_IMMEDIATE;
-        if (APP_LOCK_1M.equals(clean) || "60".equals(clean) || "60s".equals(clean)) return APP_LOCK_1M;
-        if (APP_LOCK_5M.equals(clean) || "300".equals(clean) || "300s".equals(clean)) return APP_LOCK_5M;
-        return APP_LOCK_OFF;
-    }
-
-    static long getAppLockTimeoutMs(String mode) {
-        String clean = normalizeAppLockMode(mode);
-        if (APP_LOCK_IMMEDIATE.equals(clean)) return 0L;
-        if (APP_LOCK_1M.equals(clean)) return APP_LOCK_1M_MS;
-        if (APP_LOCK_5M.equals(clean)) return APP_LOCK_5M_MS;
-        return -1L;
-    }
-
-    static boolean shouldEngageAppLock(String rawMode, long lastBackgroundRealtimeMs, long nowRealtimeMs, boolean sessionUnlocked) {
-        String mode = normalizeAppLockMode(rawMode);
-        if (APP_LOCK_OFF.equals(mode)) return false;
-        if (!sessionUnlocked) return true;
-        if (APP_LOCK_IMMEDIATE.equals(mode)) return lastBackgroundRealtimeMs > 0L;
-        long timeoutMs = getAppLockTimeoutMs(mode);
-        if (timeoutMs < 0L) return false;
-        if (lastBackgroundRealtimeMs <= 0L) return true;
-        long elapsed = nowRealtimeMs - lastBackgroundRealtimeMs;
-        return elapsed < 0L || elapsed >= timeoutMs;
-    }
-
-    static String getAppLockModePref(Context ctx) {
-        if (ctx == null) return APP_LOCK_OFF;
-        try {
-            String raw = ctx.getApplicationContext()
-                    .getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
-                    .getString(PREF_APP_LOCK_MODE, APP_LOCK_OFF);
-            return normalizeAppLockMode(raw);
-        } catch (Exception ignored) {
-            return APP_LOCK_OFF;
-        }
-    }
-
-    private boolean canAuthenticateAppLock() {
-        try {
-            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-            if (km != null && km.isDeviceSecure()) {
-                return true;
-            }
-            if (Build.VERSION.SDK_INT >= 30) {
-                BiometricManager bm = (BiometricManager) getSystemService(Context.BIOMETRIC_SERVICE);
-                if (bm != null) {
-                    int res = bm.canAuthenticate(
-                            BiometricManager.Authenticators.BIOMETRIC_WEAK
-                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-                    return res == BiometricManager.BIOMETRIC_SUCCESS;
-                }
-            } else if (Build.VERSION.SDK_INT == 29) {
-                BiometricManager bm = (BiometricManager) getSystemService(Context.BIOMETRIC_SERVICE);
-                if (bm != null) {
-                    return bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
-                }
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
-
-    private void applyWindowSecurityFlags() {
-        boolean prefSecure = getSharedPreferences(APP_PREFS, MODE_PRIVATE)
-                .getBoolean(PREF_PRIVACY_SCREEN, false);
-        applyPrivacyScreenFlag(prefSecure || appLocked);
-    }
-
-    private void applyPrivacyScreenFlag(boolean enabled) {
-        try {
-            Window window = getWindow();
-            if (window == null) return;
-            if (enabled) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            }
-        } catch (Exception ignored) {}
-    }
-
-    private void applyAppLockOverlayVisibility() {
-        boolean showShield = appLocked || showBackgroundShield;
-        if (appLockOverlay != null) {
-            appLockOverlay.setVisibility(showShield ? View.VISIBLE : View.GONE);
-            if (showShield) {
-                appLockOverlay.bringToFront();
-            }
-        }
-        if (appLockUnlockBtn != null) {
-            appLockUnlockBtn.setVisibility(appLocked ? View.VISIBLE : View.GONE);
-        }
-        if (webView != null) {
-            webView.setVisibility(showShield ? View.INVISIBLE : View.VISIBLE);
-            webView.setImportantForAccessibility(showShield
-                    ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                    : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        }
-        applyWindowSecurityFlags();
-    }
-
-    private volatile boolean showBackgroundShield = false;
-
-    private void setAppLockedState(boolean locked, boolean triggerAuthPrompt) {
-        appLocked = locked;
-        if (!locked) {
-            showBackgroundShield = false;
-            appLockAuthInFlight = false;
-            appLockAuthUserCanceled = false;
-        } else if (appLockStatusText != null) {
-            appLockStatusText.setText("请验证指纹、面容或设备锁屏密码以继续");
-        }
-        applyAppLockOverlayVisibility();
-        if (locked && triggerAuthPrompt && currentlyInForeground) {
-            promptAppLockAuth(false);
-        }
-    }
-
-    private void onAppLockAuthenticated() {
-        appLockAuthInFlight = false;
-        appLockAuthUserCanceled = false;
-        appLockSessionUnlocked = true;
-        appLockLastBackgroundRealtimeMs = 0L;
-        if (biometricCancelSignal != null) {
-            biometricCancelSignal = null;
-        }
-        setAppLockedState(false, false);
-        if (pendingDeepLinkUrl != null) dispatchPendingDeepLink();
-        if (pendingSharePayloadJson != null) dispatchPendingShare();
-        if (pendingOpenChatId != null && webView != null && !webViewRenderDead) {
-            final String clean = pendingOpenChatId;
-            final String escaped = clean.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "");
-            webView.postDelayed(() -> {
-                if (webView != null && !appLocked) {
-                    webView.evaluateJavascript(
-                            "window.__cfwOpenChatFromNotification && window.__cfwOpenChatFromNotification('" + escaped + "')",
-                            null);
-                }
-            }, 120);
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private boolean launchDeviceCredentialFallback() {
-        try {
-            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-            if (km == null || !km.isDeviceSecure()) return false;
-            Intent intent = km.createConfirmDeviceCredentialIntent(
-                    "解锁 Chat for World",
-                    "请输入设备锁屏密码、图案或 PIN 以继续");
-            if (intent == null) return false;
-            appLockAuthInFlight = true;
-            startActivityForResult(intent, DEVICE_CREDENTIAL_REQUEST);
-            return true;
-        } catch (Exception ignored) {
-            appLockAuthInFlight = false;
-            return false;
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void promptAppLockAuth(boolean userInitiated) {
-        if (!appLocked || isFinishing() || isDestroyed()) return;
-        if (appLockAuthInFlight) return;
-        if (!canAuthenticateAppLock()) {
-            onAppLockAuthenticated();
-            return;
-        }
-        if (!userInitiated && appLockAuthUserCanceled) return;
-
-        appLockAuthUserCanceled = false;
-        if (appLockStatusText != null) {
-            appLockStatusText.setText("请验证指纹、面容或设备锁屏密码以继续");
-        }
-
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                if (Build.VERSION.SDK_INT >= 30) {
-                    BiometricManager bm = (BiometricManager) getSystemService(Context.BIOMETRIC_SERVICE);
-                    int canAuth = bm == null ? BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
-                            : bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK
-                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-                    if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-                        if (launchDeviceCredentialFallback()) return;
-                    }
-                }
-                BiometricPrompt.Builder builder = new BiometricPrompt.Builder(this)
-                        .setTitle("解锁 Chat for World")
-                        .setSubtitle("验证生物识别或设备锁屏凭据");
-                if (Build.VERSION.SDK_INT >= 30) {
-                    builder.setAllowedAuthenticators(
-                            BiometricManager.Authenticators.BIOMETRIC_WEAK
-                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-                } else if (Build.VERSION.SDK_INT == 29) {
-                    builder.setDeviceCredentialAllowed(true);
-                } else {
-                    builder.setNegativeButton("使用锁屏密码", getMainExecutor(), (dialog, which) -> {
-                        appLockAuthInFlight = false;
-                        biometricCancelSignal = null;
-                        if (!launchDeviceCredentialFallback()) {
-                            appLockAuthUserCanceled = true;
-                        }
-                    });
-                }
-                CancellationSignal signal = new CancellationSignal();
-                biometricCancelSignal = signal;
-                appLockAuthInFlight = true;
-                builder.build().authenticate(signal, getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
-                    @Override
-                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                        runOnUiThread(() -> onAppLockAuthenticated());
-                    }
-
-                    @Override
-                    public void onAuthenticationFailed() {
-                        runOnUiThread(() -> {
-                            if (appLockStatusText != null) {
-                                appLockStatusText.setText("验证未通过，请重试");
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onAuthenticationError(int errorCode, CharSequence errString) {
-                        runOnUiThread(() -> {
-                            appLockAuthInFlight = false;
-                            biometricCancelSignal = null;
-                            if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS
-                                    || errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT
-                                    || errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE) {
-                                if (launchDeviceCredentialFallback()) return;
-                            }
-                            if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
-                                    || errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
-                                appLockAuthUserCanceled = true;
-                            }
-                            if (appLockStatusText != null) {
-                                String msg = (errString != null && errString.length() > 0)
-                                        ? String.valueOf(errString)
-                                        : "已取消验证，点击下方按钮重试解锁";
-                                appLockStatusText.setText(msg);
-                            }
-                        });
-                    }
-                });
-                return;
-            } catch (Exception ignored) {
-                appLockAuthInFlight = false;
-                biometricCancelSignal = null;
-            }
-        }
-        launchDeviceCredentialFallback();
-    }
-
     private static boolean isCfwDeepLink(String raw) {
         return raw != null
                 && raw.length() <= MAX_DEEP_LINK_LENGTH
@@ -2925,7 +1905,7 @@ public final class MainActivity extends Activity {
 
     private void dispatchPendingDeepLink() {
         final String url = pendingDeepLinkUrl;
-        if (appLocked || url == null || url.isEmpty() || webView == null || isFinishing() || isDestroyed()) return;
+        if (appLockHelper.isAppLocked() || url == null || url.isEmpty() || webView == null || isFinishing() || isDestroyed()) return;
         // JSONObject.quote 保证 URL 作为 JSON/JS 字符串字面量安全转义，杜绝脚本注入
         final String script = "window.dispatchEvent(new CustomEvent('cfw-deep-link',{detail:{url:"
                 + JSONObject.quote(url) + "}}))";
@@ -2943,276 +1923,23 @@ public final class MainActivity extends Activity {
         }, 150);
     }
 
-    private static File getSharedInDir(Context ctx) {
-        File dir = new File(ctx.getApplicationContext().getCacheDir(), SHARED_IN_DIR_NAME);
-        if (!dir.exists()) dir.mkdirs();
-        return dir;
-    }
-
-    private static boolean isValidShareRef(String fileRef) {
-        return fileRef != null && fileRef.matches("[A-Za-z0-9._-]{1,64}") && !fileRef.contains("..");
-    }
-
-    private static void wipeSharedInDir(Context ctx, Set<String> keepRefs, boolean deleteAll) {
-        if (ctx == null) return;
-        try {
-            File dir = getSharedInDir(ctx);
-            File[] files = dir.listFiles();
-            if (files == null) return;
-            long now = System.currentTimeMillis();
-            for (File f : files) {
-                if (f == null || !f.isFile()) continue;
-                if (keepRefs != null && keepRefs.contains(f.getName())) continue;
-                if (deleteAll || (now - f.lastModified()) > SHARED_IN_STALE_MS) {
-                    try { f.delete(); } catch (Exception ignored) {}
-                }
-            }
-        } catch (Exception ignored) {}
-    }
-
-    private static boolean isAllowedShareContentUri(Context ctx, Uri uri) {
-        if (ctx == null || uri == null) return false;
-        String scheme = uri.getScheme();
-        if (!ContentResolver.SCHEME_CONTENT.equalsIgnoreCase(scheme)) return false;
-        String authority = uri.getAuthority();
-        if (authority != null) {
-            String ownUpdateAuth = ctx.getPackageName() + ".updateprovider";
-            if (ownUpdateAuth.equalsIgnoreCase(authority)) return false;
-        }
-        return true;
-    }
-
-    private static String sanitizeSharedFileName(String rawName, String mimeType) {
-        String base = rawName == null ? "" : rawName.trim();
-        int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
-        if (slash >= 0) base = base.substring(slash + 1);
-        base = base.replaceAll("[\\r\\n\\t\\u0000-\\u001f\\\\/:*?\"<>|]", "_");
-        while (base.startsWith(".")) base = base.substring(1);
-        if (base.isEmpty()) {
-            String ext = null;
-            if (mimeType != null && !mimeType.isEmpty() && !"*/*".equals(mimeType)) {
-                ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
-            }
-            base = (ext != null && !ext.isEmpty()) ? ("shared-file." + ext) : "shared-file.bin";
-        }
-        if (base.length() > 120) {
-            base = base.substring(base.length() - 120);
-        }
-        return base;
-    }
-
-    private String resolveSharedMimeType(ContentResolver resolver, Uri uri, String intentType, String fileName) {
-        String mime = null;
-        try {
-            mime = resolver.getType(uri);
-        } catch (Exception ignored) {}
-        if ((mime == null || mime.trim().isEmpty() || "*/*".equals(mime.trim())) && fileName != null) {
-            int dot = fileName.lastIndexOf('.');
-            if (dot >= 0 && dot + 1 < fileName.length()) {
-                String ext = fileName.substring(dot + 1).toLowerCase(Locale.US);
-                String fromExt = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-                if (fromExt != null && !fromExt.isEmpty()) mime = fromExt;
-            }
-        }
-        if ((mime == null || mime.trim().isEmpty() || "*/*".equals(mime.trim()))
-                && intentType != null && intentType.indexOf('/') > 0 && !intentType.endsWith("/*")) {
-            mime = intentType.trim();
-        }
-        if (mime == null || mime.trim().isEmpty() || "*/*".equals(mime.trim())) {
-            mime = "application/octet-stream";
-        }
-        return mime.trim();
-    }
-
-    @SuppressWarnings("deprecation")
-    private void parseShareIntent(Intent intent, boolean dispatchToWeb) {
-        if (intent == null) return;
-        String action = intent.getAction();
-        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
-
-        Context appCtx = getApplicationContext();
-        wipeSharedInDir(appCtx, null, false);
-
-        String sharedText = "";
-        try {
-            CharSequence extraText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-            if (extraText != null) {
-                sharedText = extraText.toString().trim();
-            }
-        } catch (Exception ignored) {}
-
-        LinkedHashSet<Uri> uris = new LinkedHashSet<>();
-        try {
-            if (Intent.ACTION_SEND.equals(action)) {
-                Uri streamUri = Build.VERSION.SDK_INT >= 33
-                        ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class)
-                        : intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                if (streamUri != null) uris.add(streamUri);
-            } else {
-                ArrayList<Uri> list = Build.VERSION.SDK_INT >= 33
-                        ? intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class)
-                        : intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-                if (list != null) {
-                    for (Uri u : list) {
-                        if (u != null) uris.add(u);
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-
-        try {
-            ClipData clip = intent.getClipData();
-            if (clip != null) {
-                for (int i = 0; i < clip.getItemCount(); i++) {
-                    ClipData.Item item = clip.getItemAt(i);
-                    if (item == null) continue;
-                    if (item.getUri() != null) {
-                        uris.add(item.getUri());
-                    } else if (sharedText.isEmpty() && item.getText() != null) {
-                        String t = item.getText().toString().trim();
-                        if (!t.isEmpty()) sharedText = t;
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-
-        if (sharedText.length() > MAX_SHARED_TEXT_LENGTH) {
-            sharedText = sharedText.substring(0, MAX_SHARED_TEXT_LENGTH);
-        }
-
-        JSONArray filesArr = new JSONArray();
-        int skippedCount = 0;
-        long totalBatchBytes = 0L;
-        int idx = 0;
-        ContentResolver resolver = getContentResolver();
-        File sharedDir = getSharedInDir(appCtx);
-        String intentType = intent.getType();
-
-        for (Uri uri : uris) {
-            if (filesArr.length() >= MAX_SHARED_FILES) {
-                skippedCount++;
-                continue;
-            }
-            if (!isAllowedShareContentUri(appCtx, uri)) {
-                skippedCount++;
-                continue;
-            }
-            String rawDisplayName = null;
-            long declaredSize = -1L;
-            try (Cursor cursor = resolver.query(
-                    uri,
-                    new String[]{ OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE },
-                    null, null, null)) {
-                if (cursor != null && cursor.moveToFirst()) {
-                    int nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                    int sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE);
-                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                        rawDisplayName = cursor.getString(nameIdx);
-                    }
-                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                        declaredSize = cursor.getLong(sizeIdx);
-                    }
-                }
-            } catch (Exception ignored) {}
-
-            if (declaredSize > MAX_SHARED_FILE_BYTES || (declaredSize > 0 && (totalBatchBytes + declaredSize) > MAX_SHARED_BATCH_BYTES)) {
-                skippedCount++;
-                continue;
-            }
-
-            String mime = resolveSharedMimeType(resolver, uri, intentType, rawDisplayName);
-            String safeName = sanitizeSharedFileName(rawDisplayName, mime);
-            String fileRef = "shr_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16) + "_" + (idx++);
-            File dest = new File(sharedDir, fileRef);
-
-            long written = 0L;
-            boolean ok = false;
-            try (InputStream in = resolver.openInputStream(uri)) {
-                if (in != null) {
-                    try (FileOutputStream fos = new FileOutputStream(dest)) {
-                        byte[] buf = new byte[16 * 1024];
-                        int n;
-                        boolean aborted = false;
-                        while ((n = in.read(buf)) > 0) {
-                            written += n;
-                            if (written > MAX_SHARED_FILE_BYTES || (totalBatchBytes + written) > MAX_SHARED_BATCH_BYTES) {
-                                aborted = true;
-                                break;
-                            }
-                            fos.write(buf, 0, n);
-                        }
-                        fos.flush();
-                        ok = !aborted && written > 0L;
-                    }
-                }
-            } catch (Exception err) {
-                ok = false;
-            }
-
-            if (!ok) {
-                try { if (dest.exists()) dest.delete(); } catch (Exception ignored) {}
-                skippedCount++;
-                continue;
-            }
-
-            totalBatchBytes += written;
-            try {
-                JSONObject fileObj = new JSONObject();
-                fileObj.put("fileRef", fileRef);
-                fileObj.put("name", safeName);
-                fileObj.put("mime", mime);
-                fileObj.put("size", written);
-                filesArr.put(fileObj);
-            } catch (Exception ignored) {
-                try { if (dest.exists()) dest.delete(); } catch (Exception ignored2) {}
-                skippedCount++;
-            }
-        }
-
-        if (sharedText.isEmpty() && filesArr.length() == 0 && skippedCount == 0) {
-            return;
-        }
-
-        try {
-            JSONObject payload = new JSONObject();
-            payload.put("text", sharedText);
-            payload.put("files", filesArr);
-            payload.put("skippedCount", skippedCount);
-            payload.put("ts", System.currentTimeMillis());
-            synchronized (pendingShareLock) {
-                pendingSharePayloadJson = payload.toString();
-            }
-            if (dispatchToWeb) dispatchPendingShare();
-        } catch (Exception ignored) {}
-    }
-
     private void dispatchPendingShare() {
-        if (appLocked || pendingSharePayloadJson == null || webView == null || webViewRenderDead || isFinishing() || isDestroyed()) {
-            return;
-        }
-        webView.postDelayed(() -> {
-            WebView activeWv = this.webView;
-            if (activeWv != null && !webViewRenderDead && !isFinishing() && !isDestroyed() && pendingSharePayloadJson != null) {
-                try {
-                    activeWv.evaluateJavascript("window.__cfwNativeSharePending && window.__cfwNativeSharePending()", null);
-                } catch (Exception ignored) {}
-            }
-        }, 150);
+        shareIntentHelper.dispatchPendingShare(this, webView, appLockHelper.isAppLocked(), webViewRenderDead);
     }
 
     private void handleLaunchIntent(Intent intent, boolean dispatchToWeb) {
         if (intent == null) return;
-        parseShareIntent(intent, dispatchToWeb);
+        shareIntentHelper.parseShareIntent(this, intent, dispatchToWeb, this::dispatchPendingShare);
         String deepLink = intent.getDataString();
         if (isCfwDeepLink(deepLink)) {
             pendingDeepLinkUrl = deepLink;
             if (dispatchToWeb) dispatchPendingDeepLink();
         }
-        String chatId = intent.getStringExtra(EXTRA_OPEN_CHAT_ID);
+        String chatId = intent.getStringExtra(NotificationBridgeHelper.EXTRA_OPEN_CHAT_ID);
         if (chatId == null || chatId.trim().isEmpty()) return;
         final String clean = chatId.trim();
         pendingOpenChatId = clean;
-        if (!appLocked && dispatchToWeb && webView != null) {
+        if (!appLockHelper.isAppLocked() && dispatchToWeb && webView != null) {
             final String escaped = clean.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "");
             webView.postDelayed(() -> {
                 if (webView != null) {
@@ -3313,26 +2040,7 @@ public final class MainActivity extends Activity {
         }
         boolean fromSystemPicker = suppressBgLockForSystemPicker;
         suppressBgLockForSystemPicker = false;
-        String lockMode = getAppLockModePref(this);
-        if (APP_LOCK_OFF.equals(lockMode)) {
-            appLockSessionUnlocked = true;
-            appLockLastBackgroundRealtimeMs = 0L;
-            if (appLocked || showBackgroundShield) {
-                setAppLockedState(false, false);
-            }
-        } else if (!fromSystemPicker && !appLockAuthInFlight
-                && shouldEngageAppLock(lockMode, appLockLastBackgroundRealtimeMs, SystemClock.elapsedRealtime(), appLockSessionUnlocked)) {
-            setAppLockedState(true, true);
-        } else if (appLocked) {
-            applyAppLockOverlayVisibility();
-            if (!appLockAuthInFlight && !appLockAuthUserCanceled) {
-                promptAppLockAuth(false);
-            }
-        } else {
-            showBackgroundShield = false;
-            appLockLastBackgroundRealtimeMs = 0L;
-            applyAppLockOverlayVisibility();
-        }
+        appLockHelper.handleResume(this, this, fromSystemPicker);
         if (webView != null) {
             webView.resumeTimers();
             webView.postDelayed(() -> {
@@ -3352,15 +2060,7 @@ public final class MainActivity extends Activity {
         currentlyInForeground = false;
         // 切入后台瞬间先顶满一次原生心跳，防止息屏/退后台窗口期被服务端提前判超时
         TRANSPORT_MANAGER.heartbeatAll();
-        if (!APP_LOCK_OFF.equals(getAppLockModePref(this))
-                && !appLockAuthInFlight
-                && !suppressBgLockForSystemPicker) {
-            if (appLockLastBackgroundRealtimeMs <= 0L) {
-                appLockLastBackgroundRealtimeMs = SystemClock.elapsedRealtime();
-            }
-            showBackgroundShield = true;
-            applyAppLockOverlayVisibility();
-        }
+        appLockHelper.handlePause(this, webView, suppressBgLockForSystemPicker);
         if (webView != null) {
             webView.evaluateJavascript(
                     "window.__cfwNativeLifecycle && window.__cfwNativeLifecycle('background')", null);
@@ -3371,11 +2071,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         currentlyInForeground = false;
-        if (biometricCancelSignal != null) {
-            try { biometricCancelSignal.cancel(); } catch (Exception ignored) {}
-            biometricCancelSignal = null;
-            appLockAuthInFlight = false;
-        }
+        appLockHelper.handleStop();
         super.onStop();
         // 后台保活运行中时保持 WebView JS 定时器活跃，并由系统 AlarmManager 排程后台定时唤醒兜底（对抗厂商 fast_freezer 冻结）
         if (KeepAliveService.isRunning()) {
@@ -3542,16 +2238,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == DEVICE_CREDENTIAL_REQUEST) {
-            appLockAuthInFlight = false;
-            if (resultCode == RESULT_OK) {
-                onAppLockAuthenticated();
-            } else {
-                appLockAuthUserCanceled = true;
-                if (appLockStatusText != null) {
-                    appLockStatusText.setText("已取消验证，点击下方按钮重试解锁");
-                }
-            }
+        if (appLockHelper.handleActivityResult(this, this, requestCode, resultCode)) {
             return;
         }
         if (requestCode != FILE_CHOOSER_REQUEST || filePathCallback == null) {
@@ -3592,7 +2279,7 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (appLocked) {
+        if (appLockHelper.isAppLocked()) {
             moveTaskToBack(true);
             return;
         }

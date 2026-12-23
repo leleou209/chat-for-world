@@ -1,6 +1,7 @@
 // chat for world · 应用数据存储（B12）：好友/会话/收藏/空间 加密持久化
 // 与 identity.js 同一套 safeStorage 机制，文件分立避免互相干扰。
-const { app, safeStorage } = require('electron');
+const { app } = require('electron');
+const safeStorageCompat = require('./safe-storage');
 const fs = require('fs');
 const path = require('path');
 
@@ -9,27 +10,31 @@ let cache = null; // {friends, sessions, me:{nick,space,code,vc}, midSeq}
 function storePath() {
   return path.join(app.getPath('userData'), 'app-state.json');
 }
-function storageOk() {
-  try { return safeStorage.isEncryptionAvailable(); } catch (e) { return false; }
+async function storageOk() {
+  return await safeStorageCompat.isAvailable();
 }
-function encrypt(clear) {
-  if (storageOk()) return { enc: true, data: safeStorage.encryptString(clear).toString('base64') };
+async function encrypt(clear) {
+  if (await storageOk()) {
+    const encrypted = await safeStorageCompat.encryptString(clear);
+    return { enc: true, data: Buffer.from(encrypted).toString('base64') };
+  }
   return { enc: false, data: Buffer.from(clear, 'utf8').toString('base64') };
 }
-function decrypt(raw) {
+async function decrypt(raw) {
   const buf = Buffer.from(raw.data, 'base64');
-  if (raw.enc && storageOk()) return safeStorage.decryptString(buf);
+  if (raw.enc && await storageOk()) return await safeStorageCompat.decryptString(buf);
   return buf.toString('utf8');
 }
-function persist() {
+async function persist() {
   if (!cache) return;
   const p = storePath();
   const tmp = p + '.tmp';
   const bak = p + '.bak';
+  const sealed = await encrypt(JSON.stringify(cache));
   fs.mkdirSync(path.dirname(p), { recursive: true });
   const fd = fs.openSync(tmp, 'w', 0o600);
   try {
-    fs.writeFileSync(fd, JSON.stringify(encrypt(JSON.stringify(cache)), null, 2), 'utf8');
+    fs.writeFileSync(fd, JSON.stringify(sealed, null, 2), 'utf8');
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
@@ -39,17 +44,17 @@ function persist() {
   }
   fs.renameSync(tmp, p);
 }
-function readAppStateFile(p) {
+async function readAppStateFile(p) {
   const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-  const parsed = JSON.parse(decrypt(raw));
+  const parsed = JSON.parse(await decrypt(raw));
   return typeof parsed === 'string' ? JSON.parse(parsed) : parsed;
 }
-function load() {
+async function load() {
   const p = storePath();
   const bak = p + '.bak';
   try {
     if (fs.existsSync(p)) {
-      cache = readAppStateFile(p);
+      cache = await readAppStateFile(p);
       return cache;
     }
   } catch (e) {
@@ -57,24 +62,24 @@ function load() {
   }
   try {
     if (fs.existsSync(bak)) {
-      cache = readAppStateFile(bak);
+      cache = await readAppStateFile(bak);
       return cache;
     }
   } catch (e) {}
   cache = null;
   return cache;
 }
-function save(patch) {
+async function save(patch) {
   // IPC 允许旧客户端传 JSON 字符串，新客户端直接传对象。
   try { cache = typeof patch === 'string' ? JSON.parse(patch) : patch; }
   catch (e) { return { ok: false, error: 'invalid app state' }; }
   if (!cache || typeof cache !== 'object') return { ok: false, error: 'invalid app state' };
-  persist();
-  return { ok: true, path: storePath(), encrypted: storageOk() };
+  await persist();
+  return { ok: true, path: storePath(), encrypted: await storageOk() };
 }
-function loadPublic() {
-  const c = load();
-  return { data: c || null, encrypted: storageOk(), storePath: storePath() };
+async function loadPublic() {
+  const c = await load();
+  return { data: c || null, encrypted: await storageOk(), storePath: storePath() };
 }
 function clear() {
   cache = null;

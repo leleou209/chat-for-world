@@ -1491,6 +1491,14 @@ const unreadMentions = computed(() => {
   });
   return list;
 });
+function prefersReducedMotion() {
+  try {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
 async function jumpToUnreadMention() {
   const fid = activeFriend.value?.id;
   const target = unreadMentions.value[0];
@@ -1506,12 +1514,14 @@ async function jumpToUnreadMention() {
     for (const row of rows) {
       if (row.getAttribute('data-mid') === target.midKey) {
         if (typeof row.scrollIntoView === 'function') {
-          row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          row.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
         }
         break;
       }
     }
   }
+  highlightedMid.value = '';
+  await nextTick();
   highlightedMid.value = target.midKey;
   if (mentionFlashTimer) clearTimeout(mentionFlashTimer);
   mentionFlashTimer = setTimeout(() => {
@@ -1621,7 +1631,7 @@ function scrollToBottom(smooth = false) {
   showScrollBottom.value = false;
   nextTick(() => {
     if (!msgListEl.value) return;
-    if (smooth && typeof msgListEl.value.scrollTo === 'function') {
+    if (smooth && !prefersReducedMotion() && typeof msgListEl.value.scrollTo === 'function') {
       msgListEl.value.scrollTo({ top: msgListEl.value.scrollHeight, behavior: 'smooth' });
     } else {
       msgListEl.value.scrollTop = msgListEl.value.scrollHeight;
@@ -1913,9 +1923,14 @@ function autoGrowComposer() {
   const el = composerInputRef.value;
   if (!el) return;
   el.style.height = 'auto';
-  const next = Math.min(112, Math.max(36, el.scrollHeight || 36));
+  const raw = el.scrollHeight || 36;
+  const next = Math.min(112, Math.max(36, raw));
   el.style.height = next + 'px';
+  el.style.overflowY = raw > 112 ? 'auto' : 'hidden';
 }
+watch(draftText, () => {
+  nextTick(autoGrowComposer);
+}, { flush: 'post', immediate: true });
 function onComposerKeydown(ev) {
   // 移动端回车默认换行；窄屏桌面浏览器支持 Ctrl/Cmd+Enter 发送。
   if (ev.key === 'Enter' && !ev.shiftKey && (ev.ctrlKey || ev.metaKey)) {

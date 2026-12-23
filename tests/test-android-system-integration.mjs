@@ -51,17 +51,20 @@ function requireAll(src, tokens, label) {
 /* ── T5-01-A Android 锁屏通知隐私模式 ── */
 await gate('T5-01-A Android 通知栏锁屏隐私摘要与 JSBridge 契约', async () => {
   const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  const notifHelper = read('android/app/src/main/java/com/chatforworld/mobile/NotificationBridgeHelper.java');
   requireAll(activity, [
-    'PREF_NOTIF_LOCKSCREEN_PRIVATE = "pref_notif_lockscreen_private"',
-    '.getBoolean(PREF_NOTIF_LOCKSCREEN_PRIVATE, true)',
     'public boolean setNotifyPrivacyMode(boolean enabled)',
     'public boolean getNotifyPrivacyMode()',
+    'notifyLockscreenPrivate'
+  ], 'MainActivity.java');
+  requireAll(notifHelper, [
+    'PREF_NOTIF_LOCKSCREEN_PRIVATE = "pref_notif_lockscreen_private"',
+    '.getBoolean(PREF_NOTIF_LOCKSCREEN_PRIVATE, true)',
     'Notification.VISIBILITY_PRIVATE',
     'Notification.VISIBILITY_PUBLIC',
     '.setPublicVersion(',
-    '收到 1 条新加密消息',
-    'notifyLockscreenPrivate'
-  ], 'MainActivity.java');
+    '收到 1 条新加密消息'
+  ], 'NotificationBridgeHelper.java');
 });
 
 /* ── T5-01-B Android 通知栏「标记已读」Action & Manifest ── */
@@ -86,15 +89,19 @@ await gate('T5-01-B NotificationActionReceiver 与标记已读队列契约', asy
 
   const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
   requireAll(activity, [
+    'public String consumePendingMarkReadIds()',
+    'handleMarkReadAction('
+  ], 'MainActivity.java');
+  const notifHelper = read('android/app/src/main/java/com/chatforworld/mobile/NotificationBridgeHelper.java');
+  requireAll(notifHelper, [
     'NotificationActionReceiver.ACTION_MARK_READ',
     'PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE',
     'Notification.Action.Builder',
     '"标记已读"',
-    'public String consumePendingMarkReadIds()',
     'handleMarkReadAction(',
     'enqueuePendingMarkRead(',
     'window.__cfwNativeMarkRead'
-  ], 'MainActivity.java');
+  ], 'NotificationBridgeHelper.java');
 });
 
 /* ── T5-01-C 移动端 UI 开关与桥接契约 ── */
@@ -243,39 +250,43 @@ await gate('T5-02-A Android 通知栏快捷回复 RemoteInput 与 Action 契约'
 
   const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
   requireAll(activity, [
+    'public String consumePendingQuickReplies()',
+    'handleQuickReplyAction('
+  ], 'MainActivity.java');
+  const notifHelper = read('android/app/src/main/java/com/chatforworld/mobile/NotificationBridgeHelper.java');
+  requireAll(notifHelper, [
     'NotificationActionReceiver.ACTION_QUICK_REPLY',
     'NotificationActionReceiver.KEY_TEXT_REPLY',
     'RemoteInput.Builder',
     '"回复加密消息…"',
     'PendingIntent.FLAG_MUTABLE',
     '.addRemoteInput(remoteInput)',
-    'public String consumePendingQuickReplies()',
     'handleQuickReplyAction(',
     'enqueuePendingQuickReplyEncrypted(',
     'wakeMainActivityForPending(',
     'window.__cfwNativeQuickReply'
-  ], 'MainActivity.java');
+  ], 'NotificationBridgeHelper.java');
 });
 
 /* ── T5-02-B 无明文日志泄露与 4000 字符截断安全门禁 ── */
 await gate('T5-02-B 无明文日志泄露与 4000 字符截断安全门禁', async () => {
   const receiver = read('android/app/src/main/java/com/chatforworld/mobile/NotificationActionReceiver.java');
-  const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  const notifHelper = read('android/app/src/main/java/com/chatforworld/mobile/NotificationBridgeHelper.java');
 
   // 严禁在日志中输出用户输入的回复内容
   assert.ok(!receiver.includes('Log.') || !/Log\.[a-z]\([^)]*(?:replyText|replyStr|clearText)/.test(receiver),
     'NotificationActionReceiver 严禁使用 Log 打印用户回复文本');
-  assert.ok(!/Log\.[a-z]\([^)]*(?:replyText|replyStr|clearText)/.test(activity),
-    'MainActivity 严禁使用 Log 打印用户回复文本');
+  assert.ok(!/Log\.[a-z]\([^)]*(?:replyText|replyStr|clearText)/.test(notifHelper),
+    'NotificationBridgeHelper 严禁使用 Log 打印用户回复文本');
 
   // 4000 字符截断校验
   assert.ok(receiver.includes('4000'), 'NotificationActionReceiver 必须有 4000 字符长度防护');
-  assert.ok(activity.includes('4000'), 'MainActivity 必须有 4000 字符长度防护');
+  assert.ok(notifHelper.includes('4000'), 'NotificationBridgeHelper 必须有 4000 字符长度防护');
 
   // 显式组件 Intent 防隐式劫持
   assert.ok(
-    activity.includes('new Intent(context, NotificationActionReceiver.class)') &&
-    activity.includes('replyIntent.setAction(NotificationActionReceiver.ACTION_QUICK_REPLY)'),
+    notifHelper.includes('new Intent(context, NotificationActionReceiver.class)') &&
+    notifHelper.includes('replyIntent.setAction(NotificationActionReceiver.ACTION_QUICK_REPLY)'),
     '快捷回复 Intent 必须显式指定 NotificationActionReceiver.class'
   );
 });
@@ -410,10 +421,16 @@ await gate('T5-03-A AndroidManifest 系统分享 ACTION_SEND / ACTION_SEND_MULTI
   ], 'AndroidManifest.xml');
 });
 
-/* ── T5-03-B MainActivity 分享解析、content:// 强校验与共享目录隔离契约 ── */
+/* ── T5-03-B ShareIntentHelper 分享解析、content:// 强校验与共享目录隔离契约 ── */
 await gate('T5-03-B MainActivity content:// 强校验、OOM 限流与零路径泄露契约', async () => {
   const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  const shareHelper = read('android/app/src/main/java/com/chatforworld/mobile/ShareIntentHelper.java');
   requireAll(activity, [
+    'public String consumePendingShare()',
+    'public String readSharedFileBase64(String fileRef)',
+    'public void clearPendingShareFiles()'
+  ], 'MainActivity.java');
+  requireAll(shareHelper, [
     'SHARED_IN_DIR_NAME = "shared_in"',
     'MAX_SHARED_FILES = 9',
     'MAX_SHARED_FILE_BYTES',
@@ -423,15 +440,12 @@ await gate('T5-03-B MainActivity content:// 强校验、OOM 限流与零路径�
     'isValidShareRef(',
     'getCanonicalPath()',
     'parseShareIntent(',
-    'public String consumePendingShare()',
-    'public String readSharedFileBase64(String fileRef)',
-    'public void clearPendingShareFiles()',
     'window.__cfwNativeSharePending'
-  ], 'MainActivity.java');
+  ], 'ShareIntentHelper.java');
 
   // 严禁在日志打印分享文本或文件名
-  assert.ok(!/Log\.[a-z]\([^)]*(?:sharedText|rawDisplayName|safeName|fileRef)/.test(activity),
-    'MainActivity 严禁在日志输出系统分享明文或文件路径');
+  assert.ok(!/Log\.[a-z]\([^)]*(?:sharedText|rawDisplayName|safeName|fileRef)/.test(shareHelper),
+    'ShareIntentHelper 严禁在日志输出系统分享明文或文件路径');
 });
 
 /* ── T5-03-C 移动端分享目标选择弹窗与桥接契约 ── */
@@ -649,7 +663,17 @@ await gate('T5-04-A AndroidManifest、零重型依赖与 MainActivity 原生应�
   assert.ok(!/dependencies\s*\{/.test(gradle), 'android/app/build.gradle 应保持零第三方依赖配置');
 
   const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  const lockHelper = read('android/app/src/main/java/com/chatforworld/mobile/AppLockHelper.java');
   requireAll(activity, [
+    'public String getAppLockMode()',
+    'public boolean setAppLockMode(String mode)',
+    'public boolean isAppLockAvailable()',
+    'public void lockAppNow()',
+    '\\"appLockMode\\"',
+    '\\"appLockAvailable\\"',
+    'appLockOverlay'
+  ], 'MainActivity.java');
+  requireAll(lockHelper, [
     'PREF_APP_LOCK_MODE = "pref_app_lock_mode"',
     'DEVICE_CREDENTIAL_REQUEST',
     'BiometricPrompt',
@@ -659,30 +683,28 @@ await gate('T5-04-A AndroidManifest、零重型依赖与 MainActivity 原生应�
     'normalizeAppLockMode(',
     'getAppLockTimeoutMs(',
     'shouldEngageAppLock(',
-    'public String getAppLockMode()',
-    'public boolean setAppLockMode(String mode)',
-    'public boolean isAppLockAvailable()',
-    'public void lockAppNow()',
-    '\\"appLockMode\\"',
-    '\\"appLockAvailable\\"',
     'appLockOverlay',
     'showBackgroundShield'
-  ], 'MainActivity.java');
+  ], 'AppLockHelper.java');
 });
 
 /* ── T5-04-B 应用锁超时判定、切后台防窥遮罩与保活通道不中断门禁 ── */
 await gate('T5-04-B 应用锁超时判定、切后台防窥遮罩与保活通道不中断门禁', async () => {
   const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  const lockHelper = read('android/app/src/main/java/com/chatforworld/mobile/AppLockHelper.java');
 
   // 超时常量（0 / 1 分钟 / 5 分钟）与单调时钟
-  requireAll(activity, [
+  requireAll(lockHelper, [
     'APP_LOCK_1M_MS = 60_000L',
     'APP_LOCK_5M_MS = 300_000L',
     'SystemClock.elapsedRealtime()',
     'overlay.setClickable(true)',
     'overlay.setFocusable(true)',
     'IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS',
-    'if (appLocked) {\n            moveTaskToBack(true);\n            return;\n        }'
+    'showBackgroundShield = true'
+  ], 'AppLockHelper.java');
+  requireAll(activity, [
+    'if (appLockHelper.isAppLocked()) {\n            moveTaskToBack(true);\n            return;\n        }'
   ], 'MainActivity.java');
 
   // 校验 onResume / onPause / onStop 中保活通道不被 appLocked 阻断
@@ -697,16 +719,12 @@ await gate('T5-04-B 应用锁超时判定、切后台防窥遮罩与保活通道
   const onStopSrc = activity.slice(onStopStart, onStopEnd);
 
   assert.ok(onResumeSrc.includes('TRANSPORT_MANAGER.ensureConnectedOrHeartbeat(false)'), 'onResume 必须持续驱动原生 WebSocket');
-  assert.ok(!/if\s*\(\s*!appLocked[^)]*\)\s*\{[\s\S]*ensureConnectedOrHeartbeat/.test(onResumeSrc), '严禁在应用锁定时阻断原生保活重连');
+  assert.ok(!/if\s*\(\s*!.*isAppLocked[^)]*\)\s*\{[\s\S]*ensureConnectedOrHeartbeat/.test(onResumeSrc), '严禁在应用锁定时阻断原生保活重连');
   assert.ok(onPauseSrc.includes('TRANSPORT_MANAGER.heartbeatAll()'), 'onPause 必须维持原生心跳');
-  assert.ok(onPauseSrc.includes('showBackgroundShield = true'), 'onPause 必须立即叠加切后台隐私遮罩');
+  assert.ok(onPauseSrc.includes('appLockHelper.handlePause('), 'onPause 必须委派切后台隐私遮罩');
   assert.ok(onStopSrc.includes('KeepAliveService.scheduleBackgroundAlarm(this)'), 'onStop 必须保留后台保活定时唤醒');
-  const lockMethodsStart = activity.indexOf('private void setAppLockedState(');
-  const lockMethodsEnd = activity.indexOf('private static boolean isCfwDeepLink(', lockMethodsStart);
-  assert.ok(lockMethodsStart !== -1 && lockMethodsEnd > lockMethodsStart);
-  const lockMethodsSrc = activity.slice(lockMethodsStart, lockMethodsEnd);
-  assert.ok(!lockMethodsSrc.includes('KeepAliveService.stop') && !lockMethodsSrc.includes('TRANSPORT_MANAGER.closeAll'),
-    '应用锁方法块内严禁停止 KeepAliveService 或关闭原生连接');
+  assert.ok(!lockHelper.includes('KeepAliveService.stop') && !lockHelper.includes('TRANSPORT_MANAGER.closeAll'),
+    'AppLockHelper 内严禁停止 KeepAliveService 或关闭原生连接');
   assert.ok(!onPauseSrc.includes('KeepAliveService.stop') && !onStopSrc.includes('KeepAliveService.stop'),
     'onPause/onStop 严禁停止 KeepAliveService');
 });
@@ -795,21 +813,24 @@ await gate('T5-04-D VM 沙箱实测应用锁偏好同步、边界规范化与原
 /* ── T5-05-A Android 桌面未读角标同步与通知分组汇总契约 ── */
 await gate('T5-05-A Android 桌面未读角标同步与通知分组汇总契约', async () => {
   const activity = read('android/app/src/main/java/com/chatforworld/mobile/MainActivity.java');
+  const notifHelper = read('android/app/src/main/java/com/chatforworld/mobile/NotificationBridgeHelper.java');
   requireAll(activity, [
+    'public boolean setUnreadBadgeCount(int count)',
+    'public int getUnreadBadgeCount()',
+    '\\"unreadBadgeCount\\"'
+  ], 'MainActivity.java');
+  requireAll(notifHelper, [
     'CHANNEL_BADGE = "cfw_badge_v1"',
     'MSG_NOTIFY_GROUP = "cfw_msg_group"',
     'PREF_UNREAD_BADGE_COUNT = "pref_unread_badge_count"',
     'MSG_SUMMARY_NOTIFY_ID = 2998',
-    'public boolean setUnreadBadgeCount(int count)',
-    'public int getUnreadBadgeCount()',
     'syncUnreadBadgeCount(',
     'syncUnreadBadgeNotifications(',
     'badgeCh.setShowBadge(true)',
     'setGroupSummary(true)',
     'Notification.GROUP_ALERT_CHILDREN',
-    '.setNumber(effectiveBadge)',
-    '\\"unreadBadgeCount\\"'
-  ], 'MainActivity.java');
+    '.setNumber(effectiveBadge)'
+  ], 'NotificationBridgeHelper.java');
 
   const keepAlive = read('android/app/src/main/java/com/chatforworld/mobile/KeepAliveService.java');
   requireAll(keepAlive, [

@@ -518,6 +518,9 @@ function bindWindowChrome(){
   });
 }
 bindWindowChrome();
+function desktopPrefersReducedMotion(){
+  try{return typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch{return false;}
+}
 function showPage(page){
   if((page==='space'||page==='contacts'||page==='files')&&!me)return;
   hidePeerCard();
@@ -527,11 +530,12 @@ function showPage(page){
   hideContextMenu();
   currentPage=['chat','contacts','space','files'].includes(page)?page:'chat';
   const pages={chat:$('chat'),space:$('space-page'),contacts:$('contacts-page'),files:$('files-page')};
+  const reducedMotion=desktopPrefersReducedMotion();
   Object.entries(pages).forEach(([name,el])=>{
     if(!el)return;
     const active=name===currentPage;
     el.classList.toggle('hidden',!active);
-    if(active){el.classList.remove('page-reveal');void el.offsetWidth;el.classList.add('page-reveal');}
+    if(active&&!reducedMotion){el.classList.remove('page-reveal');void el.offsetWidth;el.classList.add('page-reveal');}
   });
   const sideViews={chat:$('side-chat'),contacts:$('side-contacts'),space:$('side-space'),files:$('side-files')};
   Object.entries(sideViews).forEach(([name,el])=>{if(el)el.classList.toggle('hidden',name!==currentPage)});
@@ -3034,7 +3038,7 @@ function scrollDesktopMessagesToBottom(){
       return;
     }
   }
-  box.scrollTo({top:box.scrollHeight,behavior:'smooth'});
+  box.scrollTo({top:box.scrollHeight,behavior:desktopPrefersReducedMotion()?'auto':'smooth'});
   updateScrollBottomBtn();
 }
 function renderChatStatusBanner(){
@@ -10325,7 +10329,9 @@ function jumpToNextUnreadMention(){
     if(!rowEl)rowEl=box.querySelector(`.msg[data-msg-idx="${target.i}"]`);
   }
   if(rowEl){
-    if(typeof rowEl.scrollIntoView==='function')rowEl.scrollIntoView({behavior:'smooth',block:'center'});
+    if(typeof rowEl.scrollIntoView==='function')rowEl.scrollIntoView({behavior:desktopPrefersReducedMotion()?'auto':'smooth',block:'center'});
+    rowEl.classList.remove('msg-mention-flash');
+    if(!desktopPrefersReducedMotion())void rowEl.offsetWidth;
     rowEl.classList.add('msg-mention-flash');
     clearTimeout(_desktopMentionFlashTimer);
     _desktopMentionFlashTimer=setTimeout(()=>{rowEl.classList.remove('msg-mention-flash');},2200);

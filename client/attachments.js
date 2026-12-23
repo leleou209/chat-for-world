@@ -1,6 +1,7 @@
 // chat for world · 本地附件缓存（G1）
 // 消息只保存附件元数据；附件本体写入独立目录并使用 Electron safeStorage 包裹每文件密钥。
-const { app, safeStorage } = require('electron');
+const { app } = require('electron');
+const safeStorageCompat = require('./safe-storage');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -17,17 +18,20 @@ function incomingPath() {
 function indexPath() {
   return path.join(rootPath(), 'index.json');
 }
-function storageOk() {
-  try { return safeStorage.isEncryptionAvailable(); } catch (e) { return false; }
+async function storageOk() {
+  return await safeStorageCompat.isAvailable();
 }
-function wrapKey(key) {
-  if (storageOk()) return { encrypted: true, value: safeStorage.encryptString(key.toString('base64')).toString('base64') };
+async function wrapKey(key) {
+  if (await storageOk()) {
+    const encrypted = await safeStorageCompat.encryptString(key.toString('base64'));
+    return { encrypted: true, value: Buffer.from(encrypted).toString('base64') };
+  }
   return { encrypted: false, value: key.toString('base64') };
 }
-function unwrapKey(item) {
+async function unwrapKey(item) {
   if (!item || !item.value) throw new Error('附件密钥缺失');
-  const value = item.encrypted && storageOk()
-    ? safeStorage.decryptString(Buffer.from(item.value, 'base64'))
+  const value = item.encrypted && await storageOk()
+    ? await safeStorageCompat.decryptString(Buffer.from(item.value, 'base64'))
     : item.value;
   return Buffer.from(value, 'base64');
 }
@@ -69,7 +73,7 @@ function sha256(bytes) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
-function saveDataUrl(payload = {}) {
+async function saveDataUrl(payload = {}) {
   const fileId = String(payload.fileId || '').trim();
   if (!/^f:[A-Za-z0-9._:-]{8,160}$/.test(fileId)) return { ok: false, error: 'invalid fileId' };
   const parsed = parseDataUrl(payload.dataUrl);
@@ -82,6 +86,7 @@ function saveDataUrl(payload = {}) {
   const fileName = fileNameFor(fileId);
   fs.mkdirSync(rootPath(), { recursive: true });
   fs.writeFileSync(path.join(rootPath(), fileName), packed);
+  const encAvailable = await storageOk();
   const item = {
     fileId,
     name: String(payload.name || '未命名文件').slice(0, 260),
@@ -89,8 +94,8 @@ function saveDataUrl(payload = {}) {
     size: parsed.bytes.length,
     sha256: sha256(parsed.bytes),
     fileName,
-    key: wrapKey(key),
-    encrypted: storageOk(),
+    key: await wrapKey(key),
+    encrypted: encAvailable,
     createdAt: Date.now()
   };
   loadIndex().items[fileId] = item;
@@ -98,7 +103,7 @@ function saveDataUrl(payload = {}) {
   return { ok: true, fileId, name: item.name, mime: item.mime, size: item.size, sha256: item.sha256, encrypted: item.encrypted };
 }
 
-function readBytes(fileId) {
+async function readBytes(fileId) {
   const item = loadIndex().items[String(fileId)];
   if (!item) return null;
   const packed = fs.readFileSync(path.join(rootPath(), item.fileName));
@@ -106,21 +111,21 @@ function readBytes(fileId) {
   const iv = packed.subarray(4, 16);
   const tag = packed.subarray(16, 32);
   const ct = packed.subarray(32);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', unwrapKey(item.key), iv);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', await unwrapKey(item.key), iv);
   decipher.setAuthTag(tag);
   const bytes = Buffer.concat([decipher.update(ct), decipher.final()]);
   if (sha256(bytes) !== item.sha256) throw new Error('附件校验失败');
   return { item, bytes };
 }
 
-function readDataUrl(fileId) {
-  const result = readBytes(fileId);
+async function readDataUrl(fileId) {
+  const result = await readBytes(fileId);
   if (!result) return { ok: false, error: 'attachment not found' };
   return { ok: true, fileId: result.item.fileId, mime: result.item.mime, size: result.item.size, sha256: result.item.sha256, dataUrl: 'data:' + result.item.mime + ';base64,' + result.bytes.toString('base64') };
 }
 
-function readBlob(fileId) {
-  const result = readBytes(fileId);
+async function readBlob(fileId) {
+  const result = await readBytes(fileId);
   if (!result) return { ok: false, error: 'attachment not found' };
   const ab = result.bytes.buffer.slice(result.bytes.byteOffset, result.bytes.byteOffset + result.bytes.byteLength);
   return { ok: true, fileId: result.item.fileId, mime: result.item.mime, size: result.item.size, sha256: result.item.sha256, buffer: ab };
@@ -159,37 +164,37 @@ function normalizeReceiveMeta(payload = {}) {
     thumbnail: payload.thumbnail && typeof payload.thumbnail === 'object' ? payload.thumbnail : null
   };
 }
-function unwrapReceiveKey(entry) {
-  return unwrapKey(entry.key);
+async function unwrapReceiveKey(entry) {
+  return await unwrapKey(entry.key);
 }
-function encryptReceiveChunk(entry, seq, bytes) {
-  const key = unwrapReceiveKey(entry), iv = crypto.randomBytes(12);
+async function encryptReceiveChunk(entry, seq, bytes) {
+  const key = await unwrapReceiveKey(entry), iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(Buffer.from(entry.fileId + ':' + seq, 'utf8'));
   const ct = Buffer.concat([cipher.update(bytes), cipher.final()]);
   return Buffer.concat([Buffer.from('CFWC'), iv, cipher.getAuthTag(), ct]);
 }
-function decryptReceiveChunk(entry, seq) {
+async function decryptReceiveChunk(entry, seq) {
   const packed = fs.readFileSync(incomingChunkPath(entry.fileId, seq));
   if (packed.subarray(0, 4).toString() !== 'CFWC' || packed.length < 32) throw new Error('附件分块缓存损坏');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', unwrapReceiveKey(entry), packed.subarray(4, 16));
+  const decipher = crypto.createDecipheriv('aes-256-gcm', await unwrapReceiveKey(entry), packed.subarray(4, 16));
   decipher.setAAD(Buffer.from(entry.fileId + ':' + seq, 'utf8'));
   decipher.setAuthTag(packed.subarray(16, 32));
   return Buffer.concat([decipher.update(packed.subarray(32)), decipher.final()]);
 }
-function receiveBegin(payload = {}) {
+async function receiveBegin(payload = {}) {
   const meta = normalizeReceiveMeta(payload), index = loadIndex(), previous = index.incoming[meta.fileId];
   if (previous && previous.totalChunks === meta.totalChunks && previous.size === meta.size && previous.sha256 === meta.sha256) {
     return { ok: true, fileId: meta.fileId, received: previous.received || [], totalChunks: previous.totalChunks, resumed: true };
   }
   if (previous) removeIncomingFiles(previous);
   fs.mkdirSync(incomingPath(), { recursive: true });
-  const entry = { ...meta, key: wrapKey(crypto.randomBytes(32)), received: [], createdAt: Date.now() };
+  const entry = { ...meta, key: await wrapKey(crypto.randomBytes(32)), received: [], createdAt: Date.now() };
   index.incoming[meta.fileId] = entry;
   persistIndex();
   return { ok: true, fileId: meta.fileId, received: [], totalChunks: meta.totalChunks, resumed: false };
 }
-function receiveChunk(payload = {}) {
+async function receiveChunk(payload = {}) {
   const fileId = String(payload.fileId || ''), seq = Number(payload.seq), totalChunks = Number(payload.totalChunks), part = String(payload.part || '');
   if (!validReceiveId(fileId) || !Number.isInteger(seq) || !Number.isInteger(totalChunks) || seq < 0 || seq >= totalChunks || totalChunks < 1 || totalChunks > 100000 || !/^[A-Za-z0-9+/_-]*={0,2}$/.test(part) || part.length > 65536) throw new Error('invalid attachment chunk');
   const entry = loadIndex().incoming[fileId];
@@ -203,7 +208,7 @@ function receiveChunk(payload = {}) {
   const chunkPath = incomingChunkPath(fileId, seq);
   if (fs.existsSync(chunkPath)) {
     try {
-      const existing = decryptReceiveChunk(entry, seq);
+      const existing = await decryptReceiveChunk(entry, seq);
       if (existing.length === bytes.length && crypto.timingSafeEqual(existing, bytes)) {
         entry.received = Array.from(new Set([...(entry.received || []), seq])).sort((a, b) => a - b);
         entry.receivedBytes = Math.max(Number(entry.receivedBytes || 0), bytes.length);
@@ -213,7 +218,7 @@ function receiveChunk(payload = {}) {
     } catch (e) { }
     try { fs.rmSync(chunkPath, { force: true }); } catch (e) { }
   }
-  fs.writeFileSync(chunkPath, encryptReceiveChunk(entry, seq, bytes));
+  fs.writeFileSync(chunkPath, await encryptReceiveChunk(entry, seq, bytes));
   entry.received = Array.from(new Set([...(entry.received || []), seq])).sort((a, b) => a - b);
   entry.receivedBytes = Number(entry.receivedBytes || 0) + bytes.length;
   persistIndex();
@@ -224,7 +229,7 @@ function receiveProgress(fileId) {
   if (!entry) return { ok: false, error: 'attachment receive task not found' };
   return { ok: true, fileId: entry.fileId, received: entry.received || [], totalChunks: entry.totalChunks, receivedBytes: entry.receivedBytes || 0 };
 }
-function receiveFinish(fileId) {
+async function receiveFinish(fileId) {
   const id = String(fileId || ''), index = loadIndex(), entry = index.incoming[id];
   if (!entry) return { ok: false, error: 'attachment receive task not found' };
   const received = new Set(entry.received || []), missing = [];
@@ -240,7 +245,7 @@ function receiveFinish(fileId) {
     fs.writeSync(fd, iv);
     fs.writeSync(fd, Buffer.alloc(16)); // GCM tag is known only after the final cipher block.
     for (let seq = 0; seq < entry.totalChunks; seq++) {
-      const bytes = decryptReceiveChunk(entry, seq);
+      const bytes = await decryptReceiveChunk(entry, seq);
       total += bytes.length;
       digest.update(bytes);
       fs.writeSync(fd, cipher.update(bytes));
@@ -254,11 +259,12 @@ function receiveFinish(fileId) {
     const old = index.items[id];
     if (old) { try { fs.rmSync(path.join(rootPath(), old.fileName), { force: true }); } catch (e) { } }
     fs.renameSync(tempPath, finalPath);
-    index.items[id] = { fileId: id, name: entry.name, mime: entry.mime, size: total, sha256: actual, fileName, key: wrapKey(key), encrypted: storageOk(), createdAt: entry.createdAt || Date.now() };
+    const encAvailable = await storageOk();
+    index.items[id] = { fileId: id, name: entry.name, mime: entry.mime, size: total, sha256: actual, fileName, key: await wrapKey(key), encrypted: encAvailable, createdAt: entry.createdAt || Date.now() };
     delete index.incoming[id];
     persistIndex();
     removeIncomingFiles(entry);
-    return { ok: true, fileId: id, name: entry.name, mime: entry.mime, size: total, sha256: actual, encrypted: storageOk() };
+    return { ok: true, fileId: id, name: entry.name, mime: entry.mime, size: total, sha256: actual, encrypted: encAvailable };
   } catch (error) {
     if (fd !== null) { try { fs.closeSync(fd); } catch (e) { } }
     try { fs.rmSync(tempPath, { force: true }); } catch (e) { }
