@@ -107,34 +107,74 @@ export async function buildEphemeralTurnEntry(turnUrlsRaw, turnSecret, subjectTa
   return { urls: urls.length === 1 ? urls[0] : urls, username, credential };
 }
 
+export async function fetchCloudflareCallsTurn(tokenId, apiToken, ttlSec = 3600, fetchImpl = null) {
+  const id = String(tokenId || '').trim();
+  const tok = String(apiToken || '').trim();
+  if (!id || !tok) return [];
+  const fn = typeof fetchImpl === 'function' ? fetchImpl : fetch;
+  const clampedTtl = Math.max(300, Math.min(86400, Number(ttlSec) || 3600));
+  const res = await fn(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(id)}/credentials/generate-ice-servers`, {
+    method: 'POST',
+    headers: {
+      'authorization': `Bearer ${tok}`,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({ ttl: clampedTtl })
+  });
+  if (!res || !res.ok) return [];
+  const data = await res.json().catch(() => null);
+  const raw = data && data.iceServers;
+  const list = Array.isArray(raw) ? raw : (raw && raw.urls ? [raw] : []);
+  return list.filter(item => item && item.urls);
+}
+
 export async function handleRelayIce(request, env) {
   const auth = await requireSessionAuth(request, env);
   if (auth.error) return auth.error;
   const iceServers = DEFAULT_ICE_SERVERS.map(item => ({ ...item }));
   let hasTurn = false;
-  const ttlSec = 3600;
+  const sources = ['stun'];
+  const ttlSec = Math.max(300, Math.min(7200, Number(env && env.TURN_TTL_SEC) || 3600));
+  const expiresAt = Date.now() + ttlSec * 1000;
   try {
-    if (env.TURN_URLS && env.TURN_SECRET) {
+    if (env && env.CF_CALLS_TURN_TOKEN_ID && env.CF_CALLS_TURN_API_TOKEN) {
+      const cfEntries = await fetchCloudflareCallsTurn(
+        env.CF_CALLS_TURN_TOKEN_ID,
+        env.CF_CALLS_TURN_API_TOKEN,
+        ttlSec,
+        env.__turnFetch || null
+      ).catch(() => []);
+      if (cfEntries.length) {
+        for (const entry of cfEntries) iceServers.push(entry);
+        hasTurn = true;
+        sources.push('cloudflare-calls');
+      }
+    }
+    if (env && env.TURN_URLS && env.TURN_SECRET) {
       const turnEntry = await buildEphemeralTurnEntry(env.TURN_URLS, env.TURN_SECRET, auth.session && auth.session.code, ttlSec);
       if (turnEntry) {
         iceServers.push(turnEntry);
         hasTurn = true;
+        sources.push('coturn');
       }
     }
-    if (env.TURN_ICE_JSON) {
+    if (env && env.TURN_ICE_JSON) {
       const extra = JSON.parse(String(env.TURN_ICE_JSON));
       if (Array.isArray(extra)) {
+        let addedStatic = false;
         for (const item of extra) {
           if (item && item.urls) {
             iceServers.push(item);
+            addedStatic = true;
             const u = Array.isArray(item.urls) ? item.urls.join(',') : String(item.urls);
             if (/^turns?:/i.test(u) || /turns?:/i.test(u)) hasTurn = true;
           }
         }
+        if (addedStatic) sources.push('static-json');
       }
     }
   } catch { /* ignore malformed optional TURN env */ }
-  return json({ ok: true, ttlSec, hasTurn, iceServers }, 200);
+  return json({ ok: true, ttlSec, expiresAt, hasTurn, sources, iceServers }, 200);
 }
 
 export function isEphemeralWakeData(data) {
