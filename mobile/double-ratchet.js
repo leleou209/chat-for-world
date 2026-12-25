@@ -476,6 +476,150 @@
     };
   }
 
+  function createRatchetSessionManager(opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const myIkPriv = o.myIkPriv ? asBytes32(o.myIkPriv) : null;
+    const myIkPub = o.myIkPub ? asBytes32(o.myIkPub) : (myIkPriv ? x25519ScalarMult(myIkPriv, X_BASE) : null);
+    let prekeyState = o.prekeyState || null;
+    const sessions = new Map();
+    const pendingX3dh = new Map();
+    const onPersist = typeof o.onPersist === 'function' ? o.onPersist : null;
+
+    function notifyPersist() {
+      if (onPersist) {
+        try { onPersist(exportSnapshot()); } catch {}
+      }
+    }
+
+    function exportSnapshot() {
+      const ser = {};
+      for (const [peerId, st] of sessions.entries()) {
+        ser[peerId] = serializeSession(st);
+      }
+      return { v: PROTOCOL_VERSION, prekeyState: prekeyState, sessions: ser };
+    }
+
+    function importSnapshot(snap) {
+      if (!snap || typeof snap !== 'object') return;
+      if (snap.prekeyState) prekeyState = snap.prekeyState;
+      if (snap.sessions && typeof snap.sessions === 'object') {
+        for (const [peerId, raw] of Object.entries(snap.sessions)) {
+          const st = deserializeSession(raw);
+          if (st) sessions.set(peerId, st);
+        }
+      }
+    }
+
+    function ensureLocalPrekeys(opkCount) {
+      if (!prekeyState || !prekeyState.spkPriv) {
+        const gen = generatePreKeyBundle(opkCount || 16);
+        prekeyState = gen.privateState;
+        notifyPersist();
+        return gen.publicBundle;
+      }
+      return null;
+    }
+
+    async function establishOutbound(peerId, peerBundle, extraOpts) {
+      if (!myIkPriv || !myIkPub) throw new Error('Identity key required for X3DH');
+      if (!peerBundle || !peerBundle.spk || !peerBundle.spk.pub || !peerBundle.ikPub) {
+        throw new Error('Peer prekey bundle incomplete');
+      }
+      const ek = generateDHKeyPair();
+      const ex = extraOpts && typeof extraOpts === 'object' ? extraOpts : {};
+      const rk = await deriveX3dhSharedSecret('initiator', {
+        ikPriv: myIkPriv,
+        ekPriv: ek.priv,
+        peerIkPub: peerBundle.ikPub,
+        peerSpkPub: peerBundle.spk.pub,
+        peerOpkPub: peerBundle.opk ? peerBundle.opk.pub : null,
+        pqSecret: ex.pqSecret || null
+      });
+      const st = await initInitiatorSession(rk, peerBundle.spk.pub);
+      sessions.set(String(peerId), st);
+      pendingX3dh.set(String(peerId), {
+        ik: toB64u(myIkPub),
+        ek: ek.pubB64u,
+        spkId: peerBundle.spk.id || '',
+        opkId: peerBundle.opk ? peerBundle.opk.id : null,
+        ...(ex.pqCt ? { pqCt: ex.pqCt } : {})
+      });
+      notifyPersist();
+      return st;
+    }
+
+    async function acceptInbound(peerId, x3dhInit, extraOpts) {
+      if (!myIkPriv || !prekeyState || !prekeyState.spkPriv) {
+        throw new Error('Local SPK missing for inbound X3DH');
+      }
+      const ex = extraOpts && typeof extraOpts === 'object' ? extraOpts : {};
+      let opkPriv = null;
+      if (x3dhInit && x3dhInit.opkId && prekeyState.opkPrivMap && prekeyState.opkPrivMap[x3dhInit.opkId]) {
+        opkPriv = prekeyState.opkPrivMap[x3dhInit.opkId];
+        delete prekeyState.opkPrivMap[x3dhInit.opkId];
+      }
+      const rk = await deriveX3dhSharedSecret('responder', {
+        ikPriv: myIkPriv,
+        spkPriv: prekeyState.spkPriv,
+        opkPriv: opkPriv,
+        peerIkPub: x3dhInit.ik,
+        peerEkPub: x3dhInit.ek,
+        pqSecret: ex.pqSecret || null
+      });
+      const st = initResponderSession(rk, { priv: prekeyState.spkPriv, pub: prekeyState.spkPub });
+      sessions.set(String(peerId), st);
+      notifyPersist();
+      return st;
+    }
+
+    async function encryptForPeer(peerId, plaintextObj, ad) {
+      const key = String(peerId);
+      const st = sessions.get(key);
+      if (!st) throw new Error('No Double Ratchet session for peer: ' + key);
+      const payload = typeof plaintextObj === 'string' ? plaintextObj : JSON.stringify(plaintextObj);
+      const packet = await ratchetEncrypt(st, payload, ad);
+      const x3dh = pendingX3dh.get(key) || null;
+      if (x3dh) pendingX3dh.delete(key);
+      notifyPersist();
+      return { packet: packet, x3dh: x3dh };
+    }
+
+    async function decryptFromPeer(peerId, packet, x3dhInit, ad, extraOpts) {
+      const key = String(peerId);
+      let st = sessions.get(key);
+      if (!st && x3dhInit) {
+        st = await acceptInbound(key, x3dhInit, extraOpts);
+      }
+      if (!st) throw new Error('No Double Ratchet session for peer: ' + key);
+      const dec = await ratchetDecrypt(st, packet, ad);
+      notifyPersist();
+      return dec;
+    }
+
+    function forceRotateAll() {
+      let count = 0;
+      for (const st of sessions.values()) {
+        forceDhStep(st);
+        count++;
+      }
+      if (count > 0) notifyPersist();
+      return count;
+    }
+
+    return {
+      hasSession: function (peerId) { return sessions.has(String(peerId)); },
+      getSession: function (peerId) { return sessions.get(String(peerId)) || null; },
+      ensureLocalPrekeys: ensureLocalPrekeys,
+      establishOutbound: establishOutbound,
+      acceptInbound: acceptInbound,
+      encryptForPeer: encryptForPeer,
+      decryptFromPeer: decryptFromPeer,
+      forceRotateAll: forceRotateAll,
+      exportSnapshot: exportSnapshot,
+      importSnapshot: importSnapshot
+    };
+  }
+
   return Object.freeze({
     PROTOCOL_VERSION: PROTOCOL_VERSION,
     MAX_SKIP: MAX_SKIP,
@@ -491,6 +635,7 @@
     ratchetEncrypt: ratchetEncrypt,
     ratchetDecrypt: ratchetDecrypt,
     serializeSession: serializeSession,
-    deserializeSession: deserializeSession
+    deserializeSession: deserializeSession,
+    createRatchetSessionManager: createRatchetSessionManager
   });
 });

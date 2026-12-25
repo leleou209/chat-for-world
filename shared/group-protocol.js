@@ -826,6 +826,7 @@
       tokenRotated = true;
     }
 
+    next.senderKeyEpoch = (Number(next.senderKeyEpoch) || 1) + 1;
     next.rev = Number(next.rev || 1) + 1;
     next.updatedAt = Date.now();
     return {
@@ -833,7 +834,8 @@
       group: next,
       removedFp: tFp,
       selfLeave: isSelfLeave,
-      tokenRotated
+      tokenRotated,
+      senderKeyEpoch: next.senderKeyEpoch
     };
   }
 
@@ -2420,6 +2422,138 @@
     return { gallery, files, total: gallery.length + files.length };
   }
 
+  // ── SEC2: Group Sender Keys Forward-Ratchet & Epoch Rotation (T3-07) ──
+
+  const MAX_SENDER_KEY_SKIP = 100;
+
+  async function senderKeyStep(ckBytes) {
+    const subtle = getCrypto().subtle;
+    const key = await subtle.importKey('raw', ckBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const mk = new Uint8Array(await subtle.sign('HMAC', key, new Uint8Array([0x01])));
+    const nextCk = new Uint8Array(await subtle.sign('HMAC', key, new Uint8Array([0x02])));
+    return { mk, nextCk };
+  }
+
+  function initSenderKeyState(groupId, senderFp, epoch = 1) {
+    const ck = randomBytes(32);
+    return {
+      groupId: cleanStr(groupId, 64),
+      senderFp: cleanStr(senderFp, 128),
+      epoch: Math.max(1, Math.floor(Number(epoch) || 1)),
+      iteration: 0,
+      ckB64u: bufToB64url(ck),
+      skipped: {}
+    };
+  }
+
+  function exportSenderKeyDistribution(state) {
+    return {
+      groupId: state.groupId,
+      senderFp: state.senderFp,
+      epoch: state.epoch,
+      iteration: state.iteration,
+      ckB64u: state.ckB64u
+    };
+  }
+
+  function importSenderKeyDistribution(dist) {
+    if (!dist || !dist.groupId || !dist.senderFp || !dist.ckB64u) {
+      throw new Error('Invalid Sender Key distribution');
+    }
+    return {
+      groupId: cleanStr(dist.groupId, 64),
+      senderFp: cleanStr(dist.senderFp, 128),
+      epoch: Math.max(1, Math.floor(Number(dist.epoch) || 1)),
+      iteration: Math.max(0, Math.floor(Number(dist.iteration) || 0)),
+      ckB64u: String(dist.ckB64u),
+      skipped: {}
+    };
+  }
+
+  function rotateGroupSenderEpoch(group, actorFp) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    if (!canManageGroup(group, actorFp)) return { ok: false, error: 'forbidden' };
+    const next = cloneGroup(group);
+    next.senderKeyEpoch = (Number(next.senderKeyEpoch) || 1) + 1;
+    next.updatedAt = Date.now();
+    return { ok: true, group: next, senderKeyEpoch: next.senderKeyEpoch };
+  }
+
+  async function ratchetSenderKeyEncrypt(state, plaintextObj) {
+    if (!state || !state.ckB64u) throw new Error('Invalid Sender Key state');
+    const ck = b64ToBuf(state.ckB64u);
+    const { mk, nextCk } = await senderKeyStep(ck);
+    const iter = state.iteration;
+    state.ckB64u = bufToB64url(nextCk);
+    state.iteration = iter + 1;
+    const iv = randomBytes(12);
+    const aad = new TextEncoder().encode(`cfw-sk-v1|${state.groupId}|${state.senderFp}|${state.epoch}|${iter}`);
+    const pt = new TextEncoder().encode(typeof plaintextObj === 'string' ? plaintextObj : JSON.stringify(plaintextObj));
+    const subtle = getCrypto().subtle;
+    const aesKey = await subtle.importKey('raw', mk, { name: 'AES-GCM' }, false, ['encrypt']);
+    const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, pt));
+    mk.fill(0);
+    return {
+      v: 1,
+      alg: 'CFW-SENDER-KEY-AES256GCM',
+      groupId: state.groupId,
+      senderFp: state.senderFp,
+      epoch: state.epoch,
+      iteration: iter,
+      iv: bufToB64url(iv),
+      ct: bufToB64url(ct)
+    };
+  }
+
+  async function ratchetSenderKeyDecrypt(state, packet) {
+    if (!state || !packet || packet.alg !== 'CFW-SENDER-KEY-AES256GCM') {
+      throw new Error('Invalid Sender Key packet');
+    }
+    if (packet.groupId !== state.groupId || packet.senderFp !== state.senderFp) {
+      throw new Error('Sender Key identity mismatch');
+    }
+    if (Number(packet.epoch) !== Number(state.epoch)) {
+      throw new Error(`Sender Key epoch mismatch (expected ${state.epoch}, got ${packet.epoch})`);
+    }
+    const iter = Number(packet.iteration);
+    if (!Number.isInteger(iter) || iter < 0) throw new Error('Invalid Sender Key iteration');
+    const aad = new TextEncoder().encode(`cfw-sk-v1|${state.groupId}|${state.senderFp}|${state.epoch}|${iter}`);
+    const subtle = getCrypto().subtle;
+    const iv = b64ToBuf(packet.iv);
+    const ct = b64ToBuf(packet.ct);
+
+    let mk = null;
+    if (state.skipped && state.skipped[iter]) {
+      mk = b64ToBuf(state.skipped[iter]);
+      delete state.skipped[iter];
+    } else {
+      if (iter < state.iteration) {
+        throw new Error('Sender Key replay rejected');
+      }
+      if (iter - state.iteration > MAX_SENDER_KEY_SKIP) {
+        throw new Error('Sender Key skip limit exceeded');
+      }
+      let ck = b64ToBuf(state.ckB64u);
+      while (state.iteration < iter) {
+        const stepped = await senderKeyStep(ck);
+        state.skipped[state.iteration] = bufToB64url(stepped.mk);
+        ck = stepped.nextCk;
+        state.iteration += 1;
+      }
+      const cur = await senderKeyStep(ck);
+      mk = cur.mk;
+      state.ckB64u = bufToB64url(cur.nextCk);
+      state.iteration += 1;
+    }
+
+    const aesKey = await subtle.importKey('raw', mk, { name: 'AES-GCM' }, false, ['decrypt']);
+    const pt = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, ct));
+    mk.fill(0);
+    const text = new TextDecoder().decode(pt);
+    try { return { ok: true, payload: JSON.parse(text), text }; } catch { return { ok: true, payload: text, text }; }
+  }
+
   return Object.freeze({
     // Constants
     MAX_ADMINS,
@@ -2501,6 +2635,14 @@
     createGroupInviteToken,
     revokeGroupInviteToken,
     redeemGroupInviteToken,
-    collectGroupSharedAssets
+    collectGroupSharedAssets,
+
+    // SEC2: Group Sender Keys Forward-Ratchet & Epoch Rotation (T3-07)
+    initSenderKeyState,
+    exportSenderKeyDistribution,
+    importSenderKeyDistribution,
+    rotateGroupSenderEpoch,
+    ratchetSenderKeyEncrypt,
+    ratchetSenderKeyDecrypt
   });
 });

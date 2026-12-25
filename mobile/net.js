@@ -854,6 +854,25 @@
     }).catch(() => null);
     if (res && (res.ok || res.status === 404)) _mobilePqcSynced.add(syncKey);
   }
+  NET.uploadPrekeys = async function (code, publicBundle) {
+    if (!API || !code || !publicBundle || !publicBundle.spk) return { ok: false, error: 'missing_prekeys' };
+    await ensureAuthReady();
+    const res = await timedFetch(API + '/registry/prekeys', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
+      body: JSON.stringify(Object.assign({ code }, publicBundle))
+    }).catch(() => null);
+    return res ? await res.json().catch(() => ({ ok: false })) : { ok: false, error: 'network_error' };
+  };
+  NET.fetchPeerPrekeys = async function (peerCode) {
+    if (!API || !peerCode) return { ok: false, error: 'missing_code' };
+    await ensureAuthReady();
+    const res = await timedFetch(API + '/registry/prekeys?code=' + encodeURIComponent(String(peerCode)), {
+      method: 'GET',
+      headers: NET.authHeaders()
+    }).catch(() => null);
+    return res ? await res.json().catch(() => ({ ok: false })) : { ok: false, error: 'network_error' };
+  };
   async function ensureAuthReady() {
     if (!NET.me.code) return null;
     if (!NET.sessionToken || Date.now() > (Number(NET.sessionExpiresAt) || 0) - 60000) {

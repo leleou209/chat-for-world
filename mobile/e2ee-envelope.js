@@ -11,6 +11,7 @@
   'use strict';
   const VERSION = 1;
   const VERSION_HYBRID = 2; // X25519 + ML-KEM-768 (FIPS 203) 混合后量子信封
+  const VERSION_RATCHET = 3; // X3DH + Double Ratchet (PFS/PCS) 双棘轮信封
   const PQ_MIN_LEN = 1400;
   const PQ_MAX_LEN = 1520;
   // 精确重放缓存：同一信封 iv 在窗口内重复到达即拒收（新 iv 的正常重试不受影响）
@@ -146,9 +147,29 @@
     };
   }
 
+  function isRatchetEnvelope(env) {
+    return Boolean(env && env.aad === VERSION_RATCHET && env.dr && env.dr.header && env.dr.ct);
+  }
+
+  function buildRatchetEnvelope(drPacket, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const from = str(o.meFp);
+    const to = routeFp(o.fp, o.meFp);
+    const env = {
+      aad: VERSION_RATCHET,
+      k: 'dr',
+      f: from,
+      t: to,
+      dr: drPacket
+    };
+    if (o.x3dh) env.x3dh = o.x3dh;
+    return env;
+  }
+
   return {
     VERSION: VERSION,
     VERSION_HYBRID: VERSION_HYBRID,
+    VERSION_RATCHET: VERSION_RATCHET,
     REPLAY_TTL_MS: REPLAY_TTL_MS,
     REPLAY_MAX: REPLAY_MAX,
     TS_PAST_WINDOW_MS: TS_PAST_WINDOW_MS,
@@ -160,6 +181,8 @@
     aadBytes: aadBytes,
     timestampError: timestampError,
     verifyHeader: verifyHeader,
-    createReplayCache: createReplayCache
+    createReplayCache: createReplayCache,
+    isRatchetEnvelope: isRatchetEnvelope,
+    buildRatchetEnvelope: buildRatchetEnvelope
   };
 });

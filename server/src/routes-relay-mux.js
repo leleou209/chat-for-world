@@ -8,7 +8,7 @@ import { getEnabledPluginsState } from './plugin-host.js';
 import { SERVER_VERSION } from './version.js';
 import { detectServerRuntime } from './routes-release-mirror.js';
 import { requireSessionAuth } from './routes-admin.js';
-import { routeForRouter, aliasTarget, aliasTargets, expiredAliasResponse, registryAsk, forwardClientHeaders } from './routes-registry.js';
+import { routeForRouter, aliasTarget, aliasTargets, expiredAliasResponse, registryAsk, edgeGuard, forwardClientHeaders } from './routes-registry.js';
 
 const pushWakeBuckets = new Map();
 const PUSH_WAKE_COOLDOWN_MS = 15 * 1000;

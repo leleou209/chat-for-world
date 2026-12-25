@@ -136,6 +136,25 @@
     }).catch(() => null);
     if (res && (res.ok || res.status === 404)) _pqcSyncedKeys.add(syncKey);
   }
+  NET.uploadPrekeys = async function (code, publicBundle) {
+    if (!API || !code || !publicBundle || !publicBundle.spk) return { ok: false, error: 'missing_prekeys' };
+    await ensureValidToken();
+    const res = await fetch(API + '/registry/prekeys', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, NET.authHeaders()),
+      body: JSON.stringify(Object.assign({ code }, publicBundle))
+    }).catch(() => null);
+    return res ? await res.json().catch(() => ({ ok: false })) : { ok: false, error: 'network_error' };
+  };
+  NET.fetchPeerPrekeys = async function (peerCode) {
+    if (!API || !peerCode) return { ok: false, error: 'missing_code' };
+    await ensureValidToken();
+    const res = await fetch(API + '/registry/prekeys?code=' + encodeURIComponent(String(peerCode)), {
+      method: 'GET',
+      headers: NET.authHeaders()
+    }).catch(() => null);
+    return res ? await res.json().catch(() => ({ ok: false })) : { ok: false, error: 'network_error' };
+  };
 
   /* ---------- WS（B7 信令 + B10 中继共用连接管理） ---------- */
   NET._watchedCodes = [];
