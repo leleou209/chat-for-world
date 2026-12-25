@@ -208,3 +208,67 @@ export function responseHeaders(upstream) {
     'access-control-expose-headers': 'retry-after'
   };
 }
+
+/**
+ * S3：服主自助诊断台只读接口（GET /admin/diagnostics）。
+ * 严格返回布尔配置检查与聚合水位，绝不输出任何明文 Secret、用户标识或完整 IP。
+ */
+export async function buildAdminDiagnostics(env, { runtime = 'unknown', version = '0.00', modsState = null } = {}) {
+  const ops = createAdminOps(env);
+  const cluster = await ops.getClusterSummary().catch(() => ({
+    ok: false, servers: [], counts: { total: 0, active: 0, sealed: 0, full: 0 }, totalUsers: 0
+  }));
+  const turnSources = [];
+  if (env && env.CF_CALLS_TURN_TOKEN_ID && env.CF_CALLS_TURN_API_TOKEN) turnSources.push('cloudflare-calls');
+  if (env && env.TURN_URLS && env.TURN_SECRET) turnSources.push('coturn');
+  if (env && env.TURN_ICE_JSON) turnSources.push('static-json');
+
+  const configChecks = {
+    sessionSecretSet: Boolean(env && env.SESSION_SECRET),
+    adminTokenSet: Boolean(env && env.ADMIN_RESET_TOKEN),
+    turnConfigured: turnSources.length > 0,
+    turnSources,
+    muxWsSupported: Boolean(env && env.NODE_MUX_SUPPORTED === '1'),
+    trustedProxiesConfigured: Boolean(env && env.CFW_TRUSTED_PROXIES),
+    productionMode: String((env && env.CFW_ENV) || 'dev') === 'production'
+  };
+
+  const warnings = [];
+  if (configChecks.productionMode && !configChecks.sessionSecretSet) {
+    warnings.push({ code: 'missing_session_secret', level: 'critical', message: 'SESSION_SECRET is missing in production mode' });
+  }
+  if (!configChecks.turnConfigured) {
+    warnings.push({ code: 'turn_not_configured', level: 'info', message: 'TURN relay not configured (symmetric NAT calls may rely on relay fallback)' });
+  }
+  const activeCount = Number(cluster && cluster.counts && cluster.counts.active) || 0;
+  const totalCount = Number(cluster && cluster.counts && cluster.counts.total) || 0;
+  const fullCount = Number(cluster && cluster.counts && cluster.counts.full) || 0;
+  if (totalCount > 0 && fullCount / totalCount >= 0.8) {
+    warnings.push({ code: 'shard_saturation_high', level: 'warn', message: `Shard saturation high (${fullCount}/${totalCount} full)` });
+  }
+
+  const enabledModIds = modsState && typeof modsState === 'object'
+    ? Object.entries(modsState).filter(([, v]) => Boolean(v && (v === true || v.enabled))).map(([k]) => k)
+    : [];
+
+  return {
+    ok: true,
+    ts: Date.now(),
+    status: warnings.some(w => w.level === 'critical') ? 'critical' : (warnings.some(w => w.level === 'warn') ? 'warn' : 'healthy'),
+    runtime,
+    version,
+    role: String((env && env.CFW_ROLE) || 'center'),
+    coreMode: String((env && env.CFW_CORE_MODE) || 'full'),
+    configChecks,
+    cluster: {
+      ok: Boolean(cluster && cluster.ok),
+      counts: cluster && cluster.counts ? cluster.counts : { total: 0, active: activeCount, sealed: 0, full: fullCount },
+      totalUsers: Number(cluster && cluster.totalUsers) || 0
+    },
+    mods: {
+      enabledCount: enabledModIds.length,
+      enabledIds: enabledModIds
+    },
+    warnings
+  };
+}

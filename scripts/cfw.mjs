@@ -99,7 +99,8 @@ const E2E_SUITES = [
   'test-f3-search-and-forward.mjs',
   'test-f4-group-governance.mjs',
   'test-s1-worker-modularization.mjs',
-  'test-s2-turn-credentials.mjs'
+  'test-s2-turn-credentials.mjs',
+  'test-s3-console-diagnostics.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);

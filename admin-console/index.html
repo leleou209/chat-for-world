@@ -697,8 +697,10 @@
           <button id="btnApplyQuota">设日配额</button>
           <button class="primary" id="seedBtn" style="display:none" title="仅本地实验服 (dev) 可用">⚡ 本地模拟注册 +10 人</button>
           <button id="btnCopyDiag" type="button" title="复制不含任何令牌、用户、IP 或路由号的脱敏诊断摘要">📋 复制脱敏诊断</button>
+          <button id="btnRunSelfDiag" type="button" title="调用 /admin/diagnostics 运行服主自助链路与配置健康自检">🩺 运行自检诊断</button>
         </div>
       </div>
+      <div id="diagSummaryBox" class="muted" style="display:none;margin:8px 0 10px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);font-size:12.5px;line-height:1.5"></div>
       <div class="shard-grid" id="shardGrid">
         <div class="muted" style="font-size:13px">等待连接中心服务器...</div>
       </div>
@@ -717,8 +719,12 @@
         </div>
       </div>
       <div class="panel">
-        <div class="panel-head">
+        <div class="panel-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <h2>管理审计日志（最近 25 条 · 仅落脱敏 ipHash）</h2>
+          <div style="display:flex;align-items:center;gap:6px">
+            <input id="auditFilterInput" type="search" placeholder="筛选动作/状态..." style="width:130px;padding:4px 8px;font-size:12px">
+            <button id="btnExportAuditJson" type="button" style="padding:4px 8px;font-size:12px">⬇ 导出 JSON</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table>
@@ -5292,6 +5298,36 @@
       applyConsoleLang(CONSOLE_LANG === 'zh' ? 'en' : 'zh', { persist: true, refresh: true });
     });
     if ($('btnCopyDiag')) $('btnCopyDiag').addEventListener('click', () => { copyDiagnostics(); });
+    if ($('btnRunSelfDiag')) $('btnRunSelfDiag').addEventListener('click', async () => {
+      const box = $('diagSummaryBox');
+      if (box) { box.style.display = 'block'; box.textContent = '正在运行服务端自助诊断...'; }
+      try {
+        const rep = await adminFetch('/admin/diagnostics');
+        if (!rep || !rep.ok) throw new Error((rep && rep.error) || 'diagnostics failed');
+        const c = rep.configChecks || {};
+        const warns = Array.isArray(rep.warnings) ? rep.warnings : [];
+        const badge = rep.status === 'healthy' ? '🟢 健康' : (rep.status === 'warn' ? '🟡 警告' : '🔴 异常');
+        if (box) {
+          box.innerHTML = `<strong>${badge}</strong> · 运行时 <code>${esc(rep.runtime)}</code> · 版本 <code>v${esc(rep.version)}</code> · 分片 ${esc(rep.cluster?.counts?.active ?? 0)}/${esc(rep.cluster?.counts?.total ?? 0)} · 已启 Mod ${esc(rep.mods?.enabledCount ?? 0)} 个 · TURN=${c.turnConfigured ? esc((c.turnSources || []).join(',')) : '未配置'} · MuxWS=${c.muxWsSupported ? '开' : '关'}`
+            + (warns.length ? ('<div style="margin-top:4px;opacity:.85">' + warns.map(w => `• [${esc(w.level)}] ${esc(w.message)}`).join('<br>') + '</div>') : '');
+        }
+      } catch (err) {
+        if (box) box.textContent = '自检失败：' + (err && err.message || err);
+      }
+    });
+    if ($('auditFilterInput')) $('auditFilterInput').addEventListener('input', () => {
+      const q = String($('auditFilterInput').value || '').trim().toLowerCase();
+      const all = (LAST_AUDIT && Array.isArray(LAST_AUDIT.items)) ? LAST_AUDIT.items : [];
+      renderAudit(q ? all.filter(it => `${it.action || ''} ${it.status || ''} ${humanAuditAction(it.action)}`.toLowerCase().includes(q)) : all);
+    });
+    if ($('btnExportAuditJson')) $('btnExportAuditJson').addEventListener('click', () => {
+      const items = (LAST_AUDIT && Array.isArray(LAST_AUDIT.items)) ? LAST_AUDIT.items : [];
+      const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), count: items.length, items }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'cfw-admin-audit.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
     if ($('btnCloseDiag')) $('btnCloseDiag').addEventListener('click', closeDiagModal);
     if ($('btnCopyDiagText')) $('btnCopyDiagText').addEventListener('click', () => { copyDiagnosticsFromModal(); });
     if ($('diagModal')) $('diagModal').addEventListener('click', e => {

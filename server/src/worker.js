@@ -17,7 +17,7 @@ import { renderLandingHtml } from './landing-html.js';
 import { SERVER_VERSION } from './version.js';
 import { MAX_RELEASE_MANIFEST_BYTES, detectServerRuntime, verifyReleaseManifest, loadReleaseMirrorState, saveReleaseMirrorState, buildHealthLatestRelease } from './routes-release-mirror.js';
 import { edgeRateBuckets, routeForRouter, rebuildRequest, routeForRouterBody, routerTargets, registryInstance, registryAsk, aliasTarget, expiredAliasResponse, edgeGuard, handleSearch, verifyByNick, handleVerify, bootstrapWithLock, unbootstrapAndRelease, routeRegistryRequest, pubMatchesFingerprint, handleLogin } from './routes-registry.js';
-import { createAdminOps, recordAdminAudit, requireSessionAuth, responseHeaders } from './routes-admin.js';
+import { createAdminOps, recordAdminAudit, requireSessionAuth, responseHeaders, buildAdminDiagnostics } from './routes-admin.js';
 import { maxFanoutFor, handleRelayPresence, handleRelayIce, isEphemeralWakeData, dispatchUnifiedPushWake, schedulePushWake, handleFanout, handleResolvePeers, handleMuxWs, handleMetrics } from './routes-relay-mux.js';
 
 export { RegistryDO, SignalDO, RelayDO, AdminDO, NickIndexDO, AliasDO, validatePushWakeEndpoint, dispatchUnifiedPushWake };
@@ -696,6 +696,19 @@ export default {
       const data = await upstream.json().catch(() => ({ ok: false, error: 'lock update failed' }));
       await recordAdminAudit(env, request, { action: 'lock.write', status: upstream.status, ok: upstream.status === 200 && !!data.ok });
       return json(data, upstream.status);
+    }
+
+    if (path === '/admin/diagnostics' && request.method === 'GET') {
+      const denied = requireExternalAdmin(request, env);
+      if (denied) return denied;
+      const modsState = await getEnabledPluginsState(env).catch(() => ({}));
+      const report = await buildAdminDiagnostics(env, {
+        runtime: detectServerRuntime(env),
+        version: SERVER_VERSION,
+        modsState
+      });
+      await recordAdminAudit(env, request, { action: 'admin.diagnostics', status: 200, ok: true });
+      return json(report, 200);
     }
 
     if (path === '/admin/audit' && request.method === 'GET') {
