@@ -3574,7 +3574,12 @@ function renderMessages({scrollMode='preserve'}={}){
       }
       const safeAudioSrc=safeMediaUrl(m.audio);
       if(safeAudioSrc){
-        inner+='<div class="voice-box"><svg class="ic"><use href="#i-mic"/></svg><audio controls preload="metadata" src="'+esc(safeAudioSrc)+'"></audio></div>';
+        const VM=window.CFWVoiceMessage;
+        const vmeta=(VM&&typeof VM.validateVoiceMeta==='function'&&m.voiceMeta)?VM.validateVoiceMeta(m.voiceMeta):(VM?VM.buildVoiceMeta({durationSec:m.voiceSec||2}):{durationSec:2,waveform:[30,55,40,70,50,80,45,65,35,60,75,40]});
+        const durTxt=VM?VM.formatVoiceDuration(vmeta.durationSec):(vmeta.durationSec+'"');
+        const rateTxt=VM?VM.formatPlaybackRate(desktopVoicePlaybackRate):(desktopVoicePlaybackRate+'x');
+        const barsHtml=(vmeta.waveform||[]).slice(0,16).map(h=>'<span class="voice-bar" style="display:inline-block;width:3px;height:'+Math.max(4,Math.round(h*0.2))+'px;border-radius:2px;background:currentColor;opacity:.75"></span>').join('');
+        inner+='<div class="voice-box voice-wechat-bar" data-voice-idx="'+i+'" style="display:flex;align-items:center;gap:8px;min-width:170px;padding:2px 0"><button type="button" class="voice-play-btn" style="width:28px;height:28px;border-radius:50%;border:none;background:rgba(42,171,238,.18);color:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center" onclick="event.stopPropagation();toggleDesktopVoicePlay(this,'+i+')" title="播放/暂停">▶</button><span class="voice-wave" style="display:inline-flex;align-items:center;gap:2px;height:22px;flex:1">'+barsHtml+'</span><span class="voice-dur" style="font-size:12px;opacity:.8">'+esc(durTxt)+'</span><button type="button" class="voice-rate-btn" style="border:none;border-radius:6px;padding:2px 5px;font-size:11px;background:rgba(128,128,128,.18);color:inherit;cursor:pointer" onclick="event.stopPropagation();cycleDesktopVoiceRate(this)" title="切换倍速">'+esc(rateTxt)+'</button><audio class="voice-hidden-audio" preload="metadata" src="'+esc(safeAudioSrc)+'" style="display:none"></audio></div>';
       }else if(!m.audio&&m.text==='[语音]'){
         inner+='<span class="voice-fallback"><svg class="ic"><use href="#i-mic"/></svg>语音消息（本地未缓存）</span>';
       }
@@ -8392,7 +8397,41 @@ let desktopVoiceChunks=[];
 let desktopVoiceCancelled=false;
 let desktopVoiceTimer=null;
 let desktopVoiceStartedAt=0;
+let desktopVoiceSamples=[];
+let desktopVoicePlaybackRate=1;
+let desktopVoiceActiveAudio=null;
+let desktopVoiceActiveBtn=null;
 const DESKTOP_VOICE_MAX_SEC=120;
+function toggleDesktopVoicePlay(btn,idx){
+  const box=btn&&btn.closest?btn.closest('.voice-box'):null;
+  const audio=box?box.querySelector('audio'):null;
+  if(!audio)return;
+  if(desktopVoiceActiveAudio&&desktopVoiceActiveAudio!==audio){
+    try{desktopVoiceActiveAudio.pause();desktopVoiceActiveAudio.currentTime=0;}catch{}
+    if(desktopVoiceActiveBtn)desktopVoiceActiveBtn.textContent='▶';
+  }
+  if(!audio.paused){
+    audio.pause();
+    btn.textContent='▶';
+    desktopVoiceActiveAudio=null;
+    desktopVoiceActiveBtn=null;
+    return;
+  }
+  audio.playbackRate=desktopVoicePlaybackRate||1;
+  desktopVoiceActiveAudio=audio;
+  desktopVoiceActiveBtn=btn;
+  btn.textContent='⏸';
+  audio.onended=()=>{btn.textContent='▶';if(desktopVoiceActiveAudio===audio){desktopVoiceActiveAudio=null;desktopVoiceActiveBtn=null;}};
+  audio.play().catch(()=>{btn.textContent='▶';});
+}
+function cycleDesktopVoiceRate(btn){
+  const VM=window.CFWVoiceMessage;
+  desktopVoicePlaybackRate=VM?VM.nextPlaybackRate(desktopVoicePlaybackRate):(desktopVoicePlaybackRate===1?1.5:desktopVoicePlaybackRate===1.5?2:1);
+  const label=VM?VM.formatPlaybackRate(desktopVoicePlaybackRate):(desktopVoicePlaybackRate+'x');
+  if(desktopVoiceActiveAudio)desktopVoiceActiveAudio.playbackRate=desktopVoicePlaybackRate;
+  document.querySelectorAll('.voice-rate-btn').forEach(b=>{b.textContent=label;});
+  if(btn)btn.textContent=label;
+}
 function fmtDesktopVoiceTime(sec){
   const s=Math.max(0,Math.floor(sec));
   return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
@@ -8466,9 +8505,12 @@ async function toggleDesktopVoiceRecord(){
         try{
           attMeta=await cacheAttachmentLocally(audioUrl,{fileId:newAttachmentId(),kind:'audio',name:'voice-'+Date.now()+'.webm',mime:cleanMime,size:blob.size});
         }catch(e){}
-        const m=pushMsg(targetSession,'me','[语音]',null,{audio:audioUrl,...(attMeta?{attachment:attMeta}:{})});
+        const durSec=Math.max(1,Math.round((Date.now()-(desktopVoiceStartedAt||Date.now()))/1000));
+        const voiceMeta=window.CFWVoiceMessage?window.CFWVoiceMessage.buildVoiceMeta({durationSec:durSec,waveform:desktopVoiceSamples,mime:cleanMime}):{durationSec:durSec,waveform:[],mime:cleanMime};
+        desktopVoiceSamples=[];
+        const m=pushMsg(targetSession,'me','[语音]',null,{audio:audioUrl,voiceMeta,...(attMeta?{attachment:attMeta}:{})});
         if(f&&f.real&&window.NET){
-          outboxMessage(friendId(f),f.fp,m,{t:'msg',kind:'audio',id:m.mid,text:'[语音]',audio:audioUrl,...(attMeta?{attachment:attMeta}:{}),ts:Date.now()});
+          outboxMessage(friendId(f),f.fp,m,{t:'msg',kind:'audio',id:m.mid,text:'[语音]',audio:audioUrl,voiceMeta,...(attMeta?{attachment:attMeta}:{}),ts:Date.now()});
           flushOutbox(f.fp,true,{force:true}).catch(()=>{});
         }
         persistState();

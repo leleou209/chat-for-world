@@ -450,10 +450,25 @@
                   <Download :size="14" style="flex:none" />
                 </button>
 
-                <!-- 语音消息（含未缓存降级占位） -->
-                <div v-if="item.m.audio" style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
-                  <Mic :size="15" />
-                  <audio controls preload="metadata" :src="item.m.audio" style="height:32px;max-width:210px"></audio>
+                <!-- 微信风格语音消息条（波形 + 1x/1.5x/2x 倍速 + 听筒/扬声器切换） -->
+                <div v-if="item.m.audio" class="cfw-voice-bubble" style="display:flex;align-items:center;gap:7px;min-width:176px;margin-bottom:2px" @click.stop>
+                  <button
+                    type="button"
+                    class="cfw-btn ghost sm cfw-voice-play-btn"
+                    style="width:28px;height:28px;border-radius:50%;padding:0;display:inline-flex;align-items:center;justify-content:center;background:rgba(42,171,238,.18)"
+                    @click.stop="toggleVoicePlay(item)"
+                  >{{ activeVoiceId === item.key ? '⏸' : '▶' }}</button>
+                  <span class="cfw-voice-bars" style="display:inline-flex;align-items:center;gap:2px;height:22px;flex:1">
+                    <span
+                      v-for="(bar, bi) in voiceWaveformOf(item.m)"
+                      :key="bi"
+                      style="display:inline-block;width:2.5px;border-radius:2px;background:currentColor;opacity:.75"
+                      :style="{ height: Math.max(4, Math.round(bar * 0.2)) + 'px' }"
+                    ></span>
+                  </span>
+                  <span style="font-size:11.5px;opacity:.8">{{ voiceDurationOf(item.m) }}</span>
+                  <button type="button" class="cfw-btn ghost sm" style="padding:2px 5px;font-size:11px;min-width:28px" @click.stop="cycleVoiceRate">{{ voiceRateLabel }}</button>
+                  <button type="button" class="cfw-btn ghost sm" style="padding:2px 5px;font-size:11px" :title="voiceAudioRoute === 'earpiece' ? '听筒播放' : '扬声器播放'" @click.stop="toggleVoiceRoute">{{ voiceAudioRoute === 'earpiece' ? '🎧' : '🔊' }}</button>
                 </div>
                 <div v-else-if="item.m.text === '[语音]'" style="display:inline-flex;align-items:center;gap:6px;font-size:13.5px;opacity:.85">
                   <Mic :size="15" /> <span>语音消息（本地未缓存）</span>
@@ -742,10 +757,10 @@
           <Smile :size="20" :stroke-width="1.9" />
         </button>
 
-        <div v-if="uiStore.voiceRecording" class="cfw-voice-rec-bar">
+        <div v-if="uiStore.voiceRecording" class="cfw-voice-rec-bar" :class="{ 'slide-cancel': voiceSlideCancelled }">
           <span class="cfw-voice-rec-dot" aria-hidden="true"></span>
           <span class="cfw-voice-rec-time">{{ voiceElapsedText }}</span>
-          <span class="cfw-voice-rec-hint">{{ tr('录音中…点右侧发送', 'Recording… tap right to send') }}</span>
+          <span class="cfw-voice-rec-hint">{{ voiceSlideCancelled ? tr('松手取消发送', 'Release to cancel') : tr('上滑取消 · 松手/点击发送', 'Slide up to cancel · Tap to send') }}</span>
           <button class="cfw-voice-cancel-btn" type="button" data-action="mob-voice-cancel" @click="cancelVoice">{{ t('common.cancel') }}</button>
         </div>
       </div>
@@ -762,7 +777,11 @@
         data-action="mob-voice-rec"
         :aria-label="uiStore.voiceRecording ? tr('停止并发送语音', 'Stop & Send Voice') : t('chat.voiceRecord')"
         :disabled="isGroupComposerLocked"
-        @click="toggleVoice"
+        @pointerdown="onVoicePointerDown"
+        @pointermove="onVoicePointerMove"
+        @pointerup="onVoicePointerUp"
+        @pointercancel="onVoicePointerCancel"
+        @click="onVoiceClick"
       >
         <Square v-if="uiStore.voiceRecording" :size="16" fill="currentColor" />
         <Mic v-else :size="20" :stroke-width="1.9" />
@@ -1952,8 +1971,92 @@ function toggleStickers() {
   });
 }
 function setStickerTab(tab) { eng().state.stickerTab = tab; bumpUI(); }
+const activeVoiceId = ref('');
+const voicePlaybackRate = ref(1);
+const voiceAudioRoute = ref('speaker');
+const voiceSlideCancelled = ref(false);
+let voiceAudioEl = null;
+let voicePressStartY = 0;
+let voicePressStartedAt = 0;
+let voiceHoldActive = false;
+let voiceSuppressNextClick = false;
+const voiceRateLabel = computed(() => window.CFWVoiceMessage ? window.CFWVoiceMessage.formatPlaybackRate(voicePlaybackRate.value) : `${voicePlaybackRate.value}x`);
+function voiceWaveformOf(m) {
+  const VM = window.CFWVoiceMessage;
+  if (VM && m && m.voiceMeta && Array.isArray(m.voiceMeta.waveform) && m.voiceMeta.waveform.length) return m.voiceMeta.waveform.slice(0, 16);
+  return VM ? VM.normalizeWaveform([], 16) : [30, 50, 70, 45, 80, 60, 40, 65, 55, 75, 35, 50];
+}
+function voiceDurationOf(m) {
+  const VM = window.CFWVoiceMessage;
+  const sec = (m && m.voiceMeta && m.voiceMeta.durationSec) || 2;
+  return VM ? VM.formatVoiceDuration(sec) : `${sec}"`;
+}
+function toggleVoicePlay(item) {
+  if (!item || !item.m || !item.m.audio) return;
+  if (voiceAudioEl) {
+    try { voiceAudioEl.pause(); } catch {}
+    if (activeVoiceId.value === item.key) {
+      activeVoiceId.value = '';
+      voiceAudioEl = null;
+      return;
+    }
+  }
+  const el = new Audio(item.m.audio);
+  el.playbackRate = voicePlaybackRate.value || 1;
+  voiceAudioEl = el;
+  activeVoiceId.value = item.key;
+  el.onended = () => { if (activeVoiceId.value === item.key) { activeVoiceId.value = ''; voiceAudioEl = null; } };
+  el.play().catch(() => { activeVoiceId.value = ''; voiceAudioEl = null; });
+}
+function cycleVoiceRate() {
+  const VM = window.CFWVoiceMessage;
+  voicePlaybackRate.value = VM ? VM.nextPlaybackRate(voicePlaybackRate.value) : (voicePlaybackRate.value === 1 ? 1.5 : voicePlaybackRate.value === 1.5 ? 2 : 1);
+  if (voiceAudioEl) voiceAudioEl.playbackRate = voicePlaybackRate.value;
+}
+function toggleVoiceRoute() {
+  const next = eng()?.toggleVoiceAudioRoute?.() || (voiceAudioRoute.value === 'speaker' ? 'earpiece' : 'speaker');
+  voiceAudioRoute.value = next;
+  eng()?.showToast?.(next === 'earpiece' ? tr('已切换听筒播放', 'Switched to earpiece') : tr('已切换扬声器播放', 'Switched to speaker'));
+}
+function onVoicePointerDown(ev) {
+  if (uiStore.voiceRecording) return;
+  voicePressStartY = ev.clientY || 0;
+  voicePressStartedAt = Date.now();
+  voiceSlideCancelled.value = false;
+  voiceHoldActive = true;
+}
+function onVoicePointerMove(ev) {
+  if (!voiceHoldActive && !uiStore.voiceRecording) return;
+  const VM = window.CFWVoiceMessage;
+  const st = VM ? VM.computeSlideCancelState(voicePressStartY, ev.clientY || 0) : { cancelled: (voicePressStartY - (ev.clientY || 0)) >= 64 };
+  voiceSlideCancelled.value = !!st.cancelled;
+}
+function onVoicePointerUp() {
+  if (!voiceHoldActive) return;
+  voiceHoldActive = false;
+  const heldMs = Date.now() - voicePressStartedAt;
+  if (uiStore.voiceRecording && voiceSlideCancelled.value) {
+    voiceSlideCancelled.value = false;
+    voiceSuppressNextClick = true;
+    cancelVoice();
+    return;
+  }
+  if (uiStore.voiceRecording && heldMs >= 450) {
+    voiceSlideCancelled.value = false;
+    voiceSuppressNextClick = true;
+    toggleVoice();
+  }
+}
+function onVoicePointerCancel() {
+  voiceHoldActive = false;
+  voiceSlideCancelled.value = false;
+}
+function onVoiceClick() {
+  if (voiceSuppressNextClick) { voiceSuppressNextClick = false; return; }
+  toggleVoice();
+}
 function toggleVoice() { eng()?.toggleMobileVoiceRecord(); }
-function cancelVoice() { eng()?.cancelMobileVoiceRecord?.(); }
+function cancelVoice() { voiceSlideCancelled.value = false; eng()?.cancelMobileVoiceRecord?.(); }
 function formatFpForCompare(raw) {
   const s = String(raw || '').trim();
   if (!s) return '';

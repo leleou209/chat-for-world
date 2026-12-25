@@ -8605,7 +8605,17 @@ async function downloadMobileFile(fileId,fileName){
   }
   const a=document.createElement('a');a.href=data;a.download=name;a.click();
 }
-let mobileVoiceRec=null, mobileVoiceChunks=[], mobileVoiceCancelled=false;
+let mobileVoiceRec=null, mobileVoiceChunks=[], mobileVoiceCancelled=false, mobileVoiceStartedAt=0, mobileVoiceSamples=[], mobileVoiceAudioRoute='speaker';
+function setMobileVoiceAudioRoute(route){
+  const VM=window.CFWVoiceMessage;
+  mobileVoiceAudioRoute=VM?VM.normalizeAudioRoute(route):(route==='earpiece'?'earpiece':'speaker');
+  try{if(window.CfwNative&&typeof window.CfwNative.setVoiceAudioRoute==='function')window.CfwNative.setVoiceAudioRoute(mobileVoiceAudioRoute);}catch{}
+  return mobileVoiceAudioRoute;
+}
+function toggleMobileVoiceAudioRoute(){
+  const VM=window.CFWVoiceMessage;
+  return setMobileVoiceAudioRoute(VM?VM.toggleAudioRoute(mobileVoiceAudioRoute):(mobileVoiceAudioRoute==='speaker'?'earpiece':'speaker'));
+}
 function cancelMobileVoiceRecord(){
   if(!mobileVoiceRec||mobileVoiceRec.state!=='recording')return;
   mobileVoiceCancelled=true;
@@ -8668,15 +8678,20 @@ async function toggleMobileVoiceRecord(){
         const mid='m:'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
         let audioAttachment=null;
         try{audioAttachment=await saveMobileAttachment(audioUrl,{fileId:mobileAttachmentId(),kind:'audio',name:'语音消息.webm',mime:cleanMime,size:blob.size});}catch{}
-        const message={who:'me',text:'[语音]',audio:audioUrl,attachment:audioAttachment,time:nowTime(),mid,receipt:(f&&(f.group||f.real))?'sending':'read'};
+        const durSec=Math.max(1,Math.round((Date.now()-(mobileVoiceStartedAt||Date.now()))/1000));
+        const voiceMeta=window.CFWVoiceMessage?window.CFWVoiceMessage.buildVoiceMeta({durationSec:durSec,waveform:mobileVoiceSamples,mime:cleanMime}):{durationSec:durSec,waveform:[],mime:cleanMime};
+        mobileVoiceSamples=[];
+        const message={who:'me',text:'[语音]',audio:audioUrl,voiceMeta,attachment:audioAttachment,time:nowTime(),mid,receipt:(f&&(f.group||f.real))?'sending':'read'};
         s.messages.push(message); s.last='[语音]'; s.time=nowTime(); s.lastTs=Date.now(); persist(); if(state.chatId===targetChatId)renderChat();
         if(f?.real&&window.MobileNet){
-          queueMobileMessage(targetChatId,f.fp,message,{t:'msg',kind:'audio',id:mid,text:'[语音]',audio:audioUrl,ts:Date.now()});
+          queueMobileMessage(targetChatId,f.fp,message,{t:'msg',kind:'audio',id:mid,text:'[语音]',audio:audioUrl,voiceMeta,ts:Date.now()});
           flushMobileOutbox(f.fp,true,{force:true}).catch(()=>{});
         }
       };
       rd.readAsDataURL(blob);
     };
+    mobileVoiceStartedAt=Date.now();
+    mobileVoiceSamples=[];
     rec.start();
     if(typeof window.__cfwF7VoiceRec==='function')window.__cfwF7VoiceRec(true);
     else if(btn){btn.classList.add('recording');btn.innerHTML='⏹';}
@@ -9184,7 +9199,9 @@ window.CFWEngine={
   },
   async editMsg(idx){return editMobileMessage(idx);},
   recallMsg(idx){return recallMobileMessage(idx);},
-  reeditMsg(idx){return reeditMobileRecalledMessage(idx);}
+  reeditMsg(idx){return reeditMobileRecalledMessage(idx);},
+  toggleVoiceAudioRoute(){return toggleMobileVoiceAudioRoute();},
+  getVoiceAudioRoute(){return mobileVoiceAudioRoute;}
 };
 window.__CFW_MOBILE_ENGINE__=window.CFWEngine;
 window.__cfwEngine=window.CFWEngine;

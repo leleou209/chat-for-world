@@ -27,6 +27,7 @@ const SHARED_FILES = [
   'multi-sync.js',
   'chat-media-perf.js',
   'chat-interactions.js',
+  'voice-message.js',
   'stickers.js'
 ];
 
