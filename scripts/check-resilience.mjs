@@ -203,6 +203,7 @@ await check('static:server-dos-proxy-shard-cors-guards', () => {
   const nodeSrv = read('server/node-server.mjs');
   const nodeStore = read('server/node-storage.mjs');
   const worker = read('server/src/worker.js');
+  const relayMux = read('server/src/routes-relay-mux.js');
   const dos = read('server/src/dos.js');
   const gw = read('mobile-gateway/_worker.js');
 
@@ -213,7 +214,7 @@ await check('static:server-dos-proxy-shard-cors-guards', () => {
   assert.ok(!worker.includes('/admin/status'), 'worker.js must use /admin/cluster instead of 404 /admin/status');
   assert.ok(worker.includes('timingSafeEqualStr(provided, expected)'), 'worker.js external admin auth must be constant-time');
   assert.ok(dos.includes('timingSafeEqualStr(provided, expected)'), 'dos.js internal admin auth must be constant-time');
-  assert.ok(worker.includes('opaqueTag') && !worker.includes('const cleanTag = String(subjectTag'), 'TURN username must use opaque hashed tag');
+  assert.ok(relayMux.includes('opaqueTag') && !relayMux.includes('const cleanTag = String(subjectTag'), 'TURN username must use opaque hashed tag');
   assert.ok(gw.includes('content-type,authorization'), 'mobile-gateway CORS must allow authorization header');
 });
 
