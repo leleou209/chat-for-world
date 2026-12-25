@@ -3421,20 +3421,25 @@ function renderMessages({scrollMode='preserve'}={}){
   box.classList.toggle('batch-mode',inBatch);
   const f=friend(current),isGroup=!!(f&&f.group);
   const q=String(window.__desktopChatSearch||'').trim().toLowerCase();
+  const sf=window.CFWChatSearchForward?CFWChatSearchForward.normalizeFilter(window.__desktopChatSearchFilter||'all'):'all';
+  const searchActive=Boolean(q||sf!=='all');
   const allMsgs=sessions[current].msgs||[];
-  if(!q&&scrollMode==='bottom'&&typeof resetDesktopWindowToLatest==='function'){
+  if(!searchActive&&scrollMode==='bottom'&&typeof resetDesktopWindowToLatest==='function'){
     resetDesktopWindowToLatest(current,allMsgs.length);
   }
   let filtered=[];
   let startIdx=0;
   let hiddenAfter=0;
-  if(window.CFWChatMediaPerf&&typeof CFWChatMediaPerf.sliceWindowEntries==='function'){
+  if(searchActive&&window.CFWChatSearchForward&&typeof CFWChatSearchForward.searchSessionMessages==='function'){
+    const res=CFWChatSearchForward.searchSessionMessages(allMsgs,{query:q,filter:sf});
+    filtered=res.entries;
+  }else if(window.CFWChatMediaPerf&&typeof CFWChatMediaPerf.sliceWindowEntries==='function'){
     const winState=typeof getDesktopWindowState==='function'?getDesktopWindowState(current,allMsgs.length):null;
     const sliced=CFWChatMediaPerf.sliceWindowEntries(allMsgs,winState,{query:q,excludeBurned:true});
     filtered=sliced.entries;
     startIdx=sliced.hiddenBefore||0;
     hiddenAfter=sliced.hiddenAfter||0;
-    if(!q&&typeof sessionRenderWindow==='object'&&sessionRenderWindow)sessionRenderWindow[current]=sliced.window;
+    if(!searchActive&&typeof sessionRenderWindow==='object'&&sessionRenderWindow)sessionRenderWindow[current]=sliced.window;
   }else if(q){
     allMsgs.forEach((m,i)=>{
       if(m.burned)return;
@@ -3622,6 +3627,11 @@ function renderMessages({scrollMode='preserve'}={}){
         const fileState=safeFileHref?'':(m.attachment?(imgTx==='failed'?' · 传输失败':imgTx==='waiting'?' · 等待对方上线后自动下载':imgTx==='ready'?' · 点击下载':imgTx==='pulling'?' · 下载中'+imgPct+'…':(imgTx==='paused'?' · 已暂停'+imgPct:' · 接收中'+imgPct)):' · 接收中');
         inner+=(safeFileHref?'<a class="fchip" href="'+esc(safeFileHref)+'" download="'+esc(m.file.name)+'" style="text-decoration:none;color:inherit">':'<span class="fchip">')+'<svg class="ic"><use href="#i-clip"/></svg><span>'+esc(m.file.name)+'</span><i>'+esc(m.file.size)+fileState+'</i>'+(safeFileHref?'</a>':'</span>');
       }
+      const fwdCard=window.CFWChatSearchForward&&typeof CFWChatSearchForward.parseForwardCard==='function'?CFWChatSearchForward.parseForwardCard(m):null;
+      if(fwdCard){
+        const previewLines=fwdCard.items.slice(0,4).map(it=>'<div style="font-size:12px;opacity:.82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc((it.sender?it.sender+': ':'')+it.text)+'</div>').join('');
+        inner+='<div class="cfw-forward-card" style="border:1px solid rgba(128,128,128,.28);border-radius:10px;padding:8px 10px;margin:2px 0;background:rgba(128,128,128,.08);min-width:200px"><div style="font-weight:600;font-size:13px;margin-bottom:4px">📋 '+esc(fwdCard.title)+'</div>'+previewLines+'<div style="font-size:11px;opacity:.6;margin-top:4px;border-top:1px solid rgba(128,128,128,.18);padding-top:3px">聊天记录 · 共 '+fwdCard.count+' 条</div></div>';
+      }
       if(m.burnClip&&typeof m.burnClip==='object'){
         const bc=m.burnClip;
         const bcUrl=safeMediaUrl(bc.localUrl);
@@ -3700,7 +3710,7 @@ function renderMessages({scrollMode='preserve'}={}){
     box.appendChild(newerBtn);
   }
   if(typeof updateBatchActionBar==='function')updateBatchActionBar();
-  const cnt=$('chatSearchCount'); if(cnt)cnt.textContent=q?(filtered.length+' 条匹配'):'';
+  const cnt=$('chatSearchCount'); if(cnt)cnt.textContent=searchActive?(filtered.length+' 条匹配'):'';
   if(scrollMode==='bottom'){
     chatPinnedToBottom=true;
     chatScrollUnread=0;
@@ -8278,7 +8288,11 @@ function toggleDesktopChatSearch(force){
   const show=typeof force==='boolean'?force:bar.classList.contains('hidden');
   bar.classList.toggle('hidden',!show);
   if(show){const inp=$('chatSearchInput');if(inp){inp.focus();inp.select();}}
-  else{window.__desktopChatSearch='';const inp=$('chatSearchInput');if(inp)inp.value='';if(current)renderMessages();}
+  else{window.__desktopChatSearch='';window.__desktopChatSearchFilter='all';const inp=$('chatSearchInput');if(inp)inp.value='';const sel=$('chatSearchFilter');if(sel)sel.value='all';if(current)renderMessages();}
+}
+function setDesktopChatSearchFilter(f){
+  window.__desktopChatSearchFilter=window.CFWChatSearchForward?CFWChatSearchForward.normalizeFilter(f):'all';
+  if(current)renderMessages();
 }
 function filterDesktopChat(q){
   window.__desktopChatSearch=String(q||'');
@@ -11903,18 +11917,21 @@ function confirmBatchForward(targetSid){
   const indices=Array.from(batchSelectedIndices).filter(i=>i>=0&&i<srcMsgs.length).sort((a,b)=>a-b);
   if(!indices.length)return;
   const isEn=window.CFWi18n&&CFWi18n.getLang()==='en';
-  const header=isEn
-    ?`[Merged Forward · ${indices.length} message${indices.length>1?'s':''}]`
-    :`[合并转发 · ${indices.length} 条消息]`;
-  const lines=indices.map(i=>formatBatchForwardLine(srcMsgs[i],curF));
-  const mergedText=header+'\n'+lines.join('\n');
+  const builtFwd=(window.CFWChatSearchForward&&typeof CFWChatSearchForward.buildForwardCardPayload==='function')
+    ?CFWChatSearchForward.buildForwardCardPayload(indices.map(i=>srcMsgs[i]),{
+      lang:isEn?'en':'zh',
+      resolveSender:m=>m.who==='me'?currentDisplayNick():(m.from||(curF&&!curF.group?curF.name:'')||(isEn?'Peer':'对方'))
+    })
+    :null;
+  const mergedText=builtFwd?builtFwd.summaryText:((isEn?`[Merged Forward · ${indices.length} message${indices.length>1?'s':''}]`:`[合并转发 · ${indices.length} 条消息]`)+'\n'+indices.map(i=>formatBatchForwardLine(srcMsgs[i],curF)).join('\n'));
+  const forwardCard=builtFwd?builtFwd.forwardCard:null;
 
   sessions[targetSid]=sessions[targetSid]||{unread:0,lastT:Date.now(),msgs:[]};
-  const sentMsg=pushMsg(targetSid,'me',mergedText,null);
+  const sentMsg=pushMsg(targetSid,'me',mergedText,null,forwardCard?{forwardCard}:undefined);
   if(tf.group){
     if(typeof sendGroupSealedEvent==='function'){
       sendGroupSealedEvent(tf,{
-        plaintextObj:{text:mergedText,from:currentDisplayNick(),replyTo:null},
+        plaintextObj:{text:mergedText,from:currentDisplayNick(),replyTo:null,...(forwardCard?{forwardCard}:{})},
         kind:'msg',
         mid:sentMsg&&sentMsg.mid,
         ts:(sentMsg&&sentMsg.ts)||Date.now()

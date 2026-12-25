@@ -686,7 +686,7 @@ if(window.MobileNet&&MobileNet.setAccountScope)MobileNet.setAccountScope(activeA
 const state={
   page:'chat',chatId:null,contactFilter:'all',contactId:null,spaceId:'me',fileFilter:'all',
   fileViewMode:'list',fileQuery:'',
-  chatSearchOpen:false,chatSearchQuery:'',
+  chatSearchOpen:false,chatSearchQuery:'',chatSearchFilter:'all',
   stickerOpen:false,stickerTab:'whale',
   spaceDraftImg:null,
   activeWsId:'local',
@@ -8118,11 +8118,19 @@ async function batchMergeForward(targetChatId){
   const header=state.uiLang==='en'
     ?`📋 Merged Forward (${valid.length} · ${srcTitle})`
     :`📋 合并转发（共 ${valid.length} 条 · 来自「${srcTitle}」）`;
-  const mergedText=(header+'\n'+lines.join('\n')).slice(0,8000);
+  const builtFwd=(window.CFWChatSearchForward&&typeof CFWChatSearchForward.buildForwardCardPayload==='function')
+    ?CFWChatSearchForward.buildForwardCardPayload(valid.map(v=>v.m),{
+      lang:state.uiLang==='en'?'en':'zh',
+      title:state.uiLang==='en'?`Chat History (${valid.length} · ${srcTitle})`:`聊天记录（${valid.length} 条 · ${srcTitle}）`,
+      resolveSender:m=>m.who==='me'?myNick:(m.from||srcTitle)
+    })
+    :null;
+  const mergedText=(builtFwd?builtFwd.summaryText:(header+'\n'+lines.join('\n'))).slice(0,8000);
+  const forwardCard=builtFwd?builtFwd.forwardCard:null;
   const now=Date.now();
   const mid='m:'+now.toString(36)+Math.floor(Math.random()*1e4);
   const tsSess=state.sessions[targetChatId]||(state.sessions[targetChatId]={unread:0,last:'',time:nowTime(),lastTs:now,messages:[]});
-  const msg={who:'me',from:myNick,authorFp:state.me.fp,text:mergedText,time:nowTime(),ts:now,mid,receipt:(target.group||target.real)?'sending':'read'};
+  const msg={who:'me',from:myNick,authorFp:state.me.fp,text:mergedText,...(forwardCard?{forwardCard}:{}),time:nowTime(),ts:now,mid,receipt:(target.group||target.real)?'sending':'read'};
   tsSess.messages=tsSess.messages||[];
   tsSess.messages.push(msg);
   tsSess.last=header;

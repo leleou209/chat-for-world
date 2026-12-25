@@ -230,14 +230,25 @@
       </div>
     </div>
 
-    <!-- 会话内搜索条 -->
-    <div v-if="state.chatSearchOpen" class="cfw-chat-search chat-search-bar">
+    <!-- 会话内搜索条（多维本地过滤：全部/图片/文件/语音/链接） -->
+    <div v-if="state.chatSearchOpen" class="cfw-chat-search chat-search-bar" style="flex-wrap:wrap;gap:6px">
       <Search :size="16" style="color:var(--tg-muted)" />
       <input id="chatSearchInput" :value="state.chatSearchQuery" :placeholder="t('chat.search')" @input="onSearchInput" />
-      <span>{{ state.chatSearchQuery ? tr(matchedCount + ' 条匹配', matchedCount + ' matches') : '' }}</span>
+      <span>{{ (state.chatSearchQuery || (state.chatSearchFilter && state.chatSearchFilter !== 'all')) ? tr(matchedCount + ' 条匹配', matchedCount + ' matches') : '' }}</span>
       <button class="cfw-icon-btn" style="width:30px;height:30px" type="button" data-action="close-chat-search" :aria-label="t('common.close')" @click="closeSearch">
         <X :size="16" />
       </button>
+      <div class="cfw-search-filter-row" style="width:100%;display:flex;gap:6px;overflow-x:auto;padding-top:2px">
+        <button
+          v-for="sf in searchFilterOptions"
+          :key="sf.id"
+          type="button"
+          class="cfw-btn sm"
+          :class="(state.chatSearchFilter || 'all') === sf.id ? 'primary' : 'ghost'"
+          style="padding:2px 8px;font-size:11.5px;border-radius:999px"
+          @click="setSearchFilter(sf.id)"
+        >{{ lang === 'en' ? sf.en : sf.zh }}</button>
+      </div>
     </div>
 
     <!-- 消息时间线（连续分组、SVG 尾巴、内嵌时间与 SVG 双勾、1v1 去冗余头像、多选模式复选框） -->
@@ -513,8 +524,21 @@
                   <small style="opacity:.8">{{ item.m.file.size || '' }}{{ item.fileStateLabel }}</small>
                 </button>
 
+                <!-- 合并转发聊天记录卡片 -->
+                <div v-if="item.forwardCard" class="cfw-forward-card" style="border:1px solid rgba(128,128,128,.28);border-radius:10px;padding:8px 10px;margin:2px 0;background:rgba(128,128,128,.08);min-width:190px">
+                  <div style="font-weight:600;font-size:13px;margin-bottom:4px">📋 {{ item.forwardCard.title }}</div>
+                  <div
+                    v-for="(fi, fIdx) in item.forwardCard.items.slice(0, 4)"
+                    :key="fIdx"
+                    style="font-size:12px;opacity:.82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+                  >{{ fi.sender ? fi.sender + ': ' : '' }}{{ fi.text }}</div>
+                  <div style="font-size:11px;opacity:.6;margin-top:4px;border-top:1px solid rgba(128,128,128,.18);padding-top:3px">
+                    {{ tr(`聊天记录 · 共 ${item.forwardCard.count} 条`, `Chat History · ${item.forwardCard.count} messages`) }}
+                  </div>
+                </div>
+
                 <!-- 文本正文（安全 Markdown 渲染 + @提及高亮 + 代码块高亮；纯文本零开销直出） -->
-                <template v-if="item.showText">
+                <template v-if="item.showText && !item.forwardCard">
                   <div v-if="item.hasMarkdown" class="md-body" v-html="item.mdHtml"></div>
                   <span v-else-if="item.hasMentions" class="cfw-mention-text" v-html="item.mentionHtml"></span>
                   <span v-else>{{ item.m.text }}</span>
@@ -1318,7 +1342,14 @@ const timelineResult = computed(() => {
   const nowTs = Math.max(Date.now(), Number(s.burnTick) || 0);
   const msgs = s.sessions[f.id]?.messages || [];
   const q = s.chatSearchOpen ? String(s.chatSearchQuery || '').trim().toLowerCase() : '';
-  const sliced = (window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.sliceWindowEntries === 'function')
+  const sf = s.chatSearchOpen && window.CFWChatSearchForward ? window.CFWChatSearchForward.normalizeFilter(s.chatSearchFilter || 'all') : 'all';
+  const searchActive = Boolean(q || sf !== 'all');
+  const sliced = (searchActive && window.CFWChatSearchForward && typeof window.CFWChatSearchForward.searchSessionMessages === 'function')
+    ? (() => {
+        const res = window.CFWChatSearchForward.searchSessionMessages(msgs, { query: q, filter: sf });
+        return { entries: res.entries, matched: res.total, hiddenBefore: 0, hiddenAfter: 0 };
+      })()
+    : (window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.sliceWindowEntries === 'function')
     ? window.CFWChatMediaPerf.sliceWindowEntries(msgs, timelineWindow.value, { query: q, pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW })
     : (() => {
         const list = q ? msgs.map((m, i) => ({ m, i })).filter(en => String(en.m?.text || '').toLowerCase().includes(q)) : msgs.slice(Math.max(0, msgs.length - TIMELINE_PAGE)).map((m, k) => ({ m, i: Math.max(0, msgs.length - TIMELINE_PAGE) + k }));
@@ -1377,7 +1408,11 @@ const timelineResult = computed(() => {
       return;
     }
 
-    items.push(buildMsgTimelineData(e, s, f, m, idx, { samePrev, pos, showTail }, nowTs, mOpts, myFp));
+    const builtItem = buildMsgTimelineData(e, s, f, m, idx, { samePrev, pos, showTail }, nowTs, mOpts, myFp);
+    builtItem.forwardCard = (window.CFWChatSearchForward && typeof window.CFWChatSearchForward.parseForwardCard === 'function')
+      ? window.CFWChatSearchForward.parseForwardCard(m)
+      : null;
+    items.push(builtItem);
   });
   return { items, matched: sliced.matched, hidden: sliced.hiddenBefore || 0, hiddenAfter: sliced.hiddenAfter || 0 };
 });
@@ -1815,10 +1850,22 @@ function toggleSearch() {
   bumpUI();
   if (s.chatSearchOpen) nextTick(() => document.getElementById('chatSearchInput')?.focus());
 }
+const searchFilterOptions = [
+  { id: 'all', zh: '全部', en: 'All' },
+  { id: 'media', zh: '图片/视频', en: 'Media' },
+  { id: 'file', zh: '文件', en: 'Files' },
+  { id: 'voice', zh: '语音', en: 'Voice' },
+  { id: 'link', zh: '链接', en: 'Links' }
+];
+function setSearchFilter(id) {
+  eng().state.chatSearchFilter = id;
+  bumpUI();
+}
 function closeSearch() {
   const s = eng().state;
   s.chatSearchOpen = false;
   s.chatSearchQuery = '';
+  s.chatSearchFilter = 'all';
   bumpUI();
 }
 function onSearchInput(ev) { eng().state.chatSearchQuery = ev.target.value; bumpUI(); }

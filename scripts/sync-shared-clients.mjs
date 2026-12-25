@@ -28,6 +28,7 @@ const SHARED_FILES = [
   'chat-media-perf.js',
   'chat-interactions.js',
   'voice-message.js',
+  'chat-search-forward.js',
   'stickers.js'
 ];
 

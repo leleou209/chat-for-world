@@ -218,6 +218,13 @@
       <div id="chatSearchBar" class="chat-search-bar hidden">
         <svg class="ic"><use href="#i-search"/></svg>
         <input id="chatSearchInput" placeholder="搜索当前会话消息…" data-i18n-placeholder="chat.search" oninput="filterDesktopChat(this.value)">
+        <select id="chatSearchFilter" onchange="setDesktopChatSearchFilter(this.value)" style="height:26px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:12px;padding:0 6px">
+          <option value="all">全部</option>
+          <option value="media">图片/视频</option>
+          <option value="file">文件</option>
+          <option value="voice">语音</option>
+          <option value="link">链接</option>
+        </select>
         <span id="chatSearchCount" class="chat-search-count"></span>
         <button class="at-btn" type="button" onclick="toggleDesktopChatSearch(false)" title="关闭搜索" data-i18n-title="common.close"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
@@ -1177,6 +1184,7 @@
 <script src="js/chat-media-perf.js"></script>
 <script src="js/chat-interactions.js"></script>
 <script src="js/voice-message.js"></script>
+<script src="js/chat-search-forward.js"></script>
 <script src="js/net.js"></script>
 <script src="js/call.js"></script>
 <script src="js/ui-schema.js"></script>
