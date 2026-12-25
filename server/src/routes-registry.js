@@ -833,9 +833,10 @@ export async function routeRegistryRequest(request, env) {
   if (target.expired) return expiredAliasResponse(code);
   if (target.error) return json({ ok: false, error: target.error }, 503);
   const isAuthHandshake = sub === '/auth/challenge' || sub === '/auth/verify';
+  const isPeerPrekeyRead = sub === '/prekeys' && request.method === 'GET';
   let auth = null;
   if (!isAuthHandshake) {
-    auth = await requireSessionAuth(request, env, { expectCode: target.code });
+    auth = await requireSessionAuth(request, env, isPeerPrekeyRead ? {} : { expectCode: target.code });
     if (auth.error) return auth.error;
   }
   let outgoing = request;

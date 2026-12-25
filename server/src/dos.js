@@ -389,7 +389,7 @@ export class RegistryDO {
     if (guard) return guard;
     try {
       const limit = registryRateRule(sub);
-      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/resolve-peers', '/devices/rename', '/devices/revoke', '/pqc-key', '/push-wake', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
+      const bodyRoutes = ['/identity', '/login', '/login-by-code', '/bootstrap', '/unbootstrap', '/heartbeat', '/verify', '/resolve-peers', '/devices/rename', '/devices/revoke', '/pqc-key', '/prekeys', '/push-wake', '/auth/challenge', '/auth/verify', '/adopt', '/discard', '/retire', '/restore'];
       const body = request.method === 'POST' && bodyRoutes.includes(sub) ? await request.json() : null;
       if (limit) {
         const keys = [`ip:${clientAddress(request)}|${sub}`];
@@ -411,6 +411,8 @@ export class RegistryDO {
       if (sub === '/devices/rename' && request.method === 'POST') return await this.renameDevice(body);
       if (sub === '/devices/revoke' && request.method === 'POST') return await this.revokeDevice(body);
       if (sub === '/pqc-key' && request.method === 'POST') return await this.setPqcKey(body);
+      if (sub === '/prekeys' && request.method === 'POST') return await this.setPrekeys(body);
+      if (sub === '/prekeys' && request.method === 'GET') return await this.fetchPrekeys(url.searchParams.get('code'));
       if (sub === '/push-wake' && request.method === 'POST') return await this.setPushWake(body);
       if (sub === '/push-wake-targets' && request.method === 'GET') {
         const internal = requireInternalAdmin(request, this.env, sub, '/registry');
@@ -1122,6 +1124,77 @@ export class RegistryDO {
     u.revokedDevices[id] = now;
     await this.saveUser(u);
     return j({ ok: true, code: u.code, revoked: id, devices: this.safeDevices(u) });
+  }
+
+  async setPrekeys(body) {
+    const code = String(body && body.code || '').trim();
+    if (!code) return j({ ok: false, error: 'code required' }, 400);
+    const user = await this.userByCode(code);
+    if (!user) return j({ ok: false, error: 'unknown code' }, 404);
+    const spkRaw = body && body.spk;
+    const B64U_PUB_RE = /^[A-Za-z0-9_-]{42,44}$/;
+    if (!spkRaw || typeof spkRaw !== 'object' || !B64U_PUB_RE.test(String(spkRaw.pub || ''))) {
+      return j({ ok: false, error: 'invalid signed prekey (spk.pub)' }, 400);
+    }
+    const spk = {
+      id: String(spkRaw.id || ('spk_' + Date.now().toString(36))).slice(0, 64),
+      pub: String(spkRaw.pub),
+      sig: spkRaw.sig ? String(spkRaw.sig).slice(0, 256) : null,
+      updatedAt: Date.now()
+    };
+    const rawOpks = Array.isArray(body && body.opks) ? body.opks : [];
+    const existingOpks = (user.prekeys && Array.isArray(user.prekeys.opks) && !body.replaceOpks)
+      ? user.prekeys.opks.slice()
+      : [];
+    const seen = new Set(existingOpks.map(o => o && o.id));
+    for (const item of rawOpks) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || '').trim().slice(0, 64);
+      const pub = String(item.pub || '').trim();
+      if (!id || !B64U_PUB_RE.test(pub) || seen.has(id)) continue;
+      seen.add(id);
+      existingOpks.push({ id, pub });
+      if (existingOpks.length >= 100) break;
+    }
+    user.prekeys = { spk, opks: existingOpks.slice(-100), updatedAt: Date.now() };
+    user.lastSeen = Date.now();
+    await this.saveUser(user);
+    return j({ ok: true, code: user.code, spkId: spk.id, opkCount: user.prekeys.opks.length });
+  }
+
+  async fetchPrekeys(codeRaw) {
+    const code = String(codeRaw || '').trim();
+    if (!code) return j({ ok: false, error: 'code required' }, 400);
+    const user = await this.userByCode(code);
+    if (!user) return j({ ok: false, error: 'unknown code' }, 404);
+    const pk = user.prekeys;
+    if (!pk || !pk.spk || !pk.spk.pub) {
+      return j({
+        ok: true,
+        code: user.code,
+        fp: user.fp,
+        pub: user.pub || null,
+        hasPrekeys: false,
+        spk: null,
+        opk: null,
+        remainingOpks: 0
+      });
+    }
+    let opk = null;
+    if (Array.isArray(pk.opks) && pk.opks.length > 0) {
+      opk = pk.opks.shift();
+      await this.saveUser(user);
+    }
+    return j({
+      ok: true,
+      code: user.code,
+      fp: user.fp,
+      pub: user.pub || null,
+      hasPrekeys: true,
+      spk: pk.spk,
+      opk,
+      remainingOpks: Array.isArray(pk.opks) ? pk.opks.length : 0
+    });
   }
 
   async setPushWake({ code, deviceId, endpoint, _sessionDeviceId } = {}) {

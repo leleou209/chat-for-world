@@ -22,6 +22,7 @@ const SHARED_FILES = [
   'updater.js',
   'server-identity.js',
   'ml-kem-768.js',
+  'double-ratchet.js',
   'e2ee-envelope.js',
   'outbox-queue.js',
   'multi-sync.js',
