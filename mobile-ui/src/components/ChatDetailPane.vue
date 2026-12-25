@@ -385,7 +385,14 @@
               </svg>
 
               <template v-if="item.m.recall">
-                <i style="opacity:.7">{{ lang === 'en' ? 'This message was recalled' : '此消息已撤回' }}</i>
+                <i style="opacity:.7">{{ item.m.who === 'me' ? (i18nT('chat.recalledSelf') || '你撤回了一条消息') : (lang === 'en' ? 'This message was recalled' : '此消息已撤回') }}</i>
+                <button
+                  v-if="hasReedit(item.m)"
+                  type="button"
+                  class="cfw-btn ghost sm cfw-reedit-btn"
+                  style="padding:1px 6px;margin-left:6px;font-size:12px;color:var(--tg-accent-ink)"
+                  @click.stop="onReedit(item.idx)"
+                >{{ i18nT('chat.reedit') || '重新编辑' }}</button>
                 <span class="cfw-meta-spacer" aria-hidden="true"></span>
               </template>
 
@@ -401,8 +408,13 @@
                   <span v-if="item.m.isAiBot" class="cfw-ai-tag">AI 显式触发</span>
                 </div>
 
-                <!-- 引用块 -->
-                <div v-if="item.m.replyTo && item.m.replyTo.preview" class="cfw-quote-box">
+                <!-- 引用块（点击平滑回滚定位原消息） -->
+                <div
+                  v-if="item.m.replyTo && item.m.replyTo.preview"
+                  class="cfw-quote-box"
+                  :style="item.m.replyTo.id ? 'cursor:pointer' : ''"
+                  @click.stop="jumpToReply(item.m.replyTo)"
+                >
                   <div class="cfw-quote-nick">{{ item.m.replyTo.nick || '回复' }}</div>
                   <div class="cfw-quote-text">{{ String(item.m.replyTo.preview).slice(0, 80) }}</div>
                 </div>
@@ -1859,6 +1871,51 @@ function onMsgListClick(ev) {
   dismissStickers();
 }
 function toggleReaction(idx, em) { eng()?.reactMsg(idx, em); }
+function hasReedit(m) {
+  return Boolean(window.CFWChatInteractions && typeof window.CFWChatInteractions.hasActiveReedit === 'function' && window.CFWChatInteractions.hasActiveReedit(m, Date.now()));
+}
+function onReedit(idx) {
+  const txt = eng()?.reeditMsg?.(idx);
+  if (typeof txt === 'string' && txt.length) {
+    draftText.value = txt;
+    nextTick(() => composerInputRef.value?.focus?.());
+  }
+  bumpUI();
+}
+async function jumpToReply(replyTo) {
+  const fid = activeFriend.value?.id;
+  if (!fid || !replyTo || !replyTo.id) return;
+  const msgs = state.value.sessions?.[fid]?.messages || [];
+  const CI = window.CFWChatInteractions;
+  const found = CI && typeof CI.findReplyTarget === 'function'
+    ? CI.findReplyTarget(msgs, replyTo)
+    : { status: 'missing', index: -1, msg: null };
+  if (found.status === 'missing') { eng()?.showToast?.(i18nT('chat.replyMissing') || '原消息已删除'); return; }
+  if (found.status === 'recalled') { eng()?.showToast?.(i18nT('chat.replyRecalled') || '原消息已撤回'); return; }
+  if (found.status === 'burned') { eng()?.showToast?.(i18nT('chat.replyBurned') || '原消息已焚毁'); return; }
+  if (window.CFWChatMediaPerf && typeof window.CFWChatMediaPerf.centerWindowOnIndex === 'function') {
+    timelineWindow.value = window.CFWChatMediaPerf.centerWindowOnIndex(msgs.length, found.index, { pageSize: TIMELINE_PAGE, maxDomWindow: MAX_DOM_WINDOW });
+  }
+  await nextTick();
+  const midKey = String(replyTo.id);
+  const el = msgListEl.value;
+  if (el) {
+    const rows = el.querySelectorAll('.cfw-msg-row[data-mid]');
+    for (const row of rows) {
+      if (row.getAttribute('data-mid') === midKey) {
+        if (typeof row.scrollIntoView === 'function') {
+          row.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+        }
+        break;
+      }
+    }
+  }
+  highlightedMid.value = '';
+  await nextTick();
+  highlightedMid.value = midKey;
+  if (mentionFlashTimer) clearTimeout(mentionFlashTimer);
+  mentionFlashTimer = setTimeout(() => { mentionFlashTimer = null; highlightedMid.value = ''; }, 2200);
+}
 function previewImg(src) { uiStore.lightboxSrc = src; }
 function onMediaClick(item) {
   const a = item.mediaAtt;

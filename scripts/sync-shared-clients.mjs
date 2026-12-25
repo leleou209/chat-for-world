@@ -26,6 +26,7 @@ const SHARED_FILES = [
   'outbox-queue.js',
   'multi-sync.js',
   'chat-media-perf.js',
+  'chat-interactions.js',
   'stickers.js'
 ];
 

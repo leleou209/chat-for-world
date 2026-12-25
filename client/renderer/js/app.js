@@ -3560,11 +3560,17 @@ function renderMessages({scrollMode='preserve'}={}){
       const burnedTxt=typeof tDesk==='function'?tDesk('burn.burned','此消息已阅后即焚'):'此消息已阅后即焚';
       inner+='<i class="msg-burned">🔥 '+esc(burnedTxt)+'</i>';
     }
-    else if(m.recall){inner+='<i style="opacity:.65">'+esc(tDesk('chat.recalled','此消息已撤回'))+'</i>';}
+    else if(m.recall){
+      const CI=window.CFWChatInteractions;
+      const canReedit=CI&&typeof CI.hasActiveReedit==='function'&&CI.hasActiveReedit(m,Date.now());
+      const recLabel=m.who==='me'?tDesk('chat.recalledSelf','你撤回了一条消息'):tDesk('chat.recalled','此消息已撤回');
+      inner+='<i style="opacity:.65">'+esc(recLabel)+'</i>'+(canReedit?' <button type="button" class="msg-reedit-btn" style="margin-left:6px;padding:1px 6px;border:none;border-radius:6px;background:rgba(42,171,238,.14);color:var(--accent);font-size:12px;cursor:pointer" onclick="event.stopPropagation();reeditRecalledMsg('+i+')">'+esc(tDesk('chat.reedit','重新编辑'))+'</button>':'');
+    }
     else{
       if(m.from&&m.who==='them'&&!sp)inner+='<span class="from">'+esc(m.from)+'</span>';
       if(m.replyTo&&m.replyTo.preview){
-        inner+='<div class="cfw-quote-box"><strong>'+esc(m.replyTo.nick||'回复')+'</strong>'+esc(String(m.replyTo.preview).slice(0,72))+'</div>';
+        const rClick=m.replyTo.id?' onclick="event.stopPropagation();jumpToReplyMessage(\''+esc(String(m.replyTo.id))+'\')" style="cursor:pointer" title="定位原消息"':'';
+        inner+='<div class="cfw-quote-box"'+rClick+'><strong>'+esc(m.replyTo.nick||'回复')+'</strong>'+esc(String(m.replyTo.preview).slice(0,72))+'</div>';
       }
       const safeAudioSrc=safeMediaUrl(m.audio);
       if(safeAudioSrc){
@@ -7114,11 +7120,55 @@ function sendInvite(fp,gidOrName){
 /* ===== B16：撤回 / 置顶 ===== */
 function recallMsg(i){
   const s=sessions[current];const m=s&&s.msgs&&s.msgs[i];
-  if(!m||m.who!=='me'||m.recall)return;
+  if(!m||m.recall)return;
+  const f=friend(current);
+  const CI=window.CFWChatInteractions;
+  const isGroup=!!(f&&f.group);
+  const isGroupAdmin=isGroup&&typeof isDesktopGroupAdmin==='function'?isDesktopGroupAdmin(f):false;
+  if(CI&&typeof CI.applyLocalRecall==='function'){
+    const oldMid=m.mid;
+    const oldFileId=m.attachment&&m.attachment.fileId;
+    const res=CI.applyLocalRecall(m,{now:Date.now(),isGroup,isGroupAdmin,actorFp:(me&&me.fp)||''});
+    if(!res.ok){
+      if(res.reason==='expired')toast(tDesk('chat.recallExpired','超过 2 分钟无法撤回'));
+      return;
+    }
+    if(oldMid)clearDeliveryAckTimer(oldMid);
+    if(oldFileId&&window.NET&&NET.cancelAttachment)NET.cancelAttachment(oldFileId);
+    const removedIds=[];
+    outbox=outbox.filter(task=>{
+      if(!task)return false;
+      const tid=outboxTaskId(task);
+      const matchMsg=oldMid&&(tid==='msg:'+oldMid||tid.startsWith('gmsg:'+oldMid+':')||(task.kind==='control'&&task.payload&&task.payload.t==='msg-edit'&&task.payload.id===oldMid));
+      const matchAtt=oldFileId&&(tid==='att:'+oldFileId||String(task.fileId||'')===String(oldFileId));
+      if(matchMsg||matchAtt){removedIds.push(tid);return false;}
+      return true;
+    });
+    removedIds.forEach(tid=>{clearTimeout(outboxTimers[tid]);delete outboxTimers[tid];});
+    if(isGroup&&window.NET&&oldMid){
+      if(typeof normalizeDesktopGroup==='function')normalizeDesktopGroup(f);
+      if(typeof sendGroupSealedEvent==='function'){
+        sendGroupSealedEvent(f,{
+          plaintextObj:{targetMid:oldMid,recalledBy:me.fp,from:currentDisplayNick()},
+          kind:'recall',
+          mid:(window.CFWGroupProtocol?window.CFWGroupProtocol.generateEventId():('rec_'+Date.now())),
+          ts:Date.now()
+        }).catch(()=>{});
+      }
+      if(typeof broadcastGroupControl==='function'){
+        broadcastGroupControl(f,{t:'g-recall',gid:f.groupId,id:oldMid,targetMid:oldMid});
+      }
+    }else if(f&&f.real&&window.NET&&oldMid){
+      sendControlReliable(f.fp,{t:'msg-recall',id:oldMid});
+    }
+    renderMessages();renderSessions();persistState();
+    toast(tDesk('chat.recalledSelf','你撤回了一条消息'));
+    return;
+  }
+  if(m.who!=='me')return;
   const oldMid=m.mid;
   const oldFileId=m.attachment&&m.attachment.fileId;
   m.recall=true; m.text=''; m.img=null; m.audio=null; m.file=null; m.fileData=null; m.attachment=null; m.burnClip=null; m.driveShare=null;
-  // 撤回防复活：立即从 outbox 剔除待发的 msg:<mid> / att:<fileId> / gmsg:<mid>:* / msg-edit，并中止正在传输的附件
   if(oldMid)clearDeliveryAckTimer(oldMid);
   if(oldFileId&&window.NET&&NET.cancelAttachment)NET.cancelAttachment(oldFileId);
   const removedIds=[];
@@ -7131,25 +7181,52 @@ function recallMsg(i){
     return true;
   });
   removedIds.forEach(tid=>{clearTimeout(outboxTimers[tid]);delete outboxTimers[tid];});
-  const f=friend(current);
-  if(f&&f.group&&window.NET&&oldMid){
-    if(typeof normalizeDesktopGroup==='function')normalizeDesktopGroup(f);
-    if(typeof sendGroupSealedEvent==='function'){
-      sendGroupSealedEvent(f,{
-        plaintextObj:{targetMid:oldMid,recalledBy:me.fp,from:currentDisplayNick()},
-        kind:'recall',
-        mid:(window.CFWGroupProtocol?window.CFWGroupProtocol.generateEventId():('rec_'+Date.now())),
-        ts:Date.now()
-      }).catch(()=>{});
-    }
-    if(typeof broadcastGroupControl==='function'){
-      broadcastGroupControl(f,{t:'g-recall',gid:f.groupId,id:oldMid,targetMid:oldMid});
-    }
-  }else if(f&&f.real&&window.NET&&oldMid){
-    sendControlReliable(f.fp,{t:'msg-recall',id:oldMid});
-  }
+  if(f&&f.real&&window.NET&&oldMid)sendControlReliable(f.fp,{t:'msg-recall',id:oldMid});
   renderMessages();renderSessions();persistState();
   toast('已撤回');
+}
+function reeditRecalledMsg(i){
+  const s=sessions[current];const m=s&&s.msgs&&s.msgs[i];
+  const CI=window.CFWChatInteractions;
+  if(!m||!CI||typeof CI.consumeReeditDraft!=='function')return;
+  const text=CI.consumeReeditDraft(m,Date.now());
+  if(!text){renderMessages();persistState();return;}
+  const inp=$('msgInput');
+  if(inp){inp.value=text;inp.focus();if(typeof autoGrowInput==='function')autoGrowInput();}
+  renderMessages();persistState();
+}
+function jumpToReplyMessage(mid){
+  if(!current||!sessions[current]||!mid)return;
+  const allMsgs=sessions[current].msgs||[];
+  const CI=window.CFWChatInteractions;
+  const found=CI&&typeof CI.findReplyTarget==='function'
+    ?CI.findReplyTarget(allMsgs,{id:mid})
+    :{status:'missing',index:-1,msg:null};
+  if(found.status==='missing'){toast(tDesk('chat.replyMissing','原消息已删除'));return;}
+  if(found.status==='recalled'){toast(tDesk('chat.replyRecalled','原消息已撤回'));return;}
+  if(found.status==='burned'){toast(tDesk('chat.replyBurned','原消息已焚毁'));return;}
+  const winState=typeof getDesktopWindowState==='function'?getDesktopWindowState(current,allMsgs.length):null;
+  const curStart=winState?winState.startIdx:0;
+  if(found.index<curStart&&typeof sessionRenderWindow==='object'&&sessionRenderWindow){
+    sessionRenderWindow[current]=(window.CFWChatMediaPerf&&typeof CFWChatMediaPerf.centerWindowOnIndex==='function')
+      ?CFWChatMediaPerf.centerWindowOnIndex(allMsgs.length,found.index)
+      :(allMsgs.length-found.index+20);
+    renderMessages({scrollMode:'preserve'});
+  }
+  const box=$('messages');
+  let rowEl=null;
+  if(box&&typeof box.querySelector==='function'){
+    rowEl=box.querySelector(`.msg[data-mid="${CSS&&CSS.escape?CSS.escape(String(mid)):String(mid)}"]`)
+      ||box.querySelector(`.msg[data-msg-idx="${found.index}"]`);
+  }
+  if(rowEl){
+    if(typeof rowEl.scrollIntoView==='function')rowEl.scrollIntoView({behavior:desktopPrefersReducedMotion()?'auto':'smooth',block:'center'});
+    rowEl.classList.remove('msg-mention-flash');
+    if(!desktopPrefersReducedMotion())void rowEl.offsetWidth;
+    rowEl.classList.add('msg-mention-flash');
+    clearTimeout(_desktopMentionFlashTimer);
+    _desktopMentionFlashTimer=setTimeout(()=>{rowEl.classList.remove('msg-mention-flash');},2200);
+  }
 }
 function togglePin(name){
   const key=sessionKey(name),s=sessions[key];if(!s)return;
@@ -7923,20 +8000,46 @@ async function netOnMessage(fp,obj,ctx){
     const targetSid=obj.gid?sessionKey(obj.gid):name;
     const s=sessionFor(targetSid);if(!s||!obj.id)return;
     const target=s.msgs.find(m=>m.mid===obj.id);
-    if(target){target.recall=true;target.text='';target.img=null;target.audio=null;target.file=null;target.fileData=null;target.attachment=null;persistState();if(current===targetSid)renderMessages();renderSessions();}
+    const CI=window.CFWChatInteractions;
+    if(target){
+      if(CI&&typeof CI.applyIncomingRecall==='function'){
+        const res=CI.applyIncomingRecall(target,{now:Date.now(),actorFp:String(fp||''),isGroup:!!obj.gid});
+        if(!res.ok)return;
+      }else{
+        if(!obj.gid&&target.who!=='them')return;
+        target.recall=true;target.text='';target.img=null;target.audio=null;target.file=null;target.fileData=null;target.attachment=null;
+      }
+      persistState();if(current===targetSid)renderMessages();renderSessions();
+    }
   }else if(obj.t==='msg-edit'){
     const s=sessionFor(name);if(!s||!obj.id)return;
     const target=s.msgs.find(m=>m.mid===obj.id);
-    if(target&&!target.recall){target.text=String(obj.text||'').slice(0,4000);target.edited=true;persistState();if(current===name)renderMessages();renderSessions();}
+    const CI=window.CFWChatInteractions;
+    if(target){
+      if(CI&&typeof CI.applyIncomingEdit==='function'){
+        const res=CI.applyIncomingEdit(target,obj,{now:Date.now(),actorFp:String(fp||''),isGroup:false});
+        if(!res.ok)return;
+      }else{
+        if(target.who!=='them'||target.recall)return;
+        target.text=String(obj.text||'').slice(0,4000);target.edited=true;
+      }
+      persistState();if(current===name)renderMessages();renderSessions();
+    }
   }else if(obj.t==='msg-react'){
     const s=sessionFor(name);if(!s||!obj.id||!SAFE_REACTIONS.has(obj.emoji))return;
     const target=s.msgs.find(m=>m.mid===obj.id);
+    const CI=window.CFWChatInteractions;
     if(target){
-      target.reactions=target.reactions||{};
-      const arr=target.reactions[obj.emoji]||(target.reactions[obj.emoji]=[]);
-      const actor=String(fp);
-      const idx=arr.indexOf(actor);
-      if(idx>=0)arr.splice(idx,1);else arr.push(actor);
+      if(CI&&typeof CI.applyReaction==='function'){
+        const res=CI.applyReaction(target,{emoji:obj.emoji,actorFp:String(fp),action:obj.action});
+        if(!res.ok)return;
+      }else{
+        target.reactions=target.reactions||{};
+        const arr=target.reactions[obj.emoji]||(target.reactions[obj.emoji]=[]);
+        const actor=String(fp);
+        const idx=arr.indexOf(actor);
+        if(idx>=0)arr.splice(idx,1);else arr.push(actor);
+      }
       persistState();if(current===name)renderMessages();
     }
   }else if(obj.t==='typing'){
@@ -8217,22 +8320,29 @@ function clearDesktopReply(){
 function reactDesktopMsg(i,emoji){
   if(!SAFE_REACTIONS.has(emoji))return;
   const s=sessions[current]; const m=s&&s.msgs&&s.msgs[i];
-  if(!m||m.recall)return;
-  m.reactions=m.reactions||{};
-  const arr=m.reactions[emoji]||(m.reactions[emoji]=[]);
+  if(!m||m.recall||m.burned)return;
+  const CI=window.CFWChatInteractions;
   const actor=String((me&&me.fp)||'me');
-  const idx=arr.indexOf(actor);
-  if(idx>=0)arr.splice(idx,1);else arr.push(actor);
+  let action='add';
+  if(CI&&typeof CI.computeNextReactionAction==='function'&&typeof CI.applyReaction==='function'){
+    action=CI.computeNextReactionAction(m,emoji,actor);
+    const res=CI.applyReaction(m,{emoji,actorFp:actor,action});
+    if(!res.ok)return;
+  }else{
+    m.reactions=m.reactions||{};
+    const arr=m.reactions[emoji]||(m.reactions[emoji]=[]);
+    const idx=arr.indexOf(actor);
+    if(idx>=0){arr.splice(idx,1);action='remove';}else{arr.push(actor);action='add';}
+  }
   const f=friend(current);
   if(f&&f.real&&window.NET&&m.mid){
     const reactKey='ctl:'+f.fp+':msg-react:'+m.mid+':'+emoji;
     const pendingIdx=outbox.findIndex(t=>t&&outboxTaskId(t)===reactKey);
     if(pendingIdx>=0){
-      // 离线期间连续切换同一表情两次：相互抵消，直接移除未发出的待办
       clearTimeout(outboxTimers[reactKey]);delete outboxTimers[reactKey];
       outbox.splice(pendingIdx,1);
     }else{
-      sendControlReliable(f.fp,{t:'msg-react',id:m.mid,emoji},{dedupKey:reactKey});
+      sendControlReliable(f.fp,{t:'msg-react',id:m.mid,emoji,action},{dedupKey:reactKey});
     }
   }
   persistState(); renderMessages();
@@ -8242,18 +8352,35 @@ async function editDesktopMsg(i){
   const targetSession=current;
   const s=sessions[targetSession]; const m=s&&s.msgs&&s.msgs[i];
   if(!m||m.who!=='me'||m.recall)return;
+  const CI=window.CFWChatInteractions;
+  if(CI&&typeof CI.canEditMessage==='function'){
+    const chk=CI.canEditMessage(m,{now:Date.now()});
+    if(!chk.ok){
+      if(chk.reason==='expired')toast(tDesk('chat.editExpired','超过 15 分钟无法编辑'));
+      return;
+    }
+  }
   const next=await openInAppPrompt('编辑消息内容',m.text||'');
   if(next===null)return;
   const trimmed=String(next).trim();
   if(!trimmed||trimmed===m.text)return;
-  m.text=trimmed; m.edited=true;
+  const now=Date.now();
+  if(CI&&typeof CI.applyLocalEdit==='function'){
+    const res=CI.applyLocalEdit(m,trimmed,{now});
+    if(!res.ok){
+      if(res.reason==='expired')toast(tDesk('chat.editExpired','超过 15 分钟无法编辑'));
+      return;
+    }
+  }else{
+    m.text=trimmed; m.edited=true; m.editedAt=now;
+  }
   const f=friend(targetSession);
   if(f&&f.real&&window.NET&&m.mid){
     const queuedTask=outbox.find(t=>t&&t.kind==='message'&&t.mid===m.mid&&!t._awaitingAck&&t.payload);
     if(queuedTask){
-      queuedTask.payload.text=trimmed;
+      queuedTask.payload.text=m.text;
     }else{
-      sendControlReliable(f.fp,{t:'msg-edit',id:m.mid,text:trimmed},{dedupKey:'ctl:'+f.fp+':msg-edit:'+m.mid});
+      sendControlReliable(f.fp,{t:'msg-edit',id:m.mid,text:m.text,editedAt:m.editedAt||now},{dedupKey:'ctl:'+f.fp+':msg-edit:'+m.mid});
     }
   }
   persistState(); if(current===targetSession)renderMessages(); renderSessions();
