@@ -170,7 +170,7 @@ The repo ships a zero-dependency CLI (`scripts/cfw.mjs`); Node.js 22+ is all you
 npm run doctor       # ~1s environment, toolchain & sync-drift health check
 npm run sync         # sync shared/*.js and admin-console/index.html
 npm run check:fast   # ~3s static gates: syntax, zero node:*, zero storage, sync, terminology, resilience
-npm run check        # full authoritative gate (9 static checks + 59 headless E2E suites = 68/68, identical to CI; interactive browser/live scripts live in tests/manual/)
+npm run check        # full authoritative gate (9 static checks + 74 headless E2E suites = 83/83, identical to CI + verify-ui; interactive browser/live scripts live in tests/manual/)
 ```
 
 CI runs `npm run check` on Ubuntu and `npm run check:fast` on Windows, and builds the Docker image on every push/PR.
@@ -196,9 +196,9 @@ Licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE
 
 We disclose current limitations openly instead of implying perfection:
 
-- **No Double Ratchet yet.** `v0.48` uses static X25519 + ML-KEM-768 hybrid KEM + AES-256-GCM; per-message forward secrecy (PFS) and post-compromise security (PCS) are the top priority of the upcoming `v1.00` crypto milestone.
+- **No independent third-party audit yet.** X3DH + Double Ratchet (PFS/PCS), hybrid X25519 + ML-KEM-768, Group Sender Keys, 60-digit Safety Numbers, and device-level Session Token revocation are implemented and regression-tested, but an external cryptography audit has not yet been conducted; legacy peers without prekeys gracefully fall back to static `v2`/`v1` envelopes.
 - **Metadata is visible to your server.** Self-hosted nodes and Workers relays see IPs, routing IDs, timestamps and ciphertext sizes — this is not an anonymity network like Tor.
-- **Device revocation is routing-level, not cryptographic key revocation.** Switching devices or a leaked login credential requires moving to a fresh local account or rotating your recovery passphrase.
+- **Device revocation vs compromised OS.** Revoking a device immediately invalidates its Session Token (`403 device_revoked`), drops active sockets, and forces ratchet/epoch rotation; if the OS itself is compromised and long-term keys are exfiltrated, migrate to a fresh local account.
 - **`/app` code is served live by the operator.** A malicious operator could inject JavaScript; treat the web client as operator-trusted.
 - **Mobile attachment chunks rely on the OS app sandbox**, not a separate on-disk encryption layer.
 - **Linux `mods/` hot-loading is operator-trust, not an OS sandbox.** Only load audited mods.

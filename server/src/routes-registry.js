@@ -5,7 +5,8 @@ import { validateCredentialCode, checkAuthCooldown, recordAuthFailure, clearAuth
 import { jsonResponse as json, internalHeaders } from './runtime/base.js';
 import { verifyEncryptedRegistration, consumeEncryptedRegistration } from './access-gate.js';
 import { evaluateRegistrationGates, finalizeRegistrationGates } from './plugin-host.js';
-import { requireSessionAuth, responseHeaders } from './routes-admin.js';
+import { maybeForwardClusterDelivery } from './cluster-runtime.js';
+import { requireSessionAuth, responseHeaders, markDeviceTokenRevoked, clearDeviceTokenRevoked } from './routes-admin.js';
 import { handleResolvePeers } from './routes-relay-mux.js';
 
 export const edgeRateBuckets = new Map();
@@ -864,6 +865,10 @@ export async function routeRegistryRequest(request, env) {
   }
   const upstream = await forwardRegistry(env, code, outgoing, raw, request.method);
   if (sub === '/devices/revoke' && request.method === 'POST' && upstream.status === 200) {
+    const revokedDevId = parsedBody && parsedBody.deviceId ? String(parsedBody.deviceId).trim() : '';
+    if (revokedDevId) {
+      markDeviceTokenRevoked(code, revokedDevId, Date.now());
+    }
     const text = await upstream.text();
     let revokeData = null;
     try { revokeData = JSON.parse(text); } catch { /* 非 JSON 原样回传 */ }
@@ -1076,6 +1081,9 @@ export async function handleLogin(request, env) {
       if (direct.status === 404) {
         await releaseNickLock(env, nick, routeId).catch(() => null);
       } else if (direct.body) {
+        if (direct.status === 200 && direct.body.ok === true && body && body.deviceId) {
+          clearDeviceTokenRevoked(direct.body.code || routeId, body.deviceId);
+        }
         return finalize(json(direct.body, direct.status));
       }
     }
@@ -1086,6 +1094,9 @@ export async function handleLogin(request, env) {
   let parsed = null;
   try { parsed = JSON.parse(text); } catch { /* 原样回传 */ }
   if (upstream.status === 200 && parsed && parsed.ok === true) {
+    if (body && body.deviceId && parsed.code) {
+      clearDeviceTokenRevoked(parsed.code, body.deviceId);
+    }
     if (parseRouteId(parsed.code) !== null && parsed.previousCode) {
       return finalize(await syncLoginToNewCode(env, parsed, body));
     }

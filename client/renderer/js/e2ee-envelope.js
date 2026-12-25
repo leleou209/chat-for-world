@@ -129,7 +129,71 @@
     const ttl = options && options.ttl != null ? Number(options.ttl) : REPLAY_TTL_MS;
     const max = options && options.max != null ? Number(options.max) : REPLAY_MAX;
     const seen = new Map();
+    // ── SEC3: 60-Digit Deterministic Safety Number, QR Verification & Key-Change Detection ──
+
+  async function computeSafetyNumber(identityA, identityB) {
+    const norm = function (id) {
+      if (typeof id === 'string') return id.trim();
+      if (!id || typeof id !== 'object') return '';
+      const fp = str(id.fp).trim().toUpperCase();
+      const x = str((id.pub && id.pub.x25519) || id.x25519 || '').trim();
+      const pq = str((id.pub && id.pub.mlkem768) || id.mlkem768 || '').trim();
+      return fp + '|' + x + '|' + pq;
+    };
+    const pair = [norm(identityA), norm(identityB)].sort();
+    if (!pair[0] || !pair[1]) throw new Error('Both identities required for Safety Number');
+    const subtle = typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle) throw new Error('WebCrypto subtle unavailable');
+    const enc = new TextEncoder();
+    const block1 = new Uint8Array(await subtle.digest('SHA-256', enc.encode('cfw-safety-v1:1:' + pair[0] + '::' + pair[1])));
+    const block2 = new Uint8Array(await subtle.digest('SHA-256', enc.encode('cfw-safety-v1:2:' + pair[0] + '::' + pair[1])));
+    const combined = new Uint8Array(64);
+    combined.set(block1, 0);
+    combined.set(block2, 32);
+    // 12 groups of 5 decimal digits = 60 digits (Signal-compatible readability)
+    const groups = [];
+    for (let g = 0; g < 12; g++) {
+      const off = g * 5;
+      let val = 0n;
+      for (let b = 0; b < 5; b++) val = (val << 8n) | BigInt(combined[off + b]);
+      groups.push(String(val % 100000n).padStart(5, '0'));
+    }
+    const digits = groups.join('');
     return {
+      digits: digits,
+      groups: groups,
+      formatted: groups.join(' ')
+    };
+  }
+
+  function buildSafetyQrPayload(safetyNumber, myFp, peerFp) {
+    const digits = typeof safetyNumber === 'string' ? safetyNumber.replace(/\D+/g, '') : str(safetyNumber && safetyNumber.digits);
+    if (digits.length !== 60) throw new Error('Safety Number must be 60 digits');
+    return 'cfw-safety|v1|' + digits + '|' + str(myFp).trim() + '|' + str(peerFp).trim();
+  }
+
+  function verifySafetyQrPayload(qrText, expectedSafetyNumber) {
+    const raw = str(qrText).trim();
+    const m = /^cfw-safety\|v1\|(\d{60})\|([^|]+)\|([^|]+)$/.exec(raw);
+    if (!m) return { ok: false, reason: 'invalid_qr_format' };
+    const expectedDigits = typeof expectedSafetyNumber === 'string'
+      ? expectedSafetyNumber.replace(/\D+/g, '')
+      : str(expectedSafetyNumber && expectedSafetyNumber.digits);
+    if (m[1] !== expectedDigits) return { ok: false, reason: 'safety_number_mismatch' };
+    return { ok: true, digits: m[1], peerA: m[2], peerB: m[3] };
+  }
+
+  function detectKeyChangeAlert(prevPub, nextPub) {
+    const px = str((prevPub && prevPub.x25519) || (typeof prevPub === 'string' ? prevPub : '')).trim();
+    const nx = str((nextPub && nextPub.x25519) || (typeof nextPub === 'string' ? nextPub : '')).trim();
+    if (px && nx && px !== nx) return { changed: true, field: 'x25519' };
+    const ppq = str(prevPub && prevPub.mlkem768).trim();
+    const npq = str(nextPub && nextPub.mlkem768).trim();
+    if (ppq && npq && ppq !== npq) return { changed: true, field: 'mlkem768' };
+    return { changed: false, field: null };
+  }
+
+  return {
       note: function (fp, iv) {
         const key = str(fp) + '|' + str(iv);
         const now = Date.now();
@@ -166,6 +230,70 @@
     return env;
   }
 
+  // ── SEC3: 60-Digit Deterministic Safety Number, QR Verification & Key-Change Detection ──
+
+  async function computeSafetyNumber(identityA, identityB) {
+    const norm = function (id) {
+      if (typeof id === 'string') return id.trim();
+      if (!id || typeof id !== 'object') return '';
+      const fp = str(id.fp).trim().toUpperCase();
+      const x = str((id.pub && id.pub.x25519) || id.x25519 || '').trim();
+      const pq = str((id.pub && id.pub.mlkem768) || id.mlkem768 || '').trim();
+      return fp + '|' + x + '|' + pq;
+    };
+    const pair = [norm(identityA), norm(identityB)].sort();
+    if (!pair[0] || !pair[1]) throw new Error('Both identities required for Safety Number');
+    const subtle = typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle) throw new Error('WebCrypto subtle unavailable');
+    const enc = new TextEncoder();
+    const block1 = new Uint8Array(await subtle.digest('SHA-256', enc.encode('cfw-safety-v1:1:' + pair[0] + '::' + pair[1])));
+    const block2 = new Uint8Array(await subtle.digest('SHA-256', enc.encode('cfw-safety-v1:2:' + pair[0] + '::' + pair[1])));
+    const combined = new Uint8Array(64);
+    combined.set(block1, 0);
+    combined.set(block2, 32);
+    // 12 groups of 5 decimal digits = 60 digits (Signal-compatible readability)
+    const groups = [];
+    for (let g = 0; g < 12; g++) {
+      const off = g * 5;
+      let val = 0n;
+      for (let b = 0; b < 5; b++) val = (val << 8n) | BigInt(combined[off + b]);
+      groups.push(String(val % 100000n).padStart(5, '0'));
+    }
+    const digits = groups.join('');
+    return {
+      digits: digits,
+      groups: groups,
+      formatted: groups.join(' ')
+    };
+  }
+
+  function buildSafetyQrPayload(safetyNumber, myFp, peerFp) {
+    const digits = typeof safetyNumber === 'string' ? safetyNumber.replace(/\D+/g, '') : str(safetyNumber && safetyNumber.digits);
+    if (digits.length !== 60) throw new Error('Safety Number must be 60 digits');
+    return 'cfw-safety|v1|' + digits + '|' + str(myFp).trim() + '|' + str(peerFp).trim();
+  }
+
+  function verifySafetyQrPayload(qrText, expectedSafetyNumber) {
+    const raw = str(qrText).trim();
+    const m = /^cfw-safety\|v1\|(\d{60})\|([^|]+)\|([^|]+)$/.exec(raw);
+    if (!m) return { ok: false, reason: 'invalid_qr_format' };
+    const expectedDigits = typeof expectedSafetyNumber === 'string'
+      ? expectedSafetyNumber.replace(/\D+/g, '')
+      : str(expectedSafetyNumber && expectedSafetyNumber.digits);
+    if (m[1] !== expectedDigits) return { ok: false, reason: 'safety_number_mismatch' };
+    return { ok: true, digits: m[1], peerA: m[2], peerB: m[3] };
+  }
+
+  function detectKeyChangeAlert(prevPub, nextPub) {
+    const px = str((prevPub && prevPub.x25519) || (typeof prevPub === 'string' ? prevPub : '')).trim();
+    const nx = str((nextPub && nextPub.x25519) || (typeof nextPub === 'string' ? nextPub : '')).trim();
+    if (px && nx && px !== nx) return { changed: true, field: 'x25519' };
+    const ppq = str(prevPub && prevPub.mlkem768).trim();
+    const npq = str(nextPub && nextPub.mlkem768).trim();
+    if (ppq && npq && ppq !== npq) return { changed: true, field: 'mlkem768' };
+    return { changed: false, field: null };
+  }
+
   return {
     VERSION: VERSION,
     VERSION_HYBRID: VERSION_HYBRID,
@@ -183,6 +311,10 @@
     verifyHeader: verifyHeader,
     createReplayCache: createReplayCache,
     isRatchetEnvelope: isRatchetEnvelope,
-    buildRatchetEnvelope: buildRatchetEnvelope
+    buildRatchetEnvelope: buildRatchetEnvelope,
+    computeSafetyNumber: computeSafetyNumber,
+    buildSafetyQrPayload: buildSafetyQrPayload,
+    verifySafetyQrPayload: verifySafetyQrPayload,
+    detectKeyChangeAlert: detectKeyChangeAlert
   };
 });

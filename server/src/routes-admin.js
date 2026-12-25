@@ -176,6 +176,31 @@ export async function recordAdminAudit(env, request, { action, targetRank = null
  * - 生产环境（`CFW_ENV === 'production'`）未配密钥时 fail-closed 返回 503，绝不静默降级；
  * - 非生产单测未配密钥时显式跳过，避免破坏不测试认证的正交单测夹具。
  */
+const revokedDeviceTokens = new Map(); // "code|deviceId" -> revokedAtMs (in-memory cryptographic revocation watermark)
+const MAX_REVOKED_CACHE = 4096;
+
+export function markDeviceTokenRevoked(code, deviceId, revokedAtMs = Date.now()) {
+  const c = String(code || '').trim();
+  const d = String(deviceId || '').trim();
+  if (!c || !d) return;
+  const key = `${c}|${d}`;
+  revokedDeviceTokens.set(key, Number(revokedAtMs) || Date.now());
+  if (revokedDeviceTokens.size > MAX_REVOKED_CACHE) {
+    const oldest = revokedDeviceTokens.keys().next().value;
+    revokedDeviceTokens.delete(oldest);
+  }
+}
+
+export function clearDeviceTokenRevoked(code, deviceId) {
+  if (!code || !deviceId) return;
+  revokedDeviceTokens.delete(`${String(code).trim()}|${String(deviceId).trim()}`);
+}
+
+export function getDeviceRevokedAt(code, deviceId) {
+  if (!code || !deviceId) return 0;
+  return revokedDeviceTokens.get(`${String(code).trim()}|${String(deviceId).trim()}`) || 0;
+}
+
 export async function requireSessionAuth(request, env, { expectCode = null, expectSender = null } = {}) {
   const secret = String(env && env.SESSION_SECRET || '');
   if (!secret) {
@@ -195,6 +220,14 @@ export async function requireSessionAuth(request, env, { expectCode = null, expe
   }
   if (expectSender !== null && session.fp !== String(expectSender) && session.code !== String(expectSender)) {
     return { error: json({ ok: false, error: 'session cannot spoof another sender' }, 403) };
+  }
+  if (session.deviceId) {
+    const revokedAt = getDeviceRevokedAt(session.code, session.deviceId);
+    const rawIat = Number(session.iat || 0);
+    const issuedMs = rawIat > 1e12 ? rawIat : rawIat * 1000;
+    if (revokedAt > 0 && (!issuedMs || issuedMs <= revokedAt)) {
+      return { error: json({ ok: false, error: 'device_revoked', reason: 'device_revoked' }, 403) };
+    }
   }
   return { ok: true, skipped: false, session };
 }
