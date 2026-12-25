@@ -2192,6 +2192,234 @@
     return Math.min(unread, mentionCnt);
   }
 
+  // ── F4: Group Governance (MuteAll / SlowMode / Join Approval / Scoped Invite Tokens) & Shared Assets ──
+
+  const MAX_SLOW_MODE_SEC = 3600;
+  const MAX_JOIN_REQUESTS = 100;
+  const MAX_INVITE_TOKENS = 40;
+
+  function setGroupMuteAll(group, actorFp, muteAll) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    if (!canManageGroup(group, actorFp)) return { ok: false, error: 'forbidden' };
+    const next = cloneGroup(group);
+    next.muteAll = Boolean(muteAll);
+    next.updatedAt = Date.now();
+    return { ok: true, group: next };
+  }
+
+  function setGroupSlowMode(group, actorFp, slowModeSec) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    if (!canManageGroup(group, actorFp)) return { ok: false, error: 'forbidden' };
+    const sec = Math.max(0, Math.min(MAX_SLOW_MODE_SEC, Math.floor(Number(slowModeSec) || 0)));
+    const next = cloneGroup(group);
+    next.slowModeSec = sec;
+    next.updatedAt = Date.now();
+    return { ok: true, group: next, slowModeSec: sec };
+  }
+
+  function checkMemberSpeakAllowed(group, memberFp, opts = {}) {
+    if (!group || typeof group !== 'object') return { allowed: false, reason: 'invalid_group' };
+    if (group.disbanded) return { allowed: false, reason: 'group_disbanded' };
+    const fp = cleanStr(memberFp, 128);
+    const role = getMemberRole(group, fp);
+    if (!role) return { allowed: false, reason: 'not_a_member' };
+    const now = Number(opts.now) || Date.now();
+    const isPriv = role === 'owner' || role === 'admin';
+    if (!isPriv) {
+      if (group.muteAll) {
+        return { allowed: false, reason: 'mute_all' };
+      }
+      const muteInfo = isMemberMuted(group, fp, now);
+      if (muteInfo && (muteInfo === true || muteInfo.muted)) {
+        return { allowed: false, reason: 'member_muted', muteInfo };
+      }
+      const slow = Math.max(0, Math.min(MAX_SLOW_MODE_SEC, Math.floor(Number(group.slowModeSec) || 0)));
+      if (slow > 0 && Number.isFinite(Number(opts.lastSpeakAt)) && Number(opts.lastSpeakAt) > 0) {
+        const elapsedMs = now - Number(opts.lastSpeakAt);
+        if (elapsedMs < slow * 1000) {
+          return {
+            allowed: false,
+            reason: 'slow_mode',
+            retryAfterSec: Math.max(1, Math.ceil((slow * 1000 - elapsedMs) / 1000))
+          };
+        }
+      }
+    }
+    return { allowed: true, role };
+  }
+
+  function setGroupJoinApproval(group, actorFp, enabled) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    if (!canManageGroup(group, actorFp)) return { ok: false, error: 'forbidden' };
+    const next = cloneGroup(group);
+    next.joinApproval = Boolean(enabled);
+    next.updatedAt = Date.now();
+    return { ok: true, group: next };
+  }
+
+  function submitGroupJoinRequest(group, applicant, opts = {}) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    const now = Number(opts.now) || Date.now();
+    const entry = normalizeRosterEntry(applicant, '', now);
+    if (!entry) return { ok: false, error: 'invalid_applicant' };
+    if (getMemberRole(group, entry.fp)) return { ok: false, error: 'already_member' };
+    const next = cloneGroup(group);
+    const list = Array.isArray(next.joinRequests) ? next.joinRequests.slice() : [];
+    const note = cleanStr(applicant && applicant.note, 160);
+    const reqObj = {
+      fp: entry.fp,
+      code: entry.code || '',
+      nick: entry.nick || '',
+      pub: entry.pub || null,
+      note,
+      requestedAt: now
+    };
+    const idx = list.findIndex(r => r && r.fp === entry.fp);
+    if (idx >= 0) list[idx] = reqObj;
+    else list.push(reqObj);
+    next.joinRequests = list.slice(-MAX_JOIN_REQUESTS);
+    next.updatedAt = now;
+    return { ok: true, group: next, request: reqObj };
+  }
+
+  function reviewGroupJoinRequest(group, actorFp, targetFp, approve, opts = {}) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    if (!canManageGroup(group, actorFp)) return { ok: false, error: 'forbidden' };
+    const fp = cleanStr(targetFp, 128);
+    const list = Array.isArray(group.joinRequests) ? group.joinRequests : [];
+    const req = list.find(r => r && r.fp === fp);
+    if (!req) return { ok: false, error: 'request_not_found' };
+    let next = cloneGroup(group);
+    next.joinRequests = list.filter(r => r && r.fp !== fp);
+    if (approve) {
+      const added = addGroupMember(next, actorFp, req);
+      if (!added.ok) return added;
+      next = added.group;
+    }
+    next.updatedAt = Number(opts.now) || Date.now();
+    return { ok: true, group: next, approved: Boolean(approve), targetFp: fp };
+  }
+
+  function createGroupInviteToken(group, actorFp, opts = {}) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    if (!canManageGroup(group, actorFp)) return { ok: false, error: 'forbidden' };
+    const now = Number(opts.now) || Date.now();
+    const maxUses = Math.max(0, Math.min(10000, Math.floor(Number(opts.maxUses) || 0)));
+    const expiresInSec = Math.max(0, Math.min(365 * 86400, Math.floor(Number(opts.expiresInSec) || 0)));
+    const token = 'ginv_' + randomHex(12);
+    const record = {
+      token,
+      label: cleanStr(opts.label, 64),
+      createdBy: cleanStr(actorFp, 128),
+      createdAt: now,
+      expiresAt: expiresInSec > 0 ? now + expiresInSec * 1000 : 0,
+      maxUses,
+      usedCount: 0,
+      revoked: false
+    };
+    const next = cloneGroup(group);
+    const tokens = Array.isArray(next.inviteTokens) ? next.inviteTokens.slice() : [];
+    tokens.push(record);
+    next.inviteTokens = tokens.slice(-MAX_INVITE_TOKENS);
+    next.updatedAt = now;
+    return { ok: true, group: next, invite: record };
+  }
+
+  function revokeGroupInviteToken(group, actorFp, token, opts = {}) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (!canManageGroup(group, actorFp)) return { ok: false, error: 'forbidden' };
+    const tok = cleanStr(token, 128);
+    const next = cloneGroup(group);
+    const tokens = Array.isArray(next.inviteTokens) ? next.inviteTokens.map(t => ({ ...t })) : [];
+    const hit = tokens.find(t => t && t.token === tok);
+    if (!hit) return { ok: false, error: 'token_not_found' };
+    hit.revoked = true;
+    hit.revokedAt = Number(opts.now) || Date.now();
+    next.inviteTokens = tokens;
+    next.updatedAt = hit.revokedAt;
+    return { ok: true, group: next };
+  }
+
+  function redeemGroupInviteToken(group, token, applicant, opts = {}) {
+    if (!group || typeof group !== 'object') return { ok: false, error: 'invalid_group' };
+    if (group.disbanded) return { ok: false, error: 'group_disbanded' };
+    const now = Number(opts.now) || Date.now();
+    const tok = cleanStr(token, 128);
+    const next = cloneGroup(group);
+    const tokens = Array.isArray(next.inviteTokens) ? next.inviteTokens.map(t => ({ ...t })) : [];
+    const hit = tokens.find(t => t && t.token === tok);
+    if (!hit) return { ok: false, error: 'token_not_found' };
+    if (hit.revoked) return { ok: false, error: 'token_revoked' };
+    if (hit.expiresAt > 0 && now > hit.expiresAt) return { ok: false, error: 'token_expired' };
+    if (hit.maxUses > 0 && hit.usedCount >= hit.maxUses) return { ok: false, error: 'token_exhausted' };
+    hit.usedCount += 1;
+    next.inviteTokens = tokens;
+    if (next.joinApproval) {
+      const queued = submitGroupJoinRequest(next, applicant, { now });
+      if (!queued.ok) return queued;
+      return { ok: true, status: 'pending_approval', group: queued.group, request: queued.request };
+    }
+    const added = addGroupMember(next, next.ownerFp, applicant);
+    if (!added.ok) return added;
+    return { ok: true, status: 'joined', group: added.group };
+  }
+
+  function collectGroupSharedAssets(messages, opts = {}) {
+    const list = Array.isArray(messages) ? messages : [];
+    const kind = cleanStr(opts.kind || 'all', 16).toLowerCase() || 'all';
+    const sender = cleanStr(opts.sender || '', 64).toLowerCase();
+    const q = cleanStr(opts.query || '', 120).toLowerCase();
+    const gallery = [];
+    const files = [];
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m || typeof m !== 'object' || m.burned || m.recall) continue;
+      const from = String(m.from || (m.who === 'me' ? 'me' : 'them'));
+      if (sender && !from.toLowerCase().includes(sender)) continue;
+      const isImg = Boolean(m.img || (m.attachment && (m.attachment.kind === 'img' || m.attachment.kind === 'video')));
+      const isFile = Boolean(m.file || m.driveFile || m.driveShare || (m.attachment && m.attachment.kind === 'file'));
+      const name = String(
+        (m.file && m.file.name) ||
+        (m.driveFile && m.driveFile.name) ||
+        (m.driveShare && m.driveShare.name) ||
+        (m.attachment && m.attachment.name) ||
+        ''
+      );
+      if (q && !name.toLowerCase().includes(q) && !String(m.text || '').toLowerCase().includes(q)) continue;
+      if (isImg) {
+        gallery.push({
+          mid: m.mid || String(i),
+          index: i,
+          from,
+          ts: Number(m.ts) || 0,
+          kind: (m.attachment && m.attachment.kind === 'video') ? 'video' : 'image',
+          src: m.img || m.fileData || null,
+          name: name || 'media'
+        });
+      }
+      if (isFile) {
+        files.push({
+          mid: m.mid || String(i),
+          index: i,
+          from,
+          ts: Number(m.ts) || 0,
+          name: name || 'file',
+          size: (m.file && m.file.size) || (m.attachment && m.attachment.size) || '',
+          isDrive: Boolean(m.driveFile || m.driveShare)
+        });
+      }
+    }
+    if (kind === 'gallery') return { gallery, files: [], total: gallery.length };
+    if (kind === 'files') return { gallery: [], files, total: files.length };
+    return { gallery, files, total: gallery.length + files.length };
+  }
+
   return Object.freeze({
     // Constants
     MAX_ADMINS,
@@ -2258,6 +2486,21 @@
     normalizeGroupMuteMode,
     isGroupNotificationsMuted,
     resolveGroupNotificationPolicy,
-    countAlertableSessionUnread
+    countAlertableSessionUnread,
+
+    // F4: Group Governance (MuteAll / SlowMode / Join Approval / Scoped Invite Tokens) & Shared Assets
+    MAX_SLOW_MODE_SEC,
+    MAX_JOIN_REQUESTS,
+    MAX_INVITE_TOKENS,
+    setGroupMuteAll,
+    setGroupSlowMode,
+    checkMemberSpeakAllowed,
+    setGroupJoinApproval,
+    submitGroupJoinRequest,
+    reviewGroupJoinRequest,
+    createGroupInviteToken,
+    revokeGroupInviteToken,
+    redeemGroupInviteToken,
+    collectGroupSharedAssets
   });
 });

@@ -161,7 +161,7 @@
     return 'cfw://friend?' + qs;
   }
 
-  function buildGroupInviteLink({ gid = '', name = '', vc = '', server = '' } = {}) {
+  function buildGroupInviteLink({ gid = '', name = '', vc = '', server = '', token = '', exp = 0 } = {}) {
     let cleanServer = '';
     if (server !== '' && server != null) {
       cleanServer = sanitizeServerUrl(server);
@@ -170,11 +170,14 @@
     const cleanGid = trimCap(gid, LIMITS.gid);
     const cleanName = trimCap(name, LIMITS.name);
     const cleanVc = trimCap(vc, LIMITS.vc);
+    const cleanToken = trimCap(token, 128);
+    const cleanExp = Number(exp) > 0 ? String(Math.floor(Number(exp))) : '';
     if (
       !cleanGid ||
       hasAnyControlChar(cleanGid) ||
       hasAnyControlChar(cleanName) ||
-      hasAnyControlChar(cleanVc)
+      hasAnyControlChar(cleanVc) ||
+      hasAnyControlChar(cleanToken)
     ) {
       return '';
     }
@@ -182,7 +185,9 @@
       ['gid', cleanGid],
       ['name', cleanName],
       ['vc', cleanVc],
-      ['server', cleanServer]
+      ['server', cleanServer],
+      ['token', cleanToken],
+      ['exp', cleanExp]
     ]);
     return 'cfw://group?' + qs;
   }
@@ -330,6 +335,8 @@
       gid,
       fp,
       code,
+      token: trimCap(params.get('token') || '', 128),
+      exp: Math.max(0, Math.floor(Number(params.get('exp') || 0) || 0)),
       raw: rawSource
     };
   }

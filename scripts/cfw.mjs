@@ -96,7 +96,8 @@ const E2E_SUITES = [
   'test-e4-polish-and-modularization.mjs',
   'test-f1-chat-interactions.mjs',
   'test-f2-voice-message.mjs',
-  'test-f3-search-and-forward.mjs'
+  'test-f3-search-and-forward.mjs',
+  'test-f4-group-governance.mjs'
 ];
 
 const OPTIONAL_SUITES = new Set(['test-dev-scaffold-and-ux.mjs', 'test-version-and-updater.mjs']);
