@@ -62,3 +62,30 @@ jobs:
 
       - name: Run fast static gates on Windows (syntax, zero-node:, zero-storage, sync, terminology, resilience)
         run: npm run check:fast
+
+  verify-ui:
+    name: Mobile UI Build & Headless Page Smoke (Ubuntu, Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Install mobile-ui dependencies & verify build
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.12.1 --activate
+          pnpm install --frozen-lockfile
+        working-directory: mobile-ui
+
+      - name: Build mobile UI & run live headless UI smoke suite
+        run: |
+          npm run build:mobile
+          node --check mobile/ui/f7-ui.js
+          node tests/test-ui-smoke-ci.mjs

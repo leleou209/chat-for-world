@@ -27,6 +27,7 @@
     "deploy:linux": "node scripts/cfw.mjs deploy linux",
     "deploy:sg": "node scripts/cfw.mjs deploy sg",
     "deploy:all": "node scripts/cfw.mjs deploy all",
+    "backup:node": "node scripts/node-backup.mjs",
     "new:mod": "node scripts/cfw.mjs new mod",
     "new:shared": "node scripts/cfw.mjs new shared"
   }
